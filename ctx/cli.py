@@ -982,8 +982,6 @@ def main(argv: list[str] | None = None) -> int:
                 judged = models.judge(root, args.factory, args.case, None,
                                       prompt_version=args.prompt_version or recorded_version,
                                       output_text=output_text)
-        except TimeoutError as exc:
-            raise _model_timeout(root, "the judge") from exc
         except (models.ModelError, OSError) as exc:
             raise SystemExit(str(exc)) from exc
         print(f"{judged['verdict']}: {judged['reason']}")
