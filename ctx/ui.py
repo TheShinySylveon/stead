@@ -1938,6 +1938,10 @@ def dispatch(root: Path, method: str, path: str, query: dict,
             if task is None:
                 return 404, _json({"error": "task not found"}), "application/json; charset=utf-8"
             return 200, _json(task), "application/json; charset=utf-8"
+        if method == "GET" and path == "/api/tasks/export":
+            from ctx.cli import task_list_rows
+            rows = task_list_rows(root)
+            return 200, _json(rows), "application/json; charset=utf-8"
         if method == "GET" and path == "/api/metrics":
             return 200, _json(metrics_report(root, query.get("repo", ""), query.get("since", ""))), \
                 "application/json; charset=utf-8"

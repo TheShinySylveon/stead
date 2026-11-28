@@ -58,8 +58,9 @@ def cmd_metrics_mark(root: Path, record: str, correct: bool, rule: str = "") -> 
 
 # --- task -----------------------------------------------------------------
 
-def cmd_task_list(root: Path, project: str | None = None, status: str | None = None,
-                  sort: bool = False) -> int:
+def task_list_rows(root: Path, project: str | None = None, status: str | None = None,
+                   sort: bool = False) -> list[dict]:
+    """Read-only task query shared by the CLI list and the cockpit export."""
     db.require_db(root)
     query = "SELECT id, status, project, title FROM tasks"
     clauses, params = [], []
@@ -76,12 +77,24 @@ def cmd_task_list(root: Path, project: str | None = None, status: str | None = N
         query += " ORDER BY title COLLATE NOCASE, status COLLATE NOCASE"
     else:
         query += " ORDER BY id"
-
     conn = db.connect(root)
     try:
         rows = conn.execute(query, params).fetchall()
     finally:
         conn.close()
+    return [
+        {"id": r["id"], "title": r["title"], "project": r["project"], "status": r["status"]}
+        for r in rows
+    ]
+
+
+def cmd_task_list(root: Path, project: str | None = None, status: str | None = None,
+                  sort: bool = False, json: bool = False) -> int:
+    rows = task_list_rows(root, project, status, sort)
+    if json:
+        import json as _json
+        print(_json.dumps(rows, indent=2))
+        return 0
     if not rows:
         print("no tasks match")
         return 0
@@ -400,6 +413,7 @@ def build_parser() -> argparse.ArgumentParser:
     tl.add_argument("--project")
     tl.add_argument("--status", choices=TASK_STATUSES)
     tl.add_argument("--sort", action="store_true", help="sort tasks by title, then status")
+    tl.add_argument("--json", action="store_true", help="print tasks as a JSON array")
     ts = task.add_parser("set", help="set a task's status (file + index)")
     ts.add_argument("id")
     ts.add_argument("--status", required=True, choices=TASK_STATUSES)
@@ -806,7 +820,8 @@ def main(argv: list[str] | None = None) -> int:
         if args.sub == "add":
             return cmd_task_add(root, args.title, args.project, args.status)
         if args.sub == "list":
-            return cmd_task_list(root, args.project, args.status, sort=args.sort)
+            return cmd_task_list(root, args.project, args.status, sort=args.sort,
+                                 json=args.json)
         if args.sub == "set":
             return cmd_task_set(root, args.id, args.status)
     if args.command == "repo":
