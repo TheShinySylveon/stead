@@ -17,6 +17,7 @@ import json
 import math
 import os
 import re
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -580,10 +581,16 @@ def judge(root: Path, factory_name: str, case_id: str, output_path: str | None,
         draft_text, prompt_version = latest_draft(root, factory_name, prompt_version)
     if not draft_text.strip():
         raise ModelError("the draft is empty")
+    store = os.path.realpath(root)
+    base = os.path.join(store, "factories")
+    history_dir = os.path.realpath(os.path.join(
+        base, os.path.basename(factory_name), "evals", "results", "history", os.path.basename(case_id)))
+    if not history_dir.startswith(base + os.sep):
+        raise ModelError("eval history must stay inside the store's factories directory")
+    history = Path(history_dir)
     prompt = _JUDGE_TEMPLATE.format(criteria=case["pass_criteria"], draft=draft_text)
     settings = resolve(root, "judge")
     version = prompt_version or _production_version(root, factory_name)
-    history = root / "factories" / factory_name / "evals" / "results" / "history" / case_id
     results = []
     for _ in range(runs):
         text = _complete_judge(prompt, settings, transport=transport, timeout=timeout)
@@ -596,13 +603,17 @@ def judge(root: Path, factory_name: str, case_id: str, output_path: str | None,
         }
         history.mkdir(parents=True, exist_ok=True)
         dest = history / f"{uuid4().hex}.json"
-        pending = dest.with_suffix(".tmp")
+        pending = None
         try:
-            pending.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+            with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=history,
+                                             suffix=".tmp", delete=False) as handle:
+                pending = Path(handle.name)
+                handle.write(json.dumps(result, indent=2) + "\n")
             pending.replace(dest)
         finally:
-            pending.unlink(missing_ok=True)
-        results.append({**result, "path": dest.relative_to(root).as_posix()})
+            if pending is not None:
+                pending.unlink(missing_ok=True)
+        results.append({**result, "path": dest.relative_to(store).as_posix()})
     summary = _eval_summary(results)
     if runs == 1:
         return {**results[0], **summary}

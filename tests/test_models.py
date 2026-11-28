@@ -492,6 +492,26 @@ class ModelTest(unittest.TestCase):
         self.assertEqual(output.getvalue().count("recorded: "), 2)
         self.assertIn("eval-ok: 1/2 passed (50.0%)", output.getvalue())
 
+    def test_judge_rejects_a_history_directory_outside_factories(self) -> None:
+        root = _root()
+        self.addCleanup(lambda: __import__("shutil").rmtree(root.parent, ignore_errors=True))
+        models.set_model(root, provider="ollama", name="judge-model")
+        outside = root.resolve() / "factories-neighbor" / "history"
+        realpath = models.os.path.realpath
+
+        def canonical(path, *args, **kwargs):
+            if Path(path).name == "eval-ok" and Path(path).parent.name == "history":
+                return str(outside)
+            return realpath(path, *args, **kwargs)
+
+        transport = mock.Mock()
+        with mock.patch.object(models.os.path, "realpath", side_effect=canonical):
+            with self.assertRaisesRegex(models.ModelError, "history must stay inside"):
+                models.judge(root, "weekly-project-status", "eval-ok", None,
+                             output_text="Draft", transport=transport)
+        transport.assert_not_called()
+        self.assertFalse(outside.exists())
+
     def test_judge_retains_completed_runs_if_a_later_call_fails(self) -> None:
         root = _root()
         self.addCleanup(lambda: __import__("shutil").rmtree(root.parent, ignore_errors=True))
