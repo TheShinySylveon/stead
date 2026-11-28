@@ -114,6 +114,20 @@ class TestCockpitExportParity(CtxTestCase):
         ui_rows = json.loads(body.decode("utf-8"))
         self.assertEqual(ui_rows, cli_rows)
 
+    def test_export_and_cli_use_the_same_query(self) -> None:
+        from unittest.mock import patch
+
+        rows = [{"id": "task-sentinel", "title": "Sentinel",
+                 "project": "project-demo", "status": "done"}]
+        with patch("ctx.task_query.task_list_rows", return_value=rows) as query:
+            self.assertEqual(_cli_json(self.root), rows)
+            status, body, _ = ui.dispatch(
+                self.root, "GET", "/api/tasks/export", {}, None,
+                token_ok=True, port=None, session_actor="", tasks=None)
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body), rows)
+        self.assertEqual(query.call_count, 2)
+
     def test_export_is_unfiltered(self) -> None:
         status, body, _ = ui.dispatch(
             self.root, "GET", "/api/tasks/export", {}, None,
