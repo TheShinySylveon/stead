@@ -124,6 +124,10 @@ class BuildError(Exception):
         self.reason = reason
 
 
+class PublishedChecksError(BuildError):
+    """The draft exists; only the follow-up check wait failed."""
+
+
 def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
           publish: bool = False, merge: bool = False, resume: bool = False,
           retry: bool = False, wait: bool = False, wait_minutes: int = 30,
@@ -890,10 +894,14 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
                         except CommentError as exc:
                             result["comment_error"] = str(exc)
                     if wait:
-                        pr_num = _pr_number(opened["url"])
-                        if pr_num:
+                        try:
+                            pr_num = _pr_number(opened["url"])
+                            if not pr_num:
+                                raise BuildError("could not identify the PR number")
                             _wait_for_checks(code, pr_num, wait_minutes)
-                    if merge:
+                        except BuildError as exc:
+                            result["pr_checks_error"] = str(exc)
+                    if merge and not result.get("pr_checks_error"):
                         from ctx.merge import MergeError, merge as merge_pr
                         try:
                             merged = merge_pr(root, contribution_ref, code=code)
@@ -906,8 +914,11 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
                     raise BuildError("--merge needs --publish; nothing was pushed")
                 run_id = _record_run(root, spec, result, mode="live" if publish else "shadow",
                                      transcript=transcript, replies=replies)
-                progress_log("done: " + ("merged" if result.get("merged") else
-                                 "published" if result.get("published") else "committed"))
+                if result.get("pr_checks_error"):
+                    progress_log("published; PR checks did not go green")
+                else:
+                    progress_log("done: " + ("merged" if result.get("merged") else
+                                     "published" if result.get("published") else "committed"))
                 progress_log.finish(root / result["run_dir"])
                 from ctx import writeback
                 try:
@@ -915,12 +926,20 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
                     result["record"] = record["id"]
                 except writeback.WritebackError:
                     pass
+                if result.get("pr_checks_error"):
+                    raise PublishedChecksError(
+                        f"PR already opened: {result['pr_url']}. "
+                        "Check it on GitHub; do not rebuild or republish to recheck CI.\n"
+                        f"{result['pr_checks_error']}", reason="checks")
                 return result
             transcript.append(
                 'action must be plan, list, read, search, edit, write, delete, '
                 'check, propose, or finish.')
         raise BuildError(f"the model did not finish within {max_steps} steps",
                          reason="protocol")
+    except PublishedChecksError:
+        # Delivery is already recorded. Do not quarantine the successful build.
+        raise
     except Exception as exc:
         reason = _failure_reason(exc)
         model_worked = bool(replies)
@@ -2203,7 +2222,7 @@ def _apply_edit(current: str, old, new) -> tuple[str, str]:
 def _wait_for_checks(code: Path, number, minutes: int) -> None:
     if not number:
         return
-    deadline = time.time() + max(1, minutes) * 60
+    deadline = time.monotonic() + max(1, minutes) * 60
     while True:
         try:
             done = subprocess.run(["gh", "pr", "checks", str(number)], cwd=code,
@@ -2213,12 +2232,17 @@ def _wait_for_checks(code: Path, number, minutes: int) -> None:
             raise BuildError(f"could not read PR checks: {exc}") from exc
         if done.returncode == 0:
             return
-        if done.returncode not in (8,):
-            detail = ((done.stdout or "") + (done.stderr or "")).strip()
+        detail = ((done.stdout or "") + (done.stderr or "")).strip()
+        # New PRs can have no check runs yet; gh uses exit 1 for that as well
+        # as genuine failures. Only this diagnostic should be retried.
+        not_reported = done.returncode == 1 and re.fullmatch(
+            r"no checks reported on the '[^\r\n]+' branch", detail)
+        if done.returncode != 8 and not not_reported:
             raise BuildError("PR checks are not green:\n" + detail[-4000:])
-        if time.time() > deadline:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
             raise BuildError("timed out waiting for PR checks")
-        time.sleep(15)
+        time.sleep(min(15, remaining))
 
 
 def _record_run(root: Path, spec: dict, result: dict, *, mode: str,

@@ -79,6 +79,39 @@ class BuildFixture(unittest.TestCase):
         return _git(self.code, "show", f"{branch}:{path}")
 
 
+class WaitForChecksTest(unittest.TestCase):
+    def test_waits_for_checks_to_register_then_pass(self) -> None:
+        cmd = ["gh", "pr", "checks", "196"]
+        results = [
+            subprocess.CompletedProcess(cmd, 1, "", "no checks reported on the 'stead/42-export' branch\n"),
+            subprocess.CompletedProcess(cmd, 8, "tests\tpending\n", ""),
+            subprocess.CompletedProcess(cmd, 0, "tests\tpass\n", ""),
+        ]
+        with (mock.patch.object(agent.subprocess, "run", side_effect=results) as run,
+              mock.patch.object(agent.time, "sleep") as sleep):
+            agent._wait_for_checks(Path("."), "196", 1)
+        self.assertEqual(run.call_count, 3)
+        self.assertEqual(sleep.call_count, 2)
+
+    def test_missing_checks_time_out_and_other_errors_remain_fatal(self) -> None:
+        cmd = ["gh", "pr", "checks", "196"]
+        for result, clock, message in (
+            (subprocess.CompletedProcess(cmd, 1, "", "no checks reported on the 'stead/42-export' branch\n"),
+             [0, 61], "timed out waiting for PR checks"),
+            (subprocess.CompletedProcess(cmd, 1, "tests\tfail\n", ""),
+             [0], "PR checks are not green"),
+            (subprocess.CompletedProcess(cmd, 1, "", "HTTP 403"),
+             [0], "HTTP 403"),
+        ):
+            with (self.subTest(result=result),
+                  mock.patch.object(agent.subprocess, "run", return_value=result),
+                  mock.patch.object(agent.time, "monotonic", side_effect=clock),
+                  mock.patch.object(agent.time, "sleep") as sleep,
+                  self.assertRaisesRegex(agent.BuildError, message)):
+                agent._wait_for_checks(Path("."), "196", 1)
+            sleep.assert_not_called()
+
+
 class BuildTest(BuildFixture):
     def test_plan_then_edit_then_commit(self) -> None:
         responder = self._responder([
@@ -194,6 +227,31 @@ class BuildTest(BuildFixture):
                                  responder=responder, publish=True, merge=True)
         self.assertTrue(result["published"])
         self.assertTrue(result["merged"])
+
+    def test_ci_wait_failure_preserves_published_record_and_does_not_merge(self) -> None:
+        from ctx import merge, publish, writeback
+        self._set_repo(reach="merge")
+        contribution = "contribution-me-app-issue-42"
+        url = "https://github.com/me/app/pull/196"
+        responder = self._responder([
+            {"action": "plan", "summary": "Change it."},
+            {"action": "write", "path": "app.py", "content": "print('new')\n"},
+            {"action": "finish", "summary": "Done."},
+        ])
+        with (mock.patch.object(publish, "publish", return_value={"url": url}) as opened,
+              mock.patch.object(agent, "_wait_for_checks",
+                                side_effect=agent.BuildError("timed out waiting for PR checks")),
+              mock.patch.object(merge, "merge") as merge_pr,
+              self.assertRaisesRegex(agent.BuildError, "PR already opened") as error):
+            agent.build(self.root, contribution, responder=responder,
+                        publish=True, wait=True, merge=True)
+        self.assertIn(url, str(error.exception))
+        opened.assert_called_once()
+        merge_pr.assert_not_called()
+        _path, record, _body = writeback._latest_record(self.root, contribution)
+        self.assertEqual(record["outcome"], "published")
+        self.assertEqual(record["pr_url"], url)
+        self.assertEqual(record["pr_checks_error"], "timed out waiting for PR checks")
 
     def test_failed_checks_can_be_repaired(self) -> None:
         repo_path = self.root / "context/repos/app.md"

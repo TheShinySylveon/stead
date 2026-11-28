@@ -44,8 +44,39 @@ Without a browser:
 python -m stead welcome --title "My Project"
 ```
 
-`state.db` is created on first use. It is an index. Delete it and the markdown
-files still have your notes. `python -m stead init` rebuilds the index.
+### Check that your first task is saved
+
+On Welcome, choose **This computer**, name a project, and leave GitHub URL blank.
+Go to **Tasks**, enter a task, and choose **Add task**. Open the new `.md` file in
+`context/tasks/` in a text editor. Restart Stead from the same directory and
+check that the task is still there. You don't need a GitHub login, a model,
+Docker, or a network connection after cloning for this walkthrough.
+
+The equivalent CLI path on a fresh checkout is:
+
+```bash
+python -m stead welcome --title "My Project"
+python -m stead task add --title "Try Stead" --project project-my-project
+python -m stead task list --project project-my-project
+```
+
+### Back up before upgrading
+
+By default, Stead writes data under the directory where you started it. In
+this walkthrough that's the cloned checkout, not a system application folder.
+Start it from that same directory each time.
+
+Before upgrading, stop the cockpit and any builds, then make a private copy of
+that checkout, including untracked files. A Git clone alone won't back up your
+untracked notes, `stead.json`, or factory run files. Treat the backup as private:
+configuration can contain credentials and run files can contain model prompts.
+Upgrade the original checkout to the intended release only after making the
+backup. If Git reports local changes it cannot preserve, stop rather than
+forcing the checkout. To roll back, start Stead from the backup copy instead.
+
+`state.db` is a rebuildable index. If you need to replace it, keep a backup and
+run `python -m stead init` in the restored checkout to index the Markdown. The
+index is not a substitute for your notes or factory run files.
 
 ## What you get
 
