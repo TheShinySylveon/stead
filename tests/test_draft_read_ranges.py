@@ -51,6 +51,7 @@ class DraftReadRangeTests(unittest.TestCase):
         ]
         for i in range(1, 250):
             body.append(f"line {i}: " + ("x" * 100))
+        body.extend(["async def gamma():", "    return 2"])
         text = "\n".join(body)
         (self.code / "outline.py").write_text(text, encoding="utf-8")
         self.assertGreater(len(text), spec._DRAFT_MAX_READ_CHARS)
@@ -59,6 +60,7 @@ class DraftReadRangeTests(unittest.TestCase):
         self.assertIn("Outline", result)
         self.assertIn("1: def alpha", result)
         self.assertIn("4: class Beta", result)
+        self.assertIn("255: async def gamma", result)
         self.assertIn("line 1:", result)
 
     def test_small_file_read_unchanged(self):

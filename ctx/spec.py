@@ -911,7 +911,7 @@ def _draft_read(code: Path, rel: str, start=None, end=None) -> str:
             excerpt = excerpt[:_DRAFT_MAX_READ_CHARS]
         outline = []
         for lineno, line in enumerate(lines, 1):
-            match = re.match(r"^(def|class)\s+([A-Za-z_]\w*)", line)
+            match = re.match(r"^(async\s+def|def|class)\s+([A-Za-z_]\w*)", line)
             if match:
                 outline.append(f"{lineno}: {match.group(1)} {match.group(2)}")
                 if len(outline) >= 50:
@@ -919,7 +919,7 @@ def _draft_read(code: Path, rel: str, start=None, end=None) -> str:
         outline_text = "\n".join(outline) if outline else "(none found)"
         return (f"read {rel}: file is {len(text)} chars ({len(lines)} lines); "
                 f"showing first {len(kept)} lines plus outline:\n"
-                f"{excerpt}\n\nOutline (top-level def/class):\n{outline_text}\n"
+                f"{excerpt}\n\nOutline (top-level def/async def/class):\n{outline_text}\n"
                 "Read a specific line range with start/end.")
     return f"read {rel}:\n{text}"
 
