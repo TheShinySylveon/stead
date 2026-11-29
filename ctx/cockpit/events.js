@@ -886,13 +886,19 @@ document.body.addEventListener("click", async (event) => {
     } catch (err) { if (out) out.textContent = err.message; toast(err.message); }
     return;
   }
-  if (event.target.closest("[data-doctor-fix]")) {
+  const doctorFixBtn = event.target.closest("[data-doctor-fix], [data-doctor-preview]");
+  if (doctorFixBtn) {
+    const dryRun = doctorFixBtn.hasAttribute("data-doctor-preview");
     try {
-      const result = await api("/api/doctor/fix", {method: "POST", body: "{}"});
+      const result = await api("/api/doctor/fix", {
+        method: "POST",
+        body: JSON.stringify({dry_run: dryRun}),
+      });
       const fixed = result.fixed || [];
       const parts = [];
       if (fixed.length) {
-        parts.push("Fixed " + fixed.length + " file(s): " +
+        const verb = dryRun ? "Would fix " : "Fixed ";
+        parts.push(verb + fixed.length + " file(s): " +
           fixed.slice(0, 4).map(f => f.path + " (" + (f.changes || []).join(", ") + ")").join("; "));
       } else {
         parts.push("No safe fixes needed.");
@@ -903,8 +909,10 @@ document.body.addEventListener("click", async (event) => {
       parts.push(problems.length
         ? problems.length + " remaining: " + problems.slice(0, 4).map(e => e.message).join(" · ")
         : "No problems found.");
-      toast(fixed.length ? "Fixed " + fixed.length + " file(s)" : "No safe fixes needed");
-      if (fixed.length || result.reindexed) await load();
+      toast(fixed.length
+        ? (dryRun ? "Preview: " : "Fixed ") + fixed.length + " file(s)"
+        : "No safe fixes needed");
+      if (!dryRun && (fixed.length || result.reindexed)) await load();
       const out = document.getElementById("doctor-result");
       if (out) out.textContent = parts.join(" ");
     } catch (err) {

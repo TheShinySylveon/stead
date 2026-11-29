@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import io
 import json
+import sqlite3
 import tempfile
 import unittest
 from contextlib import redirect_stdout
 from datetime import date
 from pathlib import Path
+from unittest.mock import patch
 
 from ctx import cli, db, doctor, frontmatter, ui
 
@@ -238,10 +240,95 @@ class DoctorFixTest(unittest.TestCase):
         self.assertIsNotNone(ui.check_permission("editor", "POST", "/api/doctor/fix"))
         self.assertIsNone(ui.check_permission("admin", "POST", "/api/doctor/fix"))
 
-        # Cockpit HTML exposes the control and API route.
+        # Cockpit HTML exposes the controls (preview + fix) and API route.
         html = ui.render_page()
+        self.assertIn("data-doctor-preview", html)
         self.assertIn("data-doctor-fix", html)
         self.assertIn("/api/doctor/fix", html)
+
+    def test_fix_preserves_frontmatter_comments_line_endings_and_body_bytes(self) -> None:
+        doc = self.root / "context/documents/preserved.md"
+        body_bytes = b"\r\n\r\n# Preserved Body  \r\n\r\nLine with trailing spaces   \r\n\tindented\r\n"
+        original_bytes = (
+            b"---\r\n"
+            b"# frontmatter comment must stay\r\n"
+            b"id: document-preserved\r\n"
+            b"\r\n"
+            b"created: 2026-07-01\r\n"
+            b"updated:\r\n"
+            b"---\r\n"
+        ) + body_bytes
+        doc.write_bytes(original_bytes)
+
+        result = doctor.fix(self.root)
+        self.assertEqual(result["report"]["errors"], [])
+
+        after_bytes = doc.read_bytes()
+        # Closing delimiter + entire body must be byte-for-byte identical.
+        sep = b"---\r\n"
+        parts = after_bytes.split(sep, 2)
+        self.assertEqual(len(parts), 3)
+        fm_block = parts[1]
+        self.assertIn(b"# frontmatter comment must stay\r\n", fm_block)
+        self.assertIn(b"\r\n\r\n", fm_block)
+        self.assertIn(f"updated: {date.today().isoformat()}\r\n".encode("utf-8"), fm_block)
+        self.assertIn(b"type: document\r\n", fm_block)
+        self.assertIn(b"title: Preserved Body\r\n", fm_block)
+        self.assertEqual(parts[2], body_bytes)
+
+    def test_fix_surfaces_index_rebuild_failure_in_report(self) -> None:
+        doc = self.root / "context/documents/rebuild-fail.md"
+        doc.write_text(
+            "---\n"
+            "id: document-rebuild-fail\n"
+            "created: 2026-07-02\n"
+            "---\n\n"
+            "# Rebuild Fail\n",
+            encoding="utf-8",
+        )
+        with patch("ctx.db.init_db", side_effect=sqlite3.OperationalError("database is locked")):
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                code = cli.main(["--root", str(self.root), "doctor", "--fix", "--json"])
+        self.assertEqual(code, 1)
+        payload = json.loads(buf.getvalue())
+        self.assertFalse(payload["reindexed"])
+        errors = payload["report"]["errors"]
+        self.assertTrue(
+            any(e["path"] == "state.db" and "database is locked" in e["message"] for e in errors),
+            errors,
+        )
+
+    def test_infer_title_preserves_hash_without_preceding_whitespace(self) -> None:
+        doc = self.root / "context/documents/csharp.md"
+        doc.write_text(
+            "---\n"
+            "id: document-csharp\n"
+            "type: document\n"
+            "created: 2026-07-03\n"
+            "updated: 2026-07-03\n"
+            "---\n\n"
+            "# C#\n\n"
+            "Notes on C#.\n",
+            encoding="utf-8",
+        )
+        doc_closed = self.root / "context/documents/csharp-closed.md"
+        doc_closed.write_text(
+            "---\n"
+            "id: document-csharp-closed\n"
+            "type: document\n"
+            "created: 2026-07-03\n"
+            "updated: 2026-07-03\n"
+            "---\n\n"
+            "# C# ##\n",
+            encoding="utf-8",
+        )
+        result = doctor.fix(self.root)
+        self.assertEqual(result["report"]["errors"], [])
+        meta1, _ = frontmatter.parse(doc.read_text(encoding="utf-8"))
+        meta2, _ = frontmatter.parse(doc_closed.read_text(encoding="utf-8"))
+        self.assertEqual(meta1["title"], "C#")
+        self.assertEqual(meta2["title"], "C#")
 
 
 if __name__ == "__main__":

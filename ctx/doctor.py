@@ -10,6 +10,8 @@ from __future__ import annotations
 
 from datetime import date
 from pathlib import Path
+import re
+import sqlite3
 
 from ctx import frontmatter
 from ctx.objects import TYPE_DIRS
@@ -142,10 +144,38 @@ def _infer_title(body: str, path: Path) -> str:
     for line in body.splitlines():
         stripped = line.strip()
         if stripped.startswith("# "):
-            heading = stripped[2:].strip().rstrip("#").strip()
+            heading = re.sub(r"\s+#+\s*$", "", stripped[2:].strip()).strip()
             if heading:
                 return heading
     return path.stem
+
+
+def _patch_frontmatter(raw_text: str, updates: dict[str, str]) -> str:
+    """Patch only the frontmatter block in place, preserving comments, key order,
+    line endings, and exact body bytes."""
+    lines = raw_text.splitlines(keepends=True)
+    if not lines or lines[0].strip() != "---":
+        return raw_text
+    end = next(i for i in range(1, len(lines)) if lines[i].strip() == "---")
+    eol = "\r\n" if lines[0].endswith("\r\n") else "\n"
+
+    fm_lines = list(lines[1:end])
+    remaining = dict(updates)
+    for idx, raw in enumerate(fm_lines):
+        stripped = raw.strip()
+        if not stripped or stripped.startswith("#") or stripped.startswith("-"):
+            continue
+        if ":" not in stripped:
+            continue
+        key, _, _val = stripped.partition(":")
+        key = key.strip()
+        if key in remaining:
+            fm_lines[idx] = f"{key}: {frontmatter._fmt_scalar(remaining.pop(key))}{eol}"
+
+    for key, val in remaining.items():
+        fm_lines.append(f"{key}: {frontmatter._fmt_scalar(val)}{eol}")
+
+    return "".join([lines[0], *fm_lines, *lines[end:]])
 
 
 def fix(root: Path, *, dry_run: bool = False) -> dict:
@@ -172,48 +202,53 @@ def fix(root: Path, *, dry_run: bool = False) -> dict:
         for path in sorted(folder.glob("*.md")):
             relative = path.relative_to(root).as_posix()
             try:
-                text = path.read_text(encoding="utf-8")
-                meta, body = frontmatter.parse(text)
+                raw_text = path.read_bytes().decode("utf-8")
+                meta, body = frontmatter.parse(raw_text)
             except (OSError, UnicodeDecodeError, ValueError):
                 continue
             if not meta:
                 continue
 
             changes: list[str] = []
+            updates: dict[str, str] = {}
             if not str(meta.get("updated") or "").strip():
-                meta["updated"] = today
+                updates["updated"] = today
                 changes.append(f"updated={today}")
             if not str(meta.get("type") or "").strip():
-                meta["type"] = otype
+                updates["type"] = otype
                 changes.append(f"type={otype}")
             if not str(meta.get("title") or "").strip():
                 inferred = _infer_title(body, path)
-                meta["title"] = inferred
+                updates["title"] = inferred
                 changes.append(f"title={inferred!r}")
 
             if changes:
                 fixed.append({"path": relative, "changes": changes})
                 if not dry_run:
-                    rendered = frontmatter.dumps(meta, body)
-                    if text.endswith("\n") and not rendered.endswith("\n"):
-                        rendered += "\n"
-                    path.write_text(rendered, encoding="utf-8")
+                    patched = _patch_frontmatter(raw_text, updates)
+                    path.write_bytes(patched.encode("utf-8"))
 
     db_missing = not db.db_path(root).exists()
     reindexed = False
+    reindex_error = ""
     if not dry_run and (db_missing or fixed):
         try:
             db.init_db(root)
             reindexed = True
-        except (KeyError, ValueError, OSError):
+        except (KeyError, ValueError, OSError, sqlite3.Error) as exc:
             reindexed = False
+            reindex_error = str(exc)
+
+    report = run(root)
+    if reindex_error:
+        report["errors"].append(_issue("state.db", f"index rebuild failed: {reindex_error}"))
 
     return {
         "ok": True,
         "dry_run": dry_run,
         "fixed": fixed,
         "reindexed": reindexed,
-        "report": run(root),
+        "report": report,
     }
 
 
