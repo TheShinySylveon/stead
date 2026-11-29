@@ -303,7 +303,7 @@ def cmd_prompt_promote(root: Path, factory_name: str, version: str) -> int:
     blocked = promotion_blockers(root, factory_name, version)
     if blocked:
         raise SystemExit(
-            "refusing to promote. These evals have no pass for "
+            "refusing to promote. These evals have missing or failing verdicts for "
             f"{version}: {', '.join(blocked)}")
     conn = db.connect(root)
     try:

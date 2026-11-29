@@ -945,18 +945,22 @@ function renderTasks() {
       </div>`).join("") : `<div class="col-empty">No ${esc(status)} tasks</div>`}</div>`;
   }).join("");
   const projOpts = projects.map(p => `<option value="${esc(p.id)}"${state.taskProject === p.id ? " selected" : ""}>${esc(p.title)}</option>`).join("");
+  const exportBtn = `<button type="button" class="quiet" data-export-tasks>Export JSON</button>`;
   const toolbar = `
     <div style="display:flex;justify-content:space-between;align-items:flex-end;gap:12px;flex-wrap:wrap;margin-bottom:16px">
-      <form class="inline" id="add-task" style="margin:0;flex:1">
+      ${projects.length ? `<form class="inline" id="add-task" style="margin:0;flex:1">
         <input type="text" name="title" placeholder="Add a new task…" required aria-label="Task title" style="min-width:200px;flex:1;max-width:340px">
-        <select name="project" aria-label="Project" ${projects.length ? "" : "disabled"}>${projects.map(p => `<option value="${esc(p.id)}"${state.taskProject === p.id ? " selected" : ""}>${esc(p.title)}</option>`).join("")}</select>
+        <select name="project" aria-label="Project">${projects.map(p => `<option value="${esc(p.id)}"${state.taskProject === p.id ? " selected" : ""}>${esc(p.title)}</option>`).join("")}</select>
         <select name="status" aria-label="Status">${options(choices, "to-do")}</select>
-        <button class="primary" type="submit" ${projects.length ? "" : "disabled"}>Add task</button>
-      </form>
-      ${projects.length > 1 ? `<label class="field"><span class="field__label">Filter by project</span><select id="task-project-filter" aria-label="Filter tasks by project"><option value="">All projects</option>${projOpts}</select></label>` : ""}
+        <button class="primary" type="submit">Add task</button>
+      </form>` : `<div class="empty" style="flex:1">Add a project first — tasks have to belong to one.</div>`}
+      <div style="display:flex;align-items:flex-end;gap:8px;flex-wrap:wrap">
+        ${projects.length > 1 ? `<label class="field"><span class="field__label">Filter by project</span><select id="task-project-filter" aria-label="Filter tasks by project"><option value="">All projects</option>${projOpts}</select></label>` : ""}
+        ${exportBtn}
+      </div>
     </div>`;
   return `
-    ${projects.length ? toolbar : `<div class="empty">Add a project first — tasks have to belong to one.</div>`}
+    ${toolbar}
     ${tasks.length ? `<div class="board">${cols}</div>` : `<div class="empty">${state.q || state.taskProject ? "No tasks match the current filter." : "No tasks yet. Add your first task above."}</div>`}`;
 }
 function renderProjects() {
@@ -1394,10 +1398,14 @@ function renderFactories() {
       ${report.spec_gates?.cases ? `<p class="meta">Spec gates: ${report.spec_gates.passed}/${report.spec_gates.cases} passed</p>` : ""}
       ${report.check_problems?.length ? `<ul>${report.check_problems.map(problem => `<li>${esc(problem)}</li>`).join("")}</ul>` : ""}
       <div class="list" style="margin-top:8px">${report.cases.map(c => `<div class="row">
-        <span><strong>${esc(c.title)}</strong><br><small>${esc(c.id)}${c.recorded_version ? " · recorded " + esc(c.recorded_version) : ""}</small></span>
-        <span class="chips">${chip(c.ok ? "pass" : c.verdict, c.ok ? "done" : "fail")}<button type="button" class="quiet" data-eval-judge="${esc(c.id)}" data-factory="${esc(f.name)}" data-version="${esc(report.version || "")}">Judge</button></span>
+        <span id="eval-case:${esc(f.name)}:${esc(c.id)}"><strong>${esc(c.title)}</strong><br><small>${esc(c.id)} · ${c.runs ? `${c.passes}/${c.runs} passed (${(c.pass_rate * 100).toFixed(1)}%)` : "No result"}</small></span>
+        <form class="inline" action="/api/eval/judge" method="post" aria-labelledby="eval-case:${esc(f.name)}:${esc(c.id)}" data-eval-judge="${esc(c.id)}" data-eval-factory="${esc(f.name)}" data-version="${esc(report.version || "")}">
+          <label for="eval-runs:${esc(f.name)}:${esc(c.id)}">Runs</label>
+          <input id="eval-runs:${esc(f.name)}:${esc(c.id)}" name="runs" type="number" min="1" max="${report.max_judge_runs}" step="1" value="1" required style="width:5em">
+          <button type="submit" class="quiet">Judge</button>
+        </form>
       </div>`).join("") || `<div class="empty">No eval cases.</div>`}</div>
-      <p class="meta">Promote needs a pass for every case at that version.</p>
+      <p class="meta">Promotion needs passing evidence and no recorded failures for every case at that version.</p>
       <button type="button" class="quiet" data-eval-close="${esc(f.name)}">Close evals</button>
     </div>` : "";
     return `<div class="panel" style="padding:14px 16px;margin-bottom:12px">
@@ -2222,6 +2230,28 @@ document.body.addEventListener("click", async (event) => {
     renderReaderObject();
     return;
   }
+  const exportTasks = event.target.closest("[data-export-tasks]");
+  if (exportTasks) {
+    try {
+      exportTasks.disabled = true;
+      const rows = await api("/api/tasks/export");
+      const blob = new Blob([JSON.stringify(rows, null, 2)], {type: "application/json"});
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "tasks.json";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      toast("Downloaded tasks.json");
+    } catch (err) {
+      toast(err.message);
+    } finally {
+      exportTasks.disabled = false;
+    }
+    return;
+  }
   const lockRemove = event.target.closest("[data-lock-remove]");
   if (lockRemove) {
     const cid = lockRemove.dataset.lockRemove;
@@ -2760,23 +2790,6 @@ document.body.addEventListener("click", async (event) => {
     render();
     return;
   }
-  const judge = event.target.closest("[data-eval-judge]");
-  if (judge) {
-    try {
-      judge.disabled = true;
-      const result = await api("/api/eval/judge", {method: "POST", body: JSON.stringify({
-        factory: judge.dataset.factory, case: judge.dataset.evalJudge,
-        version: judge.dataset.version || "",
-      })});
-      toast(result.verdict + ": " + result.reason);
-      const status = await api("/api/eval/status", {method: "POST", body: JSON.stringify({
-        factory: judge.dataset.factory, version: judge.dataset.version || "",
-      })});
-      state.evals[judge.dataset.factory] = status;
-      render();
-    } catch (err) { toast(err.message); judge.disabled = false; }
-    return;
-  }
   if (event.target.closest("[data-watch]")) {
     try {
       const result = await api("/api/factory/watch", {method: "POST", body: "{}"});
@@ -3099,6 +3112,30 @@ document.body.addEventListener("change", async (event) => {
 });
 document.body.addEventListener("submit", async (event) => {
   const form = event.target;
+  if (form.matches("[data-eval-judge]")) {
+    event.preventDefault();
+    const button = form.querySelector("button[type=submit]");
+    if (button.disabled) return;
+    const {evalFactory: factory, evalJudge: caseId, version} = form.dataset;
+    const runs = form.elements.runs.valueAsNumber;
+    button.disabled = true;
+    button.textContent = "Judging…";
+    try {
+      const result = await api(form.action, {method: "POST", body: JSON.stringify({
+        factory, case: caseId, version, runs,
+      })});
+      toast(result.verdict + ": " + result.reason);
+    } catch (err) { toast(err.message); }
+    try {
+      const status = await api("/api/eval/status", {method: "POST", body: JSON.stringify({factory, version})});
+      if (state.evals[factory]?.version === version) {
+        state.evals[factory] = status;
+        render();
+      }
+    } catch (err) { toast(err.message); }
+    finally { button.disabled = false; button.textContent = "Judge"; }
+    return;
+  }
   const handled = form.id === "add-task" || form.id === "capture" || form.id === "add-project"
     || form.id === "add-document" || form.id === "add-meeting" || form.id === "add-repo"
     || form.id === "save-object" || form.id === "save-body" || form.id === "save-title" || form.id === "save-spec"

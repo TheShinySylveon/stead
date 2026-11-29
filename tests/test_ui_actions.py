@@ -453,6 +453,36 @@ class CockpitActionsTest(unittest.TestCase):
         self.assertEqual(body["model"], "judge-model")
         self.assertEqual(complete.call_args.args[1]["name"], "judge-model")
 
+    def test_eval_judge_repeats_the_requested_version_and_reports_history(self) -> None:
+        import unittest.mock as mock
+        from ctx import models
+        models.set_model(self.root, provider="ollama", name="judge-model")
+        conn = db.connect(self.root)
+        try:
+            conn.execute("INSERT INTO runs (factory, task_ref, prompt_version, mode, output, created) "
+                         "VALUES ('weekly-project-status', 'project-demo', 'v1', 'shadow', "
+                         "'Wrong version.', '2026-11-22T00:00:00Z')")
+            conn.commit()
+        finally:
+            conn.close()
+        request = {"factory": "weekly-project-status", "case": "eval-demo", "version": "v2"}
+        with mock.patch.object(models, "complete", side_effect=["verdict: pass", "verdict: fail"]) as complete:
+            status, body = self._post("/api/eval/judge", {**request, "runs": 2})
+            self.assertEqual(status, 200, body)
+            self.assertEqual(body["runs"], 2)
+            self.assertEqual(complete.call_count, 2)
+            for call in complete.call_args_list:
+                self.assertIn("On track.", call.args[0])
+                self.assertNotIn("Wrong version.", call.args[0])
+            status, body = self._post("/api/eval/judge", {**request, "runs": True})
+            self.assertEqual(status, 400, body)
+            status, body = self._post("/api/eval/judge", {**request, "version": "v3"})
+            self.assertEqual(status, 400, body)
+            self.assertEqual(complete.call_count, 2)
+        status, body = self._post("/api/eval/status", request)
+        self.assertEqual(status, 200, body)
+        self.assertEqual(body["cases"][0]["pass_rate"], .5)
+
     def test_eval_status_lists_cases_without_a_result(self) -> None:
         status, body = self._post("/api/eval/status",
                                   {"factory": "weekly-project-status", "version": "v2"})
