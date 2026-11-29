@@ -607,6 +607,11 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
                             "the current text exactly before the next edit or patch. Do not "
                             "edit it again until you have re-read it.")
                         continue
+                    raw_payload = action.get("new") if kind == "edit" else action.get("diff")
+                    payload_bytes = len(str(raw_payload or "").encode("utf-8"))
+                    if payload_bytes > MAX_FILE_BYTES:
+                        transcript.append(f"{kind}: change payload for {rel} is over {MAX_FILE_BYTES} bytes")
+                        continue
                     current = target.read_text(encoding="utf-8", errors="replace")
                     try:
                         if kind == "edit":
@@ -625,12 +630,6 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
                     payload_bytes = len(data)
                     if payload_bytes > MAX_FILE_BYTES:
                         transcript.append(f"write: {rel} would be over {MAX_FILE_BYTES} bytes")
-                        continue
-                else:
-                    raw_payload = action.get("new") if kind == "edit" else action.get("diff")
-                    payload_bytes = len(str(raw_payload or "").encode("utf-8"))
-                    if payload_bytes > MAX_FILE_BYTES:
-                        transcript.append(f"{kind}: change payload for {rel} is over {MAX_FILE_BYTES} bytes")
                         continue
                 # An edit or patch spends only what it changed, not the whole file.
                 edits += payload_bytes
@@ -1363,7 +1362,7 @@ def _address_prompt(comments: list[dict], tree: str) -> str:
         "- edit a file: {\"action\":\"edit\",\"path\":\"a.py\",\"old\":\"the exact "
         "existing text\",\"new\":\"the replacement\"}\n"
         "- patch a file with a unified diff: {\"action\":\"patch\",\"path\":\"a.py\","
-        "\"diff\":\"@@ -10,3 +10,4 @@\\n context\\n-old\\n+new\"}\n"
+        "\"diff\":\"@@ -10,2 +10,2 @@\\n context\\n-old\\n+new\"}\n"
         "- write a whole file: {\"action\":\"write\",\"path\":\"a.py\","
         "\"content\":\"full new text\"}\n"
         "- run the repo checks: {\"action\":\"check\"}\n"
@@ -1588,6 +1587,10 @@ def address_review(root: Path, contribution_ref: str, *, responder=None,
                             "the current text exactly before the next edit or patch. Do not "
                             "edit it again until you have re-read it.")
                         continue
+                    raw_payload = action.get("new") if kind == "edit" else action.get("diff")
+                    if len(str(raw_payload or "").encode("utf-8")) > MAX_FILE_BYTES:
+                        transcript.append(f"{kind}: change payload for {rel} is over {MAX_FILE_BYTES} bytes")
+                        continue
                     current = target.read_text(encoding="utf-8", errors="replace")
                     try:
                         if kind == "edit":
@@ -1605,11 +1608,6 @@ def address_review(root: Path, contribution_ref: str, *, responder=None,
                 if kind == "write":
                     if len(data) > MAX_FILE_BYTES:
                         transcript.append(f"write: {rel} would be over {MAX_FILE_BYTES} bytes")
-                        continue
-                else:
-                    raw_payload = action.get("new") if kind == "edit" else action.get("diff")
-                    if len(str(raw_payload or "").encode("utf-8")) > MAX_FILE_BYTES:
-                        transcript.append(f"{kind}: change payload for {rel} is over {MAX_FILE_BYTES} bytes")
                         continue
                 if _ignored(target, code):
                     raise BuildError(f"refusing to write an ignored path: {rel}",
@@ -2294,19 +2292,24 @@ def _apply_unified_diff(current: str, diff_text) -> tuple[str, str]:
     """Apply a single-file unified diff to ``current`` using stdlib only.
 
     Supports one or more ``@@ -old_start,old_count +new_start,new_count @@``
-    hunks with optional ``---`` / ``+++`` headers. Raises ValueError with an
-    actionable message when the diff is malformed or a hunk does not match.
+    hunks with optional ``---`` / ``+++`` headers. Validates hunk line counts,
+    preserves newline state (including ``\\ No newline at end of file``),
+    and raises ValueError when the diff is malformed or a hunk does not match.
     """
     if not isinstance(diff_text, str) or not diff_text.strip():
         raise ValueError("diff is required: a unified diff with @@ hunk headers")
     had_trailing_nl = current.endswith("\n")
     eol = "\r\n" if "\r\n" in current else "\n"
-    lines = current.replace("\r\n", "\n").split("\n")
-    if had_trailing_nl and lines and lines[-1] == "":
-        lines.pop()
+    if not current:
+        lines: list[str] = []
+    else:
+        lines = current.replace("\r\n", "\n").split("\n")
+        if had_trailing_nl and lines and lines[-1] == "":
+            lines.pop()
 
     raw_lines = diff_text.replace("\r\n", "\n").splitlines()
-    hunks: list[tuple[int, list[str], list[str]]] = []
+    # Each hunk: (old_start, old_count, new_count, old_block, new_block, new_no_nl)
+    hunks: list[tuple[int, int, int, list[str], list[str], bool | None]] = []
     idx = 0
     while idx < len(raw_lines):
         line = raw_lines[idx]
@@ -2321,31 +2324,47 @@ def _apply_unified_diff(current: str, diff_text) -> tuple[str, str]:
             raise ValueError(
                 f"unexpected line outside a @@ hunk header: {line[:80]!r}")
         old_start = int(match.group(1))
+        old_count = int(match.group(2)) if match.group(2) is not None else 1
+        new_count = int(match.group(4)) if match.group(4) is not None else 1
         idx += 1
         old_block: list[str] = []
         new_block: list[str] = []
+        last_kind = ""
+        new_no_nl: bool | None = None
         while idx < len(raw_lines) and not _HUNK_RE.match(raw_lines[idx]):
             hline = raw_lines[idx]
             if hline.startswith("\\ No newline at end of file"):
+                if last_kind in ("+", " "):
+                    new_no_nl = True
                 idx += 1
                 continue
             if hline.startswith(" "):
                 old_block.append(hline[1:])
                 new_block.append(hline[1:])
+                last_kind = " "
             elif hline.startswith("-"):
                 old_block.append(hline[1:])
+                last_kind = "-"
             elif hline.startswith("+"):
                 new_block.append(hline[1:])
+                last_kind = "+"
             elif hline == "":
                 old_block.append("")
                 new_block.append("")
+                last_kind = " "
             else:
                 raise ValueError(
                     f"invalid hunk line (must start with ' ', '+', or '-'): {hline[:80]!r}")
             idx += 1
         if not old_block and not new_block:
             raise ValueError(f"empty hunk at @@ -{old_start} @@")
-        hunks.append((old_start, old_block, new_block))
+        if len(old_block) != old_count or len(new_block) != new_count:
+            raise ValueError(
+                f"hunk at @@ -{old_start},{old_count} +{match.group(3)},{new_count} @@ "
+                f"has {len(old_block)} old line(s) and {len(new_block)} new line(s); "
+                "counts must match the header."
+            )
+        hunks.append((old_start, old_count, new_count, old_block, new_block, new_no_nl))
 
     if not hunks:
         raise ValueError("diff contains no @@ hunk headers")
@@ -2354,40 +2373,56 @@ def _apply_unified_diff(current: str, diff_text) -> tuple[str, str]:
     offset = 0
     added = 0
     removed = 0
-    for hunk_num, (old_start, old_block, new_block) in enumerate(hunks, 1):
+    trailing_nl = had_trailing_nl if working else True
+    for hunk_num, (old_start, _oc, _nc, old_block, new_block, new_no_nl) in enumerate(hunks, 1):
         old_len = len(old_block)
         if old_len == 0:
             # Pure insertion at old_start (0 means beginning of file).
             pos = max(0, min(len(working), (old_start + offset) if old_start > 0 else 0))
         else:
             expected_pos = max(0, old_start - 1 + offset)
-            if working[expected_pos:expected_pos + old_len] == old_block:
+            if (expected_pos + old_len <= len(working)
+                    and all(working[expected_pos + j] == old_block[j] for j in range(old_len))):
                 pos = expected_pos
             else:
-                # Fall back to a unique match in the file if line numbers shifted slightly.
-                matches = [
-                    i for i in range(0, len(working) - old_len + 1)
-                    if working[i:i + old_len] == old_block
-                ]
+                # Non-copying search stopping as soon as 2 matches are found.
+                first = old_block[0]
+                matches: list[int] = []
+                limit = len(working) - old_len + 1
+                for i in range(0, max(0, limit)):
+                    if working[i] == first and all(
+                        working[i + j] == old_block[j] for j in range(1, old_len)
+                    ):
+                        matches.append(i)
+                        if len(matches) > 1:
+                            break
                 if len(matches) == 1:
                     pos = matches[0]
+                    # Carry the matched displacement into subsequent hunks.
+                    offset += pos - expected_pos
                 elif len(matches) > 1:
                     raise ValueError(
-                        f"hunk {hunk_num} (near line {old_start}) matched {len(matches)} "
+                        f"hunk {hunk_num} (near line {old_start}) matched multiple "
                         "places; include more context lines or accurate line numbers.")
                 else:
                     sample = old_block[0][:80] if old_block else ""
                     raise ValueError(
                         f"hunk {hunk_num} (near line {old_start}) did not match the file "
                         f"(expected {sample!r}). Read that line range again and retry.")
+        touches_eof = (pos + old_len) == len(working)
         working[pos:pos + old_len] = new_block
         offset += len(new_block) - old_len
         added += sum(1 for x in new_block if x not in old_block) if old_len else len(new_block)
         removed += sum(1 for x in old_block if x not in new_block) if new_block else old_len
+        if touches_eof and new_no_nl is True:
+            trailing_nl = False
+        elif touches_eof and new_block and new_no_nl is None and not had_trailing_nl:
+            trailing_nl = True
 
-    updated = eol.join(working)
-    if had_trailing_nl or (working and diff_text.endswith("\n")):
-        updated += eol
+    if not working:
+        updated = ""
+    else:
+        updated = eol.join(working) + (eol if trailing_nl else "")
     return updated, (f"applied {len(hunks)} hunk(s) (+{added}/-{removed} lines); "
                      f"the file now has {len(working)} lines")
 
@@ -2531,7 +2566,7 @@ def _system_prompt(spec: dict, criteria: list[str], tree: str, has_checks: bool,
         '{"action":"read","path":"a.py","start":120,"end":220}, '
         '{"action":"search","query":"name"}, '
         '{"action":"edit","path":"a.py","old":"exact existing text","new":"replacement"}, '
-        '{"action":"patch","path":"a.py","diff":"@@ -10,3 +10,4 @@\\n context\\n-old\\n+new"}, '
+        '{"action":"patch","path":"a.py","diff":"@@ -10,2 +10,2 @@\\n context\\n-old\\n+new"}, '
         '{"action":"write","path":"new.py","content":"full file text"}, '
         '{"action":"delete","path":"old.py"}, {"action":"check"}, '
         '{"action":"propose","kind":"decision|glossary","title":"...","text":"..."}, '

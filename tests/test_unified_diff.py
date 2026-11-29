@@ -77,6 +77,39 @@ class TestUnifiedDiff(unittest.TestCase):
                 "a\nb\n",
                 "@@ -1,2 +1,2 @@\n a\n-missing\n+x\n",
             )
+        # Incomplete replacement count must be rejected.
+        with self.assertRaises(ValueError):
+            agent._apply_unified_diff(
+                "a\nb\n",
+                "@@ -1,2 +1,3 @@\n a\n-b\n+B\n",
+            )
+
+    def test_empty_file_and_newline_preservation(self):
+        # Deleting the only line returns empty string, not "\n".
+        out, _ = agent._apply_unified_diff("a\n", "@@ -1,1 +0,0 @@\n-a\n")
+        self.assertEqual(out, "")
+        # Inserting into an empty file does not add an extra blank line.
+        out, _ = agent._apply_unified_diff("", "@@ -0,0 +1,2 @@\n+one\n+two\n")
+        self.assertEqual(out, "one\ntwo\n")
+        # Respects "\ No newline at end of file".
+        out, _ = agent._apply_unified_diff(
+            "a\n", "@@ -1,1 +1,1 @@\n-a\n+b\n\\ No newline at end of file\n")
+        self.assertEqual(out, "b")
+
+    def test_fuzzy_displacement_carried_to_later_insertion(self):
+        src = "zero\none\ntwo\nthree\nfour\n"
+        # First hunk claims line 1 but matches at line 2 (+1 shift);
+        # second hunk inserts after old line 3 (which is actually line 4).
+        diff = (
+            "@@ -1,2 +1,2 @@\n"
+            " one\n"
+            "-two\n"
+            "+TWO\n"
+            "@@ -3,0 +4,1 @@\n"
+            "+AFTER_THREE\n"
+        )
+        out, _ = agent._apply_unified_diff(src, diff)
+        self.assertEqual(out, "zero\none\nTWO\nthree\nAFTER_THREE\nfour\n")
 
     def test_schemas_include_patch_and_diff(self):
         build_props = agent._ACTION_RESPONSE_FORMAT["json_schema"]["schema"]["properties"]
