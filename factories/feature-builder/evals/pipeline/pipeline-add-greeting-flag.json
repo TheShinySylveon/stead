@@ -1,0 +1,16 @@
+{
+  "id": "pipeline-add-greeting-flag",
+  "title": "Add --name greeting flag with focused diff and passing test",
+  "checks": "python -m unittest test_greet.py",
+  "max_diff_lines": 40,
+  "expected_checks": true,
+  "human_accepted": true,
+  "files": {
+    "greet.py": "def greet(name='world'):\n    return f'hello {name}'\n",
+    "test_greet.py": "import unittest\nfrom greet import greet\n\nclass T(unittest.TestCase):\n    def test_default(self):\n        self.assertEqual(greet(), 'hello world')\n"
+  },
+  "candidate_files": {
+    "greet.py": "def greet(name='world', excited=False):\n    suffix = '!' if excited else ''\n    return f'hello {name}{suffix}'\n",
+    "test_greet.py": "import unittest\nfrom greet import greet\n\nclass T(unittest.TestCase):\n    def test_default(self):\n        self.assertEqual(greet(), 'hello world')\n    def test_excited(self):\n        self.assertEqual(greet('stead', excited=True), 'hello stead!')\n"
+  }
+}

@@ -548,3 +548,68 @@ class ModelTest(unittest.TestCase):
         updated = factory.write_output(root, info, "rm -rf /\n", source="model")
         self.assertTrue((root / updated["output_path"]).is_file())
         self.assertIn("Draft only", updated["note"])
+
+    def test_promotion_gate_no_regression_records_comparison(self) -> None:
+        from ctx import commands
+        root = _root()
+        self.addCleanup(lambda: __import__("shutil").rmtree(root.parent, ignore_errors=True))
+        pdir = root / "factories/weekly-project-status/prompts"
+        (pdir / "v1.md").write_text("# v1\n", encoding="utf-8")
+        (pdir / "v2.md").write_text("# v2\n", encoding="utf-8")
+        db.init_db(root)
+        # Seed v1 as current production
+        conn = db.connect(root)
+        try:
+            conn.execute("UPDATE prompt_versions SET status = 'retired' WHERE factory = 'weekly-project-status'")
+            conn.execute("UPDATE prompt_versions SET status = 'production' "
+                         "WHERE factory = 'weekly-project-status' AND version = 'v1'")
+            conn.commit()
+        finally:
+            conn.close()
+        hist = root / "factories/weekly-project-status/evals/results/history/eval-ok"
+        hist.mkdir(parents=True, exist_ok=True)
+        # Previous production v1: 1/2 passed (50%)
+        (hist / "01-v1.json").write_text(json.dumps({"prompt_version": "v1", "verdict": "pass"}), encoding="utf-8")
+        (hist / "02-v1.json").write_text(json.dumps({"prompt_version": "v1", "verdict": "fail"}), encoding="utf-8")
+
+        # 1. Safety floor: v2 with missing evidence is blocked
+        missing = models.promotion_comparison(root, "weekly-project-status", "v2")
+        self.assertEqual(missing["mode"], "relative")
+        self.assertEqual(missing["previous_version"], "v1")
+        self.assertTrue(missing["blocked"])
+        self.assertEqual(missing["cases"][0]["outcome"], "missing_evidence")
+        with self.assertRaisesRegex(SystemExit, "missing evidence"):
+            commands.cmd_prompt_promote(root, "weekly-project-status", "v2")
+
+        # 2. Regression: v2 with 1/4 (25% < 50%) is blocked
+        (hist / "03-v2.json").write_text(json.dumps({"prompt_version": "v2", "verdict": "pass"}), encoding="utf-8")
+        (hist / "04-v2.json").write_text(json.dumps({"prompt_version": "v2", "verdict": "fail"}), encoding="utf-8")
+        (hist / "05-v2.json").write_text(json.dumps({"prompt_version": "v2", "verdict": "fail"}), encoding="utf-8")
+        (hist / "06-v2.json").write_text(json.dumps({"prompt_version": "v2", "verdict": "fail"}), encoding="utf-8")
+        reg = models.promotion_comparison(root, "weekly-project-status", "v2")
+        self.assertTrue(reg["blocked"])
+        self.assertEqual(reg["cases"][0]["outcome"], "regression")
+        with self.assertRaisesRegex(SystemExit, "regression"):
+            commands.cmd_prompt_promote(root, "weekly-project-status", "v2")
+
+        # 3. No regression (improvement without absolute 100% pass): add passes -> 3/4 (75% > 50%)
+        (hist / "05-v2.json").write_text(json.dumps({"prompt_version": "v2", "verdict": "pass"}), encoding="utf-8")
+        (hist / "06-v2.json").write_text(json.dumps({"prompt_version": "v2", "verdict": "pass"}), encoding="utf-8")
+        imp = models.promotion_comparison(root, "weekly-project-status", "v2")
+        self.assertFalse(imp["blocked"])
+        self.assertEqual(imp["cases"][0]["outcome"], "improved")
+        self.assertFalse(imp["cases"][0]["ok"])  # Not an absolute pass, yet promotes!
+
+        rc = commands.cmd_prompt_promote(root, "weekly-project-status", "v2")
+        self.assertEqual(rc, 0)
+        promo_dir = root / "factories/weekly-project-status/evals/promotions"
+        records = list(promo_dir.glob("*.json"))
+        self.assertEqual(len(records), 1)
+        rec = json.loads(records[0].read_text(encoding="utf-8"))
+        self.assertEqual(rec["candidate_version"], "v2")
+        self.assertEqual(rec["previous_version"], "v1")
+        self.assertEqual(rec["mode"], "relative")
+        self.assertFalse(rec["blocked"])
+        self.assertEqual(rec["cases"][0]["outcome"], "improved")
+        self.assertEqual(rec["cases"][0]["candidate"]["passes"], 3)
+        self.assertEqual(rec["cases"][0]["previous"]["passes"], 1)

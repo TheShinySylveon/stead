@@ -438,6 +438,7 @@ def build_parser() -> argparse.ArgumentParser:
     cs.add_argument("--review", choices=CONTRIB_REVIEW)
     cs.add_argument("--role", choices=CONTRIB_ROLES)
     cs.add_argument("--method", choices=CONTRIB_METHODS)
+    cs.add_argument("--acceptance", help="per-spec acceptance check command (blank clears)")
 
     actor = sub.add_parser("actor", help="humans and agents who write here").add_subparsers(dest="sub", required=True)
     aa = actor.add_parser("add", help="add an actor file")
@@ -548,6 +549,8 @@ def build_parser() -> argparse.ArgumentParser:
                           "Defaults to the install default.")
     rev = sub.add_parser("review", help="independent reviewer pass on a build branch. Approve or reject.")
     rev.add_argument("--contribution", required=True)
+    rev.add_argument("--require-independent", action="store_true",
+                     help="refuse to run unless the reviewer model is distinct from the builder model")
     adr = sub.add_parser("address", help="address the review comments on a published PR: fix, commit, push")
     adr.add_argument("--contribution", required=True)
     adr.add_argument("--no-push", action="store_true",
@@ -563,6 +566,9 @@ def build_parser() -> argparse.ArgumentParser:
                      help="draft every open stead-build issue with no draft yet. Never approves.")
     spd.add_argument("--redraft", action="store_true",
                      help="replace the body of the existing draft and clear its approval")
+    spx = sp.add_parser("acceptance", help="run a contribution's approved acceptance: check command")
+    spx.add_argument("--contribution", required=True)
+    spx.add_argument("--path", help="override repo checkout path (useful in CI)")
 
     sy = sub.add_parser("sync", help="sync external context (read-only)").add_subparsers(dest="sub", required=True)
     sg = sy.add_parser("github", help="cache your GitHub PRs/reviews/issues via gh (READ-ONLY)")
@@ -640,6 +646,10 @@ def build_parser() -> argparse.ArgumentParser:
     es = ev.add_parser("status", help="show per-case pass rates from local history")
     es.add_argument("--factory", required=True)
     es.add_argument("--version", default="", help="factory prompt version (defaults to production)")
+    ep = ev.add_parser("replay", help="replay code-pipeline evals (checks, diff size, human acceptance)")
+    ep.add_argument("--factory", default="feature-builder")
+    ep.add_argument("--case", default="", help="optional single pipeline eval case id")
+    ep.add_argument("--json", action="store_true", help="emit machine-readable JSON")
 
     dg = sub.add_parser("digest", help="assemble the weekly contribution digest")
     dg.add_argument("--shadow", action="store_true", help="shadow mode (default)")
@@ -854,7 +864,8 @@ def main(argv: list[str] | None = None) -> int:
                                          json=bool(args.json), count=bool(args.count))
         if args.sub == "set":
             return cmd_contribution_set(root, args.id, args.state, args.ci,
-                                        args.review, args.role, args.method)
+                                        args.review, args.role, args.method,
+                                        acceptance=args.acceptance)
     if args.command == "actor":
         from ctx.ui import UiError, add_actor
         from ctx import objects
@@ -968,14 +979,41 @@ def main(argv: list[str] | None = None) -> int:
                     if gates["cases"] else "")
             print(f"eval files ok ({checked['cases']} cases{tail})")
             return 0
+        if args.sub == "replay":
+            import json as _json
+            from ctx.pipeline_eval import PipelineEvalError, run_pipeline_evals
+            try:
+                report = run_pipeline_evals(root, args.factory, case_id=args.case)
+            except PipelineEvalError as exc:
+                raise SystemExit(str(exc)) from exc
+            if args.json:
+                print(_json.dumps(report, indent=2))
+            else:
+                print(f"{report['factory']} pipeline evals: {report['passed']}/{report['total']} passed")
+                for c in report["cases"]:
+                    status = "PASS" if c["passed"] else "FAIL"
+                    print(f"  [{status}] {c['id']}: checks={'pass' if c['checks_passed'] else 'fail'}, "
+                          f"diff={c['diff_lines']}/{c['max_diff_lines']} lines, "
+                          f"acceptance={c['human_acceptance']}")
+                if report.get("history"):
+                    print(f"past build-records: {len(report['history'])}")
+            return 0 if report["passed"] == report["total"] else 1
         try:
             if args.sub == "status":
                 report = models.eval_status(root, args.factory, args.version)
-                print(f"{report['factory']} · {report['version'] or 'no prompt version'}")
+                prev = report.get("previous_version")
+                vs = f" vs {prev}" if prev else ""
+                print(f"{report['factory']} · {report['version'] or 'no prompt version'}{vs}")
                 for case in report["cases"]:
                     evidence = (f"{case['passes']}/{case['runs']} passed ({case['pass_rate']:.1%})"
                                 if case["runs"] else "no result")
-                    print(f"{case['id']}: {evidence}")
+                    tail = ""
+                    if prev and case.get("previous"):
+                        p = case["previous"]
+                        prev_ev = (f"{p['passes']}/{p['runs']} ({p['pass_rate']:.1%})"
+                                   if p["runs"] else "no result")
+                        tail = f" · vs {prev}: {prev_ev} [{case['outcome'].replace('_', ' ')}]"
+                    print(f"{case['id']}: {evidence}{tail}")
                 return 0
             judged = models.judge(root, args.factory, args.case, args.output,
                                   prompt_version=args.prompt_version, runs=args.runs)
@@ -1128,6 +1166,17 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         except WritebackError as exc:
             raise SystemExit(str(exc)) from exc
+    if args.command == "spec" and args.sub == "acceptance":
+        from ctx.spec import SpecError, run_acceptance
+        try:
+            res = run_acceptance(root, args.contribution,
+                                 code_path=Path(args.path) if args.path else None)
+        except SpecError as exc:
+            raise SystemExit(str(exc)) from exc
+        print(f"acceptance ({res['mode']}): {'pass' if res['ok'] else 'fail'} — {res['command']}")
+        if res["output"]:
+            print(res["output"].rstrip())
+        return 0 if res["ok"] else 1
     if args.command == "spec" and args.sub == "approve":
         from ctx.spec import SpecError, approve, source_changed_note
         from ctx import objects
@@ -1179,11 +1228,25 @@ def main(argv: list[str] | None = None) -> int:
         from ctx.models import ModelError
         from ctx.review import ReviewError, review as run_review
         try:
-            result = run_review(root, args.contribution)
+            result = run_review(root, args.contribution,
+                                require_independent=bool(args.require_independent))
         except (ReviewError, ModelError) as exc:
             raise SystemExit(str(exc)) from exc
         print(f"verdict: {result['verdict']}")
         print(f"reason: {result['reason'] or '(none given)'}")
+        if result.get("static_findings"):
+            print(f"static findings: {len(result['static_findings'])}")
+            for f in result["static_findings"]:
+                print(f"  - [{f.get('severity')}] {f.get('rule')}: {f.get('detail')}")
+        if result.get("criteria"):
+            met = sum(1 for c in result["criteria"] if c.get("status") == "met")
+            print(f"criteria: {met}/{len(result['criteria'])} met")
+            for c in result["criteria"]:
+                mark = "x" if c.get("status") == "met" else " "
+                ev = f" ({c['evidence']})" if c.get("evidence") else ""
+                print(f"  - [{mark}] {c.get('criterion')}{ev}")
+        if result.get("same_model"):
+            print("note: reviewer ran on the same model as builder (`stead model set --review` for an independent model)")
         if result.get("record"):
             print(f"record: {result['record']['path']}")
         return 0 if result["verdict"] == "approve" else 1
