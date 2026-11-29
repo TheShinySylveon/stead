@@ -51,7 +51,7 @@ def spec_sha_of(root: Path, contribution_ref: str) -> str:
     if found is None:
         return ""
     from ctx import spec as spec_approval
-    return spec_approval.body_hash(found[2])
+    return spec_approval.body_hash(found[2], str(found[1].get("acceptance") or ""))
 
 
 def _max_step(result: dict, key: str) -> int:
