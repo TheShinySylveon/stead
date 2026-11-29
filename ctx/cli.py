@@ -12,7 +12,7 @@ import sys
 from datetime import date
 from pathlib import Path
 
-from ctx import db, factory, objects
+from ctx import db, factory, objects, task_query
 from ctx.commands import (
     CONTRIB_CI, CONTRIB_KINDS, CONTRIB_METHODS, CONTRIB_REVIEW, CONTRIB_ROLES,
     CONTRIB_STATES, REPO_KINDS, REPO_STATUSES, TASK_STATUSES, _info, _maybe_draft,
@@ -59,29 +59,12 @@ def cmd_metrics_mark(root: Path, record: str, correct: bool, rule: str = "") -> 
 # --- task -----------------------------------------------------------------
 
 def cmd_task_list(root: Path, project: str | None = None, status: str | None = None,
-                  sort: bool = False) -> int:
-    db.require_db(root)
-    query = "SELECT id, status, project, title FROM tasks"
-    clauses, params = [], []
-    if project:
-        proj = objects.find(root, "project", project)
-        clauses.append("project = ?")
-        params.append(proj[1]["id"] if proj else project)
-    if status:
-        clauses.append("status = ?")
-        params.append(status)
-    if clauses:
-        query += " WHERE " + " AND ".join(clauses)
-    if sort:
-        query += " ORDER BY title COLLATE NOCASE, status COLLATE NOCASE"
-    else:
-        query += " ORDER BY id"
-
-    conn = db.connect(root)
-    try:
-        rows = conn.execute(query, params).fetchall()
-    finally:
-        conn.close()
+                  sort: bool = False, json: bool = False) -> int:
+    rows = task_query.task_list_rows(root, project, status, sort)
+    if json:
+        import json as _json
+        print(_json.dumps(rows, indent=2))
+        return 0
     if not rows:
         print("no tasks match")
         return 0
@@ -400,6 +383,7 @@ def build_parser() -> argparse.ArgumentParser:
     tl.add_argument("--project")
     tl.add_argument("--status", choices=TASK_STATUSES)
     tl.add_argument("--sort", action="store_true", help="sort tasks by title, then status")
+    tl.add_argument("--json", action="store_true", help="print tasks as a JSON array")
     ts = task.add_parser("set", help="set a task's status (file + index)")
     ts.add_argument("id")
     ts.add_argument("--status", required=True, choices=TASK_STATUSES)
@@ -806,7 +790,8 @@ def main(argv: list[str] | None = None) -> int:
         if args.sub == "add":
             return cmd_task_add(root, args.title, args.project, args.status)
         if args.sub == "list":
-            return cmd_task_list(root, args.project, args.status, sort=args.sort)
+            return cmd_task_list(root, args.project, args.status, sort=args.sort,
+                                 json=args.json)
         if args.sub == "set":
             return cmd_task_set(root, args.id, args.status)
     if args.command == "repo":
