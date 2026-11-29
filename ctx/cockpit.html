@@ -382,6 +382,8 @@
     font-size: var(--text-sm); z-index: 20;
     display: flex; align-items: center; gap: var(--space-sm);
   }
+  #toast[popover] { inset: auto 0 var(--space-md) 0; margin: 0 auto; }
+  #toast[popover]:not(:popover-open) { display: none; }
   #toast.toast-error { border-color: var(--color-bad); }
   #toast[hidden] { display: none; }
   #toast button { appearance: none; border: 0; background: transparent; color: var(--color-muted); cursor: pointer; font-size: var(--text-md); line-height: 1; padding: 2px 4px; }
@@ -505,7 +507,7 @@
 </main>
 <dialog id="reader" class="drawer" closedby="any"></dialog>
 <dialog id="modal" class="modal" closedby="any"></dialog>
-<div id="toast" hidden role="status"><span id="toast-text"></span><button type="button" id="toast-close" aria-label="Dismiss notification">×</button></div>
+<div id="toast" popover="manual" hidden role="status"><span id="toast-text"></span><button type="button" id="toast-close" aria-label="Dismiss notification">×</button></div>
 <script>
 const TOKEN = document.querySelector('meta[name="ctx-token"]').content;
 const NAV_GROUPS = [
@@ -535,7 +537,7 @@ const state = { snap: null, view: "home", q: "", onboardResult: null,
   activity: null,
   settingsTab: "models", reposTab: "pipeline", taskProject: "",
   readerMode: "read", readerObj: null, openDetails: new Set(),
-  globalActivity: "" };
+  globalActivity: "", draftAllBusy: false, watchBuildBusy: false };
 
 const VALID_VIEWS = new Set(VIEWS.map(([id]) => id));
 const FILTERABLE_VIEWS = new Set(["home", "tasks", "projects", "library", "repos", "inbox", "improvements", "factories"]);
@@ -553,10 +555,13 @@ function setMobileNav(open) {
 async function go(view) {
   if (!VALID_VIEWS.has(view)) return;
   const changed = view !== state.view;
+  if (!(await closeReader(false))) {
+    if (location.hash !== "#" + state.view) history.replaceState(null, "", "#" + state.view);
+    return;
+  }
   state.view = view;
   state.settingsToken = "";
   setMobileNav(false);
-  closeReader(true);
   if (changed) clearSearch();
   if (changed && location.hash !== "#" + view) location.hash = view;
   if (view === "wiki" && state.wikiRepo) {
@@ -631,6 +636,13 @@ const REACH_DESC = {
   merge: "May merge when checks pass and independent review approves. Never pushes default branch.",
 };
 const REPO_STATUS_TONE = { active: "", paused: "blocked", archived: "done" };
+function hideToast() {
+  const el = document.getElementById("toast");
+  if (!el) return;
+  clearTimeout(toast._t);
+  try { if (el.matches && el.matches(":popover-open")) el.hidePopover(); } catch {}
+  el.hidden = true;
+}
 function toast(message, ms) {
   const el = document.getElementById("toast");
   const textEl = document.getElementById("toast-text");
@@ -639,9 +651,16 @@ function toast(message, ms) {
   el.classList.toggle("toast-error", isError);
   if (textEl) textEl.textContent = message;
   else el.textContent = message;
+  // Promote toast into the top layer so it stays visible above modal <dialog> elements.
+  if (typeof el.showPopover === "function") {
+    try {
+      if (el.matches(":popover-open")) el.hidePopover();
+      el.showPopover();
+    } catch {}
+  }
   clearTimeout(toast._t);
   const wait = ms || (isError ? 10000 : 3000);
-  toast._t = setTimeout(() => { el.hidden = true; }, wait);
+  toast._t = setTimeout(hideToast, wait);
 }
 function confirmDialog(opts) {
   const cfg = typeof opts === "string" ? { title: "Confirm", message: opts } : opts;
@@ -1127,7 +1146,7 @@ function renderRepos() {
     <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:16px">
       <button type="button" class="quiet" data-sync="0">Sync GitHub</button>
       <button type="button" class="quiet" data-sync="1">Re-index offline</button>
-      <button type="button" class="quiet" data-draft-all>Draft all specs</button>
+      <button type="button" class="quiet" data-draft-all ${state.draftAllBusy ? "disabled" : ""}>Draft all specs</button>
       <input type="text" id="sync-scope" placeholder="Scope: owner/name (optional)" aria-label="Sync scope" style="min-width:220px;max-width:300px;flex:1">
     </div>
     ${state.globalActivity ? `<div class="banner" role="status">${esc(state.globalActivity)}</div>` : ""}
@@ -1405,7 +1424,7 @@ function renderFactories() {
     ${disclose("Watch · create a custom factory",
       `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
         <button type="button" class="quiet" data-watch>Watch now</button>
-        <button type="button" class="quiet" data-watch-build>Watch and build</button>
+        <button type="button" class="quiet" data-watch-build ${state.watchBuildBusy ? "disabled" : ""}>Watch and build</button>
         <span class="meta">Watch assembles bundles for watched repos. Watch and build uses the model, runs checks, and commits locally.</span>
       </div>
       <form class="stack" id="new-factory" style="margin:0">
@@ -1712,9 +1731,10 @@ function renderMarkdown(src) {
       html += "<ul>" + ulItems.map(item => "<li>" + inline(item[1]) + "</li>").join("") + "</ul>";
       continue;
     }
-    const olItems = lines.map(line => line.match(/^\s*\d+[.)] (.+)$/));
+    const olItems = lines.map(line => line.match(/^\s*(\d+)[.)] (.+)$/));
     if (olItems.every(Boolean)) {
-      html += "<ol>" + olItems.map(item => "<li>" + inline(item[1]) + "</li>").join("") + "</ol>";
+      const start = olItems[0][1] !== "1" ? ` start="${esc(olItems[0][1])}"` : "";
+      html += `<ol${start}>` + olItems.map(item => "<li>" + inline(item[2]) + "</li>").join("") + "</ol>";
       continue;
     }
     html += "<p>" + inline(lines.join(" ")) + "</p>";
@@ -2014,7 +2034,7 @@ function openRepoSettings(repoId) {
       ${field("Notes", `<input type="text" data-set-repo-text data-id="${esc(r.id)}" data-field="notes" value="${esc(r.notes || "")}" placeholder="Short repo note">`)}
     </div>
     <div class="section-title">Autonomy &amp; build gates</div>
-    <p class="meta" style="margin-top:0">${esc(REACH_DESC[reach] || "")}</p>
+    <p class="meta" data-reach-desc style="margin-top:0">${esc(REACH_DESC[reach] || "")}</p>
     <div class="settings-grid">
       ${field("Trigger", `<select data-set-repo data-id="${esc(r.id)}" data-field="trigger">${options(choices.factory_trigger, r.factory_trigger || "on-demand")}</select>`)}
       ${field("Reach ceiling", `<select data-set-repo data-id="${esc(r.id)}" data-field="reach">${options(choices.factory_reach, reach)}</select>`)}
@@ -2027,7 +2047,7 @@ function openRepoSettings(repoId) {
 }
 async function closeReader(force) {
   const panel = document.getElementById("reader");
-  if (!panel || !panel.open) return;
+  if (!panel || !panel.open) return true;
   if (!force && state.dirty) {
     const ok = await confirmDialog({
       title: "Discard unsaved changes?",
@@ -2035,12 +2055,13 @@ async function closeReader(force) {
       confirmLabel: "Discard",
       danger: true,
     });
-    if (!ok) return;
+    if (!ok) return false;
   }
   setReaderDirty(false);
   state.readerObj = null;
   state.readerMode = "read";
   panel.close();
+  return true;
 }
 function hydrateBuildLock(rootEl) {
   const lockCtl = rootEl && rootEl.querySelector("[data-build-lock]");
@@ -2066,7 +2087,7 @@ function renderBuildLock(el, cid, info) {
     <button type="button" class="danger" data-lock-remove="${esc(cid)}" data-live="${live ? "1" : "0"}">Remove lock</button>`;
 }
 document.addEventListener("input", (event) => {
-  if (event.target.closest("#save-object") && (event.target.tagName === "TEXTAREA" || event.target.tagName === "INPUT")) {
+  if (event.target.closest("#save-object, #reader #save-spec") && (event.target.tagName === "TEXTAREA" || event.target.tagName === "INPUT")) {
     setReaderDirty(true);
   }
 });
@@ -2157,8 +2178,7 @@ document.body.addEventListener("click", async (event) => {
     return;
   }
   if (event.target.closest("#toast-close")) {
-    document.getElementById("toast").hidden = true;
-    clearTimeout(toast._t);
+    hideToast();
     return;
   }
   const copyBtn = event.target.closest("[data-copy]");
@@ -2245,8 +2265,9 @@ document.body.addEventListener("click", async (event) => {
   }
   const draftAll = event.target.closest("[data-draft-all]");
   if (draftAll) {
+    if (state.draftAllBusy) return;
     try {
-      draftAll.disabled = true;
+      state.draftAllBusy = true;
       state.globalActivity = "Drafting specs with the model…";
       render();
       const result = await awaitTask("/api/spec/draft-all", {}, "Draft all specs");
@@ -2258,8 +2279,8 @@ document.body.addEventListener("click", async (event) => {
     } catch (err) {
       toast(err.message);
     } finally {
+      state.draftAllBusy = false;
       state.globalActivity = "";
-      draftAll.disabled = false;
       render();
     }
     return;
@@ -2766,13 +2787,14 @@ document.body.addEventListener("click", async (event) => {
   }
   const watchBuildBtn = event.target.closest("[data-watch-build]");
   if (watchBuildBtn) {
+    if (state.watchBuildBusy) return;
     if (!(await confirmDialog({
       title: "Build all watched specs?",
       message: "Each build stays within its repo's reach ceiling and commits locally. Publish and merge stay separate actions.",
       confirmLabel: "Watch and build",
     }))) return;
     try {
-      watchBuildBtn.disabled = true;
+      state.watchBuildBusy = true;
       state.globalActivity = "Running watched builds…";
       render();
       const result = await api("/api/factory/watch", {method: "POST", body: JSON.stringify({
@@ -2782,8 +2804,8 @@ document.body.addEventListener("click", async (event) => {
       await load();
     } catch (err) { toast(err.message); }
     finally {
+      state.watchBuildBusy = false;
       state.globalActivity = "";
-      watchBuildBtn.disabled = false;
       render();
     }
     return;
@@ -3044,19 +3066,17 @@ document.body.addEventListener("change", async (event) => {
       const value = field === "trust_checks" && repo.value === "off" ? "" : repo.value;
       await api("/api/repo", {method: "POST", body: JSON.stringify({id: repo.dataset.id, [field]: value})});
       toast("Repo updated");
-      await load();
-      if (document.getElementById("reader").open && state.readerObj && state.readerObj.type === "repo-settings") {
-        openRepoSettings(repo.dataset.id);
+      if (field === "reach") {
+        const desc = document.querySelector("#reader [data-reach-desc]");
+        if (desc) desc.textContent = REACH_DESC[value] || "";
       }
+      await load();
     } else if (event.target.closest("[data-set-repo-text]")) {
       const repo = event.target.closest("[data-set-repo-text]");
       await api("/api/repo", {method: "POST", body: JSON.stringify({id: repo.dataset.id, [repo.dataset.field]: repo.value})});
       const labels = {code_path: "Code path", default_branch: "Default branch", url: "Repo URL", notes: "Notes"};
       toast((labels[repo.dataset.field] || "Repo") + " saved");
       await load();
-      if (document.getElementById("reader").open && state.readerObj && state.readerObj.type === "repo-settings") {
-        openRepoSettings(repo.dataset.id);
-      }
     } else if (event.target.closest("[data-model-role]")) {
       const sel = event.target.closest("[data-model-role]");
       await api("/api/model/role", {method: "POST", body: JSON.stringify({role: sel.dataset.modelRole, profile: sel.value})});
@@ -3242,15 +3262,11 @@ document.body.addEventListener("submit", async (event) => {
       await api("/api/contribution/body", {method: "POST", body: JSON.stringify({
         id: form.dataset.id, body: data.body,
       })});
+      setReaderDirty(false);
       toast("Public spec saved");
       const inDrawer = document.getElementById("reader").open;
       await load();
-      if (inDrawer) {
-        await openReader("contribution", form.dataset.id);
-      } else if (state.detailId) {
-        const slot = slotFor(state.detailId);
-        if (slot) { slot.dataset.loaded = ""; await toggleContrib(state.detailId); await toggleContrib(state.detailId); }
-      }
+      if (inDrawer) await openReader("contribution", form.dataset.id);
       return;
     } else if (form.id === "save-body") {
       await api("/api/object/body", {method: "POST", body: JSON.stringify({
