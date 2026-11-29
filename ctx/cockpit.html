@@ -1620,7 +1620,17 @@ function renderFactories() {
         </form>
       </div>`).join("") || `<div class="empty">No eval cases.</div>`}</div>
       <p class="meta">Promotion needs passing evidence and no recorded failures for every case at that version.</p>
-      <button type="button" class="quiet" data-eval-close="${esc(f.name)}">Close evals</button>
+      ${report.pipeline ? `<div class="list" style="margin:8px 0">
+        <div class="meta"><strong>Code-pipeline replay:</strong> ${report.pipeline.passed}/${report.pipeline.total} passed</div>
+        ${(report.pipeline.cases || []).map(c => `<div class="row">
+          <span><strong>${esc(c.title)}</strong><br><small>${esc(c.id)} · checks ${c.checks_passed ? "pass" : "fail"} · diff ${c.diff_lines}/${c.max_diff_lines} lines · ${esc(c.human_acceptance)}</small></span>
+          ${chip(c.passed ? "pass" : "fail", c.passed ? "done" : "blocked")}
+        </div>`).join("")}
+      </div>` : ""}
+      <div class="inline" style="margin-top:8px">
+        ${f.name === "feature-builder" ? `<button type="button" class="quiet" data-eval-replay="${esc(f.name)}">Replay pipeline evals</button>` : ""}
+        <button type="button" class="quiet" data-eval-close="${esc(f.name)}">Close evals</button>
+      </div>
     </div>` : "";
     return `<div class="panel" style="padding:14px 16px;margin-bottom:12px">
       <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;flex-wrap:wrap">
@@ -3083,6 +3093,19 @@ document.body.addEventListener("click", async (event) => {
       state.evals[evals.dataset.evals] = result;
       render();
     } catch (err) { toast(err.message); }
+    return;
+  }
+  const evalReplay = event.target.closest("[data-eval-replay]");
+  if (evalReplay) {
+    try {
+      evalReplay.disabled = true;
+      const factory = evalReplay.dataset.evalReplay;
+      const result = await api("/api/eval/replay", {method: "POST", body: JSON.stringify({factory})});
+      if (state.evals[factory]) state.evals[factory].pipeline = result;
+      toast(`Pipeline evals: ${result.passed}/${result.total} passed`);
+      render();
+    } catch (err) { toast(err.message); }
+    finally { evalReplay.disabled = false; }
     return;
   }
   const evalClose = event.target.closest("[data-eval-close]");

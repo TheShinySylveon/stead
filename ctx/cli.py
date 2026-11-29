@@ -640,6 +640,10 @@ def build_parser() -> argparse.ArgumentParser:
     es = ev.add_parser("status", help="show per-case pass rates from local history")
     es.add_argument("--factory", required=True)
     es.add_argument("--version", default="", help="factory prompt version (defaults to production)")
+    ep = ev.add_parser("replay", help="replay code-pipeline evals (checks, diff size, human acceptance)")
+    ep.add_argument("--factory", default="feature-builder")
+    ep.add_argument("--case", default="", help="optional single pipeline eval case id")
+    ep.add_argument("--json", action="store_true", help="emit machine-readable JSON")
 
     dg = sub.add_parser("digest", help="assemble the weekly contribution digest")
     dg.add_argument("--shadow", action="store_true", help="shadow mode (default)")
@@ -964,6 +968,25 @@ def main(argv: list[str] | None = None) -> int:
                     if gates["cases"] else "")
             print(f"eval files ok ({checked['cases']} cases{tail})")
             return 0
+        if args.sub == "replay":
+            import json as _json
+            from ctx.pipeline_eval import PipelineEvalError, run_pipeline_evals
+            try:
+                report = run_pipeline_evals(root, args.factory, case_id=args.case)
+            except PipelineEvalError as exc:
+                raise SystemExit(str(exc)) from exc
+            if args.json:
+                print(_json.dumps(report, indent=2))
+            else:
+                print(f"{report['factory']} pipeline evals: {report['passed']}/{report['total']} passed")
+                for c in report["cases"]:
+                    status = "PASS" if c["passed"] else "FAIL"
+                    print(f"  [{status}] {c['id']}: checks={'pass' if c['checks_passed'] else 'fail'}, "
+                          f"diff={c['diff_lines']}/{c['max_diff_lines']} lines, "
+                          f"acceptance={c['human_acceptance']}")
+                if report.get("history"):
+                    print(f"past build-records: {len(report['history'])}")
+            return 0 if report["passed"] == report["total"] else 1
         try:
             if args.sub == "status":
                 report = models.eval_status(root, args.factory, args.version)

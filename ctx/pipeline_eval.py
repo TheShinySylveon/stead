@@ -1,0 +1,209 @@
+"""Code-pipeline evals for feature-builder: replay past specs and fixture cases.
+
+Unlike digest-style prompt evals, a code-pipeline eval replays a spec inside a
+disposable git checkout, executes the repo's ``checks`` command (through
+``safety.run_checks`` with scrubbed environment), measures the actual git diff
+size (lines added + removed), and combines that with human acceptance (either
+from the fixture or from recorded ``build-record`` rubric verdicts in
+``context/documents/``).
+
+No network access and no remote GitHub writes ever occur during replay.
+"""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import tempfile
+from datetime import datetime, timezone
+from pathlib import Path
+
+from ctx import frontmatter, safety
+
+
+class PipelineEvalError(Exception):
+    pass
+
+
+def _git(cwd: Path, *args: str) -> str:
+    done = subprocess.run(
+        ["git", *args], cwd=cwd, check=True,
+        capture_output=True, text=True, encoding="utf-8", errors="replace",
+    )
+    return done.stdout or ""
+
+
+def _diff_line_count(cwd: Path) -> int:
+    """Total added + removed lines across unstaged and staged changes vs HEAD."""
+    raw = _git(cwd, "diff", "--numstat", "HEAD")
+    total = 0
+    for line in raw.splitlines():
+        parts = line.split("\t")
+        if len(parts) < 2:
+            continue
+        for cell in parts[:2]:
+            if cell.isdigit():
+                total += int(cell)
+    return total
+
+
+def list_pipeline_cases(root: Path, factory_name: str = "feature-builder") -> list[dict]:
+    """Load all code-pipeline fixture cases from ``factories/<name>/evals/pipeline/*.json``."""
+    folder = root / "factories" / factory_name / "evals" / "pipeline"
+    if not folder.is_dir():
+        return []
+    cases: list[dict] = []
+    for path in sorted(folder.glob("*.json")):
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise PipelineEvalError(f"invalid pipeline eval {path.name}: {exc}") from exc
+        if not isinstance(data, dict) or not data.get("id"):
+            raise PipelineEvalError(f"pipeline eval {path.name} missing id")
+        data["_path"] = path.relative_to(root).as_posix()
+        cases.append(data)
+    return cases
+
+
+def replay_case(case: dict, *, timeout: int = 120) -> dict:
+    """Replay one pipeline eval fixture in a disposable git checkout.
+
+    Scores on three code-pipeline metrics:
+      1. ``checks_passed``: did the fixture's ``checks`` command exit 0?
+      2. ``diff_lines`` vs ``max_diff_lines``: is the diff within size budget?
+      3. ``human_acceptance``: ``"accepted"`` | ``"rejected"`` | ``"pending"``.
+    """
+    case_id = str(case.get("id") or "unknown")
+    title = str(case.get("title") or case_id)
+    files = case.get("files") or {}
+    candidate_files = case.get("candidate_files") or {}
+    checks = str(case.get("checks") or "").strip()
+    max_diff_lines = int(case.get("max_diff_lines") or 200)
+    expected_checks = bool(case.get("expected_checks", True))
+    raw_accept = case.get("human_accepted")
+    if raw_accept is True:
+        human_acceptance = "accepted"
+    elif raw_accept is False:
+        human_acceptance = "rejected"
+    else:
+        human_acceptance = "pending"
+
+    with tempfile.TemporaryDirectory() as tmp:
+        repo = Path(tmp) / "repo"
+        repo.mkdir()
+        _git(repo, "init", "-b", "main")
+        _git(repo, "config", "user.email", "eval@stead.local")
+        _git(repo, "config", "user.name", "Stead Eval")
+
+        for rel, content in files.items():
+            target = repo / rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(str(content), encoding="utf-8")
+        _git(repo, "add", "-A")
+        _git(repo, "commit", "-m", "baseline", "--allow-empty")
+
+        for rel, content in candidate_files.items():
+            target = repo / rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(str(content), encoding="utf-8")
+
+        diff_lines = _diff_line_count(repo)
+        checks_passed = True
+        check_output = ""
+        if checks:
+            checks_passed, check_output, _mode = safety.run_checks(
+                repo, checks, {}, timeout=timeout,
+            )
+
+    within_diff_budget = diff_lines <= max_diff_lines
+    passed = (
+        (checks_passed == expected_checks)
+        and within_diff_budget
+        and human_acceptance != "rejected"
+    )
+    return {
+        "id": case_id,
+        "title": title,
+        "source": "fixture",
+        "checks_passed": checks_passed,
+        "expected_checks": expected_checks,
+        "diff_lines": diff_lines,
+        "max_diff_lines": max_diff_lines,
+        "within_diff_budget": within_diff_budget,
+        "human_acceptance": human_acceptance,
+        "passed": passed,
+        "check_excerpt": (check_output or "").strip()[-400:],
+    }
+
+
+def past_spec_scores(root: Path) -> list[dict]:
+    """Summarize recorded ``build-record`` documents as code-pipeline eval entries."""
+    docs_dir = root / "context" / "documents"
+    if not docs_dir.is_dir():
+        return []
+    entries: list[dict] = []
+    for path in sorted(docs_dir.glob("*.md")):
+        try:
+            meta, _body = frontmatter.parse(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        tags = meta.get("tags") or []
+        if "build-record" not in tags:
+            continue
+        outcome = str(meta.get("outcome") or "").lower()
+        checks_passed = outcome in {"committed", "published", "merged", "pass", "ok"}
+        correct_raw = str(meta.get("correct") or "").strip().lower()
+        if correct_raw == "true":
+            human_acceptance = "accepted"
+        elif correct_raw == "false":
+            human_acceptance = "rejected"
+        else:
+            human_acceptance = "pending"
+        diff_lines_raw = meta.get("diff_lines")
+        try:
+            diff_lines = int(diff_lines_raw) if diff_lines_raw is not None else None
+        except (TypeError, ValueError):
+            diff_lines = None
+        entries.append({
+            "id": str(meta.get("id") or path.stem),
+            "title": str(meta.get("title") or path.stem),
+            "source": "build-record",
+            "contribution": str(meta.get("contribution") or ""),
+            "checks_passed": checks_passed,
+            "diff_lines": diff_lines,
+            "human_acceptance": human_acceptance,
+            "passed": checks_passed and human_acceptance != "rejected",
+        })
+    return entries
+
+
+def run_pipeline_evals(root: Path, factory_name: str = "feature-builder", *,
+                       case_id: str = "", include_history: bool = True) -> dict:
+    """Replay fixture cases (and optionally summarize past build-records) and save a report."""
+    cases = list_pipeline_cases(root, factory_name)
+    if case_id:
+        cases = [c for c in cases if c.get("id") == case_id]
+        if not cases:
+            raise PipelineEvalError(f"pipeline eval case not found: {case_id}")
+    results = [replay_case(c) for c in cases]
+    history = past_spec_scores(root) if (include_history and not case_id) else []
+    passed = sum(1 for r in results if r["passed"])
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    report = {
+        "factory": factory_name,
+        "timestamp": stamp,
+        "total": len(results),
+        "passed": passed,
+        "pass_rate": (passed / len(results)) if results else 0.0,
+        "cases": results,
+        "history": history,
+    }
+    out_dir = root / "factories" / factory_name / "evals" / "pipeline-runs"
+    try:
+        out_dir.mkdir(parents=True, exist_ok=True)
+        out_path = out_dir / f"{stamp}.json"
+        out_path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+        report["saved"] = out_path.relative_to(root).as_posix()
+    except OSError:
+        pass
+    return report
