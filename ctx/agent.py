@@ -103,22 +103,18 @@ class PublishedChecksError(BuildError):
     """The draft exists; only the follow-up check wait failed."""
 
 
-def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
-          publish: bool = False, merge: bool = False, resume: bool = False,
-          retry: bool = False, wait: bool = False, wait_minutes: int = 30,
-          repair_rounds: int = 2, max_steps: int = MAX_STEPS,
-          max_minutes: int = MAX_MINUTES,
-          max_tokens: int | None = None,
-          max_cost: float | None = None,
-          progress=None) -> dict:
-    """Plan and implement one authored feature spec. Raises BuildError.
-
-    Progress is written live to a log under the runs folder (and passed to
-    ``progress(line)`` when given), then moved into the run's folder.
-
-    A spec gets one automatic build attempt per approved content hash: a
-    build-class failure blocks a re-run until the body is re-approved (a new
-    hash) or ``retry=True``. Infrastructure failures don't consume the attempt."""
+def _validate_build_preconditions(
+    root: Path,
+    contribution_ref: str,
+    *,
+    publish: bool,
+    merge: bool,
+    resume: bool,
+    retry: bool,
+    max_tokens: int | None,
+    max_cost: float | None,
+) -> dict:
+    """Validate all spec, repo, budget, autonomy, and retry preconditions before locking."""
     found = objects.find(root, "contribution", contribution_ref)
     if found is None:
         raise BuildError(f"contribution not found: {contribution_ref}",
@@ -166,8 +162,7 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
     if not repo_meta.get("code_path") or not code.is_dir():
         raise BuildError("set the repo code_path to a local checkout before building",
                          reason="precondition")
-    code = code.resolve()
-    anchor = code  # the user's checkout: lock + worktree lifecycle
+    anchor = code.resolve()
     policy = effective(root, repo_meta)
     defaults = factory_defaults(root)
     try:
@@ -200,22 +195,187 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
                          reason="precondition")
     checks = (repo_meta.get("checks") or "").strip()
     default = (repo_meta.get("default_branch") or "main").strip()
-    base_run = runner or _git_run
     branch = branch_for(spec)
     # M0.6: one automatic attempt per approved content hash. A build-class
     # failure blocks a re-run until re-approval (a new hash) or --retry. This
     # is a validation refusal, so it sits before the lock and writes no record.
     if not resume and not retry:
-        from ctx import spec as spec_approval_mod
         from ctx import writeback as writeback_mod
         attempts = writeback_mod.build_failure_attempts(
             root, str(repo_meta.get("id") or ""),
-            spec_approval_mod.body_hash(body, str(spec.get("acceptance") or "")))
+            spec_approval.body_hash(body, str(spec.get("acceptance") or "")))
         if attempts:
             raise BuildError(
                 "this spec already had a failed build attempt for its approved "
                 "content. Re-approve the spec (changing its body) to start over, "
                 "or pass --retry to try the same content again.", reason="precondition")
+    return {
+        "spec": spec,
+        "body": body,
+        "description": description,
+        "criteria": criteria,
+        "repo_meta": repo_meta,
+        "repo_body": repo_body,
+        "anchor": anchor,
+        "policy": policy,
+        "reach": reach,
+        "ghost": ghost,
+        "checks": checks,
+        "default": default,
+        "branch": branch,
+        "token_budget": token_budget,
+        "cost_budget": cost_budget,
+    }
+
+
+def _commit_build_changes(
+    run,
+    code: Path,
+    commit_base: str,
+    branch: str,
+    spec: dict,
+    repo_meta: dict,
+    expected: set[str],
+    progress_log,
+) -> tuple[str, list[str], list[str], list[str]]:
+    """Verify containment, clean untracked leftovers, stage expected files, and commit."""
+    # Checks execute model-written code. They must not commit for themselves or
+    # move HEAD: the branch must still be where Stead left it, so the committed
+    # range is the model's own writes and nothing else.
+    if _git(run, code, ["rev-parse", "HEAD"]).strip() != commit_base:
+        raise BuildError(
+            "the branch HEAD moved during the build (checks may "
+            "have committed). Refusing to commit on top.",
+            reason="tamper")
+    fatal, leftovers = _side_effects(run, code, expected, repo_meta)
+    if fatal:
+        bad = [p for p in fatal
+               if safety.protected_by(p, repo_meta) or safety.secret_by(p)]
+        if bad:
+            raise BuildError(
+                "checks changed protected or secret paths: "
+                + ", ".join(sorted(bad))
+                + ". The repo did not allow this. Refusing to commit.",
+                reason="tamper")
+        raise BuildError(
+            "checks changed files the model did not write: "
+            + ", ".join(sorted(fatal)) + ". Refusing to commit.",
+            reason="tamper")
+    # Untracked leftovers (a coverage file, say) are not work:
+    # do not stage them, list them, remove them.
+    for path in leftovers:
+        _remove_path(code / path)
+    tracked = _tracked_files(run, code)
+    stage = sorted(p for p in expected if (code / p).exists() or p in tracked)
+    if stage:
+        _git(run, code, ["add", "-A", "--", *stage])
+    changed_actual, deleted_actual = _staged_changes(run, code)
+    if not (set(changed_actual) | set(deleted_actual)) <= expected:
+        raise BuildError(
+            "the staged diff includes paths the model did not "
+            "write. Refusing to commit.", reason="tamper")
+    message = f"{spec.get('title') or spec.get('id')}"
+    if spec.get("number"):
+        message += f" (#{spec['number']})"
+    _git(run, code, ["commit", "-m", message])
+    commit = _git(run, code, ["rev-parse", "HEAD"]).strip()
+    progress_log(f"committed {commit[:12]} on {branch}")
+    # The committed range is the source of truth for the ledger.
+    range_changed, range_deleted = _range_changes(run, code, commit_base)
+    if (set(range_changed) | set(range_deleted)
+            != set(changed_actual) | set(deleted_actual)):
+        raise BuildError(
+            "the committed range does not match what was staged. "
+            "Refusing to record this build.", reason="tamper")
+    return commit, range_changed, range_deleted, leftovers
+
+
+def _post_build_publish(
+    root: Path,
+    contribution_ref: str,
+    code: Path,
+    branch: str,
+    repo_meta: dict,
+    result: dict,
+    *,
+    publish: bool,
+    merge: bool,
+    wait: bool,
+    wait_minutes: int,
+    deadline: float,
+) -> None:
+    """Optionally publish the build branch, comment on the issue, wait for CI, and merge."""
+    if publish:
+        _remain_running(root, deadline)
+        from ctx.publish import PublishError, publish as publish_pr
+        try:
+            opened = publish_pr(root, contribution_ref, code=code)
+        except PublishError as exc:
+            raise BuildError(f"committed on {branch}, but publish failed: {exc}") from exc
+        result["published"] = True
+        result["pr_url"] = opened["url"]
+        if safety.truthy(repo_meta.get("allow_comment")):
+            try:
+                from ctx.comment import CommentError, comment
+                result["comment"] = comment(root, contribution_ref, opened["url"])
+            except CommentError as exc:
+                result["comment_error"] = str(exc)
+        if wait:
+            try:
+                pr_num = _pr_number(opened["url"])
+                if not pr_num:
+                    raise BuildError("could not identify the PR number")
+                _wait_for_checks(code, pr_num, wait_minutes)
+            except BuildError as exc:
+                result["pr_checks_error"] = str(exc)
+        if merge and not result.get("pr_checks_error"):
+            from ctx.merge import MergeError, merge as merge_pr
+            try:
+                merged = merge_pr(root, contribution_ref, code=code)
+            except MergeError as exc:
+                raise BuildError(
+                    f"opened {opened['url']}, but merge failed: {exc}") from exc
+            result["merged"] = bool(merged.get("merged"))
+            result["merged_url"] = merged.get("url") or opened["url"]
+    elif merge:
+        raise BuildError("--merge needs --publish; nothing was pushed")
+
+
+def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
+          publish: bool = False, merge: bool = False, resume: bool = False,
+          retry: bool = False, wait: bool = False, wait_minutes: int = 30,
+          repair_rounds: int = 2, max_steps: int = MAX_STEPS,
+          max_minutes: int = MAX_MINUTES,
+          max_tokens: int | None = None,
+          max_cost: float | None = None,
+          progress=None) -> dict:
+    """Plan and implement one authored feature spec. Raises BuildError.
+
+    Progress is written live to a log under the runs folder (and passed to
+    ``progress(line)`` when given), then moved into the run's folder.
+
+    A spec gets one automatic build attempt per approved content hash: a
+    build-class failure blocks a re-run until the body is re-approved (a new
+    hash) or ``retry=True``. Infrastructure failures don't consume the attempt."""
+    ctx_in = _validate_build_preconditions(
+        root, contribution_ref, publish=publish, merge=merge, resume=resume,
+        retry=retry, max_tokens=max_tokens, max_cost=max_cost)
+    spec = ctx_in["spec"]
+    body = ctx_in["body"]
+    criteria = ctx_in["criteria"]
+    repo_meta = ctx_in["repo_meta"]
+    repo_body = ctx_in["repo_body"]
+    anchor = ctx_in["anchor"]
+    code = anchor  # the user's checkout: lock + worktree lifecycle
+    reach = ctx_in["reach"]
+    ghost = ctx_in["ghost"]
+    checks = ctx_in["checks"]
+    default = ctx_in["default"]
+    branch = ctx_in["branch"]
+    token_budget = ctx_in["token_budget"]
+    cost_budget = ctx_in["cost_budget"]
+    from ctx import spend as spend_ledger
+    base_run = runner or _git_run
     started = time.monotonic()
     deadline = started + max(1, max_minutes) * 60
     lock = _lock(anchor)
@@ -997,57 +1157,9 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
                 leftovers: list[str] = []
                 if changed:
                     expected = set(files) | set(deleted) | initial_dirty
-                    # Checks execute model-written code. They must not commit
-                    # for themselves or move HEAD: the branch must still be
-                    # where Stead left it, so the committed range is the
-                    # model's own writes and nothing else.
-                    if _git(run, code, ["rev-parse", "HEAD"]).strip() != commit_base:
-                        raise BuildError(
-                            "the branch HEAD moved during the build (checks may "
-                            "have committed). Refusing to commit on top.",
-                            reason="tamper")
-                    fatal, leftovers = _side_effects(run, code, expected, repo_meta)
-                    if fatal:
-                        bad = [p for p in fatal
-                               if safety.protected_by(p, repo_meta) or safety.secret_by(p)]
-                        if bad:
-                            raise BuildError(
-                                "checks changed protected or secret paths: "
-                                + ", ".join(sorted(bad))
-                                + ". The repo did not allow this. Refusing to commit.",
-                                reason="tamper")
-                        raise BuildError(
-                            "checks changed files the model did not write: "
-                            + ", ".join(sorted(fatal)) + ". Refusing to commit.",
-                            reason="tamper")
-                    # Untracked leftovers (a coverage file, say) are not work:
-                    # do not stage them, list them, remove them.
-                    for path in leftovers:
-                        _remove_path(code / path)
-                    tracked = _tracked_files(run, code)
-                    stage = sorted(p for p in expected
-                                   if (code / p).exists() or p in tracked)
-                    if stage:
-                        _git(run, code, ["add", "-A", "--", *stage])
-                    changed_actual, deleted_actual = _staged_changes(run, code)
-                    if not (set(changed_actual) | set(deleted_actual)) <= expected:
-                        raise BuildError(
-                            "the staged diff includes paths the model did not "
-                            "write. Refusing to commit.", reason="tamper")
-                    message = f"{spec.get('title') or spec.get('id')}"
-                    if spec.get("number"):
-                        message += f" (#{spec['number']})"
-                    _git(run, code, ["commit", "-m", message])
-                    commit = _git(run, code, ["rev-parse", "HEAD"]).strip()
-                    progress_log(f"committed {commit[:12]} on {branch}")
-                    # The committed range is the source of truth for the ledger.
-                    range_changed, range_deleted = _range_changes(run, code, commit_base)
-                    if (set(range_changed) | set(range_deleted)
-                            != set(changed_actual) | set(deleted_actual)):
-                        raise BuildError(
-                            "the committed range does not match what was staged. "
-                            "Refusing to record this build.", reason="tamper")
-                    changed_actual, deleted_actual = range_changed, range_deleted
+                    commit, changed_actual, deleted_actual, leftovers = _commit_build_changes(
+                        run, code, commit_base, branch, spec, repo_meta,
+                        expected, progress_log)
                 result = {
                     "ok": True,
                     "reach": reach,
@@ -1078,41 +1190,10 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
                     "published": False,
                     "merged": False,
                 }
-                if publish:
-                    _remain_running(root, deadline)
-                    from ctx.publish import PublishError, publish as publish_pr
-                    try:
-                        opened = publish_pr(root, contribution_ref, code=code)
-                    except PublishError as exc:
-                        raise BuildError(f"committed on {branch}, but publish failed: {exc}") from exc
-                    result["published"] = True
-                    result["pr_url"] = opened["url"]
-                    if safety.truthy(repo_meta.get("allow_comment")):
-                        try:
-                            from ctx.comment import CommentError, comment
-                            result["comment"] = comment(root, contribution_ref,
-                                                        opened["url"])
-                        except CommentError as exc:
-                            result["comment_error"] = str(exc)
-                    if wait:
-                        try:
-                            pr_num = _pr_number(opened["url"])
-                            if not pr_num:
-                                raise BuildError("could not identify the PR number")
-                            _wait_for_checks(code, pr_num, wait_minutes)
-                        except BuildError as exc:
-                            result["pr_checks_error"] = str(exc)
-                    if merge and not result.get("pr_checks_error"):
-                        from ctx.merge import MergeError, merge as merge_pr
-                        try:
-                            merged = merge_pr(root, contribution_ref, code=code)
-                        except MergeError as exc:
-                            raise BuildError(
-                                f"opened {opened['url']}, but merge failed: {exc}") from exc
-                        result["merged"] = bool(merged.get("merged"))
-                        result["merged_url"] = merged.get("url") or opened["url"]
-                elif merge:
-                    raise BuildError("--merge needs --publish; nothing was pushed")
+                _post_build_publish(
+                    root, contribution_ref, code, branch, repo_meta, result,
+                    publish=publish, merge=merge, wait=wait,
+                    wait_minutes=wait_minutes, deadline=deadline)
                 run_id = _record_run(root, spec, result, mode="live" if publish else "shadow",
                                      transcript=transcript, replies=replies)
                 if result.get("pr_checks_error"):

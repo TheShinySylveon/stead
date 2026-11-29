@@ -121,13 +121,12 @@ The three operational blockers are now done:
    every spec scored correct (see [Dogfood](dogfood.md)).
 
 The last human gate was the **draft step**, and it is now measured end to end:
-model-drafted by `qwen3.8-flash` (fast), with a **fast human review** that still
-catches residual fabrication (a fresh #111 re-draft invented a `--limit` flag the
-gate stack does not check). The build after it was autonomous (0 repair rounds,
+model-drafted by `qwen3.8-flash` (fast), with a **fast human review** that
+spot-checks the plan. The build after it was autonomous (0 repair rounds,
 0 human commits). So the split is **draft = fast review, build = human-rarely** —
 the loop completes on a model draft, but drafting is not yet unattended. The gate
-stack (path → symbol → data-model → citation, plus the completion-retry) catches
-data-model fabrication as a backstop; CLI-flag existence is the recorded gap.
+stack (path → symbol → data-model → citation → CLI-flag existence, plus the
+completion-retry) catches fabrication as a backstop.
 
 ## Post-MVP roadmap (shipped through Phase 5)
 
@@ -147,6 +146,7 @@ all Phase 3–5 code roadmap items have now shipped on `main`:
 Remaining open roadmap items:
 - **External developer Alpha pilot** — issue #197 (human pilot).
 - **Ongoing dogfooding ledger** — issue #58 ([Dogfood](dogfood.md)).
+- **Post-Alpha operator & cockpit backlog** — issues #235 (live token/cost/step streaming), #236 (`stead gc` run-log retention), #237 (scheduled job health), and #238 (pluggable forge adapter boundary).
 
 ## Rule
 
