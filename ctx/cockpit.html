@@ -1252,6 +1252,7 @@ function repoSafetyFields(repo) {
     ${toggle("allow_protected", "Allow protected-path edits")}
     ${toggle("merge_without_required_checks", "Allow merge without required checks")}
     ${toggle("merge_without_review", "Allow merge without independent review")}
+    ${toggle("require_independent_reviewer", "Require reviewer model distinct from builder")}
   </div>`;
 }
 
@@ -1607,19 +1608,25 @@ function renderFactories() {
       `<div class="meta"><button type="button" class="linkish" data-run-open="${esc(r.id)}">${esc(when(r.created))} · ${esc(r.mode)} · ${esc(r.verdict)}</button></div>`
     ).join("");
     const report = state.evals[f.name];
+    const outcomeTone = o => ({ improved: "done", pass: "done", unchanged: "review", regression: "fail", fail: "fail", missing_evidence: "doing" }[o] || "");
     const evalsBox = report ? `<div class="panel" style="padding:12px 14px;margin-top:10px">
-      <strong>Evals${report.version ? " for " + esc(report.version) : ""}</strong>
+      <strong>Evals${report.version ? " for " + esc(report.version) : ""}${report.previous_version ? " vs " + esc(report.previous_version) : ""}</strong>
       ${report.spec_gates?.cases ? `<p class="meta">Spec gates: ${report.spec_gates.passed}/${report.spec_gates.cases} passed</p>` : ""}
       ${report.check_problems?.length ? `<ul>${report.check_problems.map(problem => `<li>${esc(problem)}</li>`).join("")}</ul>` : ""}
-      <div class="list" style="margin-top:8px">${report.cases.map(c => `<div class="row">
-        <span id="eval-case:${esc(f.name)}:${esc(c.id)}"><strong>${esc(c.title)}</strong><br><small>${esc(c.id)} · ${c.runs ? `${c.passes}/${c.runs} passed (${(c.pass_rate * 100).toFixed(1)}%)` : "No result"}</small></span>
+      <div class="list" style="margin-top:8px">${report.cases.map(c => {
+        const cur = c.runs ? `${c.passes}/${c.runs} passed (${(c.pass_rate * 100).toFixed(1)}%)` : "No result";
+        const prev = c.previous ? (c.previous.runs ? ` · vs ${esc(c.previous.version)}: ${c.previous.passes}/${c.previous.runs} (${(c.previous.pass_rate * 100).toFixed(1)}%)` : ` · vs ${esc(c.previous.version)}: no result`) : "";
+        const badge = c.outcome ? chip(c.outcome.replace("_", " "), outcomeTone(c.outcome)) : "";
+        return `<div class="row">
+        <span id="eval-case:${esc(f.name)}:${esc(c.id)}"><strong>${esc(c.title)}</strong> ${badge}<br><small>${esc(c.id)} · ${cur}${prev}</small></span>
         <form class="inline" action="/api/eval/judge" method="post" aria-labelledby="eval-case:${esc(f.name)}:${esc(c.id)}" data-eval-judge="${esc(c.id)}" data-eval-factory="${esc(f.name)}" data-version="${esc(report.version || "")}">
           <label for="eval-runs:${esc(f.name)}:${esc(c.id)}">Runs</label>
           <input id="eval-runs:${esc(f.name)}:${esc(c.id)}" name="runs" type="number" min="1" max="${report.max_judge_runs}" step="1" value="1" required style="width:5em">
           <button type="submit" class="quiet">Judge</button>
         </form>
-      </div>`).join("") || `<div class="empty">No eval cases.</div>`}</div>
-      <p class="meta">Promotion needs passing evidence and no recorded failures for every case at that version.</p>
+      </div>`;
+      }).join("") || `<div class="empty">No eval cases.</div>`}</div>
+      <p class="meta">${report.previous_version ? `Comparing against ${esc(report.previous_version)}: promotion requires no regressions and recorded evidence for every case.` : "Promotion needs passing evidence and no recorded failures for every case at that version."}</p>
       ${report.pipeline ? `<div class="list" style="margin:8px 0">
         <div class="meta"><strong>Code-pipeline replay:</strong> ${report.pipeline.passed}/${report.pipeline.total} passed</div>
         ${(report.pipeline.cases || []).map(c => `<div class="row">
@@ -2029,6 +2036,11 @@ function contributionDetail(data, title, id) {
         <label class="meta">Role <select data-set-contrib data-id="${esc(targetId)}" data-field="role">${options(choices.contrib_role || ["author", "assignee", "reviewer"], metaFields.role || "author")}</select></label>
         <label class="meta">Method <select data-set-contrib data-id="${esc(targetId)}" data-field="method">${options(choices.method || ["spec-kit", "builtin"], metaFields.method || "spec-kit")}</select></label>
       </div>
+      ${state.snap.shared_server ? "" : `<div class="inline fields" style="margin-top:8px;margin-bottom:0">
+        ${field("Acceptance command <span class=\"meta\">optional</span>", `<input type="text" data-set-contrib data-id="${esc(targetId)}" data-field="acceptance" value="${esc(metaFields.acceptance || "")}" placeholder="e.g. python -m unittest tests.test_feature" style="min-width:260px">`)}
+        ${metaFields.acceptance ? field("Checkout path <span class=\"meta\">optional</span>", `<input type="text" data-acceptance-path value="" placeholder="repo code_path" style="min-width:160px">`) : ""}
+        ${metaFields.acceptance ? `<button type="button" class="quiet" data-run-acceptance="${esc(targetId)}">Run acceptance</button>` : ""}
+      </div>`}
     </details>`;
   const result = state.results[actId];
   const resultNote = result ? `<div class="result-note ${result.ok ? "ok" : "bad"}" role="status">${esc(result.text)}</div>` : "";
@@ -2925,13 +2937,32 @@ document.body.addEventListener("click", async (event) => {
     finally { draftSpec.disabled = false; }
     return;
   }
+  const runAcc = event.target.closest("[data-run-acceptance]");
+  if (runAcc) {
+    try {
+      runAcc.disabled = true;
+      const box = runAcc.closest(".fields");
+      const pathInput = box && box.querySelector("[data-acceptance-path]");
+      const payload = {contribution: runAcc.dataset.runAcceptance};
+      if (pathInput && pathInput.value.trim()) payload.path = pathInput.value.trim();
+      const res = await api("/api/spec/acceptance", {method: "POST", body: JSON.stringify(payload)});
+      toast(res.ok ? "Acceptance passed (" + res.mode + ")" : "Acceptance failed: " + (res.output || "").slice(0, 120));
+    } catch (err) { toast(err.message); }
+    finally { runAcc.disabled = false; }
+    return;
+  }
   const reviewBtn = event.target.closest("[data-review]");
   if (reviewBtn) {
     try {
       reviewBtn.disabled = true;
       const result = await awaitTask("/api/review",
         {contribution: reviewBtn.dataset.review}, "Review", logFor(reviewBtn));
-      toast((result && result.verdict ? result.verdict + ": " : "") +
+      const crit = Array.isArray(result && result.criteria) ? result.criteria : [];
+      const metCount = crit.filter(c => c && c.status === "met").length;
+      const critSuffix = crit.length ? ` (${metCount}/${crit.length} criteria met)` : "";
+      const staticCount = Array.isArray(result && result.static_findings) ? result.static_findings.length : 0;
+      const staticSuffix = staticCount ? ` · ${staticCount} static finding(s)` : "";
+      toast((result && result.verdict ? result.verdict + critSuffix + staticSuffix + ": " : "") +
             ((result && result.reason) || "Review finished"));
     } catch (err) { toast(err.message); }
     finally { reviewBtn.disabled = false; }
