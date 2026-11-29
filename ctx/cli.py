@@ -438,6 +438,7 @@ def build_parser() -> argparse.ArgumentParser:
     cs.add_argument("--review", choices=CONTRIB_REVIEW)
     cs.add_argument("--role", choices=CONTRIB_ROLES)
     cs.add_argument("--method", choices=CONTRIB_METHODS)
+    cs.add_argument("--acceptance", help="per-spec acceptance check command (blank clears)")
 
     actor = sub.add_parser("actor", help="humans and agents who write here").add_subparsers(dest="sub", required=True)
     aa = actor.add_parser("add", help="add an actor file")
@@ -563,6 +564,9 @@ def build_parser() -> argparse.ArgumentParser:
                      help="draft every open stead-build issue with no draft yet. Never approves.")
     spd.add_argument("--redraft", action="store_true",
                      help="replace the body of the existing draft and clear its approval")
+    spx = sp.add_parser("acceptance", help="run a contribution's approved acceptance: check command")
+    spx.add_argument("--contribution", required=True)
+    spx.add_argument("--path", help="override repo checkout path (useful in CI)")
 
     sy = sub.add_parser("sync", help="sync external context (read-only)").add_subparsers(dest="sub", required=True)
     sg = sy.add_parser("github", help="cache your GitHub PRs/reviews/issues via gh (READ-ONLY)")
@@ -850,7 +854,8 @@ def main(argv: list[str] | None = None) -> int:
                                          json=bool(args.json), count=bool(args.count))
         if args.sub == "set":
             return cmd_contribution_set(root, args.id, args.state, args.ci,
-                                        args.review, args.role, args.method)
+                                        args.review, args.role, args.method,
+                                        acceptance=args.acceptance)
     if args.command == "actor":
         from ctx.ui import UiError, add_actor
         from ctx import objects
@@ -1124,6 +1129,17 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         except WritebackError as exc:
             raise SystemExit(str(exc)) from exc
+    if args.command == "spec" and args.sub == "acceptance":
+        from ctx.spec import SpecError, run_acceptance
+        try:
+            res = run_acceptance(root, args.contribution,
+                                 code_path=Path(args.path) if args.path else None)
+        except SpecError as exc:
+            raise SystemExit(str(exc)) from exc
+        print(f"acceptance ({res['mode']}): {'pass' if res['ok'] else 'fail'} — {res['command']}")
+        if res["output"]:
+            print(res["output"].rstrip())
+        return 0 if res["ok"] else 1
     if args.command == "spec" and args.sub == "approve":
         from ctx.spec import SpecError, approve, source_changed_note
         from ctx import objects

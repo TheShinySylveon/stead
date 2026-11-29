@@ -831,6 +831,28 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
                             _check_summary(output) + "\n" +
                             (output[-2000:] or "(no output)"))
                         continue
+                acceptance_cmd = str(contrib_meta.get("acceptance") or "").strip()
+                if acceptance_cmd and not ghost:
+                    progress_log("running per-spec acceptance command")
+                    acc_ok, acc_out, _acc_mode = _run_checks(code, acceptance_cmd, repo_meta, deadline)
+                    _remain_running(root, deadline)
+                    progress_log("acceptance command " + ("passed" if acc_ok else
+                                                          f"failed (repair round {failures + 1})"))
+                    if not acc_ok:
+                        failures += 1
+                        if failures > repair_rounds:
+                            raise BuildError(
+                                "per-spec acceptance command kept failing after repair attempts:\n" +
+                                _check_summary(acc_out) + "\n" +
+                                (acc_out[-2000:] or "(no output)"),
+                                reason="acceptance")
+                        actions.append({"action": "finish", "acceptance": "fail"})
+                        transcript.append(
+                            "The per-spec acceptance command failed. Read the failure, fix it, "
+                            "and finish again:\n" +
+                            _check_summary(acc_out) + "\n" +
+                            (acc_out[-2000:] or "(no output)"))
+                        continue
                 commit = ""
                 changed_actual: list[str] = []
                 deleted_actual: list[str] = []

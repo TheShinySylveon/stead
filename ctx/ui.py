@@ -1833,16 +1833,28 @@ def set_contribution(root: Path, payload: dict) -> dict:
         raise UiError("contribution id is required")
     fields = ("state", "ci", "review", "role", "method")
     updates = {key: payload[key] for key in fields if payload.get(key)}
-    if not updates:
+    has_acceptance = "acceptance" in payload
+    if not updates and not has_acceptance:
         raise UiError("nothing to set")
-    if shared_server(root) and "role" in updates:
+    if shared_server(root) and ("role" in updates or has_acceptance):
         raise UiError(
-            "on a shared server the author role is read-only. Set it on the "
-            "machine that runs builds.")
+            "on a shared server execution fields (role, acceptance) are read-only. "
+            "Set them on the machine that runs builds.")
     _call(commands.cmd_contribution_set, root, ref,
           updates.get("state"), updates.get("ci"), updates.get("review"),
-          updates.get("role"), updates.get("method"))
+          updates.get("role"), updates.get("method"),
+          acceptance=str(payload["acceptance"]) if has_acceptance else None)
     return {"ok": True}
+
+
+def run_spec_acceptance(root: Path, contribution: str) -> dict:
+    if shared_server(root):
+        raise UiError("on a shared server, running acceptance commands is disabled.")
+    from ctx.spec import SpecError, run_acceptance
+    try:
+        return run_acceptance(root, contribution)
+    except SpecError as exc:
+        raise UiError(str(exc)) from exc
 
 
 def _public_run(info: dict) -> dict:
@@ -2260,6 +2272,8 @@ def dispatch(root: Path, method: str, path: str, query: dict,
             result = wiki_action(root, payload.get("action") or "", payload)
         elif path == "/api/spec/approve":
             result = approve_spec(root, payload.get("contribution") or "")
+        elif path == "/api/spec/acceptance":
+            result = run_spec_acceptance(root, payload.get("contribution") or "")
         elif path == "/api/build":
             if payload.get("publish") or payload.get("merge"):
                 _require_confirm(payload, "build publish/merge")

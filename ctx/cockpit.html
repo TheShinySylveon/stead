@@ -2019,6 +2019,10 @@ function contributionDetail(data, title, id) {
         <label class="meta">Role <select data-set-contrib data-id="${esc(targetId)}" data-field="role">${options(choices.contrib_role || ["author", "assignee", "reviewer"], metaFields.role || "author")}</select></label>
         <label class="meta">Method <select data-set-contrib data-id="${esc(targetId)}" data-field="method">${options(choices.method || ["spec-kit", "builtin"], metaFields.method || "spec-kit")}</select></label>
       </div>
+      ${state.snap.shared_server ? "" : `<div class="inline fields" style="margin-top:8px;margin-bottom:0">
+        ${field("Acceptance command <span class=\"meta\">optional</span>", `<input type="text" data-set-contrib data-id="${esc(targetId)}" data-field="acceptance" value="${esc(metaFields.acceptance || "")}" placeholder="e.g. python -m unittest tests.test_feature" style="min-width:260px">`)}
+        ${metaFields.acceptance ? `<button type="button" class="quiet" data-run-acceptance="${esc(targetId)}">Run acceptance</button>` : ""}
+      </div>`}
     </details>`;
   const result = state.results[actId];
   const resultNote = result ? `<div class="result-note ${result.ok ? "ok" : "bad"}" role="status">${esc(result.text)}</div>` : "";
@@ -2913,6 +2917,16 @@ document.body.addEventListener("click", async (event) => {
       await load();
     } catch (err) { toast(err.message); }
     finally { draftSpec.disabled = false; }
+    return;
+  }
+  const runAcc = event.target.closest("[data-run-acceptance]");
+  if (runAcc) {
+    try {
+      runAcc.disabled = true;
+      const res = await api("/api/spec/acceptance", {method: "POST", body: JSON.stringify({contribution: runAcc.dataset.runAcceptance})});
+      toast(res.ok ? "Acceptance passed (" + res.mode + ")" : "Acceptance failed: " + (res.output || "").slice(0, 120));
+    } catch (err) { toast(err.message); }
+    finally { runAcc.disabled = false; }
     return;
   }
   const reviewBtn = event.target.closest("[data-review]");
