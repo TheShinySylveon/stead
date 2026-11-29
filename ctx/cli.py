@@ -727,6 +727,10 @@ def build_parser() -> argparse.ArgumentParser:
                       help="token budget for each build (0 = off)")
     fdef.add_argument("--max-cost-per-build", type=float,
                       help="USD budget for each build, needs model prices (0 = off)")
+    fdef.add_argument("--max-spend-per-day", type=float,
+                      help="cumulative daily USD spend cap across builds (0 = off)")
+    fdef.add_argument("--max-spend-per-month", type=float,
+                      help="cumulative monthly USD spend cap across builds (0 = off)")
     fr.add_parser("stop", help="create .stead-stop: builds stop between steps")
     fr.add_parser("start", help="remove .stead-stop and allow builds again")
 
@@ -1476,24 +1480,34 @@ def main(argv: list[str] | None = None) -> int:
             if (args.trigger or args.reach or args.max_builds_per_day is not None
                     or args.build_minutes is not None
                     or args.max_tokens_per_build is not None
-                    or args.max_cost_per_build is not None):
+                    or args.max_cost_per_build is not None
+                    or args.max_spend_per_day is not None
+                    or args.max_spend_per_month is not None):
                 shown = set_defaults(
                     root, trigger=args.trigger, reach=args.reach,
                     max_builds_per_day=args.max_builds_per_day,
                     build_minutes=args.build_minutes,
                     max_tokens_per_build=args.max_tokens_per_build,
-                    max_cost_per_build_usd=args.max_cost_per_build)
+                    max_cost_per_build_usd=args.max_cost_per_build,
+                    max_spend_per_day_usd=args.max_spend_per_day,
+                    max_spend_per_month_usd=args.max_spend_per_month)
                 print("install default saved in stead.json (gitignored)")
             else:
                 shown = factory_defaults(root)
         except AutonomyError as exc:
             raise SystemExit(str(exc)) from exc
+        from ctx import spend as spend_ledger
+        summary = spend_ledger.summarize_spend(root)
         print(f"trigger: {shown['trigger']}")
         print(f"reach: {shown['reach']}")
         print(f"max builds per day: {shown['max_builds_per_day']}")
         print(f"minutes per build: {shown['build_minutes']}")
         print(f"tokens per build: {shown['max_tokens_per_build'] or 'off'}")
         print(f"cost per build (USD): {shown['max_cost_per_build_usd'] or 'off'}")
+        print(f"max spend per day (USD): {shown['max_spend_per_day_usd'] or 'off'} "
+              f"(today: ${summary['day_usd']:.4f})")
+        print(f"max spend per month (USD): {shown['max_spend_per_month_usd'] or 'off'} "
+              f"(this month: ${summary['month_usd']:.4f})")
         print("merge is not an install default. Set it on the repo.")
         return 0
     if args.command == "welcome":

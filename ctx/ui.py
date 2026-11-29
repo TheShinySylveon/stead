@@ -670,6 +670,7 @@ def snapshot(root: Path, port: int | None = None, session_actor: str = "") -> di
         "model": _model_view(root),
         "model_profiles": _profiles_view(root),
         "factory": _factory_defaults(root),
+        "spend": __import__("ctx.spend", fromlist=["summarize_spend"]).summarize_spend(root),
         "factory_stopped": safety.stopped(root),
         "actor": _current_actor(root),
         "signed_in": session_actor,
@@ -2163,6 +2164,8 @@ def dispatch(root: Path, method: str, path: str, query: dict,
                     build_minutes=_opt_int(payload, "build_minutes"),
                     max_tokens_per_build=_opt_int(payload, "max_tokens_per_build"),
                     max_cost_per_build_usd=_opt_float(payload, "max_cost_per_build_usd"),
+                    max_spend_per_day_usd=_opt_float(payload, "max_spend_per_day_usd"),
+                    max_spend_per_month_usd=_opt_float(payload, "max_spend_per_month_usd"),
                 )
                 result["ok"] = True
             except AutonomyError as exc:
