@@ -72,6 +72,15 @@
   .brand .brand-name { margin: 0; font: var(--display-weight) var(--text-lg)/1.1 var(--font-display); letter-spacing: var(--tracking-display); color: var(--color-ink); }
   .brand p { margin: var(--space-3xs) 0 0; color: var(--color-muted); font-size: var(--text-xs); }
   nav { display: flex; flex-direction: column; gap: var(--space-2xs); }
+  .nav-group { display: flex; flex-direction: column; gap: var(--space-3xs); }
+  .nav-group + .nav-group { margin-top: var(--space-sm); padding-top: var(--space-sm); border-top: var(--rule-hair) solid var(--color-rule); }
+  .nav-group-label {
+    font: 500 0.6875rem/1.2 var(--font-display);
+    text-transform: uppercase; letter-spacing: 0.06em;
+    color: var(--color-muted); padding: 0 var(--space-sm) var(--space-2xs);
+  }
+  .nav-header { display: flex; justify-content: space-between; align-items: center; gap: var(--space-sm); }
+  .nav-toggle { display: none; }
   nav button {
     appearance: none; border: 0; background: transparent;
     text-align: left; font: 500 var(--text-sm)/1.4 var(--font-body);
@@ -156,11 +165,11 @@
   }
   input[type="file"]::file-selector-button:hover { border-color: var(--color-ink-2); }
   textarea { width: 100%; min-height: 88px; resize: vertical; }
-  button.primary, button.quiet, button[type="submit"] {
+  button.primary, button.quiet, button.danger, button[type="submit"] {
     font: 500 var(--text-sm)/1.2 var(--font-body);
     border-radius: var(--radius-control); padding: var(--space-xs) var(--space-sm);
     min-height: 36px; cursor: pointer;
-    transition: background-color var(--dur-micro) var(--ease-out), border-color var(--dur-micro) var(--ease-out);
+    transition: background-color var(--dur-micro) var(--ease-out), border-color var(--dur-micro) var(--ease-out), color var(--dur-micro) var(--ease-out);
   }
   button.primary, button.primary[type="submit"] {
     background: var(--color-accent); color: var(--color-accent-ink); border: var(--rule-hair) solid var(--color-accent);
@@ -172,6 +181,19 @@
   }
   button.quiet:hover { border-color: var(--color-ink-2); }
   button.quiet:active { background: var(--color-paper-3); }
+  button.danger {
+    background: transparent; border: var(--rule-hair) solid color-mix(in oklab, var(--color-bad) 60%, transparent); color: var(--color-bad);
+  }
+  button.danger:hover { background: var(--color-bad-soft); border-color: var(--color-bad); }
+  button.danger:active { background: color-mix(in oklab, var(--color-bad) 25%, var(--color-paper-3)); }
+  button.danger.solid {
+    background: var(--color-bad); color: var(--color-paper); border-color: var(--color-bad);
+  }
+  button.danger.solid:hover { background: color-mix(in oklab, var(--color-bad) 85%, white); }
+  .danger-zone {
+    border-color: color-mix(in oklab, var(--color-bad) 45%, var(--color-rule));
+    background: color-mix(in oklab, var(--color-bad-soft) 35%, var(--color-paper-2));
+  }
   button:disabled, select:disabled, input:disabled, textarea:disabled { opacity: 0.45; cursor: not-allowed; }
   :focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
   .grid, .board { display: grid; gap: var(--rule-hair); }
@@ -207,6 +229,7 @@
     font: 500 var(--text-xs)/1.4 var(--font-body);
     padding: var(--space-3xs) var(--space-xs); border-radius: var(--space-2xs);
     background: transparent; color: var(--color-muted); border: var(--rule-hair) solid var(--color-rule);
+    white-space: nowrap;
   }
   .chip.doing { background: var(--color-accent-soft); color: var(--color-accent); border-color: transparent; }
   .chip.blocked, .chip.fail { background: var(--color-bad-soft); color: var(--color-bad); border-color: transparent; }
@@ -246,11 +269,43 @@
     .wiki-nav { position: static; flex-direction: row; flex-wrap: wrap; }
   }
   .board { grid-template-columns: repeat(4, minmax(180px, 1fr)); align-items: start; gap: var(--space-sm); }
-  .col { background: transparent; }
-  .col h3 { margin: 0 0 var(--space-xs); font-size: var(--text-sm); font-weight: 500; letter-spacing: 0; text-transform: none; color: var(--color-muted); }
+  .col {
+    background: var(--color-paper-3);
+    border: var(--rule-hair) solid var(--color-rule);
+    border-radius: var(--radius-card);
+    padding: var(--space-sm);
+    min-height: 120px;
+  }
+  .col h3 { margin: 0 0 var(--space-xs); font-size: var(--text-sm); font-weight: 500; letter-spacing: 0; text-transform: none; color: var(--color-muted); display: flex; justify-content: space-between; align-items: center; }
   .col.doing h3 { color: var(--color-accent); }
   .col.done h3 { color: var(--color-ok); }
   .col.blocked h3 { color: var(--color-bad); }
+  .col-empty { color: var(--color-muted); font-size: var(--text-xs); padding: var(--space-sm) 0; opacity: 0.7; }
+  .tablist {
+    display: flex; gap: var(--space-2xs); overflow-x: auto;
+    border-bottom: var(--rule-hair) solid var(--color-rule);
+    margin-bottom: var(--space-md); scrollbar-width: thin;
+  }
+  .tablist [role="tab"] {
+    position: relative; flex: none; appearance: none; border: 0; background: transparent;
+    color: var(--color-muted); font: 500 var(--text-sm)/1.4 var(--font-body);
+    padding: var(--space-xs) var(--space-sm); min-height: 36px; cursor: pointer;
+    display: inline-flex; align-items: center; gap: var(--space-xs);
+    transition: color var(--dur-micro) var(--ease-out);
+  }
+  .tablist [role="tab"]:hover { color: var(--color-ink); }
+  .tablist [role="tab"][aria-selected="true"] { color: var(--color-accent); }
+  .tablist [role="tab"][aria-selected="true"]::after {
+    content: ""; position: absolute; inset: auto 0 0;
+    border-block-end: 3px solid var(--color-accent);
+  }
+  .settings-grid { display: grid; gap: var(--space-md); grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); }
+  .drawer-head {
+    display: flex; justify-content: space-between; align-items: flex-start; gap: var(--space-sm);
+    padding-bottom: var(--space-sm); margin-bottom: var(--space-md);
+    border-bottom: var(--rule-hair) solid var(--color-rule);
+  }
+  .drawer-actions { display: flex; gap: var(--space-xs); flex-wrap: wrap; align-items: center; flex: none; }
   button.linkish {
     appearance: none; border: 0; background: none; padding: 0; font: inherit;
     font-weight: 500; color: inherit; cursor: pointer; text-align: left;
@@ -268,14 +323,37 @@
     color: var(--color-muted); padding: var(--space-md);
     border: var(--rule-hair) dashed var(--color-rule); border-radius: var(--radius-card);
   }
-  #reader {
-    position: fixed; inset: 0 0 0 auto; width: min(640px, 100%);
-    background: var(--color-paper-2); border-left: var(--rule-hair) solid var(--color-rule);
-    padding: var(--space-lg) var(--space-lg) var(--space-xl); overflow: auto; z-index: 5;
+  dialog { color: var(--color-ink); border: 0; padding: 0; background: transparent; max-width: none; max-height: none; }
+  dialog:modal { overscroll-behavior: contain; }
+  dialog::backdrop {
+    background: oklch(8% 0.01 250 / 0.65);
+    backdrop-filter: blur(2px);
+    overflow: hidden;
+    overscroll-behavior: contain;
   }
-  #reader[hidden] { display: none; }
-  #reader h3 { font-size: var(--text-xl); margin: var(--space-xs) 0; }
-  .reader-body h1, .reader-body h2, .reader-body h3 { font-family: var(--font-body); font-weight: 600; letter-spacing: -0.01em; line-height: 1.25; }
+  #reader[open] {
+    display: block;
+    position: fixed; inset: 0 0 0 auto; margin: 0;
+    width: min(680px, 100vw); height: 100vh; max-height: 100vh;
+    background: var(--color-paper-2); border-left: var(--rule-hair) solid var(--color-rule-2);
+    padding: var(--space-lg) var(--space-lg) var(--space-xl); overflow: auto;
+  }
+  #reader h1 { font-size: var(--text-xl); margin: 0; }
+  #modal[open] {
+    display: block;
+    margin: auto;
+    width: min(480px, calc(100vw - var(--space-lg)));
+    background: var(--color-paper-2);
+    border: var(--rule-hair) solid var(--color-rule-2);
+    border-radius: var(--radius-card);
+    padding: var(--space-lg);
+  }
+  #modal h1 { font-size: var(--text-lg); margin: 0 0 var(--space-xs); }
+  #modal .modal-msg { color: var(--color-ink-2); margin: 0 0 var(--space-md); white-space: pre-wrap; }
+  #modal .modal-actions { display: flex; justify-content: flex-end; gap: var(--space-xs); margin-top: var(--space-md); }
+  .dirty-notice { color: var(--color-accent); font-size: var(--text-sm); min-height: 1.4em; visibility: hidden; margin-bottom: var(--space-xs); }
+  .dirty-notice.visible { visibility: visible; }
+  .reader-body h1, .reader-body h2, .reader-body h3, .reader-body h4, .reader-body h5, .reader-body h6 { font-family: var(--font-body); font-weight: 600; letter-spacing: -0.01em; line-height: 1.25; margin: 1em 0 0.4em; }
   .reader-body pre {
     background: var(--color-paper-3); color: var(--color-ink); padding: var(--space-sm);
     border-radius: var(--radius-card); border: var(--rule-hair) solid var(--color-rule); overflow: auto;
@@ -285,18 +363,29 @@
     background: var(--color-paper-3); padding: 0 var(--space-2xs); border-radius: var(--space-2xs);
   }
   .reader-body p { margin: 0.6em 0; }
+  .reader-body blockquote { margin: 0.6em 0; padding: var(--space-2xs) var(--space-sm); border-left: 3px solid var(--color-rule-2); color: var(--color-ink-2); }
+  .reader-body hr { border: 0; border-top: var(--rule-hair) solid var(--color-rule); margin: var(--space-md) 0; }
+  .reader-body ul.checklist { list-style: none; padding-left: 0; }
+  .reader-body ul.checklist li { display: flex; gap: var(--space-xs); align-items: baseline; margin: 0.35em 0; }
+  .reader-body .chk { font-family: var(--font-outlier); color: var(--color-muted); flex: none; }
+  .reader-body .chk.checked { color: var(--color-ok); }
   .banner {
     background: var(--color-accent-soft); color: var(--color-accent); border-radius: var(--radius-control);
     padding: var(--space-xs) var(--space-sm); font-size: var(--text-sm); margin: var(--space-xs) 0 var(--space-sm);
+    display: flex; justify-content: space-between; align-items: center; gap: var(--space-sm); flex-wrap: wrap;
   }
   #toast {
     position: fixed; bottom: var(--space-md); left: 0; right: 0; margin-inline: auto; width: max-content; max-width: calc(100% - var(--space-xl));
     background: var(--color-paper-3); color: var(--color-ink);
     border: var(--rule-hair) solid var(--color-rule-2);
-    padding: var(--space-xs) var(--space-md); border-radius: var(--radius-control);
-    font-size: var(--text-sm); z-index: 6;
+    padding: var(--space-xs) var(--space-sm) var(--space-xs) var(--space-md); border-radius: var(--radius-control);
+    font-size: var(--text-sm); z-index: 20;
+    display: flex; align-items: center; gap: var(--space-sm);
   }
+  #toast.toast-error { border-color: var(--color-bad); }
   #toast[hidden] { display: none; }
+  #toast button { appearance: none; border: 0; background: transparent; color: var(--color-muted); cursor: pointer; font-size: var(--text-md); line-height: 1; padding: 2px 4px; }
+  #toast button:hover { color: var(--color-ink); }
   .contrib-slot { margin-top: var(--space-sm); padding-top: var(--space-sm); border-top: var(--rule-hair) solid var(--color-rule); }
   .contrib-slot[hidden] { display: none; }
   .build-log {
@@ -334,7 +423,7 @@
   .skip { position: absolute; left: var(--space-sm); top: var(--space-sm); z-index: 50; transform: translateY(-200%); background: var(--color-accent); color: var(--color-accent-ink); padding: var(--space-xs) var(--space-sm); border-radius: var(--radius-control); font-weight: 500; text-decoration: none; }
   .skip:focus { transform: none; }
   /* The lifecycle track: where a spec is, and how far this repo lets it go. */
-  .flow { display: flex; align-items: center; gap: 0; margin: var(--space-xs) 0 0; padding: 0; list-style: none; font-size: var(--text-xs); color: var(--color-muted); }
+  .flow { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2xs) 0; margin: var(--space-xs) 0 0; padding: 0; list-style: none; font-size: var(--text-xs); color: var(--color-muted); }
   .flow li { display: inline-flex; align-items: center; gap: var(--space-2xs); white-space: nowrap; }
   .flow li + li::before { content: ""; width: 28px; height: var(--rule-hair); margin: 0 var(--space-xs); background: var(--color-rule-2); }
   .flow .dot { width: 10px; height: 10px; border-radius: 50%; border: 1.5px solid var(--color-edge); box-sizing: border-box; flex: none; }
@@ -359,8 +448,13 @@
   }
   @media (max-width: 60rem) {
     body { grid-template-columns: 1fr; }
-    aside.nav { position: static; height: auto; }
-    nav { flex-direction: row; flex-wrap: wrap; }
+    aside.nav { position: static; height: auto; padding: var(--space-sm) var(--space-md); gap: var(--space-sm); border-right: 0; border-bottom: var(--rule-hair) solid var(--color-rule); }
+    .nav-toggle { display: inline-flex; align-items: center; gap: var(--space-2xs); }
+    aside.nav:not(.nav-open) nav { display: none; }
+    nav { flex-direction: row; flex-wrap: wrap; gap: var(--space-xs); }
+    .nav-group { flex-direction: row; flex-wrap: wrap; gap: var(--space-2xs); }
+    .nav-group + .nav-group { margin-top: 0; padding-top: 0; border-top: 0; }
+    .nav-group-label { display: none; }
     .nav-foot { display: none; }
     .board { grid-template-columns: 1fr 1fr; }
     main { padding: var(--space-md) var(--space-md) var(--space-2xl); }
@@ -368,12 +462,13 @@
     .top { flex-direction: column; align-items: stretch; }
   }
   @media (max-width: 34rem) {
-    nav { display: grid; grid-template-columns: 1fr 1fr; }
+    aside.nav.nav-open nav { display: grid; grid-template-columns: 1fr 1fr; }
+    .nav-group { display: contents; }
     .board { grid-template-columns: 1fr; }
     main { padding: var(--space-sm); }
     .card select, .row select, .card input, .inline input, .inline select { max-width: none; width: 100%; }
     .inline { align-items: stretch; }
-    #reader { width: 100%; padding: var(--space-md); }
+    #reader[open] { width: 100vw; padding: var(--space-md); }
   }
   @media (prefers-reduced-motion: reduce) {
     nav button, button.primary, button.quiet, button.row, button.card, select, details.reveal > summary, details.disclose > summary, .flow li::before { transition: none; }
@@ -382,16 +477,19 @@
 </head>
 <body>
 <a class="skip" href="#content">Skip to content</a>
-<aside class="nav">
-  <div class="brand">
-    <span class="mark" aria-hidden="true"></span>
-    <div>
-      <p class="brand-name">Stead</p>
-      <p>Local context</p>
+<aside class="nav" id="sidebar">
+  <div class="nav-header">
+    <div class="brand">
+      <span class="mark" aria-hidden="true"></span>
+      <div>
+        <p class="brand-name">Stead</p>
+        <p>Local context</p>
+      </div>
     </div>
+    <button type="button" class="quiet nav-toggle" id="nav-toggle" aria-expanded="false" aria-controls="nav">Menu</button>
   </div>
   <nav id="nav" aria-label="Sections"></nav>
-  <p class="nav-foot">Loopback by default. Files are the source of truth. GitHub is written only by Publish, Comment or Merge, and each asks first.<br><span id="version"></span></p>
+  <p class="nav-foot">Local only by default. Markdown files are the source of truth. GitHub is written only by Publish, Comment, or Merge, and each asks first.<br><span id="version"></span></p>
 </aside>
 <main id="content" tabindex="-1">
   <div class="top">
@@ -405,54 +503,60 @@
   <section id="search-result" hidden aria-live="polite"></section>
   <div id="main"></div>
 </main>
-<aside id="reader" hidden></aside>
-<div id="toast" hidden role="status"></div>
+<dialog id="reader" class="drawer" closedby="any"></dialog>
+<dialog id="modal" class="modal" closedby="any"></dialog>
+<div id="toast" hidden role="status"><span id="toast-text"></span><button type="button" id="toast-close" aria-label="Dismiss notification">×</button></div>
 <script>
 const TOKEN = document.querySelector('meta[name="ctx-token"]').content;
-const VIEWS = [
-  ["home", "Home"],
-  ["tasks", "Tasks"],
-  ["projects", "Projects"],
-  ["library", "Library"],
-  ["repos", "Repos"],
-  ["wiki", "Wiki"],
-  ["inbox", "Inbox"],
-  ["improvements", "Improvements"],
-  ["factories", "Factories"],
-  ["settings", "Settings"],
+const NAV_GROUPS = [
+  { label: "Work", items: [["home", "Home"], ["inbox", "Inbox"], ["tasks", "Tasks"], ["projects", "Projects"]] },
+  { label: "Code & Docs", items: [["repos", "Pipeline & Repos"], ["wiki", "Wiki"], ["library", "Library"]] },
+  { label: "Automation", items: [["factories", "Factories"], ["improvements", "Improvements"], ["settings", "Settings"]] },
 ];
+const VIEWS = NAV_GROUPS.flatMap(g => g.items);
 const TITLES = {
-  home: ["Home", "What needs you, across projects and contributions."],
-  tasks: ["Tasks", "Move work by status. The file and the index update together."],
-  projects: ["Projects", "Onboard a project with its repo and constitution, or add a project on its own."],
-  library: ["Library", "Private notes and meetings. Read them, or edit the note and save."],
-  repos: ["Repos", "Own projects and OSS. Sync is read-only. Contribution files stay public."],
+  home: ["Home", "What needs you across projects, inbox, and factory runs."],
+  tasks: ["Tasks", "Track work by status. Every change updates the markdown file and index together."],
+  projects: ["Projects", "Onboard a project with its repo and constitution, or add a standalone project."],
+  library: ["Library", "Private notes and meetings. Stored locally in context/."],
+  repos: ["Pipeline & Repos", "Build pipeline for synced issues and PRs, plus repo autonomy settings. Sync is read-only."],
   wiki: ["Wiki", "The readable record for one repo: start with the essentials, then drill in."],
-  inbox: ["Inbox", "Unsorted capture. File it into a document, meeting, or task, or delete it."],
-  improvements: ["Improvements", "What the model proposes to improve the tool. Accept, reject, or edit each."],
-  factories: ["Factories", "Assemble a shadow bundle. A person or an agent still has to write the output."],
-  settings: ["Settings", "This computer, a shared server, the model, and how far the software factory may go."],
+  inbox: ["Inbox", "Unsorted capture. File items into documents, meetings, or tasks, or delete them."],
+  improvements: ["Improvements", "Model-proposed changes to evals, prompts, or code. Review and accept, edit, or reject."],
+  factories: ["Factories", "Named pipelines that assemble context bundles and optionally draft locally."],
+  settings: ["Settings", "Models, factory budgets and schedules, build metrics, server access, and maintenance."],
 };
 const state = { snap: null, view: "home", q: "", onboardResult: null,
   scheduleText: "", scheduleProject: "", hookToken: "",
-  showAllRuns: false, evals: {}, opener: null, dirty: false,
+  showAllRuns: false, evals: {}, dirty: false,
   logs: {}, results: {},
   wikiRepo: "", wiki: null, wikiPath: "", wikiPageData: null,
   wikiArrange: false, wikiRequestForm: false, detailId: null, detail: null,
-  activity: null };
+  activity: null,
+  settingsTab: "models", reposTab: "pipeline", taskProject: "",
+  readerMode: "read", readerObj: null, openDetails: new Set(),
+  globalActivity: "" };
 
 const VALID_VIEWS = new Set(VIEWS.map(([id]) => id));
+const FILTERABLE_VIEWS = new Set(["home", "tasks", "projects", "library", "repos", "inbox", "improvements", "factories"]);
 function viewFromHash() {
   const h = (location.hash || "").replace(/^#\/?/, "");
   if (!h) return "home";
   return VALID_VIEWS.has(h) ? h : "";
+}
+function setMobileNav(open) {
+  const sidebar = document.getElementById("sidebar");
+  const toggle = document.getElementById("nav-toggle");
+  if (sidebar) sidebar.classList.toggle("nav-open", open);
+  if (toggle) toggle.setAttribute("aria-expanded", String(open));
 }
 async function go(view) {
   if (!VALID_VIEWS.has(view)) return;
   const changed = view !== state.view;
   state.view = view;
   state.settingsToken = "";
-  closeReader();
+  setMobileNav(false);
+  closeReader(true);
   if (changed) clearSearch();
   if (changed && location.hash !== "#" + view) location.hash = view;
   if (view === "wiki" && state.wikiRepo) {
@@ -492,29 +596,115 @@ function chip(text, tone) {
 }
 function match(item) {
   if (!state.q) return true;
-  const hay = [item.title, item.id, item.name, item.status, item.state, item.kind]
-    .filter(Boolean).join(" ").toLowerCase();
+  const hay = [
+    item.title, item.id, item.name, item.status, item.state, item.kind,
+    item.project ? projectName(item.project) : "",
+    item.repo ? repoName(item.repo) : "",
+  ].filter(Boolean).join(" ").toLowerCase();
   return hay.includes(state.q);
 }
 function options(values, selected) {
   return values.map(v => `<option${v === selected ? " selected" : ""}>${esc(v)}</option>`).join("");
 }
-function disclose(summary, body) {
-  return `<details class="disclose"><summary>${summary}</summary><div class="disclose-body">${body}</div></details>`;
+function disclose(summary, body, key) {
+  const k = key || summary;
+  const open = state.openDetails.has(k) ? " open" : "";
+  return `<details class="disclose" data-disclose-key="${esc(k)}"${open}><summary>${summary}</summary><div class="disclose-body">${body}</div></details>`;
+}
+function formatBytes(n) {
+  if (n == null || Number.isNaN(Number(n))) return "";
+  const v = Number(n);
+  if (v < 1024) return v + " B";
+  if (v < 1024 * 1024) return (v / 1024).toFixed(1) + " KB";
+  return (v / (1024 * 1024)).toFixed(1) + " MB";
 }
 const TYPE_LABEL = {
   task: "Task", contribution: "Contribution", inbox: "Inbox", document: "Document",
-  meeting: "Meeting", project: "Project", repo: "Repo",
+  meeting: "Meeting", project: "Project", repo: "Repo", actor: "Actor",
 };
 const REACH_TONE = { ghost: "done", shadow: "doing", "draft-pr": "review", pr: "review", merge: "fail" };
+const REACH_DESC = {
+  ghost: "Spec and plan only. No code changes, no checks, no remote writes.",
+  shadow: "Plans, edits locally, and runs checks. Never pushes to GitHub.",
+  "draft-pr": "May push an isolated branch and open a draft pull request. Human merges.",
+  pr: "May push an isolated branch and open a pull request. Human merges.",
+  merge: "May merge when checks pass and independent review approves. Never pushes default branch.",
+};
 const REPO_STATUS_TONE = { active: "", paused: "blocked", archived: "done" };
 function toast(message, ms) {
   const el = document.getElementById("toast");
+  const textEl = document.getElementById("toast-text");
+  const isError = /fail|error|refus|missing|wrong|cannot|too |invalid|not found/i.test(String(message));
   el.hidden = false;
-  el.textContent = message;
+  el.classList.toggle("toast-error", isError);
+  if (textEl) textEl.textContent = message;
+  else el.textContent = message;
   clearTimeout(toast._t);
-  const wait = ms || (/fail|error|refus|missing|wrong|cannot|too |invalid|not found/i.test(String(message)) ? 6000 : 2600);
+  const wait = ms || (isError ? 10000 : 3000);
   toast._t = setTimeout(() => { el.hidden = true; }, wait);
+}
+function confirmDialog(opts) {
+  const cfg = typeof opts === "string" ? { title: "Confirm", message: opts } : opts;
+  const dlg = document.getElementById("modal");
+  const confirmClass = cfg.danger ? "danger solid" : "primary";
+  const confirmLabel = cfg.confirmLabel || (cfg.danger ? "Delete" : "Confirm");
+  dlg.setAttribute("aria-labelledby", "modal-title");
+  dlg.innerHTML = `
+    <h1 id="modal-title">${esc(cfg.title || "Confirm")}</h1>
+    <p class="modal-msg">${esc(cfg.message || "")}</p>
+    <form method="dialog" class="modal-actions">
+      <button type="submit" value="cancel" class="quiet" ${cfg.danger ? "autofocus" : ""}>Cancel</button>
+      <button type="submit" value="ok" class="${confirmClass}" ${cfg.danger ? "" : "autofocus"}>${esc(confirmLabel)}</button>
+    </form>`;
+  return new Promise(resolve => {
+    const onClose = () => {
+      const val = dlg.returnValue;
+      dlg.returnValue = "";
+      dlg.removeEventListener("close", onClose);
+      resolve(val === "ok");
+    };
+    dlg.addEventListener("close", onClose);
+    dlg.showModal();
+  });
+}
+function promptDialog(opts) {
+  const dlg = document.getElementById("modal");
+  dlg.setAttribute("aria-labelledby", "modal-title");
+  const input = opts.multiline
+    ? `<textarea id="modal-input" rows="8" placeholder="${esc(opts.placeholder || "")}" aria-label="${esc(opts.title || "Value")}">${esc(opts.value || "")}</textarea>`
+    : `<input id="modal-input" type="text" value="${esc(opts.value || "")}" placeholder="${esc(opts.placeholder || "")}" aria-label="${esc(opts.title || "Value")}" style="width:100%">`;
+  dlg.innerHTML = `
+    <h1 id="modal-title">${esc(opts.title || "Edit")}</h1>
+    ${opts.message ? `<p class="modal-msg">${esc(opts.message)}</p>` : ""}
+    <form method="dialog">
+      ${input}
+      <div class="modal-actions">
+        <button type="submit" value="cancel" class="quiet">Cancel</button>
+        <button type="submit" value="ok" class="primary">${esc(opts.confirmLabel || "Save")}</button>
+      </div>
+    </form>`;
+  return new Promise(resolve => {
+    const onClose = () => {
+      const val = dlg.returnValue;
+      const inp = dlg.querySelector("#modal-input");
+      const text = inp ? inp.value : "";
+      dlg.returnValue = "";
+      dlg.removeEventListener("close", onClose);
+      resolve(val === "ok" ? text : null);
+    };
+    dlg.addEventListener("close", onClose);
+    dlg.showModal();
+    const inp = dlg.querySelector("#modal-input");
+    if (inp) inp.focus();
+  });
+}
+async function copyText(text, label) {
+  try {
+    await navigator.clipboard.writeText(text);
+    toast((label || "Copied") + " to clipboard");
+  } catch {
+    toast("Could not copy automatically — select and copy manually.");
+  }
 }
 async function api(path, opts) {
   const res = await fetch(path, {
@@ -607,8 +797,22 @@ async function load() {
   if (state.detailId) toggleContrib(state.detailId);
 }
 function projectName(id) {
-  const p = (state.snap.projects || []).find(x => x.id === id);
+  const p = ((state.snap && state.snap.projects) || []).find(x => x.id === id);
   return p ? p.title : (id || "—");
+}
+function repoName(id) {
+  const r = ((state.snap && state.snap.repos) || []).find(x => x.id === id);
+  return r ? r.title : (id || "—");
+}
+function objectTitle(type, id) {
+  if (!state.snap) return id;
+  const bucket = {
+    project: state.snap.projects, task: state.snap.tasks, document: state.snap.documents,
+    meeting: state.snap.meetings, repo: state.snap.repos, contribution: state.snap.contributions,
+    actor: state.snap.actors,
+  }[type] || [];
+  const hit = bucket.find(x => x.id === id);
+  return (hit && hit.title) || id;
 }
 
 function navBadge(id) {
@@ -617,13 +821,22 @@ function navBadge(id) {
   return n ? `<span class="badge">${esc(n)}</span>` : "";
 }
 function renderNav() {
-  document.getElementById("nav").innerHTML = VIEWS.map(([id, label]) =>
-    `<button type="button" data-nav="${id}" ${state.view === id ? 'aria-current="page"' : ""}><span>${label}</span>${navBadge(id)}</button>`
-  ).join("");
+  document.getElementById("nav").innerHTML = NAV_GROUPS.map(g => `
+    <div class="nav-group">
+      <span class="nav-group-label">${esc(g.label)}</span>
+      ${g.items.map(([id, label]) =>
+        `<button type="button" data-nav="${id}" ${state.view === id ? 'aria-current="page"' : ""}><span>${esc(label)}</span>${navBadge(id)}</button>`
+      ).join("")}
+    </div>`).join("");
   const [title, sub] = TITLES[state.view];
   document.getElementById("title").textContent = title;
   document.title = title + " · Stead";
   document.getElementById("subtitle").textContent = sub;
+  const qEl = document.getElementById("q");
+  if (qEl) {
+    const canFilter = FILTERABLE_VIEWS.has(state.view);
+    qEl.placeholder = canFilter ? "Filter this view, or press Enter to search all" : "Press Enter to search all context";
+  }
 }
 
 function renderHome() {
@@ -632,21 +845,21 @@ function renderHome() {
   const pendingRuns = (s.runs || []).filter(r => r.verdict === "pending")
     .filter(r => match({title: r.factory, id: r.task_ref, status: r.verdict}));
   const projects = s.projects.filter(match);
-  const filtered = (s.runs || []).filter(r => match({title: r.factory, id: r.task_ref, status: r.verdict}));
-  const runs = state.showAllRuns ? filtered : filtered.slice(0, 6);
+  // Show decided runs in Recent runs by default so pending runs aren't duplicated next to Needs you.
+  const allFiltered = (s.runs || []).filter(r => match({title: r.factory, id: r.task_ref, status: r.verdict}));
+  const decided = allFiltered.filter(r => r.verdict !== "pending");
+  const pool = state.showAllRuns ? allFiltered : decided;
+  const runs = state.showAllRuns ? pool : pool.slice(0, 6);
   const runRows = runs.map(r => `
     <div class="card" style="display:block;min-width:0">
       <div style="display:flex;justify-content:space-between;gap:8px;align-items:flex-start;flex-wrap:wrap">
         <div style="min-width:0"><strong>${esc(r.factory)}</strong><div class="meta">${esc(r.task_ref)} · ${esc(r.prompt_version)} · ${esc(r.mode)}</div></div>
         <span class="chips">${chip(r.verdict, r.verdict === "approved" || r.verdict === "pass" ? "done" : r.verdict === "rejected" || r.verdict === "fail" ? "fail" : "doing")}</span>
       </div>
-      <div class="meta clip" style="margin-top:6px" title="${esc(r.bundle_path || "")}">${esc(when(r.created))}${r.bundle_path ? " · " + esc(r.bundle_path) : ""}</div>
+      <div class="meta" style="margin-top:6px" title="${esc(r.bundle_path || "")}">${esc(when(r.created))}</div>
       ${r.note ? `<div class="meta">Review: ${esc(r.note)}</div>` : ""}
       <div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">
         <button type="button" class="quiet" data-run-open="${esc(r.id)}">Open run</button>
-        ${r.verdict === "pending" ? `<input type="text" data-run-note="${esc(r.id)}" placeholder="Review note (optional)" aria-label="Review note for run ${esc(r.id)}">
-        <button type="button" class="primary" data-verdict="approved" data-run="${esc(r.id)}">Approve</button>
-        <button type="button" class="quiet" data-verdict="rejected" data-run="${esc(r.id)}">Reject</button>` : ""}
         ${r.verdict === "approved" && ["weekly-contribution-digest", "weekly-project-status"].includes(r.factory) ? `<button type="button" class="quiet" data-file-run="${esc(r.id)}">File as document</button>` : ""}
       </div>
     </div>`).join("");
@@ -663,16 +876,16 @@ function renderHome() {
             <span class="chips">${(item.labels || [[item.label, item.tone]]).map(([label, tone]) => chip(label, tone)).join("")}</span>
           </button>`).join("")}${pendingRuns.map(r => `
           <button type="button" class="row" data-run-open="${esc(r.id)}">
-            <span><strong>Review the ${esc(r.factory)} run</strong><br><small>Factory run · ${esc(when(r.created))}</small></span>
-            <span class="chips">${chip("Needs a verdict", "doing")}</span>
+            <span><strong>Review ${esc(r.factory)}</strong><br><small>Factory run · ${esc(when(r.created))}</small></span>
+            <span class="chips">${chip("Needs verdict", "doing")}</span>
           </button>`).join("")}</div>` : `<div class="empty">${state.q ? "Nothing here matches the filter." : "Nothing waiting. Capture a note, or enjoy the quiet."}</div>`}
       </section>
       <section>
         <div class="section-title">Projects</div>
         <div class="list">${projects.map(projectCard).join("") || `<div class="empty">No projects yet.</div>`}</div>
-        <div class="section-title">Recent runs${filtered.length !== runs.length ? ` (${runs.length} of ${filtered.length})` : ""}</div>
-        ${runRows || `<div class="empty">No factory runs yet.</div>`}
-        ${filtered.length > 6 ? `<button type="button" class="quiet" data-toggle-runs style="margin-top:10px">${state.showAllRuns ? "Show recent only" : `Show all ${filtered.length} runs`}</button>` : ""}
+        <div class="section-title">Recent runs${allFiltered.length !== runs.length ? ` (${runs.length} of ${allFiltered.length})` : ""}</div>
+        ${runRows || `<div class="empty">${pendingRuns.length ? "Pending runs are in Needs you." : "No factory runs yet."}</div>`}
+        ${allFiltered.length > runs.length || state.showAllRuns ? `<button type="button" class="quiet" data-toggle-runs style="margin-top:10px">${state.showAllRuns ? "Show decided only" : `Show all ${allFiltered.length} runs`}</button>` : ""}
       </section>
     </div>`;
 }
@@ -693,32 +906,39 @@ function projectCard(p) {
   </div>`;
 }
 function renderTasks() {
-  const choices = state.snap.choices.task_status;
-  const tasks = state.snap.tasks.filter(match);
+  const rawChoices = state.snap.choices.task_status || ["to-do", "doing", "blocked", "done"];
+  // Left-to-right workflow progression: to-do -> doing -> blocked -> done
+  const order = ["to-do", "doing", "blocked", "done"];
+  const choices = order.filter(s => rawChoices.includes(s)).concat(rawChoices.filter(s => !order.includes(s)));
   const projects = state.snap.projects;
+  const tasks = state.snap.tasks
+    .filter(t => !state.taskProject || t.project === state.taskProject)
+    .filter(match);
   const cols = choices.map(status => {
     const items = tasks.filter(t => (t.status || "to-do") === status);
-    return `<div class="col ${esc(status)}"><h3>${esc(status)} · ${items.length}</h3>${items.map(t => `
+    return `<div class="col ${esc(status)}"><h3><span>${esc(status)}</span><span class="meta">${items.length}</span></h3>${items.length ? items.map(t => `
       <div class="card">
         <button type="button" class="linkish" data-open data-type="task" data-id="${esc(t.id)}">${esc(t.title)}</button>
         <div class="meta">${esc(projectName(t.project))}</div>
         <div style="margin-top:8px">
           <select data-set-status data-id="${esc(t.id)}" aria-label="Status for ${esc(t.title)}">${options(choices, t.status || "to-do")}</select>
         </div>
-      </div>`).join("")}</div>`;
+      </div>`).join("") : `<div class="col-empty">No ${esc(status)} tasks</div>`}</div>`;
   }).join("");
-  const projectOptions = projects.map(p => `<option value="${esc(p.id)}">${esc(p.title)}</option>`).join("");
-  const addTask = `
-    <form class="inline" id="add-task">
-      <input type="text" name="title" placeholder="New task" required aria-label="Task title">
-      <select name="project" aria-label="Project" ${projects.length ? "" : "disabled"}>${projectOptions}</select>
-      <select name="status" aria-label="Status">${options(choices, "to-do")}</select>
-      <button class="primary" type="submit" ${projects.length ? "" : "disabled"}>Add task</button>
-    </form>`;
+  const projOpts = projects.map(p => `<option value="${esc(p.id)}"${state.taskProject === p.id ? " selected" : ""}>${esc(p.title)}</option>`).join("");
+  const toolbar = `
+    <div style="display:flex;justify-content:space-between;align-items:flex-end;gap:12px;flex-wrap:wrap;margin-bottom:16px">
+      <form class="inline" id="add-task" style="margin:0;flex:1">
+        <input type="text" name="title" placeholder="Add a new task…" required aria-label="Task title" style="min-width:200px;flex:1;max-width:340px">
+        <select name="project" aria-label="Project" ${projects.length ? "" : "disabled"}>${projects.map(p => `<option value="${esc(p.id)}"${state.taskProject === p.id ? " selected" : ""}>${esc(p.title)}</option>`).join("")}</select>
+        <select name="status" aria-label="Status">${options(choices, "to-do")}</select>
+        <button class="primary" type="submit" ${projects.length ? "" : "disabled"}>Add task</button>
+      </form>
+      ${projects.length > 1 ? `<label class="field"><span class="field__label">Filter by project</span><select id="task-project-filter" aria-label="Filter tasks by project"><option value="">All projects</option>${projOpts}</select></label>` : ""}
+    </div>`;
   return `
-    ${projects.length ? "" : `<div class="empty">Add a project first — tasks have to belong to one.</div>`}
-    ${tasks.length ? `<div class="board">${cols}</div>` : `<div class="empty">No tasks yet. Add the first one below.</div>`}
-    ${disclose("Add a task", addTask)}`;
+    ${projects.length ? toolbar : `<div class="empty">Add a project first — tasks have to belong to one.</div>`}
+    ${tasks.length ? `<div class="board">${cols}</div>` : `<div class="empty">${state.q || state.taskProject ? "No tasks match the current filter." : "No tasks yet. Add your first task above."}</div>`}`;
 }
 function renderProjects() {
   const items = state.snap.projects.filter(match);
@@ -800,12 +1020,12 @@ function flowTrack(c) {
 }
 function repoSafetyFields(repo) {
   const id = esc(repo.id);
-  const input = (key, label, value) => `<label class="meta">${label}
-    <input type="text" data-set-repo-text data-id="${id}" data-field="${key}" value="${esc(value ?? repo[key] ?? "")}"></label>`;
-  const select = (key, label, values, selected) => `<label class="meta">${label}
-    <select data-set-repo data-id="${id}" data-field="${key}">${options(values, selected)}</select></label>`;
+  const input = (key, label, value) => field(label,
+    `<input type="text" data-set-repo-text data-id="${id}" data-field="${key}" value="${esc(value ?? repo[key] ?? "")}">`);
+  const select = (key, label, values, selected) => field(label,
+    `<select data-set-repo data-id="${id}" data-field="${key}">${options(values, selected)}</select>`);
   const toggle = (key, label) => select(key, label, ["off", "on"], repo[key] ? "on" : "off");
-  return `<div class="inline fields" style="display:flex;gap:8px;flex-wrap:wrap">
+  return `<div class="settings-grid">
     ${input("checks", "Checks command")}
     ${select("checks_isolation", "Checks isolation", ["host", "docker"], repo.checks_isolation || "host")}
     ${input("checks_image", "Checks Docker image")}
@@ -824,20 +1044,51 @@ function renderRepos() {
   const repos = state.snap.repos.filter(match);
   const contribs = (state.snap.pipeline || []).filter(match);
   const choices = state.snap.choices;
+  const tab = state.reposTab === "repos" ? "repos" : "pipeline";
+  const tabBar = `
+    <div class="tablist" role="tablist" focusgroup="tablist nomemory" aria-label="Pipeline and Repos">
+      <button type="button" role="tab" data-repos-tab="pipeline" aria-selected="${tab === "pipeline"}" ${tab === "pipeline" ? 'tabindex="0" focusgroupstart' : 'tabindex="-1"'}>Build pipeline <span class="badge">${contribs.length}</span></button>
+      <button type="button" role="tab" data-repos-tab="repos" aria-selected="${tab === "repos"}" ${tab === "repos" ? 'tabindex="0" focusgroupstart' : 'tabindex="-1"'}>Repos <span class="badge">${repos.length}</span></button>
+    </div>`;
+  if (tab === "repos") {
+    return `${tabBar}
+      <div class="grid">${repos.map(r => `
+        <div class="card" style="display:block">
+          <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;flex-wrap:wrap">
+            <button type="button" class="linkish" data-open data-type="repo" data-id="${esc(r.id)}">${esc(r.title)}</button>
+            <span class="chips">${chip(r.kind || "oss", r.kind === "own" ? "doing" : "")}${chip(r.status || "active", REPO_STATUS_TONE[r.status] || "")}${chip("reach " + (r.factory_reach || "shadow"), REACH_TONE[r.factory_reach] || "")}</span>
+          </div>
+          ${r.url ? `<div class="meta clip" style="margin-top:4px">${esc(r.url)}</div>` : ""}
+          <div class="meta" style="margin-top:4px">Trigger: ${esc(r.factory_trigger || "on-demand")}${r.code_path ? " · local checkout set" : ""}</div>
+          <div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap">
+            <button type="button" class="quiet" data-repo-settings="${esc(r.id)}">Configure</button>
+            <button type="button" class="quiet" data-open data-type="repo" data-id="${esc(r.id)}">Notes</button>
+          </div>
+        </div>`).join("") || `<div class="empty">No repos yet. Add one below or sync GitHub from the Build pipeline tab.</div>`}</div>
+      ${disclose("Add a repo manually", `
+        <form class="inline" id="add-repo" style="margin:0">
+          <input type="text" name="title" placeholder="Repo name" required aria-label="Repo title">
+          <input type="text" name="url" placeholder="https://github.com/owner/name" aria-label="Repo URL" style="min-width:240px">
+          <select name="kind" aria-label="Repo kind">${options(choices.repo_kind, "oss")}</select>
+          <select name="status" aria-label="Repo status">${options(choices.repo_status, "active")}</select>
+          <button class="primary" type="submit">Add repo</button>
+        </form>`, "repos-add-repo")}`;
+  }
   const contribRow = (c) => {
+    const expanded = state.detailId === c.act_id;
     // Approval is the human gate: read the spec first, approve inside it.
     const buttons = (c.actions || []).map(a => a.key === "approve"
-      ? `<button type="button" class="primary" data-toggle-contrib="${esc(c.act_id)}">Review spec</button>`
+      ? `<button type="button" class="${expanded ? "quiet" : "primary"}" data-toggle-contrib="${esc(c.act_id)}">${expanded ? "Hide spec" : "Review spec"}</button>`
       : `<button type="button" class="${a.tone}" data-action="${a.key}" data-id="${esc(c.act_id)}" data-title="${esc(c.title)}">${esc(a.label)}</button>`).join("");
     const ciTone = c.ci === "pass" ? "pass" : c.ci === "fail" ? "fail" : "";
     const running = state.activity && state.activity.contribution === c.act_id;
     const actText = running ? "● " + (state.activity.line || "running…") : "";
     return `
     <div class="card" style="display:block">
-      <button type="button" class="linkish" data-toggle-contrib="${esc(c.act_id)}" aria-expanded="${state.detailId === c.act_id}" style="display:flex;justify-content:space-between;gap:8px;align-items:start;width:100%">
+      <button type="button" class="linkish" data-toggle-contrib="${esc(c.act_id)}" aria-expanded="${expanded}" style="display:flex;justify-content:space-between;gap:8px;align-items:start;width:100%">
         <span style="min-width:0">
           <strong>${esc(c.title)}</strong>
-          <span class="meta" style="display:block">${esc(c.kind)} #${esc(c.number)} · ${esc(c.repo)} · ${esc(ago(c.updated))}</span>
+          <span class="meta" style="display:block">${esc(c.kind)} #${esc(c.number)} · ${esc(repoName(c.repo))} · ${esc(ago(c.updated))}</span>
         </span>
         <span class="chips">${c.ci && c.ci !== "none" ? chip("ci " + c.ci, ciTone) : ""}${c.review && c.review !== "none" ? chip(c.review, "review") : ""}</span>
         <span class="chev" aria-hidden="true"></span>
@@ -872,76 +1123,31 @@ function renderRepos() {
   const other = byStage.other || [];
   const otherHtml = other.length ? `<div class="section-title">Open</div>` + other.map(contribRow).join("") : "";
   const doneHtml = doneList.length ? `<div class="section-title">Done</div>` + doneList.map(contribRow).join("") : "";
-  return `
+  return `${tabBar}
     <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:16px">
       <button type="button" class="quiet" data-sync="0">Sync GitHub</button>
       <button type="button" class="quiet" data-sync="1">Re-index offline</button>
       <button type="button" class="quiet" data-draft-all>Draft all specs</button>
-      <input type="text" id="sync-scope" placeholder="Scope: owner/name, comma-separated (blank = saved/all)" aria-label="Sync scope" style="max-width:300px">
+      <input type="text" id="sync-scope" placeholder="Scope: owner/name (optional)" aria-label="Sync scope" style="min-width:220px;max-width:300px;flex:1">
     </div>
+    ${state.globalActivity ? `<div class="banner" role="status">${esc(state.globalActivity)}</div>` : ""}
     ${contribs.length
-      ? `<div class="section-title">Build pipeline</div>${sections}${otherHtml}${doneHtml}`
+      ? `${sections}${otherHtml}${doneHtml}`
       : `<div class="empty">Nothing in the pipeline yet. Sync GitHub to pull in your open PRs and assigned issues.</div>`}
-    ${disclose("Manage repos · add a repo or issue manually", `
-        <form class="inline" id="add-repo">
-          <input type="text" name="title" placeholder="New repo" required aria-label="Repo title">
-          <input type="text" name="url" placeholder="https://github.com/owner/name" aria-label="Repo URL">
-          <select name="kind" aria-label="Repo kind">${options(choices.repo_kind, "oss")}</select>
-          <select name="status" aria-label="Repo status">${options(choices.repo_status, "active")}</select>
-          <button class="primary" type="submit">Add repo</button>
-        </form>
-        <div class="section-title">Repos</div>
-        <div class="grid">${repos.map(r => `
-          <div class="card" style="display:block">
-            <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;flex-wrap:wrap">
-              <button type="button" class="linkish" data-open data-type="repo" data-id="${esc(r.id)}">${esc(r.title)}</button>
-              <span class="chips">${chip(r.kind || "oss", r.kind === "own" ? "doing" : "")}${chip(r.status || "active", REPO_STATUS_TONE[r.status] || "")}${chip("reach " + (r.factory_reach || "shadow"), REACH_TONE[r.factory_reach] || "")}</span>
-            </div>
-            <details class="reveal">
-              <summary>Settings</summary>
-              <div style="margin-top:8px;display:grid;gap:8px">
-                <div style="display:flex;gap:8px;flex-wrap:wrap">
-                  <select data-set-repo data-id="${esc(r.id)}" data-field="kind" aria-label="Kind for ${esc(r.title)}">${options(choices.repo_kind, r.kind || "oss")}</select>
-                  <select data-set-repo data-id="${esc(r.id)}" data-field="status" aria-label="Status for ${esc(r.title)}">${options(choices.repo_status, r.status || "active")}</select>
-                  <select data-set-repo data-id="${esc(r.id)}" data-field="trigger" aria-label="Trigger for ${esc(r.title)}">${options(choices.factory_trigger, r.factory_trigger || "on-demand")}</select>
-                  <select data-set-repo data-id="${esc(r.id)}" data-field="reach" aria-label="Ceiling for ${esc(r.title)}">${options(choices.factory_reach, r.factory_reach || "shadow")}</select>
-                </div>
-                <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-                  <span class="meta">Auto-publish PR</span>
-                  <select data-set-repo data-id="${esc(r.id)}" data-field="auto_publish" aria-label="Auto-publish for ${esc(r.title)}" style="max-width:110px">${options(["off", "on"], String(r.auto_publish || "").toLowerCase() === "true" ? "on" : "off")}</select>
-                  <span class="meta">Build commits to a branch; only auto-publish opens the PR.</span>
-                </div>
-                <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-                  <span class="meta">Require tests</span>
-                  <select data-set-repo data-id="${esc(r.id)}" data-field="require_tests" aria-label="Require tests for ${esc(r.title)}" style="max-width:110px">${options(["off", "on"], String(r.require_tests || "").toLowerCase() === "false" ? "off" : "on")}</select>
-                  <span class="meta">Anti-slop gate</span>
-                  <select data-set-repo data-id="${esc(r.id)}" data-field="slop_gate" aria-label="Anti-slop gate for ${esc(r.title)}" style="max-width:110px">${options(["off", "on"], String(r.slop_gate || "").toLowerCase() === "false" ? "off" : "on")}</select>
-                  <span class="meta">A build with acceptance criteria must add a failing-then-passing test; new files are checked for anti-slop findings.</span>
-                </div>
-                <div style="display:flex;gap:8px;flex-wrap:wrap">
-                  <input type="text" data-set-repo-text data-id="${esc(r.id)}" data-field="code_path" value="${esc(r.code_path || "")}" placeholder="Local code path for publish" aria-label="Code path for ${esc(r.title)}">
-                  <input type="text" data-set-repo-text data-id="${esc(r.id)}" data-field="default_branch" value="${esc(r.default_branch || "")}" placeholder="Default branch" aria-label="Default branch for ${esc(r.title)}" style="max-width:170px">
-                  <input type="text" data-set-repo-text data-id="${esc(r.id)}" data-field="url" value="${esc(r.url || "")}" placeholder="Repo URL" aria-label="URL for ${esc(r.title)}">
-                  <input type="text" data-set-repo-text data-id="${esc(r.id)}" data-field="notes" value="${esc(r.notes || "")}" placeholder="Short notes" aria-label="Notes for ${esc(r.title)}">
-                </div>
-                ${state.snap.shared_server ? "" : repoSafetyFields(r)}
-              </div>
-            </details>
-          </div>`).join("") || `<div class="empty">No repos yet.</div>`}</div>
-        <form class="stack" id="add-spec">
-          <div class="section-title">Local issue or feature spec</div>
+    ${disclose("Add a local issue or feature spec", `
+        <form class="stack" id="add-spec" style="margin:0">
           <p class="meta">Public file only. Nothing is posted to GitHub. Put private notes in a document.</p>
-          <input type="text" name="title" placeholder="Title" required aria-label="Spec title">
-          <select name="repo" aria-label="Repo" ${repos.length ? "" : "disabled"}>${repos.map(r => `<option value="${esc(r.id)}">${esc(r.title)}</option>`).join("")}</select>
-          <div class="inline" style="margin:0">
-            <input type="number" name="number" min="1" placeholder="Number" required aria-label="Issue or PR number" style="width:120px">
-            <select name="kind" aria-label="Kind">${options(choices.contrib_kind, "issue")}</select>
-            <select name="method" aria-label="Method">${options(choices.method, "spec-kit")}</select>
+          ${field("Title", `<input type="text" name="title" placeholder="Short feature or issue title" required>`)}
+          ${field("Repo", `<select name="repo" ${repos.length ? "" : "disabled"}>${repos.map(r => `<option value="${esc(r.id)}">${esc(r.title)}</option>`).join("")}</select>`)}
+          <div class="inline fields" style="margin:0">
+            ${field("Number", `<input type="number" name="number" min="1" placeholder="123" required style="width:120px">`)}
+            ${field("Kind", `<select name="kind">${options(choices.contrib_kind, "issue")}</select>`)}
+            ${field("Method", `<select name="method">${options(choices.method, "spec-kit")}</select>`)}
           </div>
-          <textarea name="description" placeholder="What and why. No private strategy." aria-label="Spec description"></textarea>
-          <textarea name="criteria" placeholder="One acceptance criterion per line" aria-label="Acceptance criteria"></textarea>
+          ${field("Description", `<textarea name="description" placeholder="What and why. No private strategy."></textarea>`)}
+          ${field("Acceptance criteria", `<textarea name="criteria" placeholder="One acceptance criterion per line"></textarea>`)}
           <div><button class="primary" type="submit" ${repos.length ? "" : "disabled"}>Add to local cache</button></div>
-        </form>`)}`;
+        </form>`, "repos-add-spec")}`;
 }
 function wikiTree(nodes, current, depth, pinned, arrange) {
   return (nodes || []).map(node => {
@@ -996,7 +1202,7 @@ function renderWiki() {
         <button class="quiet" type="button" data-wiki-request-cancel>Cancel</button>
       </div>
     </form>` : "";
-  const nav = `<nav class="wiki-nav" aria-label="Wiki pages">${wikiTree(data.tree, page ? page.path : "", 0, data.pinned, state.wikiArrange)}</nav>`;
+  const nav = `<nav class="wiki-nav" aria-label="Wiki pages">${wikiTree(data.tree, page ? page.path : "overview", 0, data.pinned, state.wikiArrange)}</nav>`;
   if (!page) {
     const start = (data.start || []).map(item => {
       const inner = `<strong>${esc(item.title)}</strong><div class="meta">${esc(item.why)}</div>`;
@@ -1068,7 +1274,8 @@ function renderWiki() {
     </div>`;
 }
 
-function renderInbox() {  const items = state.snap.inbox.filter(match);
+function renderInbox() {
+  const items = state.snap.inbox.filter(match);
   return `
     <form class="stack" id="capture" style="margin-bottom:12px">
       <input type="text" name="title" placeholder="Capture a thought" required maxlength="200" aria-label="Capture title">
@@ -1077,18 +1284,22 @@ function renderInbox() {  const items = state.snap.inbox.filter(match);
         <button class="primary" type="submit">Drop in inbox</button>
       </div>
     </form>
-    <div class="section-title">Waiting${items.length ? ` (${items.length})` : ""}</div>
+    <div class="panel-head"><span class="section-title" style="margin:0">Waiting</span><span class="meta">${items.length}</span></div>
     ${items.length ? `<div class="list">${items.map(item => `
       <div class="card" style="display:block">
-        <button type="button" class="linkish" data-open data-type="inbox" data-id="${esc(item.name)}">${esc(item.name)}</button>
-      <div class="meta">${esc(item.updated)} · ${esc(item.bytes)} bytes</div>
-        <form class="inline" data-triage="${esc(item.name)}" style="margin-top:8px">
-          <input type="text" name="title" placeholder="Title (optional)" aria-label="Filed title for ${esc(item.name)}">
-          <select name="project" aria-label="Project for ${esc(item.name)}">${projectOptions()}</select>
+        <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px">
+          <div style="min-width:0">
+            <button type="button" class="linkish" data-open data-type="inbox" data-id="${esc(item.name)}">${esc(item.title || item.name)}</button>
+            <div class="meta">${esc(item.name)} · ${esc(item.updated)} · ${esc(formatBytes(item.bytes))}</div>
+          </div>
+          <button class="danger" type="button" data-delete-inbox="${esc(item.name)}" aria-label="Delete ${esc(item.title || item.name)}">Delete</button>
+        </div>
+        <form class="inline" data-triage="${esc(item.name)}" style="margin-top:10px;margin-bottom:0">
+          <input type="text" name="title" placeholder="Override title (optional)" aria-label="Filed title for ${esc(item.title || item.name)}">
+          <select name="project" aria-label="Project for ${esc(item.title || item.name)}">${projectOptions()}</select>
           <button class="quiet" type="submit" name="type" value="document">File as document</button>
           <button class="quiet" type="submit" name="type" value="meeting">File as meeting</button>
           <button class="quiet" type="submit" name="type" value="task" ${state.snap.projects.length ? "" : "disabled"}>File as task</button>
-          <button class="quiet" type="button" data-delete-inbox="${esc(item.name)}">Delete</button>
         </form>
       </div>`).join("")}</div>` : `<div class="empty">Inbox is clear.</div>`}
     ${disclose("Import a file",
@@ -1096,7 +1307,7 @@ function renderInbox() {  const items = state.snap.inbox.filter(match);
         <input type="file" name="file" accept=".eml,.ics,.md,.txt" required aria-label="Import a file">
         <button class="quiet" type="submit">Import to inbox</button>
         <span class="meta">.eml, .ics, .md, or .txt. Local only.</span>
-      </form>`)}`;
+      </form>`, "inbox-import")}`;
 }
 function renderImprovements() {
   const items = (state.snap.improvements || []).filter(match);
@@ -1138,23 +1349,25 @@ function renderFactories() {
     .sort((a, b) => (rank.indexOf(a.name) + 1 || 99) - (rank.indexOf(b.name) + 1 || 99) || a.name.localeCompare(b.name));
   const panels = factories.map(f => {
     const prod = (f.prompts || []).find(p => p.status === "production");
-    const draftBox = `<label class="meta"><input type="checkbox" name="generate" value="1"> Draft with model</label>`;
-    let form = `<p class="meta">Assembles a local shadow bundle. Check Draft with model to write output.md. Nothing is posted to GitHub.</p>`;
-    if (f.needs === "project") {
+    const draftBox = `<label class="meta" style="display:inline-flex;gap:6px;align-items:center"><input type="checkbox" name="generate" value="1"> Draft with model</label>`;
+    let form = "";
+    if (f.needs === "contribution") {
+      form = `<p class="meta">Draft → Approve → Build → Publish all live on the <button type="button" class="linkish" data-nav="repos">Pipeline &amp; Repos</button> tab. Use this panel for prompts, evals, and run history.</p>`;
+    } else if (f.needs === "project") {
       const opts = state.snap.projects.map(p => `<option value="${esc(p.id)}">${esc(p.title)}</option>`).join("");
-      form += `<form class="inline" data-factory="${esc(f.name)}" data-needs="project">
-        <select name="project" aria-label="Project for ${esc(f.name)}">${opts}</select>
-        ${draftBox}
-        <button class="primary" type="submit">Assemble shadow</button></form>`;
-    } else if (f.needs === "contribution") {
-      form += `<p class="meta">Turns an approved spec into a branch and PR. Draft → Approve → Build → Publish all live on the <button type="button" class="linkish" data-nav="repos">Repos tab</button> pipeline — open an issue's Details there to read the spec, set build options, or preview the shadow bundle. This panel is for prompts, evals, and run history.</p>`;
+      form = `<p class="meta">Assembles a local shadow bundle. Check Draft with model to write output.md. Nothing is posted to GitHub.</p>
+        <form class="inline" data-factory="${esc(f.name)}" data-needs="project">
+          <select name="project" aria-label="Project for ${esc(f.name)}">${opts}</select>
+          ${draftBox}
+          <button class="primary" type="submit">Assemble shadow</button></form>`;
     } else {
-      form += `<form class="inline" data-factory="${esc(f.name)}" data-needs="none">
-        ${draftBox}
-        <button class="primary" type="submit">Assemble shadow</button></form>`;
+      form = `<p class="meta">Assembles a local shadow bundle. Check Draft with model to write output.md. Nothing is posted to GitHub.</p>
+        <form class="inline" data-factory="${esc(f.name)}" data-needs="none">
+          ${draftBox}
+          <button class="primary" type="submit">Assemble shadow</button></form>`;
     }
     const runs = (f.recent_runs || []).map(r =>
-      `<div class="meta"><button type="button" class="linkish" data-run-open="${esc(r.id)}">${esc(when(r.created))} · ${esc(r.mode)} · ${esc(r.verdict)}</button> · ${esc(r.bundle_path || "")}</div>`
+      `<div class="meta"><button type="button" class="linkish" data-run-open="${esc(r.id)}">${esc(when(r.created))} · ${esc(r.mode)} · ${esc(r.verdict)}</button></div>`
     ).join("");
     const report = state.evals[f.name];
     const evalsBox = report ? `<div class="panel" style="padding:12px 14px;margin-top:10px">
@@ -1169,28 +1382,31 @@ function renderFactories() {
       <button type="button" class="quiet" data-eval-close="${esc(f.name)}">Close evals</button>
     </div>` : "";
     return `<div class="panel" style="padding:14px 16px;margin-bottom:12px">
-      <strong>${esc(f.name)}</strong>
-      <p class="meta" style="margin:4px 0">${esc(f.blurb || BLURBS[f.name] || "Custom factory.")} Needs: ${NEEDS[f.needs] || f.needs}.</p>
-      <div class="chips" style="margin:8px 0">${chip(prod ? prod.version + " production" : "no prompt", prod ? "done" : "")}${chip(f.evals + " evals")}</div>
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;flex-wrap:wrap">
+        <strong>${esc(f.name)}</strong>
+        <div class="chips">${chip(prod ? prod.version + " production" : "no prompt", prod ? "done" : "")}${chip(f.evals + " evals")}</div>
+      </div>
+      <p class="meta" style="margin:4px 0 8px">${esc(f.blurb || BLURBS[f.name] || "Custom factory.")} Needs: ${NEEDS[f.needs] || f.needs}.</p>
       ${form}
       <form class="inline" data-promote="${esc(f.name)}" style="margin-top:8px">
         <select name="version" aria-label="Prompt version for ${esc(f.name)}">${(f.prompts || []).map(p => `<option value="${esc(p.version)}" ${prod && prod.version === p.version ? "selected" : ""}>${esc(p.version)}${prod && prod.version === p.version ? " (production)" : ""}</option>`).join("")}</select>
         <button class="quiet" type="submit" data-promote-button ${prod ? "disabled" : ""}>Promote prompt</button>
         <button type="button" class="quiet" data-evals="${esc(f.name)}">Check evals</button>
-        <button type="button" class="quiet" data-factory-delete="${esc(f.name)}">Delete</button>
+        ${f.shipped ? "" : `<button type="button" class="danger" data-factory-delete="${esc(f.name)}">Delete</button>`}
       </form>
       ${evalsBox}
       ${runs || `<div class="meta">No runs yet.</div>`}
     </div>`;
   }).join("") || `<div class="empty">No factories.</div>`;
   return `
-    <p class="meta" style="margin-bottom:12px">A factory is a named pipeline: assemble a context bundle → draft → review → deliver. Factories draft locally. Only the build lifecycle on Repos publishes to GitHub, and it asks first. Each panel below says what it does and what it reads.</p>
+    <p class="meta" style="margin-bottom:12px">A factory is a named pipeline: assemble a context bundle → draft → review → deliver. Factories draft locally. Only the build lifecycle on Pipeline &amp; Repos publishes to GitHub, and it asks first.</p>
+    ${state.globalActivity ? `<div class="banner" role="status">${esc(state.globalActivity)}</div>` : ""}
     ${panels}
-    ${disclose("Watch · add a factory",
+    ${disclose("Watch · create a custom factory",
       `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
         <button type="button" class="quiet" data-watch>Watch now</button>
         <button type="button" class="quiet" data-watch-build>Watch and build</button>
-        <span class="meta">Watch assembles. Watch and build uses the model, runs checks, and commits locally. Publish and merge are CLI commands.</span>
+        <span class="meta">Watch assembles bundles for watched repos. Watch and build uses the model, runs checks, and commits locally.</span>
       </div>
       <form class="stack" id="new-factory" style="margin:0">
         <div class="section-title">New factory</div>
@@ -1198,7 +1414,7 @@ function renderFactories() {
         <input type="text" name="name" placeholder="factory-name" required maxlength="40" pattern="[a-z][a-z0-9-]*" aria-label="New factory name">
         <input type="text" name="title" placeholder="What it drafts (one line)" required maxlength="80" aria-label="New factory title">
         <div><button class="primary" type="submit">Create factory</button></div>
-      </form>`)}`;
+      </form>`, "factories-watch-new")}`;
 }
 
 function renderSettings() {
@@ -1206,102 +1422,115 @@ function renderSettings() {
   const m = state.snap.model || {configured: false, key_set: false, provider: "", name: "", base_url: "", key_env: "STEAD_MODEL_API_KEY"};
   const actors = (state.snap.actors || []).filter(match);
   const pv = state.snap.model_profiles || {profiles: {}, roles: {}, legacy_build: false, legacy_reviewer: false};
-  const shown = state.settingsToken ? `<div class="banner">New access token, shown once: ${esc(state.settingsToken)}</div>` : "";
-  const accountShown = state.accountPassword ? `<div class="banner">Password for ${esc(state.accountName)}, shown once: ${esc(state.accountPassword)}</div>` : "";
+  const stopped = !!state.snap.factory_stopped;
+  const shown = state.settingsToken
+    ? `<div class="banner"><span>New access token, shown once: <code>${esc(state.settingsToken)}</code></span><button type="button" class="quiet" data-copy="${esc(state.settingsToken)}" data-copy-label="Access token">Copy</button></div>`
+    : "";
+  const accountShown = state.accountPassword
+    ? `<div class="banner"><span>Password for ${esc(state.accountName)}, shown once: <code>${esc(state.accountPassword)}</code></span><button type="button" class="quiet" data-copy="${esc(state.accountPassword)}" data-copy-label="Password">Copy</button></div>`
+    : "";
   const opt = (value, label) => `<option value="${value}" ${m.provider === value ? "selected" : ""}>${label}</option>`;
-  return `
-    ${shown}
-    ${accountShown}
-    <div class="section-title">Model</div>
+  const TABS = [
+    ["models", "Models"],
+    ["factory", "Factory & Schedules"],
+    ["metrics", "Metrics"],
+    ["server", "Server & People"],
+    ["maintenance", "Maintenance"],
+  ];
+  const tab = TABS.some(t => t[0] === state.settingsTab) ? state.settingsTab : "models";
+  const tabBar = `
+    <div class="tablist" role="tablist" focusgroup="tablist nomemory" aria-label="Settings sections">
+      ${TABS.map(([id, label]) =>
+        `<button type="button" role="tab" id="stab-${id}" data-settings-tab="${id}" aria-selected="${tab === id}" ${tab === id ? 'tabindex="0" focusgroupstart' : 'tabindex="-1"'}>${esc(label)}</button>`
+      ).join("")}
+    </div>`;
+
+  let body = "";
+  if (tab === "models") {
+    body = `
+    <div class="section-title" style="margin-top:0">Default model</div>
     <div class="panel" style="padding:14px 16px;margin-bottom:16px">
-      <strong>${m.configured ? esc(m.provider) + " · " + esc(m.name) : "No model"}</strong>
-      <p class="meta">Factories stay offline until you check Draft with model. Key ${m.key_set ? "set (" + esc(m.key_from) + ")" : "not set"}. Prefer ${esc(m.key_env)}. It is not written into context/.</p>
+      <strong>${m.configured ? esc(m.provider) + " · " + esc(m.name) : "No model configured"}</strong>
+      <p class="meta">Factories stay offline until you check Draft with model. Key ${m.key_set ? "set (" + esc(m.key_from) + ")" : "not set"}. Prefer ${esc(m.key_env)}. It is never written into context/.</p>
       <form class="stack" id="set-model">
-        ${field("Provider", `<select name="provider">${(state.snap.choices.model_provider || []).map(p => opt(p.id, p.label)).join("")}</select>`)}
-        ${field("Model name", `<input type="text" name="name" placeholder="e.g. llama3.1:8b" required value="${esc(m.name)}">`)}
-        ${field("Base URL <span class=\"meta\">optional</span>", `<input type="text" name="base_url" placeholder="Your endpoint’s /v1 address" value="${esc(m.base_url)}">`)}
-        ${field("Call timeout, seconds <span class=\"meta\">optional</span>", `<input type="text" name="call_timeout" inputmode="numeric" placeholder="300" value="${esc(m.call_timeout || "")}">`)}
-        ${field("Context window, tokens <span class=\"meta\">optional</span>", `<input type="text" name="context" inputmode="numeric" placeholder="0 = unset" value="${esc(m.context || "")}">`)}
-        <div class="inline" style="margin:0">
-          ${field("Input $/1M <span class=\"meta\">optional</span>", `<input type="number" name="input_price" min="0" step="0.01" placeholder="0" value="${esc(m.input_price_per_mtok || "")}" style="width:7em">`)}
-          ${field("Output $/1M <span class=\"meta\">optional</span>", `<input type="number" name="output_price" min="0" step="0.01" placeholder="0" value="${esc(m.output_price_per_mtok || "")}" style="width:7em">`)}
+        <div class="settings-grid">
+          ${field("Provider", `<select name="provider">${(state.snap.choices.model_provider || []).map(p => opt(p.id, p.label)).join("")}</select>`)}
+          ${field("Model name", `<input type="text" name="name" placeholder="e.g. llama3.1:8b" required value="${esc(m.name)}">`)}
+          ${field("Base URL <span class=\"meta\">optional</span>", `<input type="text" name="base_url" placeholder="Endpoint /v1 address" value="${esc(m.base_url)}">`)}
           ${field("API key env <span class=\"meta\">optional</span>", `<input type="text" name="api_key_env" placeholder="STEAD_MODEL_API_KEY" value="${esc(m.key_env || "")}">`)}
+          ${field("Call timeout, seconds <span class=\"meta\">optional</span>", `<input type="text" name="call_timeout" inputmode="numeric" placeholder="300" value="${esc(m.call_timeout || "")}">`)}
+          ${field("Context window, tokens <span class=\"meta\">optional</span>", `<input type="text" name="context" inputmode="numeric" placeholder="0 = unset" value="${esc(m.context || "")}">`)}
+          ${field("Input $/1M <span class=\"meta\">optional</span>", `<input type="number" name="input_price" min="0" step="0.01" placeholder="0" value="${esc(m.input_price_per_mtok || "")}">`)}
+          ${field("Output $/1M <span class=\"meta\">optional</span>", `<input type="number" name="output_price" min="0" step="0.01" placeholder="0" value="${esc(m.output_price_per_mtok || "")}">`)}
         </div>
         ${field("API key", `<input type="password" name="api_key" placeholder="Leave blank to keep the saved key" autocomplete="off">`)}
-        <div><button class="primary" type="submit">Save model</button></div>
+        <div class="inline" style="margin:4px 0 0">
+          <button class="primary" type="submit">Save model</button>
+          <button type="button" class="quiet" data-model-test>Test connection</button>
+          <button type="button" class="quiet" data-model-list>List models</button>
+        </div>
       </form>
-      <div class="inline" style="margin-top:8px">
-        <button type="button" class="quiet" data-model-test>Test connection</button>
-        <button type="button" class="quiet" data-model-list>List models</button>
-      </div>
       <div class="meta" id="model-test-result" style="margin-top:6px"></div>
     </div>
-    <div class="section-title">Model profiles</div>
+    <div class="section-title">Model profiles &amp; role bindings</div>
     <div class="panel" style="padding:14px 16px;margin-bottom:16px">
-      <p class="meta">Bind jobs to saved connections. A blank binding uses the model above. build = implementation loop · draft = spec/plan · review = independent reviewer · address = review-fixing.</p>
-      <div class="stack" style="margin-top:8px">
-        ${Object.keys(pv.roles || {}).map(role => `
-          <div class="inline" style="margin:0">
-            <span class="meta" style="min-width:72px">${esc(role)}</span>
-            <select data-model-role="${esc(role)}" aria-label="Role ${esc(role)}">
-              <option value="">default</option>
-              ${Object.keys(pv.profiles || {}).map(p => `<option value="${esc(p)}" ${(pv.roles || {})[role] === p ? "selected" : ""}>${esc(p)}</option>`).join("")}
-            </select>
-          </div>`).join("")}
+      <p class="meta">Bind specific jobs to saved connections. A blank binding falls back to the default model above. <strong>build</strong> = implementation loop · <strong>draft</strong> = spec/plan · <strong>review</strong> = independent reviewer · <strong>address</strong> = review fixes.</p>
+      <div class="settings-grid" style="margin:10px 0">
+        ${Object.keys(pv.roles || {}).map(role =>
+          field(role, `<select data-model-role="${esc(role)}" aria-label="Role ${esc(role)}">
+            <option value="">default</option>
+            ${Object.keys(pv.profiles || {}).map(p => `<option value="${esc(p)}" ${(pv.roles || {})[role] === p ? "selected" : ""}>${esc(p)}</option>`).join("")}
+          </select>`)).join("")}
       </div>
-      <div class="chips" style="margin:8px 0">
-        ${Object.entries(pv.profiles || {}).map(([name, p]) => `<span class="chip">${esc(name)} · ${esc(p.provider)} ${esc(p.name)} <button type="button" class="quiet" data-model-edit="${esc(name)}" aria-label="Edit ${esc(name)}">edit</button> <button type="button" class="quiet" data-model-remove="${esc(name)}" aria-label="Remove ${esc(name)}">remove</button></span>`).join("") || `<span class="meta">No saved profiles.</span>`}
+      <div class="chips" style="margin:10px 0">
+        ${Object.entries(pv.profiles || {}).map(([name, p]) => `<span class="chip">${esc(name)} · ${esc(p.provider)} ${esc(p.name)} <button type="button" class="quiet" data-model-edit="${esc(name)}" aria-label="Edit ${esc(name)}" style="min-height:24px;padding:0 6px;margin-left:4px">edit</button> <button type="button" class="danger" data-model-remove="${esc(name)}" aria-label="Remove ${esc(name)}" style="min-height:24px;padding:0 6px">remove</button></span>`).join("") || `<span class="meta">No saved profiles yet.</span>`}
       </div>
-      <form class="stack" id="add-model">
-        ${field("Profile name", `<input type="text" name="profile" placeholder="e.g. local" required>`)}
-        ${field("Provider", `<select name="provider">${(state.snap.choices.model_provider || []).map(p => `<option value="${esc(p.id)}">${esc(p.label)}</option>`).join("")}</select>`)}
-        ${field("Model name", `<input type="text" name="name" placeholder="e.g. gpt-4.1-mini" required>`)}
-        ${field("Base URL <span class=\"meta\">optional</span>", `<input type="text" name="base_url" placeholder="Your endpoint’s /v1 address">`)}
-        ${field("API key env <span class=\"meta\">optional</span>", `<input type="text" name="api_key_env" placeholder="STEAD_MODEL_API_KEY">`)}
-        ${field("Call timeout, seconds <span class=\"meta\">optional</span>", `<input type="text" name="call_timeout" inputmode="numeric" placeholder="300">`)}
-        ${field("Context window, tokens <span class=\"meta\">optional</span>", `<input type="text" name="context" inputmode="numeric" placeholder="0 = unset">`)}
-        <div class="inline" style="margin:0">
-          ${field("Input $/1M <span class=\"meta\">optional</span>", `<input type="number" name="input_price" min="0" step="0.01" placeholder="0" style="width:7em">`)}
-          ${field("Output $/1M <span class=\"meta\">optional</span>", `<input type="number" name="output_price" min="0" step="0.01" placeholder="0" style="width:7em">`)}
+      <form class="stack" id="add-model" style="margin-top:12px">
+        ${field("Profile name", `<input type="text" name="profile" placeholder="e.g. local-fast" required>`)}
+        <div class="settings-grid">
+          ${field("Provider", `<select name="provider">${(state.snap.choices.model_provider || []).map(p => `<option value="${esc(p.id)}">${esc(p.label)}</option>`).join("")}</select>`)}
+          ${field("Model name", `<input type="text" name="name" placeholder="e.g. gpt-4.1-mini" required>`)}
+          ${field("Base URL <span class=\"meta\">optional</span>", `<input type="text" name="base_url" placeholder="Endpoint /v1 address">`)}
+          ${field("API key env <span class=\"meta\">optional</span>", `<input type="text" name="api_key_env" placeholder="STEAD_MODEL_API_KEY">`)}
+          ${field("Call timeout, seconds <span class=\"meta\">optional</span>", `<input type="text" name="call_timeout" inputmode="numeric" placeholder="300">`)}
+          ${field("Context window, tokens <span class=\"meta\">optional</span>", `<input type="text" name="context" inputmode="numeric" placeholder="0 = unset">`)}
+          ${field("Input $/1M <span class=\"meta\">optional</span>", `<input type="number" name="input_price" min="0" step="0.01" placeholder="0">`)}
+          ${field("Output $/1M <span class=\"meta\">optional</span>", `<input type="number" name="output_price" min="0" step="0.01" placeholder="0">`)}
         </div>
         ${field("API key", `<input type="password" name="api_key" placeholder="Leave blank to keep the saved key" autocomplete="off">`)}
         <div><button class="quiet" type="submit">Save profile</button></div>
       </form>
-    </div>
-    <div class="section-title">Factory</div>
+    </div>`;
+  } else if (tab === "factory") {
+    const fReach = (state.snap.factory || {}).reach || "shadow";
+    body = `
+    <div class="section-title" style="margin-top:0">Factory defaults &amp; kill switch</div>
     <div class="panel" style="padding:14px 16px;margin-bottom:16px">
-      <strong>Software factory</strong>
-      <p class="meta">Install default is ${esc((state.snap.factory || {}).trigger || "on-demand")} / ${esc((state.snap.factory || {}).reach || "shadow")}. A repo can be lower or, if it says so, merge. Merge is never inherited. Saving these defaults pushes nothing.</p>
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px">
+        <strong>Software factory</strong>
+        ${chip(stopped ? "Builds stopped" : "Builds active", stopped ? "fail" : "done")}
+      </div>
+      <p class="meta">Install default is <strong>${esc((state.snap.factory || {}).trigger || "on-demand")}</strong> / <strong>${esc(fReach)}</strong> (${esc(REACH_DESC[fReach] || "")}). A repo can set a lower ceiling or opt into merge explicitly. Saving defaults pushes nothing.</p>
       <form class="inline fields" id="set-factory">
         ${field("Trigger", `<select name="trigger">${options(state.snap.choices.factory_trigger, (state.snap.factory || {}).trigger || "on-demand")}</select>`)}
-        ${field("Default reach", `<select name="reach">${options(state.snap.choices.factory_reach_install, (state.snap.factory || {}).reach || "shadow")}</select>`)}
+        ${field("Default reach", `<select name="reach">${options(state.snap.choices.factory_reach_install, fReach)}</select>`)}
         ${field("Build minutes", `<input type="number" name="build_minutes" min="1" max="1440" placeholder="240" value="${esc((state.snap.factory || {}).build_minutes || 240)}" style="width:6.5em">`)}
         ${field("Builds/day", `<input type="number" name="max_builds_per_day" min="0" max="100" placeholder="3" value="${esc((state.snap.factory || {}).max_builds_per_day ?? 3)}" style="width:5.5em">`)}
         ${field("Max tokens", `<input type="number" name="max_tokens_per_build" min="0" placeholder="10000000" value="${esc((state.snap.factory || {}).max_tokens_per_build ?? 10000000)}" style="width:7.5em">`)}
         ${field("Max USD", `<input type="number" name="max_cost_per_build_usd" min="0" step="0.01" placeholder="0" value="${esc((state.snap.factory || {}).max_cost_per_build_usd ?? 0)}" style="width:5.5em">`)}
         <button class="primary" type="submit">Save factory default</button>
       </form>
-      <div class="inline" style="margin-top:8px">
-        <button type="button" class="quiet" data-stop>Stop builds</button>
-        <button type="button" class="quiet" data-start>Resume builds</button>
-        <span class="meta">Stop halts builds and watched runs between steps.</span>
+      <div class="inline" style="margin-top:8px;margin-bottom:0">
+        ${stopped
+          ? `<button type="button" class="primary" data-start>Resume builds</button>`
+          : `<button type="button" class="danger" data-stop>Stop builds</button>`}
+        <span class="meta">${stopped ? "Builds are paused between steps (.stead-stop is present)." : "Stop halts active builds and watched runs between steps."}</span>
       </div>
     </div>
-    <div class="section-title">Metrics</div>
-    <div class="panel" style="padding:14px 16px;margin-bottom:16px">
-      <strong>Build ledger</strong>
-      <p class="meta">The dogfood numbers: specs built, merged, correct, and the failure rate.</p>
-      <div class="inline fields" style="margin:0">
-        <input type="text" id="metrics-repo" placeholder="Repo id (optional)" aria-label="Filter metrics by repo" style="max-width:220px">
-        <input type="text" id="metrics-since" placeholder="Since YYYY-MM-DD" aria-label="Filter metrics since date" style="max-width:170px">
-        <button type="button" class="quiet" data-metrics>Show metrics</button>
-      </div>
-      <div id="metrics-result" style="margin-top:8px"></div>
-    </div>
-    <div class="section-title">Capture and schedule</div>
+    <div class="section-title">Schedules &amp; capture webhook</div>
     <div class="panel" style="padding:14px 16px;margin-bottom:16px">
       <strong>Weekly job</strong>
-      <p class="meta">Read-only sync, a digest if the cache changed, a maintenance draft${state.scheduleProject ? ", and " + esc(state.scheduleProject) + "'s status" : ""}. Nothing is pushed.</p>
+      <p class="meta">Read-only sync, a digest if the cache changed, a maintenance draft${state.scheduleProject ? ", and " + esc(projectName(state.scheduleProject)) + "'s status" : ""}. Nothing is pushed.</p>
       <div class="inline fields" style="margin:0">
         ${field("Status project", `<select id="schedule-project"><option value="">No status project</option>${state.snap.projects.map(p => `<option value="${esc(p.id)}" ${state.scheduleProject === p.id ? "selected" : ""}>${esc(p.title)}</option>`).join("")}</select>`)}
         <button type="button" class="quiet" data-schedule="show">Show command</button>
@@ -1311,7 +1540,7 @@ function renderSettings() {
     </div>
     <div class="panel" style="padding:14px 16px;margin-bottom:16px">
       <strong>Monitor cadence</strong>
-      <p class="meta">Read-only sync, an auto-draft of new specs, then a watched build + publish. Nothing merges unless reach: merge.</p>
+      <p class="meta">Read-only sync, auto-draft of new specs, then a watched build + publish. Nothing merges unless the repo says reach: merge.</p>
       <div class="inline fields" style="margin:0">
         ${field("Interval", `<select id="schedule-interval">
           <option value="">Off</option>
@@ -1326,51 +1555,76 @@ function renderSettings() {
       <strong>Capture webhook</strong>
       <p class="meta">${(state.snap.hook || {}).set ? "A webhook token is set. POST /hook with X-Stead-Hook writes one inbox note." : "No webhook token. Enable it to let a scheduler drop notes into inbox/."} It never runs a factory.</p>
       <button type="button" class="quiet" data-hook>${(state.snap.hook || {}).set ? "Rotate webhook token" : "Enable webhook"}</button>
-      ${state.hookToken ? `<div class="banner">Webhook token, shown once: ${esc(state.hookToken)}</div>` : ""}
-    </div>
-    <div class="section-title">Server</div>
+      ${state.hookToken ? `<div class="banner" style="margin-top:8px"><span>Webhook token, shown once: <code>${esc(state.hookToken)}</code></span><button type="button" class="quiet" data-copy="${esc(state.hookToken)}" data-copy-label="Webhook token">Copy</button></div>` : ""}
+    </div>`;
+  } else if (tab === "metrics") {
+    body = `
+    <div class="section-title" style="margin-top:0">Build ledger</div>
     <div class="panel" style="padding:14px 16px;margin-bottom:16px">
-      <strong>Index</strong>
-      <p class="meta">state.db is an index. Rebuilding it reads context/ again and keeps runs and prompt promotions; resetting drops and recreates all tables.</p>
-      <div style="display:flex;gap:8px;flex-wrap:wrap">
-        <button type="button" class="quiet" data-init>Rebuild index</button>
-        <button type="button" class="quiet" data-init-reset>Reset index &amp; runs</button>
-        <button type="button" class="quiet" data-doctor>Run doctor</button>
+      <strong>Build outcomes &amp; correctness</strong>
+      <p class="meta">Track how many specs were built, merged, verified correct, or failed. Mark recent builds to keep your accuracy rate honest.</p>
+      <div class="inline fields" style="margin:0">
+        ${field("Repo ID <span class=\"meta\">optional</span>", `<input type="text" id="metrics-repo" placeholder="e.g. repo-org-name" style="max-width:220px">`)}
+        ${field("Since <span class=\"meta\">optional</span>", `<input type="text" id="metrics-since" placeholder="YYYY-MM-DD" style="max-width:170px">`)}
+        <button type="button" class="primary" data-metrics>Load metrics</button>
       </div>
-      <div class="meta" id="doctor-result" style="margin-top:6px"></div>
-    </div>
+      <div id="metrics-result" style="margin-top:12px"></div>
+    </div>`;
+  } else if (tab === "server") {
+    body = `
+    <div class="section-title" style="margin-top:0">Deployment mode</div>
     <div class="panel" style="padding:14px 16px;margin-bottom:16px">
-      <strong>${d.deployment === "multi" ? "Shared server" : "This computer"}</strong>
-      <p class="meta">Bind ${esc(d.bind)} · port ${esc(d.port)} · token ${d.token_set ? "set" : "not set"} · ${(state.snap.accounts || []).length} sign-in${(state.snap.accounts || []).length === 1 ? "" : "s"}${state.snap.signed_in ? " · signed in as " + esc(state.snap.signed_in) : ""}. A normal cockpit stays on loopback. A shared server asks each person to sign in.</p>
+      <strong>${d.deployment === "multi" ? "Shared server" : "This computer (local only)"}</strong>
+      <p class="meta">Bind ${esc(d.bind)} · port ${esc(d.port)} · token ${d.token_set ? "set" : "not set"} · ${(state.snap.accounts || []).length} sign-in${(state.snap.accounts || []).length === 1 ? "" : "s"}${state.snap.signed_in ? " · signed in as " + esc(state.snap.signed_in) : ""}. Local mode stays on this machine; shared server asks each person to sign in.</p>
       <div style="display:flex;gap:8px;flex-wrap:wrap">
-        <button type="button" class="quiet" data-deploy="single">Use this computer</button>
-        <button type="button" class="quiet" data-deploy="multi">Use a shared server</button>
+        <button type="button" class="${d.deployment !== "multi" ? "primary" : "quiet"}" data-deploy="single">Use this computer</button>
+        <button type="button" class="${d.deployment === "multi" ? "primary" : "quiet"}" data-deploy="multi">Use a shared server</button>
         <button type="button" class="quiet" data-rotate-token ${d.deployment === "multi" ? "" : "disabled"}>Rotate token</button>
         ${d.deployment === "multi" && state.snap.signed_in ? `<button type="button" class="quiet" data-signout>Sign out</button>` : ""}
       </div>
     </div>
-    <div class="section-title">People</div>
+    <div class="section-title">People &amp; actors</div>
     <div class="panel" style="padding:14px 16px;margin-bottom:16px">
-    <form class="inline fields" id="add-account">
-      ${field("Sign-in name", `<input type="text" name="name" placeholder="e.g. sam" required>`)}
-      ${field("Signs as actor", `<select name="actor" ${(state.snap.actors || []).length ? "" : "disabled"}>${noneOption(state.snap.actors || [], "Add an actor first")}${(state.snap.actors || []).map(a => `<option value="${esc(a.id)}">${esc(a.title)}</option>`).join("")}</select>`)}
-      <button class="primary" type="submit" ${(state.snap.actors || []).length ? "" : "disabled"}>Add sign-in</button>
-    </form>
-    ${(state.snap.accounts || []).length ? `<div class="list">${state.snap.accounts.map(a => `<div class="row"><span><strong>${esc(a.name)}</strong><br><small>${esc(a.actor)}</small></span><span>${chip("sign-in")}<button type="button" class="quiet" data-account-reset="${esc(a.name)}">Reset password</button></span></div>`).join("")}</div>` : ""}
-    <form class="inline fields" id="use-actor">
-      ${field("Write as", `<select name="id" ${(state.snap.actors || []).length ? "" : "disabled"}>${noneOption(state.snap.actors || [], "No actors yet")}${(state.snap.actors || []).map(a => `<option value="${esc(a.id)}" ${state.snap.actor === a.id ? "selected" : ""}>${esc(a.title)}</option>`).join("")}</select>`)}
-      <button class="quiet" type="submit" ${(state.snap.actors || []).length ? "" : "disabled"}>Write as this actor</button>
-      <span class="meta">${state.snap.actor ? "Stamping " + esc(state.snap.actor) : "No actor selected. Writes are unstamped."}</span>
-    </form>
-    <form class="inline fields" id="add-actor">
-      ${field("New actor", `<input type="text" name="title" placeholder="Person or agent name" required>`)}
-      ${field("Kind", `<select name="kind"><option value="human">human</option><option value="agent">agent</option></select>`)}
-      <button class="primary" type="submit">Add actor</button>
-    </form>
+      <p class="meta" style="margin-top:0">Step 1: Add the people or agents who write in this workspace. Step 2: Pick who you write as locally (or add shared-server sign-ins).</p>
+      <form class="inline fields" id="add-actor">
+        ${field("New actor", `<input type="text" name="title" placeholder="Person or agent name" required>`)}
+        ${field("Kind", `<select name="kind"><option value="human">human</option><option value="agent">agent</option></select>`)}
+        <button class="primary" type="submit">Add actor</button>
+      </form>
+      <form class="inline fields" id="use-actor">
+        ${field("Write as", `<select name="id" ${(state.snap.actors || []).length ? "" : "disabled"}>${noneOption(state.snap.actors || [], "Add an actor first")}${(state.snap.actors || []).map(a => `<option value="${esc(a.id)}" ${state.snap.actor === a.id ? "selected" : ""}>${esc(a.title)}</option>`).join("")}</select>`)}
+        <button class="quiet" type="submit" ${(state.snap.actors || []).length ? "" : "disabled"}>Write as this actor</button>
+        <span class="meta">${state.snap.actor ? "Currently stamping " + esc(objectTitle("actor", state.snap.actor)) : "No actor selected. Edits are unstamped."}</span>
+      </form>
+      <form class="inline fields" id="add-account" style="margin-bottom:0">
+        ${field("Shared-server sign-in name", `<input type="text" name="name" placeholder="e.g. sam" required>`)}
+        ${field("Signs as actor", `<select name="actor" ${(state.snap.actors || []).length ? "" : "disabled"}>${noneOption(state.snap.actors || [], "Add an actor first")}${(state.snap.actors || []).map(a => `<option value="${esc(a.id)}">${esc(a.title)}</option>`).join("")}</select>`)}
+        <button class="quiet" type="submit" ${(state.snap.actors || []).length ? "" : "disabled"}>Add sign-in</button>
+      </form>
+      ${(state.snap.accounts || []).length ? `<div class="list" style="margin-top:12px">${state.snap.accounts.map(a => `<div class="row"><span><strong>${esc(a.name)}</strong><br><small>${esc(objectTitle("actor", a.actor))}</small></span><span class="chips">${chip("sign-in")}<button type="button" class="quiet" data-account-reset="${esc(a.name)}">Reset password</button></span></div>`).join("")}</div>` : ""}
     </div>
     ${actors.length ? `<div class="list">${actors.map(a => `
       <div class="row"><span><strong>${esc(a.title)}</strong><br><small>${esc(a.id)}</small></span>${chip(a.kind || "human")}</div>`).join("")}</div>`
       : `<div class="empty">No actors yet. Add the humans and agents who will write in this checkout.</div>`}`;
+  } else {
+    body = `
+    <div class="section-title" style="margin-top:0">Index &amp; health checks</div>
+    <div class="panel" style="padding:14px 16px;margin-bottom:16px">
+      <strong>SQLite index &amp; doctor</strong>
+      <p class="meta">state.db is a rebuildable index over your markdown files. Rebuilding re-reads context/ and keeps runs and prompt promotions.</p>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button type="button" class="quiet" data-init>Rebuild index</button>
+        <button type="button" class="quiet" data-doctor>Run doctor</button>
+      </div>
+      <div class="meta" id="doctor-result" style="margin-top:8px"></div>
+    </div>
+    <div class="panel danger-zone" style="padding:14px 16px;margin-bottom:16px">
+      <strong>Danger zone</strong>
+      <p class="meta">Resetting drops and recreates state.db tables, clearing logged factory runs and resetting prompt promotions. Markdown files in context/ are untouched.</p>
+      <button type="button" class="danger" data-init-reset>Reset index &amp; runs</button>
+    </div>`;
+  }
+  return `${shown}${accountShown}${tabBar}<div role="tabpanel" aria-labelledby="stab-${tab}">${body}</div>`;
 }
 const RENDER = {
   home: renderHome, tasks: renderTasks, projects: renderProjects,
@@ -1380,14 +1634,14 @@ const RENDER = {
 };
 function renderWelcome() {
   return `<div class="welcome">
-    <h2>Welcome</h2>
-    <p>This install is empty. Name the first project. Then choose who this copy is for. Spec Kit can wait.</p>
+    <h2>Welcome to Stead</h2>
+    <p>Create your first project to set up this workspace. Everything is saved as plain Markdown files you own.</p>
     <form class="stack" id="welcome">
-      <input type="text" name="title" placeholder="Project title" required aria-label="Project title" autofocus>
-      <input type="text" name="url" placeholder="https://github.com/owner/name (optional)" aria-label="GitHub URL">
-      <label><input type="radio" name="deployment" value="single" checked> This computer. Stays on loopback. No login.</label>
-      <label><input type="radio" name="deployment" value="multi"> Shared server. Docker, access token, several people.</label>
-      <div><button class="primary" type="submit">Start</button></div>
+      ${field("Project title", `<input type="text" name="title" placeholder="e.g. My App" required autofocus>`)}
+      ${field("GitHub URL <span class=\"meta\">optional</span>", `<input type="text" name="url" placeholder="https://github.com/owner/name">`)}
+      <label style="display:flex;gap:8px;align-items:baseline"><input type="radio" name="deployment" value="single" checked> <span><strong>Just me on this computer</strong> — private, local-only, no sign-in needed.</span></label>
+      <label style="display:flex;gap:8px;align-items:baseline"><input type="radio" name="deployment" value="multi"> <span><strong>Shared team server</strong> — Docker deployment with sign-ins and an access token.</span></label>
+      <div style="margin-top:8px"><button class="primary" type="submit">Create workspace</button></div>
     </form>
   </div>`;
 }
@@ -1431,15 +1685,36 @@ function renderMarkdown(src) {
     if (!lines.length) continue;
     const fence = lines[0].match(/^\u0000(\d+)\u0000$/);
     if (fence && lines.length === 1) { html += fences[+fence[1]]; continue; }
-    const heading = lines[0].match(/^(#{1,3}) (.+)$/);
+    if (lines.length === 1 && /^(-{3,}|\*{3,}|_{3,})$/.test(lines[0].trim())) {
+      html += "<hr>";
+      continue;
+    }
+    const heading = lines[0].match(/^(#{1,6}) (.+)$/);
     if (heading && lines.length === 1) {
       const n = heading[1].length;
       html += `<h${n} id="${headingId(heading[2])}">${inline(heading[2])}</h${n}>`;
       continue;
     }
-    const items = lines.map(line => line.match(/^\s*[-*] \[[ xX]\] (.+)$/) || line.match(/^\s*[-*] (.+)$/));
-    if (items.every(Boolean)) {
-      html += "<ul>" + items.map(item => "<li>" + inline(item[1]) + "</li>").join("") + "</ul>";
+    if (lines.every(line => /^\s*>\s?/.test(line))) {
+      html += "<blockquote>" + lines.map(l => inline(l.replace(/^\s*>\s?/, ""))).join("<br>") + "</blockquote>";
+      continue;
+    }
+    const checkItems = lines.map(line => line.match(/^\s*[-*] \[([ xX])\] (.+)$/));
+    if (checkItems.every(Boolean)) {
+      html += '<ul class="checklist">' + checkItems.map(item => {
+        const done = item[1].toLowerCase() === "x";
+        return `<li><span class="chk${done ? " checked" : ""}" aria-label="${done ? "Completed" : "Not completed"}">${done ? "☑" : "☐"}</span><span>${inline(item[2])}</span></li>`;
+      }).join("") + "</ul>";
+      continue;
+    }
+    const ulItems = lines.map(line => line.match(/^\s*[-*] (.+)$/));
+    if (ulItems.every(Boolean)) {
+      html += "<ul>" + ulItems.map(item => "<li>" + inline(item[1]) + "</li>").join("") + "</ul>";
+      continue;
+    }
+    const olItems = lines.map(line => line.match(/^\s*\d+[.)] (.+)$/));
+    if (olItems.every(Boolean)) {
+      html += "<ol>" + olItems.map(item => "<li>" + inline(item[1]) + "</li>").join("") + "</ol>";
       continue;
     }
     html += "<p>" + inline(lines.join(" ")) + "</p>";
@@ -1505,21 +1780,23 @@ function contributionDetail(data, title, id) {
   const buildOptions = ["approved", "built", "published"].includes(stage) ? `
     <details data-build-options style="margin-top:10px">
       <summary class="meta">Build options</summary>
-      <div class="inline" style="margin-top:8px">
-        <input type="number" name="max_minutes" min="1" max="1440" placeholder="Minutes" aria-label="Build minutes" style="width:6.5em">
-        <input type="number" name="max_steps" min="1" placeholder="Steps" aria-label="Max steps" style="width:5.5em">
-        <input type="number" name="max_tokens" min="0" placeholder="Tokens" aria-label="Max tokens" style="width:6.5em">
-        <input type="number" name="max_cost" min="0" step="0.01" placeholder="USD" aria-label="Max cost" style="width:6em">
+      <div class="inline fields" style="margin-top:8px">
+        ${field("Minutes", `<input type="number" name="max_minutes" min="1" max="1440" placeholder="240" style="width:6.5em">`)}
+        ${field("Max steps", `<input type="number" name="max_steps" min="1" placeholder="auto" style="width:5.5em">`)}
+        ${field("Max tokens", `<input type="number" name="max_tokens" min="0" placeholder="default" style="width:6.5em">`)}
+        ${field("Max USD", `<input type="number" name="max_cost" min="0" step="0.01" placeholder="0" style="width:6em">`)}
+        ${field("Reach", `<select name="reach" aria-label="Reach (repo limit: ${esc(ceiling)})">${(state.snap.choices.factory_reach || []).map(r => `<option value="${esc(r)}"${r === ceiling ? " selected" : ""}>${esc(r)}</option>`).join("")}</select>`)}
+      </div>
+      <div class="inline" style="margin-top:4px;margin-bottom:0">
         <label class="meta" style="display:inline-flex;gap:4px;align-items:center"><input type="checkbox" name="resume"> Resume</label>
         <label class="meta" style="display:inline-flex;gap:4px;align-items:center"><input type="checkbox" name="retry"> Retry</label>
         <label class="meta" style="display:inline-flex;gap:4px;align-items:center"><input type="checkbox" name="wait"> Wait CI</label>
-        <label class="meta" style="display:inline-flex;gap:6px;align-items:center">Reach <select name="reach" aria-label="Reach (repo limit: ${esc(ceiling)})">${(state.snap.choices.factory_reach || []).map(r => `<option value="${esc(r)}"${r === ceiling ? " selected" : ""}>${esc(r)}</option>`).join("")}</select></label>
         <button type="button" class="quiet" data-assemble="${esc(actId)}">Preview bundle</button>
       </div>
       <div data-build-lock="${esc(actId)}" style="margin-top:8px"></div>
     </details>` : "";
-  let body = data.body || "";
-  const dup = body.match(/^#\s+(.+)\n+/);
+  let body = String(data.body || "").trimStart();
+  const dup = body.match(/^#\s+(.+?)(?:\r?\n+|$)/);
   if (dup && dup[1].trim() === String(title).trim()) body = body.slice(dup[0].length);
   return `
     <div class="contrib-detail">
@@ -1558,7 +1835,13 @@ async function runSearch(q) {
       <div class="panel-head"><span class="section-title" style="margin:0">Search: “${esc(q)}” · ${results.length} ${results.length === 1 ? "match" : "matches"}</span>
         <button type="button" class="quiet" data-search-close>Close search</button></div>
       ${results.length
-        ? `<div class="list">${results.map(r => `<button type="button" class="row" data-open data-type="${esc(r.type)}" data-id="${esc(r.id)}"><span><strong>${esc(r.path)}</strong><br><small>${esc(r.snippet)}</small></span></button>`).join("")}</div>`
+        ? `<div class="list">${results.map(r => {
+            const title = r.title || objectTitle(r.type, r.id);
+            return `<button type="button" class="row" data-open data-type="${esc(r.type)}" data-id="${esc(r.id)}">
+              <span><strong>${esc(title)}</strong><br><small>${esc(r.snippet)}</small></span>
+              <span class="chips">${chip(TYPE_LABEL[r.type] || r.type)}</span>
+            </button>`;
+          }).join("")}</div>`
         : `<div class="empty">No object mentions “${esc(q)}”. Try a shorter word.</div>`}`;
   } catch (err) {
     out.innerHTML = `<div class="empty">Search failed: ${esc(err.message)}</div>`;
@@ -1576,8 +1859,15 @@ function noneOption(list, text) {
   return list.length ? "" : `<option value="">${text}</option>`;
 }
 function setExpanded() {
-  document.querySelectorAll("button.linkish[data-toggle-contrib]").forEach(b =>
-    b.setAttribute("aria-expanded", String(b.dataset.toggleContrib === state.detailId)));
+  document.querySelectorAll("[data-toggle-contrib]").forEach(b => {
+    const isOpen = b.dataset.toggleContrib === state.detailId;
+    if (b.classList.contains("linkish")) {
+      b.setAttribute("aria-expanded", String(isOpen));
+    } else if (b.textContent === "Review spec" || b.textContent === "Hide spec") {
+      b.textContent = isOpen ? "Hide spec" : "Review spec";
+      b.className = isOpen ? "quiet" : "primary";
+    }
+  });
 }
 function slotFor(id) {
   const nodes = document.querySelectorAll("[data-slot]");
@@ -1608,76 +1898,149 @@ async function toggleContrib(id) {
   }
 }
 
-async function openReader(type, id) {
+function setReaderDirty(dirty) {
+  state.dirty = !!dirty;
   const panel = document.getElementById("reader");
-  state.opener = document.activeElement;
-  state.dirty = false;
-  panel.hidden = false;
-  panel.setAttribute("role", "dialog");
-  panel.setAttribute("aria-modal", "true");
-  panel.setAttribute("aria-label", "Note");
-  panel.innerHTML = `<button type="button" class="quiet" id="close-reader">Close</button><p class="meta">Loading…</p>`;
+  if (panel) panel.setAttribute("closedby", state.dirty ? "none" : "any");
+}
+function showReaderPanel(label) {
+  const panel = document.getElementById("reader");
+  panel.setAttribute("aria-label", label || "Details");
+  setReaderDirty(false);
+  if (!panel.open) panel.showModal();
+  return panel;
+}
+function renderReaderObject() {
+  const panel = document.getElementById("reader");
+  const cur = state.readerObj;
+  if (!cur) return;
+  const { type, id, data } = cur;
+  let body = String(data.body || "").trimStart();
+  const h1 = body.match(/^#\s+(.+?)(?:\r?\n+|$)/);
+  const title = data.title || (h1 ? h1[1].trim() : data.name);
+  if (h1 && h1[1].trim() === String(title).trim()) body = body.slice(h1[0].length);
+  const editable = ["project", "task", "document", "meeting"].includes(type);
+  const editing = editable && state.readerMode === "edit";
+  const contrib = type === "contribution" ? contributionDetail(data, title, id) : "";
+  const path = data.path ? `<div class="meta">${esc(data.path)}</div>` : "";
+  const roll = data.rollup ? `
+    <div class="panel" style="padding:12px 14px;margin-top:12px">
+      <strong>Rollup</strong>
+      <div class="chips" style="margin:8px 0">${Object.entries(data.rollup.counts).map(([key, n]) =>
+        chip(key + " " + n, key === "done" ? "done" : key === "blocked" ? "fail" : key === "doing" ? "doing" : "")).join("")}${chip(data.rollup.documents + " docs")}${chip(data.rollup.meetings + " meetings")}</div>
+      ${data.rollup.runs.length ? `<div style="display:flex;gap:6px;flex-wrap:wrap">${data.rollup.runs.map(r =>
+        `<button type="button" class="quiet" data-run-open="${esc(r.id)}">run ${esc(r.id)} · ${esc(r.factory)} · ${esc(r.verdict)}</button>`).join("")}</div>`
+        : `<div class="meta">No factory runs for this project yet.</div>`}
+    </div>` : "";
+  const deletable = ["project", "task", "document", "meeting", "repo", "actor", "contribution"].includes(type);
+  const danger = deletable && !editing ? `
+    <div class="panel danger-zone" style="padding:12px 14px;margin-top:20px">
+      <strong>Delete ${esc(type)}</strong>
+      <p class="meta">Removes the file from context/. Git history keeps the previous versions.</p>
+      <button type="button" class="danger" data-delete-object="${esc(data.id || id)}" data-delete-type="${esc(type)}">Delete ${esc(type)}</button>
+    </div>` : "";
+  const mainBody = editing ? `
+    <p class="dirty-notice" id="reader-dirty-msg" role="alert">You have unsaved changes. Save them or discard to close.</p>
+    <form class="stack" id="save-object" data-type="${esc(type)}" data-id="${esc(data.id || id)}" data-orig-title="${esc(title)}">
+      ${field("Title", `<input type="text" name="title" value="${esc(title)}" required>`)}
+      ${field("Markdown body", `<textarea name="body" rows="14">${esc(data.body || "")}</textarea>`)}
+      <div class="inline" style="margin-top:4px;justify-content:flex-end">
+        <button type="button" class="quiet" data-reader-cancel>Cancel</button>
+        <button type="submit" class="primary">Save changes</button>
+      </div>
+    </form>` : `
+    ${contrib ? contrib : `<div class="reader-body">${renderMarkdown(body || "_No notes yet._")}</div>`}
+    ${roll}
+    ${danger}`;
+  panel.innerHTML = `
+    <div class="drawer-head">
+      <div style="min-width:0">
+        <h1 id="reader-title">${esc(title)}</h1>
+        ${path}
+      </div>
+      <div class="drawer-actions">
+        ${editable && !editing ? `<button type="button" class="quiet" data-reader-edit>Edit</button>` : ""}
+        ${type === "repo" ? `<button type="button" class="quiet" data-repo-settings="${esc(data.id || id)}">Configure</button>` : ""}
+        <button type="button" class="quiet" id="close-reader">Close</button>
+      </div>
+    </div>
+    ${mainBody}`;
+  panel.setAttribute("aria-labelledby", "reader-title");
+  hydrateBuildLock(panel);
+  if (editing) {
+    const inp = panel.querySelector('#save-object input[name="title"]');
+    if (inp) inp.focus();
+  }
+}
+async function openReader(type, id) {
+  const panel = showReaderPanel("Note");
+  state.readerMode = "read";
+  state.readerObj = null;
+  panel.innerHTML = `<div class="drawer-head"><h1 id="reader-title">Loading…</h1><button type="button" class="quiet" id="close-reader">Close</button></div>`;
   try {
     const data = type === "inbox"
       ? await api("/api/inbox?name=" + encodeURIComponent(id))
       : await api("/api/object?type=" + encodeURIComponent(type) + "&id=" + encodeURIComponent(id));
-    const title = data.title || data.name;
-    let body = data.body || "";
-    const dup = body.match(/^#\s+(.+)\n+/);
-    if (dup && dup[1].trim() === String(title).trim()) body = body.slice(dup[0].length);
-    const editable = ["project", "task", "document", "meeting"].includes(type);
-    const editor = editable ? `
-      <form id="save-title" data-type="${esc(type)}" data-id="${esc(data.id || id)}" class="inline" style="margin-top:12px">
-        <input type="text" name="title" value="${esc(title)}" aria-label="Title" required>
-        <button class="quiet" type="submit">Rename</button>
-      </form>
-      <form id="save-body" data-type="${esc(type)}" data-id="${esc(data.id || id)}" style="margin-top:8px">
-        <div class="section-title">Edit</div>
-        <textarea name="body" aria-label="Note body">${esc(data.body || "")}</textarea>
-        <div><button class="primary" type="submit">Save note</button></div>
-      </form>` : "";
-    const contrib = type === "contribution" ? contributionDetail(data, title, id) : "";
-    const path = data.path ? `<div class="meta">${esc(data.path)}</div>` : "";
-    const roll = data.rollup ? `
-      <div class="panel" style="padding:12px 14px;margin-top:12px">
-        <strong>Rollup</strong>
-        <div class="chips" style="margin:8px 0">${Object.entries(data.rollup.counts).map(([key, n]) =>
-          chip(key + " " + n, key === "done" ? "done" : key === "blocked" ? "fail" : key === "doing" ? "doing" : "")).join("")}${chip(data.rollup.documents + " docs")}${chip(data.rollup.meetings + " meetings")}</div>
-        ${data.rollup.runs.length ? `<div style="display:flex;gap:6px;flex-wrap:wrap">${data.rollup.runs.map(r =>
-          `<button type="button" class="quiet" data-run-open="${esc(r.id)}">run ${esc(r.id)} · ${esc(r.factory)} · ${esc(r.verdict)}</button>`).join("")}</div>`
-          : `<div class="meta">No factory runs for this project yet.</div>`}
-      </div>` : "";
-    const deletable = ["project", "task", "document", "meeting", "repo", "actor", "contribution"].includes(type);
-    const danger = deletable ? `
-      <div class="panel" style="padding:12px 14px;margin-top:12px">
-        <strong>Delete</strong>
-        <p class="meta">Removes the file. Git history keeps the old text.</p>
-        <button type="button" class="quiet" data-delete-object="${esc(data.id || id)}" data-delete-type="${esc(type)}">Delete ${esc(type)}</button>
-      </div>` : "";
-    panel.innerHTML = `
-      <button type="button" class="quiet" id="close-reader">Close</button>
-      ${path}
-      <h3>${esc(title)}</h3>
-      ${contrib ? contrib : `<div class="reader-body">${renderMarkdown(body)}</div>`}
-      ${roll}
-      ${editor}
-      ${danger}`;
-    const close = panel.querySelector("#close-reader");
-    if (close) close.focus();
-    hydrateBuildLock(panel);
+    state.readerObj = { type, id, data };
+    renderReaderObject();
   } catch (err) {
-    panel.innerHTML = `<button type="button" class="quiet" id="close-reader">Close</button><p>${esc(err.message)}</p>`;
+    panel.innerHTML = `<div class="drawer-head"><h1 id="reader-title">Error</h1><button type="button" class="quiet" id="close-reader">Close</button></div><p>${esc(err.message)}</p>`;
   }
 }
-function closeReader() {
+function openRepoSettings(repoId) {
+  const r = ((state.snap && state.snap.repos) || []).find(x => x.id === repoId);
+  if (!r) { toast("Repo not found"); return; }
+  const choices = state.snap.choices;
+  const reach = r.factory_reach || "shadow";
+  const panel = showReaderPanel("Configure " + r.title);
+  state.readerObj = { type: "repo-settings", id: r.id, data: r };
+  panel.innerHTML = `
+    <div class="drawer-head">
+      <div style="min-width:0">
+        <h1 id="reader-title">${esc(r.title)} · Settings</h1>
+        <div class="meta">Changes save automatically when you change a field.</div>
+      </div>
+      <div class="drawer-actions">
+        <button type="button" class="quiet" id="close-reader">Done</button>
+      </div>
+    </div>
+    <div class="section-title" style="margin-top:0">General</div>
+    <div class="settings-grid">
+      ${field("Kind", `<select data-set-repo data-id="${esc(r.id)}" data-field="kind">${options(choices.repo_kind, r.kind || "oss")}</select>`)}
+      ${field("Status", `<select data-set-repo data-id="${esc(r.id)}" data-field="status">${options(choices.repo_status, r.status || "active")}</select>`)}
+      ${field("Repo URL", `<input type="text" data-set-repo-text data-id="${esc(r.id)}" data-field="url" value="${esc(r.url || "")}" placeholder="https://github.com/owner/name">`)}
+      ${field("Default branch", `<input type="text" data-set-repo-text data-id="${esc(r.id)}" data-field="default_branch" value="${esc(r.default_branch || "")}" placeholder="main">`)}
+      ${field("Local code path", `<input type="text" data-set-repo-text data-id="${esc(r.id)}" data-field="code_path" value="${esc(r.code_path || "")}" placeholder="Path to local git checkout">`)}
+      ${field("Notes", `<input type="text" data-set-repo-text data-id="${esc(r.id)}" data-field="notes" value="${esc(r.notes || "")}" placeholder="Short repo note">`)}
+    </div>
+    <div class="section-title">Autonomy &amp; build gates</div>
+    <p class="meta" style="margin-top:0">${esc(REACH_DESC[reach] || "")}</p>
+    <div class="settings-grid">
+      ${field("Trigger", `<select data-set-repo data-id="${esc(r.id)}" data-field="trigger">${options(choices.factory_trigger, r.factory_trigger || "on-demand")}</select>`)}
+      ${field("Reach ceiling", `<select data-set-repo data-id="${esc(r.id)}" data-field="reach">${options(choices.factory_reach, reach)}</select>`)}
+      ${field("Auto-publish PR", `<select data-set-repo data-id="${esc(r.id)}" data-field="auto_publish">${options(["off", "on"], String(r.auto_publish || "").toLowerCase() === "true" ? "on" : "off")}</select>`)}
+      ${field("Require tests", `<select data-set-repo data-id="${esc(r.id)}" data-field="require_tests">${options(["off", "on"], String(r.require_tests || "").toLowerCase() === "false" ? "off" : "on")}</select>`)}
+      ${field("Anti-slop gate", `<select data-set-repo data-id="${esc(r.id)}" data-field="slop_gate">${options(["off", "on"], String(r.slop_gate || "").toLowerCase() === "false" ? "off" : "on")}</select>`)}
+    </div>
+    ${state.snap.shared_server ? `<p class="meta" style="margin-top:16px">Execution and safety fields are read-only on a shared server.</p>` : `<div class="section-title">Containment &amp; safety</div>${repoSafetyFields(r)}`}`;
+  panel.setAttribute("aria-labelledby", "reader-title");
+}
+async function closeReader(force) {
   const panel = document.getElementById("reader");
-  if (state.dirty && panel.querySelector("textarea") &&
-      !confirm("Close without saving?")) return;
-  state.dirty = false;
-  panel.hidden = true;
-  panel.removeAttribute("role");
-  panel.removeAttribute("aria-modal");
-  if (state.opener && state.opener.focus) state.opener.focus();
+  if (!panel || !panel.open) return;
+  if (!force && state.dirty) {
+    const ok = await confirmDialog({
+      title: "Discard unsaved changes?",
+      message: "Your edits haven't been saved yet.",
+      confirmLabel: "Discard",
+      danger: true,
+    });
+    if (!ok) return;
+  }
+  setReaderDirty(false);
+  state.readerObj = null;
+  state.readerMode = "read";
+  panel.close();
 }
 function hydrateBuildLock(rootEl) {
   const lockCtl = rootEl && rootEl.querySelector("[data-build-lock]");
@@ -1700,70 +2063,157 @@ function renderBuildLock(el, cid, info) {
   const who = parts.length ? ": " + parts.join(" · ") : "";
   el.innerHTML = `
     <span class="meta" style="color:var(--color-bad)">Build lock held${esc(who)} — ${live ? "a build may be running" : "looks stale"}.</span>
-    <button type="button" class="quiet" data-lock-remove="${esc(cid)}" data-live="${live ? "1" : "0"}">Remove lock</button>`;
+    <button type="button" class="danger" data-lock-remove="${esc(cid)}" data-live="${live ? "1" : "0"}">Remove lock</button>`;
 }
 document.addEventListener("input", (event) => {
-  if (event.target.closest("#reader") && event.target.tagName === "TEXTAREA") state.dirty = true;
+  if (event.target.closest("#save-object") && (event.target.tagName === "TEXTAREA" || event.target.tagName === "INPUT")) {
+    setReaderDirty(true);
+  }
 });
 async function openRun(id) {
-  const panel = document.getElementById("reader");
-  state.opener = document.activeElement;
-  state.dirty = false;
-  panel.hidden = false;
-  panel.setAttribute("role", "dialog");
-  panel.setAttribute("aria-modal", "true");
-  panel.setAttribute("aria-label", "Factory run " + id);
-  panel.innerHTML = `<button type="button" class="quiet" id="close-reader">Close</button><p class="meta">Loading…</p>`;
+  const panel = showReaderPanel("Factory run " + id);
+  state.readerObj = { type: "run", id };
+  panel.innerHTML = `<div class="drawer-head"><h1 id="reader-title">Loading…</h1><button type="button" class="quiet" id="close-reader">Close</button></div>`;
   try {
     const r = await api("/api/run?id=" + encodeURIComponent(id));
     const block = (label, text) => text
-      ? `<details style="margin-top:10px"><summary>${esc(label)}</summary><pre style="overflow:auto"><code>${esc(text)}</code></pre></details>`
+      ? `<details style="margin-top:10px"><summary class="meta">${esc(label)}</summary><pre style="overflow:auto"><code>${esc(text)}</code></pre></details>`
       : "";
+    const verdictPanel = r.verdict === "pending" ? `
+      <div class="panel" style="padding:12px 14px;margin:12px 0">
+        <strong>Review verdict</strong>
+        <div class="inline" style="margin:8px 0 0">
+          <input type="text" data-run-note="${esc(r.id)}" placeholder="Review note (optional)" aria-label="Review note for run ${esc(r.id)}" style="flex:1;min-width:180px">
+          <button type="button" class="primary" data-verdict="approved" data-run="${esc(r.id)}">Approve</button>
+          <button type="button" class="danger" data-verdict="rejected" data-run="${esc(r.id)}">Reject</button>
+        </div>
+      </div>` : (r.verdict === "approved" && ["weekly-contribution-digest", "weekly-project-status"].includes(r.factory)
+        ? `<div style="margin:10px 0"><button type="button" class="primary" data-file-run="${esc(r.id)}">File as document</button></div>`
+        : "");
     panel.innerHTML = `
-      <button type="button" class="quiet" id="close-reader">Close</button>
-      <h3>${esc(r.factory)}</h3>
-      <div class="meta">run ${esc(r.id)} · ${esc(r.task_ref)} · ${esc(r.prompt_version)} · ${esc(r.mode)} · ${esc(r.created)}</div>
-      <div class="chips" style="margin:10px 0">${chip(r.verdict, r.verdict === "approved" || r.verdict === "pass" ? "done" : r.verdict === "rejected" || r.verdict === "fail" ? "fail" : "doing")}</div>
+      <div class="drawer-head">
+        <div style="min-width:0">
+          <h1 id="reader-title">${esc(r.factory)}</h1>
+          <div class="meta">run ${esc(r.id)} · ${esc(r.task_ref)} · ${esc(r.prompt_version)} · ${esc(r.mode)} · ${esc(when(r.created))}</div>
+        </div>
+        <div class="drawer-actions">
+          <button type="button" class="quiet" id="close-reader">Close</button>
+        </div>
+      </div>
+      <div class="chips" style="margin:0 0 10px">${chip(r.verdict, r.verdict === "approved" || r.verdict === "pass" ? "done" : r.verdict === "rejected" || r.verdict === "fail" ? "fail" : "doing")}</div>
+      ${verdictPanel}
       ${r.note ? `<div class="banner">Review note: ${esc(r.note)}</div>` : ""}
       <div class="reader-body">${renderMarkdown(r.draft || "_No draft yet. Run with --generate, or paste one with run log._")}</div>
       ${block("Prompt", r.prompt)}
       ${block("Bundle", r.bundle)}`;
+    panel.setAttribute("aria-labelledby", "reader-title");
   } catch (err) {
-    panel.innerHTML = `<button type="button" class="quiet" id="close-reader">Close</button><p>${esc(err.message)}</p>`;
+    panel.innerHTML = `<div class="drawer-head"><h1 id="reader-title">Error</h1><button type="button" class="quiet" id="close-reader">Close</button></div><p>${esc(err.message)}</p>`;
   }
 }
-document.addEventListener("keydown", (event) => {
-  if (event.key === "Escape") { closeReader(); return; }
-  if (event.key !== "Tab") return;
-  const panel = document.getElementById("reader");
-  if (panel.hidden) return;
-  const nodes = Array.from(panel.querySelectorAll(
-    'button, [href], input, textarea, select, [tabindex]:not([tabindex="-1"])'
-  )).filter(node => !node.disabled && node.offsetParent !== null);
-  if (!nodes.length) return;
-  const first = nodes[0];
-  const last = nodes[nodes.length - 1];
-  if (event.shiftKey && document.activeElement === first) {
+// Unsaved-changes guard when Esc is pressed inside #reader, plus Safari light-dismiss fallback.
+document.getElementById("reader").addEventListener("cancel", (event) => {
+  if (state.dirty) {
     event.preventDefault();
-    last.focus();
-  } else if (!event.shiftKey && document.activeElement === last) {
-    event.preventDefault();
-    first.focus();
+    const notice = document.getElementById("reader-dirty-msg");
+    if (notice) notice.classList.add("visible");
+    closeReader(false);
   }
 });
+document.getElementById("reader").addEventListener("close", () => {
+  setReaderDirty(false);
+  state.readerObj = null;
+  state.readerMode = "read";
+});
+if (!("closedBy" in HTMLDialogElement.prototype)) {
+  const outside = (e, dlg) => {
+    const r = dlg.getBoundingClientRect();
+    return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+  };
+  for (const dlg of document.querySelectorAll("dialog")) {
+    let pressedOutside = false;
+    dlg.addEventListener("pointerdown", (e) => { pressedOutside = outside(e, dlg); });
+    dlg.addEventListener("pointerup", (e) => {
+      if (pressedOutside && outside(e, dlg) && dlg.getAttribute("closedby") === "any") dlg.close();
+    });
+  }
+}
 
 document.querySelector(".skip").addEventListener("click", (event) => {
   event.preventDefault();
   document.getElementById("content").focus();
 });
+document.body.addEventListener("toggle", (event) => {
+  const det = event.target;
+  if (det && det.tagName === "DETAILS" && det.dataset.discloseKey) {
+    if (det.open) state.openDetails.add(det.dataset.discloseKey);
+    else state.openDetails.delete(det.dataset.discloseKey);
+  }
+}, true);
 document.body.addEventListener("click", async (event) => {
+  if (event.target.closest("#nav-toggle")) {
+    const sidebar = document.getElementById("sidebar");
+    setMobileNav(!(sidebar && sidebar.classList.contains("nav-open")));
+    return;
+  }
+  if (event.target.closest("#toast-close")) {
+    document.getElementById("toast").hidden = true;
+    clearTimeout(toast._t);
+    return;
+  }
+  const copyBtn = event.target.closest("[data-copy]");
+  if (copyBtn) {
+    await copyText(copyBtn.dataset.copy, copyBtn.dataset.copyLabel);
+    return;
+  }
+  const settingsTab = event.target.closest("[data-settings-tab]");
+  if (settingsTab) {
+    state.settingsTab = settingsTab.dataset.settingsTab;
+    render();
+    const active = document.querySelector(`[data-settings-tab="${state.settingsTab}"]`);
+    if (active) active.focus();
+    return;
+  }
+  const reposTab = event.target.closest("[data-repos-tab]");
+  if (reposTab) {
+    state.reposTab = reposTab.dataset.reposTab;
+    render();
+    const active = document.querySelector(`[data-repos-tab="${state.reposTab}"]`);
+    if (active) active.focus();
+    return;
+  }
+  const repoSettingsBtn = event.target.closest("[data-repo-settings]");
+  if (repoSettingsBtn) {
+    openRepoSettings(repoSettingsBtn.dataset.repoSettings);
+    return;
+  }
+  if (event.target.closest("[data-reader-edit]")) {
+    state.readerMode = "edit";
+    renderReaderObject();
+    return;
+  }
+  if (event.target.closest("[data-reader-cancel]")) {
+    if (state.dirty) {
+      const ok = await confirmDialog({ title: "Discard unsaved changes?", message: "Your edits haven't been saved yet.", confirmLabel: "Discard", danger: true });
+      if (!ok) return;
+    }
+    setReaderDirty(false);
+    state.readerMode = "read";
+    renderReaderObject();
+    return;
+  }
   const lockRemove = event.target.closest("[data-lock-remove]");
   if (lockRemove) {
     const cid = lockRemove.dataset.lockRemove;
     const live = lockRemove.dataset.live === "1";
-    if (!confirm(live
-      ? "A build process may still be running (the lock's pid is alive). Remove the lock anyway? Only do this if you are sure no build is running."
-      : "Remove the build lock? Only do this if no build is running.")) return;
+    if (!(await confirmDialog({
+      title: "Remove build lock?",
+      message: live
+        ? "A build process may still be running (the lock's PID is alive). Remove the lock anyway? Only do this if you are sure no build is running."
+        : "Remove the build lock? Only do this if no build is running.",
+      confirmLabel: "Remove lock",
+      danger: true,
+    }))) return;
     try {
       lockRemove.disabled = true;
       await api("/api/build/lock/remove", {method: "POST", body: JSON.stringify({contribution: cid, force: live})});
@@ -1779,11 +2229,15 @@ document.body.addEventListener("click", async (event) => {
   if (verdict) {
     try {
       const note = verdict.parentElement && verdict.parentElement.querySelector("[data-run-note]");
+      const runId = Number(verdict.dataset.run);
       await api("/api/run/verdict", {method: "POST", body: JSON.stringify({
-        id: Number(verdict.dataset.run), verdict: verdict.dataset.verdict, output: note ? note.value : "",
+        id: runId, verdict: verdict.dataset.verdict, output: note ? note.value : "",
       })});
       toast(verdict.dataset.verdict === "approved" ? "Run approved" : "Run rejected");
       await load();
+      if (document.getElementById("reader").open && state.readerObj && state.readerObj.type === "run") {
+        await openRun(runId);
+      }
     } catch (err) {
       toast(err.message);
     }
@@ -1793,6 +2247,8 @@ document.body.addEventListener("click", async (event) => {
   if (draftAll) {
     try {
       draftAll.disabled = true;
+      state.globalActivity = "Drafting specs with the model…";
+      render();
       const result = await awaitTask("/api/spec/draft-all", {}, "Draft all specs");
       const drafted = result.drafted || [];
       const skipped = result.skipped || [];
@@ -1802,7 +2258,9 @@ document.body.addEventListener("click", async (event) => {
     } catch (err) {
       toast(err.message);
     } finally {
+      state.globalActivity = "";
       draftAll.disabled = false;
+      render();
     }
     return;
   }
@@ -1846,7 +2304,12 @@ document.body.addEventListener("click", async (event) => {
   }
   const remove = event.target.closest("[data-delete-inbox]");
   if (remove) {
-    if (!confirm("Delete this inbox note? This does not touch context/.")) return;
+    if (!(await confirmDialog({
+      title: "Delete inbox note?",
+      message: "This removes the note from inbox/. Files in context/ are untouched.",
+      confirmLabel: "Delete",
+      danger: true,
+    }))) return;
     try {
       await api("/api/inbox/delete", {method: "POST", body: JSON.stringify({name: remove.dataset.deleteInbox})});
       toast("Inbox note deleted");
@@ -1858,7 +2321,11 @@ document.body.addEventListener("click", async (event) => {
   }
   const acceptImprove = event.target.closest("[data-improve-accept]");
   if (acceptImprove) {
-    if (!confirm("Accept this improvement? Data types are applied now; code becomes a task.")) return;
+    if (!(await confirmDialog({
+      title: "Accept improvement?",
+      message: "Eval cases and prompts are applied immediately; code proposals are filed as a task.",
+      confirmLabel: "Accept",
+    }))) return;
     try {
       const result = await api("/api/improve/accept", {method: "POST", body: JSON.stringify({name: acceptImprove.dataset.improveAccept})});
       toast("Accepted: " + (result.title || "") + " → " + (result.path || ""));
@@ -1868,7 +2335,12 @@ document.body.addEventListener("click", async (event) => {
   }
   const rejectImprove = event.target.closest("[data-improve-reject]");
   if (rejectImprove) {
-    if (!confirm("Reject this improvement?")) return;
+    if (!(await confirmDialog({
+      title: "Reject improvement?",
+      message: "This dismisses the proposed improvement.",
+      confirmLabel: "Reject",
+      danger: true,
+    }))) return;
     try {
       await api("/api/improve/reject", {method: "POST", body: JSON.stringify({name: rejectImprove.dataset.improveReject})});
       toast("Rejected");
@@ -1880,7 +2352,13 @@ document.body.addEventListener("click", async (event) => {
   if (editImprove) {
     const name = editImprove.dataset.improveEdit;
     const item = (state.snap.improvements || []).find(i => i.name === name);
-    const change = prompt("Edit the proposed change:", item ? item.change : "");
+    const change = await promptDialog({
+      title: "Edit proposed change",
+      message: item ? item.title : "",
+      value: item ? item.change : "",
+      multiline: true,
+      confirmLabel: "Save change",
+    });
     if (change === null) return;
     try {
       await api("/api/improve/edit", {method: "POST", body: JSON.stringify({name, change})});
@@ -1900,18 +2378,28 @@ document.body.addEventListener("click", async (event) => {
   if (removeObject) {
     const type = removeObject.dataset.deleteType;
     const id = removeObject.dataset.deleteObject;
-    if (!confirm("Delete " + type + " " + id + "? Git history keeps the old text.")) return;
+    if (!(await confirmDialog({
+      title: "Delete " + type + "?",
+      message: "Remove " + objectTitle(type, id) + "? Git history keeps the previous versions.",
+      confirmLabel: "Delete",
+      danger: true,
+    }))) return;
     try {
       await api("/api/object/delete", {method: "POST", body: JSON.stringify({type, id})});
       toast("Deleted " + id);
-      closeReader();
+      await closeReader(true);
       await load();
     } catch (err) {
-      if (/still has/i.test(err.message) && confirm(err.message + "\n\nDelete it anyway?")) {
+      if (/still has/i.test(err.message) && (await confirmDialog({
+        title: "Force delete " + type + "?",
+        message: err.message + "\n\nDelete it anyway?",
+        confirmLabel: "Delete anyway",
+        danger: true,
+      }))) {
         try {
           await api("/api/object/delete", {method: "POST", body: JSON.stringify({type, id, force: true})});
           toast("Deleted " + id);
-          closeReader();
+          await closeReader(true);
           await load();
         } catch (forced) { toast(forced.message); }
       } else {
@@ -1937,7 +2425,11 @@ document.body.addEventListener("click", async (event) => {
   }
   const approveSpec = event.target.closest("[data-approve-spec]");
   if (approveSpec) {
-    if (!confirm("Approve this spec body for building? Any later edit will need re-approval.")) return;
+    if (!(await confirmDialog({
+      title: "Approve spec?",
+      message: "Approve this spec body for building? Any later edit will need re-approval.",
+      confirmLabel: "Approve spec",
+    }))) return;
     try {
       const result = await api("/api/spec/approve", {method: "POST", body: JSON.stringify({
         contribution: approveSpec.dataset.approveSpec,
@@ -1958,11 +2450,19 @@ document.body.addEventListener("click", async (event) => {
         await awaitTask("/api/spec/draft", {contribution: id, redraft: act === "redraft"}, act === "redraft" ? "Redraft spec" : "Draft spec", logFor(actionBtn));
         toast(act === "redraft" ? "Redrafted. Re-approve before building." : "Drafted. Now approve it.");
       } else if (act === "approve") {
-        if (!confirm("Approve this spec body for building? Any later edit needs re-approval.")) return;
+        if (!(await confirmDialog({
+          title: "Approve spec?",
+          message: "Approve this spec body for building? Any later edit needs re-approval.",
+          confirmLabel: "Approve",
+        }))) return;
         const approved = await api("/api/spec/approve", {method: "POST", body: JSON.stringify({contribution: id})});
         toast(approved && approved.warning ? "Spec approved (" + approved.warning + ")" : "Spec approved");
       } else if (act === "build") {
-        if (!confirm("Build " + title + " with the model? It plans, runs checks, and commits to a branch. It opens a pull request only if this repo is set to auto-publish — otherwise use Publish.")) return;
+        if (!(await confirmDialog({
+          title: "Start model build?",
+          message: "Build " + title + " with the model? It plans, runs checks, and commits to a branch. It opens a pull request only if this repo is set to auto-publish — otherwise use Publish.",
+          confirmLabel: "Start build",
+        }))) return;
         const payload = {contribution: id};
         const detail = actionBtn.closest(".contrib-detail");
         if (detail) {
@@ -1993,31 +2493,53 @@ document.body.addEventListener("click", async (event) => {
           toast(where);
         }
       } else if (act === "publish") {
-        if (!confirm("Publish a pull request for this spec? This pushes a branch and opens a PR on GitHub.")) return;
+        if (!(await confirmDialog({
+          title: "Publish pull request?",
+          message: "This pushes an isolated branch and opens a PR on GitHub. It never merges.",
+          confirmLabel: "Publish PR",
+        }))) return;
         const published = await api("/api/factory/publish", {method: "POST", body: JSON.stringify({contribution: id, confirm: true})});
         state.results[id] = { ok: true, text: "Pull request opened" + (published && published.url ? ": " + published.url : ".") };
         toast("Published");
       } else if (act === "comment") {
-        if (!confirm("Post a comment on the issue linking the PR?")) return;
+        if (!(await confirmDialog({
+          title: "Post GitHub comment?",
+          message: "Post a comment on the issue linking the pull request?",
+          confirmLabel: "Post comment",
+        }))) return;
         const commented = await api("/api/factory/comment", {method: "POST", body: JSON.stringify({contribution: id, confirm: true})});
         toast(commented && commented.skipped ? "Comment skipped: " + (commented.reason || "no upstream issue") : "Commented");
       } else if (act === "address") {
-        if (!confirm("Address the review comments on this PR? It reads the comments, fixes the code, commits, and pushes to the PR.")) return;
+        if (!(await confirmDialog({
+          title: "Address review comments?",
+          message: "Reads the PR review comments, fixes the code, commits, and pushes to the PR branch.",
+          confirmLabel: "Address review",
+        }))) return;
         const result = await awaitTask("/api/review/address", {contribution: id}, "Address review", logFor(actionBtn));
         const where = result && result.branch ? "Committed on " + result.branch : "Review addressed";
         state.results[id] = { ok: true, text: where + (result && result.pushed ? " and pushed." : " (not pushed).") + (result && result.files && result.files.length ? " Files: " + result.files.join(", ") : "") };
         toast(where);
       } else if (act === "merge") {
-        if (!confirm("Merge this pull request? It merges only when the repo says reach: merge and the checks are green.")) return;
+        if (!(await confirmDialog({
+          title: "Merge pull request?",
+          message: "Merges only when the repo says reach: merge and checks are green.",
+          confirmLabel: "Merge PR",
+          danger: true,
+        }))) return;
         await api("/api/factory/merge", {method: "POST", body: JSON.stringify({contribution: id, confirm: true})});
         toast("Merged");
       }
       await load();
-      closeReader();
+      await closeReader(true);
     } catch (err) {
       toast(err.message);
       if (act === "build" && /holds the lock/i.test(String(err.message || ""))) {
-        if (confirm("Another build holds the lock for this checkout. Remove it? Only do this if no build is running.")) {
+        if (await confirmDialog({
+          title: "Remove stale build lock?",
+          message: "Another build holds the lock for this checkout. Remove it? Only do this if no build is running.",
+          confirmLabel: "Remove lock",
+          danger: true,
+        })) {
           try {
             await api("/api/build/lock/remove", {method: "POST", body: JSON.stringify({contribution: id, force: true})});
             toast("Build lock removed — try Build again.");
@@ -2035,7 +2557,7 @@ document.body.addEventListener("click", async (event) => {
       const result = await awaitTask("/api/spec/draft",
         {contribution: draftSpec.dataset.draftSpec}, "Draft spec", logFor(draftSpec));
       toast("Drafted " + (result && result.id) + ". Review and approve it.");
-      closeReader();
+      await closeReader(true);
       await load();
     } catch (err) { toast(err.message); }
     finally { draftSpec.disabled = false; }
@@ -2071,13 +2593,23 @@ document.body.addEventListener("click", async (event) => {
   const factoryDelete = event.target.closest("[data-factory-delete]");
   if (factoryDelete) {
     const name = factoryDelete.dataset.factoryDelete;
-    if (!confirm("Delete factory " + name + "? This removes its definition, prompts, and evals.")) return;
+    if (!(await confirmDialog({
+      title: "Delete factory " + name + "?",
+      message: "This removes its definition, prompts, and evals.",
+      confirmLabel: "Delete factory",
+      danger: true,
+    }))) return;
     try {
       factoryDelete.disabled = true;
       try {
         await api("/api/factory/delete", {method: "POST", body: JSON.stringify({name})});
       } catch (err) {
-        if (!confirm(err.message + "\n\nForce delete anyway?")) throw err;
+        if (!(await confirmDialog({
+          title: "Force delete factory?",
+          message: err.message + "\n\nForce delete anyway?",
+          confirmLabel: "Force delete",
+          danger: true,
+        }))) throw err;
         await api("/api/factory/delete", {method: "POST", body: JSON.stringify({name, force: true})});
       }
       toast("Deleted factory " + name);
@@ -2088,7 +2620,11 @@ document.body.addEventListener("click", async (event) => {
   }
   const publishBtn = event.target.closest("[data-publish]");
   if (publishBtn) {
-    if (!confirm("Publish a pull request for this spec? This pushes a branch and opens a PR on GitHub.")) return;
+    if (!(await confirmDialog({
+      title: "Publish pull request?",
+      message: "This pushes a branch and opens a PR on GitHub.",
+      confirmLabel: "Publish PR",
+    }))) return;
     try {
       const result = await api("/api/factory/publish", {method: "POST", body: JSON.stringify({
         contribution: publishBtn.dataset.publish, confirm: true,
@@ -2100,7 +2636,12 @@ document.body.addEventListener("click", async (event) => {
   }
   const mergeBtn = event.target.closest("[data-merge]");
   if (mergeBtn) {
-    if (!confirm("Merge this pull request? It merges only when the repo says reach: merge and the checks are green.")) return;
+    if (!(await confirmDialog({
+      title: "Merge pull request?",
+      message: "Merges only when the repo says reach: merge and the checks are green.",
+      confirmLabel: "Merge PR",
+      danger: true,
+    }))) return;
     try {
       const result = await api("/api/factory/merge", {method: "POST", body: JSON.stringify({
         contribution: mergeBtn.dataset.merge, confirm: true,
@@ -2112,7 +2653,11 @@ document.body.addEventListener("click", async (event) => {
   }
   const commentBtn = event.target.closest("[data-comment]");
   if (commentBtn) {
-    if (!confirm("Post a comment on the issue linking the PR?")) return;
+    if (!(await confirmDialog({
+      title: "Post GitHub comment?",
+      message: "Post a comment on the issue linking the PR?",
+      confirmLabel: "Post comment",
+    }))) return;
     try {
       const result = await api("/api/factory/comment", {method: "POST", body: JSON.stringify({
         contribution: commentBtn.dataset.comment, confirm: true,
@@ -2162,7 +2707,12 @@ document.body.addEventListener("click", async (event) => {
   }
   const modelRemove = event.target.closest("[data-model-remove]");
   if (modelRemove) {
-    if (!confirm("Remove the profile " + modelRemove.dataset.modelRemove + "?")) return;
+    if (!(await confirmDialog({
+      title: "Remove model profile?",
+      message: "Remove the saved profile " + modelRemove.dataset.modelRemove + "?",
+      confirmLabel: "Remove",
+      danger: true,
+    }))) return;
     try {
       await api("/api/model/remove", {method: "POST", body: JSON.stringify({profile: modelRemove.dataset.modelRemove})});
       toast("Profile removed");
@@ -2214,15 +2764,28 @@ document.body.addEventListener("click", async (event) => {
     } catch (err) { toast(err.message); }
     return;
   }
-  if (event.target.closest("[data-watch-build]")) {
-    if (!confirm("Build every watched spec with the model? Each build stays within its repo's reach ceiling and commits locally. Publish and merge stay CLI commands.")) return;
+  const watchBuildBtn = event.target.closest("[data-watch-build]");
+  if (watchBuildBtn) {
+    if (!(await confirmDialog({
+      title: "Build all watched specs?",
+      message: "Each build stays within its repo's reach ceiling and commits locally. Publish and merge stay separate actions.",
+      confirmLabel: "Watch and build",
+    }))) return;
     try {
+      watchBuildBtn.disabled = true;
+      state.globalActivity = "Running watched builds…";
+      render();
       const result = await api("/api/factory/watch", {method: "POST", body: JSON.stringify({
         build: true,
       })});
       toast("built " + result.ran.length + ", skipped " + result.skipped.length);
       await load();
     } catch (err) { toast(err.message); }
+    finally {
+      state.globalActivity = "";
+      watchBuildBtn.disabled = false;
+      render();
+    }
     return;
   }
   if (event.target.closest("[data-init]")) {
@@ -2234,7 +2797,12 @@ document.body.addEventListener("click", async (event) => {
     return;
   }
   if (event.target.closest("[data-init-reset]")) {
-    if (!confirm("Reset state.db? This drops all logged runs and resets prompt promotions to the highest version. Markdown notes are unchanged.")) return;
+    if (!(await confirmDialog({
+      title: "Reset index and runs?",
+      message: "This drops all logged runs and resets prompt promotions to the highest version. Markdown notes in context/ are unchanged.",
+      confirmLabel: "Reset state.db",
+      danger: true,
+    }))) return;
     try {
       await api("/api/init", {method: "POST", body: JSON.stringify({reset: true})});
       toast("Index and runs reset");
@@ -2275,10 +2843,10 @@ document.body.addEventListener("click", async (event) => {
       const url = "/api/metrics" + (qs.toString() ? "?" + qs.toString() : "");
       const r = await api(url);
       const rows = (r.recent || []).map(rec => `<div class="row">
-        <span><strong>${esc(rec.title)}</strong><br><small>${esc(rec.created)} · ${esc(rec.outcome)} · ${esc(rec.repo)}</small></span>
+        <span><strong>${esc(rec.title)}</strong><br><small>${esc(rec.created)} · ${esc(rec.outcome)} · ${esc(repoName(rec.repo))}</small></span>
         <span class="chips">${chip(rec.correct || "unverified", rec.correct === "true" ? "done" : rec.correct === "false" ? "fail" : "doing")}
         <button type="button" class="quiet" data-mark="${esc(rec.id)}" data-correct="true">Correct</button>
-        <button type="button" class="quiet" data-mark="${esc(rec.id)}" data-correct="false">Incorrect</button></span>
+        <button type="button" class="danger" data-mark="${esc(rec.id)}" data-correct="false">Incorrect</button></span>
       </div>`).join("");
       out.innerHTML = `<p class="meta">${r.builds} builds · ${r.outcomes.merged} merged · ${r.correct} correct · ${r.incorrect} incorrect · failure rate ${Math.round((r.failure_rate || 0) * 100)}%</p>
         <div class="list">${rows || '<div class="empty">No build records.</div>'}</div>`;
@@ -2291,11 +2859,15 @@ document.body.addEventListener("click", async (event) => {
       const incorrect = mark.dataset.correct !== "true";
       let rule = "";
       if (incorrect) {
-        rule = prompt(
-          "Optional: what deterministic check would have caught this? " +
-          "(proposed to inbox as an anti-slop rule)",
-          "",
-        ) || "";
+        const res = await promptDialog({
+          title: "Mark build incorrect",
+          message: "Optional: what deterministic check would have caught this? (proposed to inbox as an anti-slop rule)",
+          placeholder: "Leave blank to skip proposing a rule",
+          multiline: true,
+          confirmLabel: "Record verdict",
+        });
+        if (res === null) return;
+        rule = res;
       }
       await api("/api/metrics/mark", {method: "POST", body: JSON.stringify({
         record: mark.dataset.mark, correct: mark.dataset.correct === "true",
@@ -2310,7 +2882,11 @@ document.body.addEventListener("click", async (event) => {
     const interval = (document.getElementById("schedule-interval") || {}).value || "";
     if (!interval) { toast("Pick an interval first"); return; }
     const install = monitor.dataset.monitor === "install";
-    if (install && !confirm("Install the " + interval + " monitor task? It syncs and builds + publishes watched specs on a schedule.")) return;
+    if (install && !(await confirmDialog({
+      title: "Install monitor task?",
+      message: "Install the " + interval + " monitor task? It syncs and builds + publishes watched specs on a schedule.",
+      confirmLabel: "Install",
+    }))) return;
     try {
       const result = await api("/api/schedule", {method: "POST", body: JSON.stringify({
         interval, watch: true, install,
@@ -2419,7 +2995,11 @@ document.body.addEventListener("click", async (event) => {
   }
   const wikiClose = event.target.closest("[data-wiki-close-request]");
   if (wikiClose) {
-    if (!confirm("Mark this request done?")) return;
+    if (!(await confirmDialog({
+      title: "Mark request done?",
+      message: "Closes this wiki change request.",
+      confirmLabel: "Mark done",
+    }))) return;
     try {
       await api("/api/wiki/action", {method: "POST", body: JSON.stringify({
         action: "close_request", id: wikiClose.dataset.wikiCloseRequest,
@@ -2437,6 +3017,11 @@ document.body.addEventListener("click", async (event) => {
   if (open && !event.target.closest("select")) openReader(open.dataset.type, open.dataset.id);
 });
 document.body.addEventListener("change", async (event) => {
+  if (event.target.id === "task-project-filter") {
+    state.taskProject = event.target.value;
+    render();
+    return;
+  }
   const promoteSelect = event.target.closest("[data-promote] select");
   if (promoteSelect) {
     const form = promoteSelect.closest("[data-promote]");
@@ -2460,12 +3045,18 @@ document.body.addEventListener("change", async (event) => {
       await api("/api/repo", {method: "POST", body: JSON.stringify({id: repo.dataset.id, [field]: value})});
       toast("Repo updated");
       await load();
+      if (document.getElementById("reader").open && state.readerObj && state.readerObj.type === "repo-settings") {
+        openRepoSettings(repo.dataset.id);
+      }
     } else if (event.target.closest("[data-set-repo-text]")) {
       const repo = event.target.closest("[data-set-repo-text]");
       await api("/api/repo", {method: "POST", body: JSON.stringify({id: repo.dataset.id, [repo.dataset.field]: repo.value})});
       const labels = {code_path: "Code path", default_branch: "Default branch", url: "Repo URL", notes: "Notes"};
       toast((labels[repo.dataset.field] || "Repo") + " saved");
       await load();
+      if (document.getElementById("reader").open && state.readerObj && state.readerObj.type === "repo-settings") {
+        openRepoSettings(repo.dataset.id);
+      }
     } else if (event.target.closest("[data-model-role]")) {
       const sel = event.target.closest("[data-model-role]");
       await api("/api/model/role", {method: "POST", body: JSON.stringify({role: sel.dataset.modelRole, profile: sel.value})});
@@ -2490,7 +3081,7 @@ document.body.addEventListener("submit", async (event) => {
   const form = event.target;
   const handled = form.id === "add-task" || form.id === "capture" || form.id === "add-project"
     || form.id === "add-document" || form.id === "add-meeting" || form.id === "add-repo"
-    || form.id === "save-body" || form.id === "save-title" || form.id === "save-spec"
+    || form.id === "save-object" || form.id === "save-body" || form.id === "save-title" || form.id === "save-spec"
     || form.id === "add-spec" || form.id === "onboard" || form.id === "welcome"
     || form.id === "add-actor" || form.id === "use-actor" || form.id === "add-account" || form.id === "set-model" || form.id === "set-factory"
     || form.id === "add-model"
@@ -2625,6 +3216,20 @@ document.body.addEventListener("submit", async (event) => {
       await api("/api/contribution/add", {method: "POST", body: JSON.stringify(data)});
       toast("Added to the local cache");
       form.reset();
+    } else if (form.id === "save-object") {
+      if (data.title && data.title !== form.dataset.origTitle) {
+        await api("/api/title", {method: "POST", body: JSON.stringify({
+          type: form.dataset.type, id: form.dataset.id, title: data.title,
+        })});
+      }
+      await api("/api/object/body", {method: "POST", body: JSON.stringify({
+        type: form.dataset.type, id: form.dataset.id, body: data.body,
+      })});
+      setReaderDirty(false);
+      toast("Saved");
+      await load();
+      await openReader(form.dataset.type, form.dataset.id);
+      return;
     } else if (form.id === "save-title") {
       await api("/api/title", {method: "POST", body: JSON.stringify({
         type: form.dataset.type, id: form.dataset.id, title: data.title,
@@ -2638,8 +3243,14 @@ document.body.addEventListener("submit", async (event) => {
         id: form.dataset.id, body: data.body,
       })});
       toast("Public spec saved");
+      const inDrawer = document.getElementById("reader").open;
       await load();
-      await openReader("contribution", form.dataset.id);
+      if (inDrawer) {
+        await openReader("contribution", form.dataset.id);
+      } else if (state.detailId) {
+        const slot = slotFor(state.detailId);
+        if (slot) { slot.dataset.loaded = ""; await toggleContrib(state.detailId); await toggleContrib(state.detailId); }
+      }
       return;
     } else if (form.id === "save-body") {
       await api("/api/object/body", {method: "POST", body: JSON.stringify({
@@ -2688,7 +3299,25 @@ document.getElementById("q").addEventListener("input", (event) => {
   render();
 });
 document.addEventListener("keydown", (event) => {
-  if (event.key === "/" && document.activeElement.id !== "q" && document.activeElement.tagName !== "INPUT" && document.activeElement.tagName !== "TEXTAREA") {
+  const tab = event.target.closest && event.target.closest('.tablist [role="tab"]');
+  if (tab && ["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) {
+    const list = tab.closest(".tablist");
+    const tabs = Array.from(list.querySelectorAll('[role="tab"]'));
+    const idx = tabs.indexOf(tab);
+    let next = idx;
+    if (event.key === "ArrowRight") next = (idx + 1) % tabs.length;
+    else if (event.key === "ArrowLeft") next = (idx - 1 + tabs.length) % tabs.length;
+    else if (event.key === "Home") next = 0;
+    else if (event.key === "End") next = tabs.length - 1;
+    if (next !== idx) {
+      event.preventDefault();
+      tabs[next].click();
+    }
+    return;
+  }
+  if (event.key === "/" && document.activeElement.id !== "q"
+      && !["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName)
+      && !document.getElementById("reader").open && !document.getElementById("modal").open) {
     event.preventDefault();
     document.getElementById("q").focus();
   }
