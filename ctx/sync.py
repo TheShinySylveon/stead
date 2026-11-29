@@ -270,8 +270,22 @@ def write_contribution(root: Path, item: dict, login: str | None, today: str) ->
     repo_id = ensure_repo(root, item["repo_full"], login, today)
     slug = _slugify(item["repo_full"].replace("/", "-"))
     stem = f"{slug}-{item['kind']}-{item['number']}"
-    path = root / "context" / "contributions" / f"{stem}.md"
+    contrib_dir = root / "context" / "contributions"
+    path = contrib_dir / f"{stem}.md"
     contrib_id = f"contribution-{stem}"
+    # If this issue was originally created locally and filed upstream, reuse its
+    # existing file by URL so sync never duplicates it and its stable id persists.
+    if not path.exists() and item.get("url") and contrib_dir.is_dir():
+        target_url = str(item["url"]).strip().rstrip("/")
+        for candidate in contrib_dir.glob("*.md"):
+            try:
+                cmeta, _cbody = frontmatter.parse(candidate.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if str(cmeta.get("url") or "").strip().rstrip("/") == target_url:
+                path = candidate
+                contrib_id = str(cmeta.get("id") or contrib_id)
+                break
     is_new = not path.exists()
     if is_new:
         meta = {"id": contrib_id, "type": "contribution", "created": today}

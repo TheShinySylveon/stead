@@ -991,12 +991,16 @@ def create_contribution(root: Path, payload: dict) -> dict:
     repo = (payload.get("repo") or "").strip()
     if not title or not repo:
         raise UiError("a contribution needs a title and a repo")
-    try:
-        number = int(payload.get("number"))
-    except (TypeError, ValueError) as exc:
-        raise UiError("number must be a positive integer") from exc
-    if number < 1:
-        raise UiError("number must be a positive integer")
+    raw_num = payload.get("number")
+    if raw_num in (None, "") and (payload.get("kind") or "issue") == "issue":
+        number = 0
+    else:
+        try:
+            number = int(raw_num)
+        except (TypeError, ValueError) as exc:
+            raise UiError("number must be a non-negative integer (0 for local-only issue)") from exc
+    if number < 0 or (number == 0 and (payload.get("kind") or "issue") != "issue"):
+        raise UiError("number must be a positive integer (or 0 for a local-only issue)")
     if shared_server(root):
         if (payload.get("criteria") or "").strip():
             raise UiError(
@@ -2343,7 +2347,7 @@ def dispatch(root: Path, method: str, path: str, query: dict,
             result = publish_contribution(root, payload.get("contribution") or "")
         elif path == "/api/contribution/file":
             _require_confirm(payload, "file_issue")
-            require_local_execution(root)
+            _refuse_shared_remote(root)
             from ctx.issue_file import IssueFileError, file_issue
             try:
                 labels = payload.get("labels") if isinstance(payload.get("labels"), list) else []

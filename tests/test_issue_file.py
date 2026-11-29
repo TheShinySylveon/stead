@@ -71,6 +71,22 @@ class TestIssueFile(unittest.TestCase):
             self.assertEqual(meta["url"], "https://github.com/me/app/issues/142")
             self.assertEqual(int(meta["number"]), 142)
 
+            # A subsequent GitHub sync must update the existing filed issue by URL
+            # rather than creating a duplicate file.
+            from ctx import sync
+            synced_path, is_new = sync.write_contribution(
+                root,
+                {
+                    "repo_full": "me/app", "kind": "issue", "number": 142,
+                    "title": "Add export flag", "url": "https://github.com/me/app/issues/142",
+                    "state": "open", "role": "author", "ci": "none", "review": "none",
+                },
+                "me", "2026-11-29",
+            )
+            self.assertFalse(is_new)
+            self.assertEqual(synced_path.name, "local-1.md")
+            self.assertEqual(len(list((root / "context/contributions").glob("*.md"))), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

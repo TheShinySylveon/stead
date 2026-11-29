@@ -2008,7 +2008,7 @@ function contributionDetail(data, title, id) {
   const redraft = metaFields.kind === "issue" && stage && !done
     ? `<button type="button" class="quiet" data-action="redraft" data-id="${esc(sourceId)}" data-title="${esc(title)}">Redraft</button>` : "";
   const fileUpstream = metaFields.kind === "issue" && !metaFields.url
-    ? `<button type="button" class="quiet" data-file-issue="${esc(targetId)}" data-title="${esc(title)}">File upstream</button>` : "";
+    ? `<span class="inline" style="gap:4px;margin:0"><input type="text" data-file-issue-labels aria-label="GitHub labels (comma-separated)" placeholder="labels (optional)" style="width:130px"><button type="button" class="quiet" data-file-issue="${esc(targetId)}" data-title="${esc(title)}">File upstream</button></span>` : "";
   const pipe = (state.snap.pipeline || []).find(x => x.act_id === actId) || {};
   const ceiling = repoCeiling(pipe.repo || flow.repo || "");
   const choices = state.snap.choices || {};
@@ -2930,9 +2930,12 @@ document.body.addEventListener("click", async (event) => {
     }))) return;
     try {
       fileIssueBtn.disabled = true;
+      const lblInput = fileIssueBtn.parentElement && fileIssueBtn.parentElement.querySelector("[data-file-issue-labels]");
+      const labels = lblInput && lblInput.value.trim()
+        ? lblInput.value.split(",").map(s => s.trim()).filter(Boolean) : [];
       const result = await api("/api/contribution/file", {
         method: "POST",
-        body: JSON.stringify({contribution: cid, confirm: "file_issue"}),
+        body: JSON.stringify({contribution: cid, confirm: "file_issue", labels}),
       });
       toast(`Filed #${result.number}: ${result.url}`);
       await load();

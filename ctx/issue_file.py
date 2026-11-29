@@ -10,8 +10,11 @@ Requires:
 
 from __future__ import annotations
 
+import hashlib
+import os
 import re
 import subprocess
+import tempfile
 from datetime import date
 from pathlib import Path
 
@@ -23,6 +26,17 @@ _ISSUE_URL_RE = re.compile(r"https://github\.com/([^/\s]+/[^/\s]+)/issues/(\d+)"
 class IssueFileError(Exception):
     def __init__(self, message: str):
         super().__init__(message)
+
+
+def _acquire_file_lock(contrib_path: Path) -> Path:
+    key = hashlib.sha1(os.path.normcase(str(contrib_path.resolve())).encode("utf-8")).hexdigest()[:16]
+    lock = Path(tempfile.gettempdir()) / f"stead-file-issue-{key}.lock"
+    try:
+        fd = os.open(str(lock), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        os.close(fd)
+    except FileExistsError as exc:
+        raise IssueFileError("another process is already filing this issue; try again shortly") from exc
+    return lock
 
 
 def _owner_name(repo_meta: dict) -> str:
@@ -91,36 +105,51 @@ def file_issue(root: Path, contribution_ref: str, *, labels: list[str] | None = 
     if not cwd.is_dir():
         cwd = root
 
-    argv = [
-        "gh", "issue", "create",
-        "--repo", owner_name,
-        "--title", title,
-        "--body", public_body,
-    ]
-    for lbl in (labels or []):
-        lbl = str(lbl).strip()
-        if lbl:
-            argv += ["--label", lbl]
+    lock = _acquire_file_lock(contrib_path)
+    try:
+        # Re-read under lock to guard against concurrent filing races.
+        spec, body = frontmatter.parse(contrib_path.read_text(encoding="utf-8"))
+        existing_url = str(spec.get("url") or "").strip()
+        if _ISSUE_URL_RE.search(existing_url):
+            raise IssueFileError(f"this issue is already filed upstream: {existing_url}")
 
-    run = safety.safe_runner(runner or _run)
-    raw = run(argv, cwd)
-    match = _ISSUE_URL_RE.search(raw or "")
-    if not match:
-        raise IssueFileError(
-            f"gh issue create did not return a GitHub issue URL: {(raw or '').strip()[:200]}")
-    url = match.group(0)
-    number = int(match.group(2))
+        argv = [
+            "gh", "issue", "create",
+            "--repo", owner_name,
+            "--title", title,
+            "--body", public_body,
+        ]
+        for lbl in (labels or []):
+            lbl = str(lbl).strip()
+            if lbl:
+                argv += ["--label", lbl]
 
-    spec["url"] = url
-    spec["number"] = number
-    spec["updated"] = date.today().isoformat()
-    contrib_path.write_text(frontmatter.dumps(spec, body), encoding="utf-8")
-    db.init_db(root)
+        run = safety.safe_runner(runner or _run)
+        raw = run(argv, cwd)
+        match = _ISSUE_URL_RE.search(raw or "")
+        if not match:
+            raise IssueFileError(
+                f"gh issue create did not return a GitHub issue URL: {(raw or '').strip()[:200]}")
+        url = match.group(0)
+        number = int(match.group(2))
 
-    return {
-        "filed": True,
-        "id": str(spec.get("id") or contribution_ref),
-        "repo": owner_name,
-        "number": number,
-        "url": url,
-    }
+        # Re-read fresh before writing back so edits saved during the gh call are preserved.
+        fresh_spec, fresh_body = frontmatter.parse(contrib_path.read_text(encoding="utf-8"))
+        fresh_spec["url"] = url
+        fresh_spec["number"] = number
+        fresh_spec["updated"] = date.today().isoformat()
+        contrib_path.write_text(frontmatter.dumps(fresh_spec, fresh_body), encoding="utf-8")
+        db.init_db(root)
+
+        return {
+            "filed": True,
+            "id": str(fresh_spec.get("id") or contribution_ref),
+            "repo": owner_name,
+            "number": number,
+            "url": url,
+        }
+    finally:
+        try:
+            lock.unlink()
+        except OSError:
+            pass  # best-effort lock cleanup
