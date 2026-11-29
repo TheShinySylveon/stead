@@ -133,13 +133,23 @@
   .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   #search-result { margin-bottom: var(--space-lg); }
   #search-result .panel-head { margin-bottom: var(--space-xs); }
-  /* Custom select: hide the native arrow and draw our own, so dropdowns match the theme. */
+  /* Branded select using modern base-select with graceful native fallback (prevents double arrows). */
   select {
-    appearance: none; -webkit-appearance: none; -moz-appearance: none;
-    background-image: url("data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIxNiIgaGVpZ2h0PSIxNiIgdmlld0JveD0iMCAwIDE2IDE2Ij48cGF0aCBkPSJNNCA2bDQgNCA0LTQiIGZpbGw9Im5vbmUiIHN0cm9rZT0iIzlhYTZiOCIgc3Ryb2tlLXdpZHRoPSIxLjUiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCIvPjwvc3ZnPg==");
-    background-repeat: no-repeat; background-position: right 8px center; background-size: 14px;
-    padding-right: 30px; cursor: pointer;
+    cursor: pointer;
     transition: border-color var(--dur-micro) var(--ease-out), background-color var(--dur-micro) var(--ease-out);
+  }
+  @supports (appearance: base-select) {
+    select, select::picker(select) { appearance: base-select; }
+    select { align-items: center; gap: var(--space-xs); }
+    select::picker(select) {
+      background: var(--color-paper-2); color: var(--color-ink);
+      border: var(--rule-hair) solid var(--color-rule-2); border-radius: var(--radius-control);
+      padding: var(--space-2xs);
+    }
+    select::picker-icon { color: var(--color-muted); }
+    select option { padding: var(--space-2xs) var(--space-xs); border-radius: var(--space-2xs); color: var(--color-ink); }
+    select option:hover, select option:focus { background: var(--color-paper-3); }
+    select option::checkmark { color: var(--color-accent); }
   }
   select:hover { border-color: var(--color-ink-2); }
   select:focus-visible { border-color: var(--color-accent); }
@@ -245,6 +255,9 @@
   .home-split > section { min-width: 0; }
   .row > span:first-child { min-width: 0; }
   .wiki { display: grid; grid-template-columns: 210px minmax(0, 1fr); gap: var(--space-lg); align-items: start; }
+  .wiki.wiki-focus { grid-template-columns: 1fr; }
+  .wiki.wiki-focus .wiki-nav { display: none; }
+  .wiki.wiki-focus .wiki-body { max-width: 76ch; }
   .wiki-nav { position: sticky; top: var(--space-md); display: flex; flex-direction: column; gap: 2px; }
   .wiki-nav button { appearance: none; border: 0; background: transparent; text-align: left;
     font: 500 var(--text-sm)/1.4 var(--font-body); color: var(--color-muted);
@@ -280,6 +293,54 @@
   .col.doing h3 { color: var(--color-accent); }
   .col.done h3 { color: var(--color-ok); }
   .col.blocked h3 { color: var(--color-bad); }
+  .col.drag-over { border-color: var(--color-accent); background: color-mix(in oklab, var(--color-accent-soft) 35%, var(--color-paper-3)); }
+  .col .card[draggable="true"] { cursor: grab; }
+  .col .card.dragging { opacity: 0.45; }
+  .card-actions { margin-top: 8px; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; justify-content: space-between; }
+  .pill-bar { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; }
+  .pill-btn {
+    appearance: none; font: 500 var(--text-xs)/1.4 var(--font-body);
+    padding: 4px 10px; border-radius: 999px; cursor: pointer;
+    background: var(--color-paper-2); color: var(--color-muted);
+    border: var(--rule-hair) solid var(--color-rule);
+    transition: border-color var(--dur-micro) var(--ease-out), color var(--dur-micro) var(--ease-out), background-color var(--dur-micro) var(--ease-out);
+  }
+  .pill-btn:hover { color: var(--color-ink); border-color: var(--color-rule-2); }
+  .pill-btn[aria-pressed="true"] { background: var(--color-accent-soft); color: var(--color-accent); border-color: transparent; }
+  .inbox-preview { color: var(--color-ink-2); font-size: var(--text-sm); margin: 4px 0 0; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  #palette[open] {
+    display: flex; flex-direction: column;
+    margin: 10vh auto auto;
+    width: min(560px, calc(100vw - var(--space-lg)));
+    max-height: 70vh;
+    background: var(--color-paper-2);
+    border: var(--rule-hair) solid var(--color-rule-2);
+    border-radius: var(--radius-card);
+    overflow: hidden;
+  }
+  input.palette-input {
+    width: 100%; border: 0; border-bottom: var(--rule-hair) solid var(--color-rule);
+    border-radius: 0; padding: var(--space-sm) var(--space-md); font-size: var(--text-md);
+    background: var(--color-paper-3); color: var(--color-ink);
+  }
+  .palette-input:focus { outline: none; }
+  .palette-list { overflow: auto; padding: var(--space-xs); display: flex; flex-direction: column; gap: 2px; }
+  .palette-item {
+    appearance: none; border: 0; background: transparent; color: var(--color-ink);
+    display: flex; justify-content: space-between; align-items: center; gap: var(--space-sm);
+    padding: var(--space-xs) var(--space-sm); border-radius: var(--radius-control);
+    cursor: pointer; text-align: left; font: 500 var(--text-sm)/1.4 var(--font-body); width: 100%;
+  }
+  .palette-item:hover, .palette-item[aria-selected="true"] { background: var(--color-paper-3); color: var(--color-accent); }
+  .palette-foot { display: flex; justify-content: space-between; padding: var(--space-xs) var(--space-md); border-top: var(--rule-hair) solid var(--color-rule); color: var(--color-muted); font-size: var(--text-xs); }
+  kbd {
+    font: 500 var(--text-xs)/1.2 var(--font-outlier);
+    padding: 2px 5px; border-radius: 4px;
+    background: var(--color-paper-3); border: var(--rule-hair) solid var(--color-rule-2); color: var(--color-ink-2);
+  }
+  .kbd-table { width: 100%; border-collapse: collapse; margin: 8px 0 0; }
+  .kbd-table td { padding: 6px 4px; border-bottom: var(--rule-hair) solid var(--color-rule); font-size: var(--text-sm); }
+  .kbd-table td:last-child { text-align: right; color: var(--color-muted); }
   .col-empty { color: var(--color-muted); font-size: var(--text-xs); padding: var(--space-sm) 0; opacity: 0.7; }
   .tablist {
     display: flex; gap: var(--space-2xs); overflow-x: auto;
@@ -499,7 +560,10 @@
       <h1 id="title" tabindex="-1">Home</h1>
       <p id="subtitle"></p>
     </div>
-    <input id="q" type="search" placeholder="Filter, or press Enter to search all" aria-label="Filter this view. Press Enter to search all context." aria-describedby="q-hint">
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+      <input id="q" type="search" placeholder="Filter, or press Enter to search all" aria-label="Filter this view. Press Enter to search all context." aria-describedby="q-hint">
+      <button type="button" class="quiet" id="palette-open" title="Jump or run action (Ctrl+K)">Jump <kbd>Ctrl+K</kbd></button>
+    </div>
     <span id="q-hint" class="visually-hidden">Typing filters this view. Enter searches titles and bodies across all context. Escape clears.</span>
   </div>
   <section id="search-result" hidden aria-live="polite"></section>
@@ -507,7 +571,8 @@
 </main>
 <dialog id="reader" class="drawer" closedby="any"></dialog>
 <dialog id="modal" class="modal" closedby="any"></dialog>
-<div id="toast" popover="manual" hidden role="status"><span id="toast-text"></span><button type="button" id="toast-close" aria-label="Dismiss notification">×</button></div>
+<dialog id="palette" closedby="any" aria-label="Command palette"></dialog>
+<div id="toast" popover="manual" hidden role="status"><span id="toast-text"></span><button type="button" class="quiet" id="toast-undo" hidden style="min-height:26px;padding:2px 8px">Undo</button><button type="button" id="toast-close" aria-label="Dismiss notification">×</button></div>
 <script>
 const TOKEN = document.querySelector('meta[name="ctx-token"]').content;
 const NAV_GROUPS = [
@@ -535,12 +600,13 @@ const state = { snap: null, view: "home", q: "", onboardResult: null,
   wikiRepo: "", wiki: null, wikiPath: "", wikiPageData: null,
   wikiArrange: false, wikiRequestForm: false, detailId: null, detail: null,
   activity: null,
-  settingsTab: "models", reposTab: "pipeline", taskProject: "",
-  readerMode: "read", readerObj: null, openDetails: new Set(),
+  settingsTab: "models", reposTab: "pipeline", taskProject: "", pipelineRepo: "",
+  readerMode: "read", readerEditTab: "write", readerObj: null, openDetails: new Set(),
+  wikiFocus: false, paletteQ: "", paletteIdx: 0,
   globalActivity: "", draftAllBusy: false, watchBuildBusy: false };
 
 const VALID_VIEWS = new Set(VIEWS.map(([id]) => id));
-const FILTERABLE_VIEWS = new Set(["home", "tasks", "projects", "library", "repos", "inbox", "improvements", "factories"]);
+const FILTERABLE_VIEWS = new Set(["home", "tasks", "projects", "library", "repos", "wiki", "inbox", "improvements", "factories"]);
 function viewFromHash() {
   const h = (location.hash || "").replace(/^#\/?/, "");
   if (!h) return "home";
@@ -640,17 +706,24 @@ function hideToast() {
   const el = document.getElementById("toast");
   if (!el) return;
   clearTimeout(toast._t);
+  toast._undo = null;
+  const undoBtn = document.getElementById("toast-undo");
+  if (undoBtn) undoBtn.hidden = true;
   try { if (el.matches && el.matches(":popover-open")) el.hidePopover(); } catch {}
   el.hidden = true;
 }
-function toast(message, ms) {
+function toast(message, opts) {
+  const cfg = typeof opts === "number" ? { ms: opts } : (opts || {});
   const el = document.getElementById("toast");
   const textEl = document.getElementById("toast-text");
+  const undoBtn = document.getElementById("toast-undo");
   const isError = /fail|error|refus|missing|wrong|cannot|too |invalid|not found/i.test(String(message));
   el.hidden = false;
   el.classList.toggle("toast-error", isError);
   if (textEl) textEl.textContent = message;
   else el.textContent = message;
+  toast._undo = typeof cfg.undo === "function" ? cfg.undo : null;
+  if (undoBtn) undoBtn.hidden = !toast._undo;
   // Promote toast into the top layer so it stays visible above modal <dialog> elements.
   if (typeof el.showPopover === "function") {
     try {
@@ -659,8 +732,114 @@ function toast(message, ms) {
     } catch {}
   }
   clearTimeout(toast._t);
-  const wait = ms || (isError ? 10000 : 3000);
+  const wait = cfg.ms || (toast._undo ? 6000 : isError ? 10000 : 3000);
   toast._t = setTimeout(hideToast, wait);
+}
+function openShortcuts() {
+  const dlg = document.getElementById("modal");
+  dlg.setAttribute("aria-labelledby", "modal-title");
+  dlg.innerHTML = `
+    <h1 id="modal-title">Keyboard shortcuts</h1>
+    <table class="kbd-table">
+      <tr><td>Open command palette (jump / actions)</td><td><kbd>Ctrl</kbd> + <kbd>K</kbd></td></tr>
+      <tr><td>Focus filter / global search</td><td><kbd>/</kbd></td></tr>
+      <tr><td>Save note or spec while editing</td><td><kbd>Ctrl</kbd> + <kbd>Enter</kbd></td></tr>
+      <tr><td>Switch sub-tabs</td><td><kbd>←</kbd> / <kbd>→</kbd></td></tr>
+      <tr><td>Close drawer, modal, or clear filter</td><td><kbd>Esc</kbd></td></tr>
+      <tr><td>Show this shortcuts reference</td><td><kbd>?</kbd></td></tr>
+    </table>
+    <form method="dialog" class="modal-actions">
+      <button type="submit" value="ok" class="primary" autofocus>Close</button>
+    </form>`;
+  dlg.showModal();
+}
+function paletteItems(query) {
+  const q = String(query || "").trim().toLowerCase();
+  const s = state.snap || {};
+  const out = [];
+  const add = (label, meta, kind, run) => {
+    const hay = (label + " " + meta + " " + kind).toLowerCase();
+    if (!q || hay.includes(q)) out.push({ label, meta, kind, run });
+  };
+  for (const [id, label] of VIEWS) add(label, "Go to section", "View", () => go(id));
+  add("Sync GitHub", "Refresh read-only PRs and issues", "Action", async () => {
+    await go("repos");
+    const btn = document.querySelector('[data-sync="0"]');
+    if (btn) btn.click();
+  });
+  add("Capture thought to inbox", "Jump to quick capture", "Action", async () => {
+    await go("home");
+    const inp = document.querySelector('#capture input[name="title"]');
+    if (inp) inp.focus();
+  });
+  add("Add a new task", "Jump to Tasks quick-add", "Action", async () => {
+    await go("tasks");
+    const inp = document.querySelector('#add-task input[name="title"]');
+    if (inp) inp.focus();
+  });
+  add("Keyboard shortcuts", "Show shortcuts cheatsheet", "Action", () => openShortcuts());
+  for (const r of (s.repos || [])) {
+    add("Configure " + r.title, r.url || r.kind || "Repo settings", "Action", () => openRepoSettings(r.id));
+  }
+  for (const p of (s.projects || [])) add(p.title, p.status || "active", "Project", () => openReader("project", p.id));
+  for (const t of (s.tasks || [])) add(t.title, (t.status || "to-do") + " · " + projectName(t.project), "Task", () => openReader("task", t.id));
+  for (const d of (s.documents || [])) add(d.title, projectName(d.project), "Document", () => openReader("document", d.id));
+  for (const m of (s.meetings || [])) add(m.title, projectName(m.project), "Meeting", () => openReader("meeting", m.id));
+  for (const c of (s.pipeline || [])) add(c.title, repoName(c.repo) + " · #" + c.number, "Pipeline", () => openReader("contribution", c.act_id || c.id));
+  for (const i of (s.inbox || [])) add(i.title || i.name, i.updated || "Inbox", "Inbox", () => openReader("inbox", i.name));
+  return out.slice(0, 16);
+}
+function renderPaletteList() {
+  const dlg = document.getElementById("palette");
+  const list = dlg && dlg.querySelector(".palette-list");
+  if (!list) return;
+  const items = paletteItems(state.paletteQ);
+  state._paletteItems = items;
+  if (state.paletteIdx >= items.length) state.paletteIdx = 0;
+  list.innerHTML = items.length ? items.map((it, i) => `
+    <button type="button" class="palette-item" data-palette-idx="${i}" aria-selected="${i === state.paletteIdx}">
+      <span style="min-width:0"><strong class="clip" style="display:block">${esc(it.label)}</strong><span class="meta">${esc(it.meta)}</span></span>
+      ${chip(it.kind)}
+    </button>`).join("") : `<div class="empty" style="margin:8px">No matching views, actions, or objects.</div>`;
+}
+function openPalette() {
+  const dlg = document.getElementById("palette");
+  if (!dlg) return;
+  state.paletteQ = "";
+  state.paletteIdx = 0;
+  dlg.innerHTML = `
+    <input type="search" class="palette-input" id="palette-input" placeholder="Jump to a view, object, or action…" aria-label="Command palette">
+    <div class="palette-list" role="listbox" aria-label="Matches"></div>
+    <div class="palette-foot"><span><kbd>↑</kbd> <kbd>↓</kbd> navigate · <kbd>Enter</kbd> open</span><span><kbd>Esc</kbd> close</span></div>`;
+  renderPaletteList();
+  if (!dlg.open) dlg.showModal();
+  const inp = document.getElementById("palette-input");
+  if (inp) inp.focus();
+}
+async function loadMetrics() {
+  const out = document.getElementById("metrics-result");
+  if (!out) return;
+  out.innerHTML = `<p class="meta">Loading metrics…</p>`;
+  try {
+    const mRepo = ((document.getElementById("metrics-repo") || {}).value || "").trim();
+    const mSince = ((document.getElementById("metrics-since") || {}).value || "").trim();
+    const qs = new URLSearchParams();
+    if (mRepo) qs.set("repo", mRepo);
+    if (mSince) qs.set("since", mSince);
+    const url = "/api/metrics" + (qs.toString() ? "?" + qs.toString() : "");
+    const r = await api(url);
+    const rows = (r.recent || []).map(rec => `<div class="row">
+      <span><strong>${esc(rec.title)}</strong><br><small>${esc(rec.created)} · ${esc(rec.outcome)} · ${esc(repoName(rec.repo))}</small></span>
+      <span class="chips">${chip(rec.correct || "unverified", rec.correct === "true" ? "done" : rec.correct === "false" ? "fail" : "doing")}
+      <button type="button" class="quiet" data-mark="${esc(rec.id)}" data-correct="true">Correct</button>
+      <button type="button" class="danger" data-mark="${esc(rec.id)}" data-correct="false">Incorrect</button></span>
+    </div>`).join("");
+    out.innerHTML = `<p class="meta">${r.builds} builds · ${r.outcomes.merged} merged · ${r.correct} correct · ${r.incorrect} incorrect · failure rate ${Math.round((r.failure_rate || 0) * 100)}%</p>
+      <div class="list">${rows || '<div class="empty">No build records.</div>'}</div>`;
+  } catch (err) {
+    out.innerHTML = `<p class="meta">${esc(err.message)}</p>`;
+    toast(err.message);
+  }
 }
 function confirmDialog(opts) {
   const cfg = typeof opts === "string" ? { title: "Confirm", message: opts } : opts;
@@ -920,7 +1099,7 @@ function projectCard(p) {
     <button type="button" class="linkish" data-open data-type="project" data-id="${esc(p.id)}">${esc(p.title)}</button>
     <div class="meta">${esc(c["doing"] || 0)} doing · ${esc(c["to-do"] || 0)} to do</div>
     <div style="margin-top:8px">
-      <select data-set-project data-id="${esc(p.id)}" aria-label="Status for ${esc(p.title)}">${options(statuses, p.status || "active")}</select>
+      <select data-set-project data-id="${esc(p.id)}" data-prev="${esc(p.status || "active")}" aria-label="Status for ${esc(p.title)}">${options(statuses, p.status || "active")}</select>
     </div>
   </div>`;
 }
@@ -933,16 +1112,22 @@ function renderTasks() {
   const tasks = state.snap.tasks
     .filter(t => !state.taskProject || t.project === state.taskProject)
     .filter(match);
+  const nextAction = { "to-do": ["doing", "Start"], doing: ["done", "Done ✓"], blocked: ["doing", "Resume"] };
   const cols = choices.map(status => {
     const items = tasks.filter(t => (t.status || "to-do") === status);
-    return `<div class="col ${esc(status)}"><h3><span>${esc(status)}</span><span class="meta">${items.length}</span></h3>${items.length ? items.map(t => `
-      <div class="card">
+    return `<div class="col ${esc(status)}" data-drop-status="${esc(status)}"><h3><span>${esc(status)}</span><span class="meta">${items.length}</span></h3>${items.length ? items.map(t => {
+      const cur = t.status || "to-do";
+      const nxt = nextAction[cur];
+      return `
+      <div class="card" draggable="true" data-task-drag="${esc(t.id)}" data-task-status="${esc(cur)}">
         <button type="button" class="linkish" data-open data-type="task" data-id="${esc(t.id)}">${esc(t.title)}</button>
         <div class="meta">${esc(projectName(t.project))}</div>
-        <div style="margin-top:8px">
-          <select data-set-status data-id="${esc(t.id)}" aria-label="Status for ${esc(t.title)}">${options(choices, t.status || "to-do")}</select>
+        <div class="card-actions">
+          <select data-set-status data-id="${esc(t.id)}" data-prev="${esc(cur)}" aria-label="Status for ${esc(t.title)}">${options(choices, cur)}</select>
+          ${nxt ? `<button type="button" class="quiet" data-quick-status="${esc(nxt[0])}" data-id="${esc(t.id)}" data-prev="${esc(cur)}" style="min-height:30px;padding:2px 8px;font-size:var(--text-xs)">${esc(nxt[1])}</button>` : ""}
         </div>
-      </div>`).join("") : `<div class="col-empty">No ${esc(status)} tasks</div>`}</div>`;
+      </div>`;
+    }).join("") : `<div class="col-empty">Drop or move tasks here</div>`}</div>`;
   }).join("");
   const projOpts = projects.map(p => `<option value="${esc(p.id)}"${state.taskProject === p.id ? " selected" : ""}>${esc(p.title)}</option>`).join("");
   const exportBtn = `<button type="button" class="quiet" data-export-tasks>Export JSON</button>`;
@@ -1065,12 +1250,12 @@ function repoSafetyFields(repo) {
 
 function renderRepos() {
   const repos = state.snap.repos.filter(match);
-  const contribs = (state.snap.pipeline || []).filter(match);
+  const allContribs = (state.snap.pipeline || []).filter(match);
   const choices = state.snap.choices;
   const tab = state.reposTab === "repos" ? "repos" : "pipeline";
   const tabBar = `
     <div class="tablist" role="tablist" focusgroup="tablist nomemory" aria-label="Pipeline and Repos">
-      <button type="button" role="tab" data-repos-tab="pipeline" aria-selected="${tab === "pipeline"}" ${tab === "pipeline" ? 'tabindex="0" focusgroupstart' : 'tabindex="-1"'}>Build pipeline <span class="badge">${contribs.length}</span></button>
+      <button type="button" role="tab" data-repos-tab="pipeline" aria-selected="${tab === "pipeline"}" ${tab === "pipeline" ? 'tabindex="0" focusgroupstart' : 'tabindex="-1"'}>Build pipeline <span class="badge">${allContribs.length}</span></button>
       <button type="button" role="tab" data-repos-tab="repos" aria-selected="${tab === "repos"}" ${tab === "repos" ? 'tabindex="0" focusgroupstart' : 'tabindex="-1"'}>Repos <span class="badge">${repos.length}</span></button>
     </div>`;
   if (tab === "repos") {
@@ -1125,6 +1310,17 @@ function renderRepos() {
       <div class="contrib-slot" data-slot="${esc(c.act_id)}" hidden></div>
     </div>`;
   };
+  const pipelineRepos = Array.from(new Set(allContribs.map(c => c.repo).filter(Boolean)));
+  const activeRepo = pipelineRepos.includes(state.pipelineRepo) ? state.pipelineRepo : "";
+  const contribs = activeRepo ? allContribs.filter(c => c.repo === activeRepo) : allContribs;
+  const repoPills = pipelineRepos.length > 1 ? `
+    <div class="pill-bar" role="group" aria-label="Filter pipeline by repo">
+      <button type="button" class="pill-btn" data-pipeline-repo="" aria-pressed="${!activeRepo}">All repos (${allContribs.length})</button>
+      ${pipelineRepos.map(rid => {
+        const count = allContribs.filter(c => c.repo === rid).length;
+        return `<button type="button" class="pill-btn" data-pipeline-repo="${esc(rid)}" aria-pressed="${activeRepo === rid}">${esc(repoName(rid))} (${count})</button>`;
+      }).join("")}
+    </div>` : "";
   const GROUPS = [
     ["approved", "Ready to build"],
     ["built", "Ready to publish"],
@@ -1145,14 +1341,15 @@ function renderRepos() {
     byStage[g[0]].map(contribRow).join("")).join("");
   const other = byStage.other || [];
   const otherHtml = other.length ? `<div class="section-title">Open</div>` + other.map(contribRow).join("") : "";
-  const doneHtml = doneList.length ? `<div class="section-title">Done</div>` + doneList.map(contribRow).join("") : "";
+  const doneHtml = doneList.length ? disclose(`Done (${doneList.length})`, doneList.map(contribRow).join(""), "repos-done") : "";
   return `${tabBar}
-    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:16px">
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px">
       <button type="button" class="quiet" data-sync="0">Sync GitHub</button>
       <button type="button" class="quiet" data-sync="1">Re-index offline</button>
       <button type="button" class="quiet" data-draft-all ${state.draftAllBusy ? "disabled" : ""}>Draft all specs</button>
       <input type="text" id="sync-scope" placeholder="Scope: owner/name (optional)" aria-label="Sync scope" style="min-width:220px;max-width:300px;flex:1">
     </div>
+    ${repoPills}
     ${state.globalActivity ? `<div class="banner" role="status">${esc(state.globalActivity)}</div>` : ""}
     ${contribs.length
       ? `${sections}${otherHtml}${doneHtml}`
@@ -1173,11 +1370,16 @@ function renderRepos() {
         </form>`, "repos-add-spec")}`;
 }
 function wikiTree(nodes, current, depth, pinned, arrange) {
+  const q = state.q;
   return (nodes || []).map(node => {
     const active = current === node.slug;
-    const open = active || (current && current.startsWith(node.slug + "/"));
-    const kids = (open && node.children && node.children.length)
-      ? `<div class="wiki-children">${wikiTree(node.children, current, depth + 1, pinned, arrange)}</div>` : "";
+    const matchedChildren = (node.children || []).filter(ch => !q || String(ch.title || ch.slug || "").toLowerCase().includes(q));
+    const selfMatch = !q || String(node.title || node.slug || "").toLowerCase().includes(q);
+    if (q && !selfMatch && !matchedChildren.length) return "";
+    const open = !!q || active || (current && current.startsWith(node.slug + "/"));
+    const childList = q ? matchedChildren : (node.children || []);
+    const kids = (open && childList.length)
+      ? `<div class="wiki-children">${wikiTree(childList, current, depth + 1, pinned, arrange)}</div>` : "";
     const isPinned = (pinned || []).includes(node.slug);
     const controls = arrange
       ? `<span class="wiki-ctl"><button type="button" class="wiki-mini" data-wiki-move="${esc(node.slug)}" data-dir="up" aria-label="Move up">↑</button><button type="button" class="wiki-mini" data-wiki-move="${esc(node.slug)}" data-dir="down" aria-label="Move down">↓</button><button type="button" class="wiki-mini" data-wiki-pin="${esc(node.slug)}" data-pinned="${isPinned ? "1" : "0"}" aria-label="Pin">${isPinned ? "★" : "☆"}</button></span>`
@@ -1196,13 +1398,13 @@ function wikiToc(markdown) {
     `<a href="#${headingId(row.text)}" class="meta" style="display:block;padding-left:${(row.level - 2) * 12}px">${esc(row.text)}</a>`).join("")}</div>`;
 }
 function renderWiki() {
-  const repos = state.snap.repos || [];
+  const repos = (state.snap.repos || []).filter(match);
   if (!state.wikiRepo) {
     return `<p class="meta">Choose a repo. Each repo is a space: a home page, a page tree, and the detail behind it.</p>
       <div class="grid">${repos.map(repo => `<button type="button" class="card" data-wiki-open="${esc(repo.id)}" style="display:block;text-align:left">
         <strong>${esc(repo.title)}</strong>
         <div class="meta">${esc(repo.kind)} · ${esc(repo.status)}${repo.url ? " · " + esc(repo.url) : ""}</div>
-      </button>`).join("") || `<div class="empty">No repos yet. Add one on Repos.</div>`}</div>`;
+      </button>`).join("") || `<div class="empty">${state.q ? "No repos match the filter." : "No repos yet. Add one on Repos."}</div>`}</div>`;
   }
   if (!state.wiki) return `<p class="meta">Loading ${esc(state.wikiRepo)}…</p>`;
   const data = state.wiki;
@@ -1211,6 +1413,7 @@ function renderWiki() {
     <div class="inline" style="justify-content:space-between;margin-bottom:0">
       <div class="meta">${esc(data.repo.kind)} · ${esc(data.repo.status)}${data.repo.url ? " · " + esc(data.repo.url) : ""}</div>
       <div style="display:flex;gap:6px;flex-wrap:wrap">
+        <button type="button" class="quiet" data-wiki-focus aria-pressed="${state.wikiFocus}">${state.wikiFocus ? "Show tree" : "Focus"}</button>
         <button type="button" class="quiet" data-wiki-arrange>${state.wikiArrange ? "Done arranging" : "Arrange"}</button>
         <button type="button" class="quiet" data-wiki-request-open>Request a change</button>
         <button type="button" class="quiet" data-wiki-picker>Change repo</button>
@@ -1245,7 +1448,7 @@ function renderWiki() {
         : `<div class="row">${inner}</div>`;
     }).join("");
     return `${header}${requestForm}
-      <div class="wiki">
+      <div class="wiki${state.wikiFocus ? " wiki-focus" : ""}">
         ${nav}
         <div class="wiki-body">
       <h2 style="font-size:var(--text-2xl);margin-top:6px">${esc(data.repo.title)}</h2>
@@ -1280,7 +1483,7 @@ function renderWiki() {
     </button>`).join("");
   return `${header}${requestForm}
     <div class="wiki-crumb">${crumbs}</div>
-    <div class="wiki">
+    <div class="wiki${state.wikiFocus ? " wiki-focus" : ""}">
       ${nav}
       <div class="wiki-body">
         <h2 style="font-size:var(--text-xl)">${esc(page.title)}</h2>
@@ -1313,16 +1516,20 @@ function renderInbox() {
         <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px">
           <div style="min-width:0">
             <button type="button" class="linkish" data-open data-type="inbox" data-id="${esc(item.name)}">${esc(item.title || item.name)}</button>
-            <div class="meta">${esc(item.name)} · ${esc(item.updated)} · ${esc(formatBytes(item.bytes))}</div>
+            ${item.preview ? `<p class="inbox-preview">${esc(item.preview)}</p>` : ""}
+            <div class="meta" style="margin-top:4px">${esc(item.name)} · ${esc(item.updated)} · ${esc(formatBytes(item.bytes))}</div>
           </div>
           <button class="danger" type="button" data-delete-inbox="${esc(item.name)}" aria-label="Delete ${esc(item.title || item.name)}">Delete</button>
         </div>
         <form class="inline" data-triage="${esc(item.name)}" style="margin-top:10px;margin-bottom:0">
-          <input type="text" name="title" placeholder="Override title (optional)" aria-label="Filed title for ${esc(item.title || item.name)}">
+          <select name="type" aria-label="File destination for ${esc(item.title || item.name)}">
+            <option value="document">Document</option>
+            <option value="meeting">Meeting</option>
+            <option value="task" ${state.snap.projects.length ? "" : "disabled"}>Task</option>
+          </select>
           <select name="project" aria-label="Project for ${esc(item.title || item.name)}">${projectOptions()}</select>
-          <button class="quiet" type="submit" name="type" value="document">File as document</button>
-          <button class="quiet" type="submit" name="type" value="meeting">File as meeting</button>
-          <button class="quiet" type="submit" name="type" value="task" ${state.snap.projects.length ? "" : "disabled"}>File as task</button>
+          <input type="text" name="title" placeholder="Override title (optional)" aria-label="Filed title for ${esc(item.title || item.name)}" style="min-width:160px;flex:1;max-width:260px">
+          <button class="primary" type="submit">File</button>
         </form>
       </div>`).join("")}</div>` : `<div class="empty">Inbox is clear.</div>`}
     ${disclose("Import a file",
@@ -1682,6 +1889,9 @@ function render() {
   }
   renderNav();
   document.getElementById("main").innerHTML = RENDER[state.view]();
+  if (state.view === "settings" && state.settingsTab === "metrics") {
+    loadMetrics();
+  }
 }
 
 function inline(s) {
@@ -1971,10 +2181,20 @@ function renderReaderObject() {
     <p class="dirty-notice" id="reader-dirty-msg" role="alert">You have unsaved changes. Save them or discard to close.</p>
     <form class="stack" id="save-object" data-type="${esc(type)}" data-id="${esc(data.id || id)}" data-orig-title="${esc(title)}">
       ${field("Title", `<input type="text" name="title" value="${esc(title)}" required>`)}
-      ${field("Markdown body", `<textarea name="body" rows="14">${esc(data.body || "")}</textarea>`)}
-      <div class="inline" style="margin-top:4px;justify-content:flex-end">
-        <button type="button" class="quiet" data-reader-cancel>Cancel</button>
-        <button type="submit" class="primary">Save changes</button>
+      <div class="tablist" role="tablist" aria-label="Editor view" style="margin-bottom:4px">
+        <button type="button" role="tab" data-reader-tab="write" aria-selected="true" tabindex="0">Write</button>
+        <button type="button" role="tab" data-reader-tab="preview" aria-selected="false" tabindex="-1">Preview</button>
+      </div>
+      <div data-editor-write>
+        ${field("Markdown body", `<textarea name="body" rows="14">${esc(data.body || "")}</textarea>`)}
+      </div>
+      <div data-editor-preview class="panel reader-body" hidden style="padding:12px 14px;min-height:220px"></div>
+      <div class="inline" style="margin-top:4px;justify-content:space-between;align-items:center">
+        <span class="meta"><kbd>Ctrl</kbd>+<kbd>Enter</kbd> to save</span>
+        <div style="display:flex;gap:8px">
+          <button type="button" class="quiet" data-reader-cancel>Cancel</button>
+          <button type="submit" class="primary">Save changes</button>
+        </div>
       </div>
     </form>` : `
     ${contrib ? contrib : `<div class="reader-body">${renderMarkdown(body || "_No notes yet._")}</div>`}
@@ -2180,6 +2400,23 @@ document.body.addEventListener("toggle", (event) => {
   }
 }, true);
 document.body.addEventListener("click", async (event) => {
+  if (event.target.closest("#palette-open")) {
+    openPalette();
+    return;
+  }
+  const palItem = event.target.closest("[data-palette-idx]");
+  if (palItem) {
+    const item = (state._paletteItems || [])[Number(palItem.dataset.paletteIdx)];
+    document.getElementById("palette").close();
+    if (item && item.run) await item.run();
+    return;
+  }
+  if (event.target.closest("#toast-undo")) {
+    const fn = toast._undo;
+    hideToast();
+    if (fn) await fn();
+    return;
+  }
   if (event.target.closest("#nav-toggle")) {
     const sidebar = document.getElementById("sidebar");
     setMobileNav(!(sidebar && sidebar.classList.contains("nav-open")));
@@ -2187,6 +2424,58 @@ document.body.addEventListener("click", async (event) => {
   }
   if (event.target.closest("#toast-close")) {
     hideToast();
+    return;
+  }
+  const pipeRepo = event.target.closest("[data-pipeline-repo]");
+  if (pipeRepo) {
+    state.pipelineRepo = pipeRepo.dataset.pipelineRepo;
+    render();
+    return;
+  }
+  if (event.target.closest("[data-wiki-focus]")) {
+    state.wikiFocus = !state.wikiFocus;
+    render();
+    return;
+  }
+  const readerTab = event.target.closest("[data-reader-tab]");
+  if (readerTab) {
+    const tab = readerTab.dataset.readerTab;
+    const form = document.getElementById("save-object");
+    if (form) {
+      form.querySelectorAll("[data-reader-tab]").forEach(b => {
+        const sel = b.dataset.readerTab === tab;
+        b.setAttribute("aria-selected", String(sel));
+        b.tabIndex = sel ? 0 : -1;
+      });
+      const writeEl = form.querySelector("[data-editor-write]");
+      const prevEl = form.querySelector("[data-editor-preview]");
+      if (writeEl) writeEl.hidden = tab !== "write";
+      if (prevEl) {
+        prevEl.hidden = tab !== "preview";
+        if (tab === "preview") {
+          const ta = form.querySelector('textarea[name="body"]');
+          prevEl.innerHTML = renderMarkdown((ta && ta.value) || "_Nothing to preview._");
+        }
+      }
+    }
+    return;
+  }
+  const quickStatus = event.target.closest("[data-quick-status]");
+  if (quickStatus) {
+    const id = quickStatus.dataset.id;
+    const next = quickStatus.dataset.quickStatus;
+    const prev = quickStatus.dataset.prev;
+    try {
+      await api("/api/task/status", {method: "POST", body: JSON.stringify({id, status: next})});
+      await load();
+      toast("Moved to " + next, {
+        undo: async () => {
+          await api("/api/task/status", {method: "POST", body: JSON.stringify({id, status: prev})});
+          await load();
+          toast("Restored to " + prev);
+        },
+      });
+    } catch (err) { toast(err.message); }
     return;
   }
   const copyBtn = event.target.closest("[data-copy]");
@@ -2868,24 +3157,7 @@ document.body.addEventListener("click", async (event) => {
   }
   if (event.target.closest("[data-search-close]")) { clearSearch(); document.getElementById("q").focus(); return; }
   if (event.target.closest("[data-metrics]")) {
-    const out = document.getElementById("metrics-result");
-    try {
-      const mRepo = ((document.getElementById("metrics-repo") || {}).value || "").trim();
-      const mSince = ((document.getElementById("metrics-since") || {}).value || "").trim();
-      const qs = new URLSearchParams();
-      if (mRepo) qs.set("repo", mRepo);
-      if (mSince) qs.set("since", mSince);
-      const url = "/api/metrics" + (qs.toString() ? "?" + qs.toString() : "");
-      const r = await api(url);
-      const rows = (r.recent || []).map(rec => `<div class="row">
-        <span><strong>${esc(rec.title)}</strong><br><small>${esc(rec.created)} · ${esc(rec.outcome)} · ${esc(repoName(rec.repo))}</small></span>
-        <span class="chips">${chip(rec.correct || "unverified", rec.correct === "true" ? "done" : rec.correct === "false" ? "fail" : "doing")}
-        <button type="button" class="quiet" data-mark="${esc(rec.id)}" data-correct="true">Correct</button>
-        <button type="button" class="danger" data-mark="${esc(rec.id)}" data-correct="false">Incorrect</button></span>
-      </div>`).join("");
-      out.innerHTML = `<p class="meta">${r.builds} builds · ${r.outcomes.merged} merged · ${r.correct} correct · ${r.incorrect} incorrect · failure rate ${Math.round((r.failure_rate || 0) * 100)}%</p>
-        <div class="list">${rows || '<div class="empty">No build records.</div>'}</div>`;
-    } catch (err) { toast(err.message); }
+    await loadMetrics();
     return;
   }
   const mark = event.target.closest("[data-mark]");
@@ -3070,9 +3342,20 @@ document.body.addEventListener("change", async (event) => {
   const contrib = event.target.closest("[data-set-contrib]");
   try {
     if (status) {
-      await api("/api/task/status", {method: "POST", body: JSON.stringify({id: status.dataset.id, status: status.value})});
-      toast("Status saved");
+      const id = status.dataset.id;
+      const next = status.value;
+      const prev = status.dataset.prev || "";
+      await api("/api/task/status", {method: "POST", body: JSON.stringify({id, status: next})});
       await load();
+      const moved = document.querySelector(`[data-set-status][data-id="${CSS.escape(id)}"]`);
+      if (moved) moved.focus({ preventScroll: true });
+      toast("Status saved", prev && prev !== next ? {
+        undo: async () => {
+          await api("/api/task/status", {method: "POST", body: JSON.stringify({id, status: prev})});
+          await load();
+          toast("Restored to " + prev);
+        },
+      } : undefined);
     } else if (event.target.closest("[data-set-repo]")) {
       const repo = event.target.closest("[data-set-repo]");
       const field = repo.dataset.field;
@@ -3097,9 +3380,20 @@ document.body.addEventListener("change", async (event) => {
       await load();
     } else if (event.target.closest("[data-set-project]")) {
       const project = event.target.closest("[data-set-project]");
-      await api("/api/project/status", {method: "POST", body: JSON.stringify({id: project.dataset.id, status: project.value})});
-      toast("Project updated");
+      const id = project.dataset.id;
+      const next = project.value;
+      const prev = project.dataset.prev || "";
+      await api("/api/project/status", {method: "POST", body: JSON.stringify({id, status: next})});
       await load();
+      const restored = document.querySelector(`[data-set-project][data-id="${CSS.escape(id)}"]`);
+      if (restored) restored.focus({ preventScroll: true });
+      toast("Project updated", prev && prev !== next ? {
+        undo: async () => {
+          await api("/api/project/status", {method: "POST", body: JSON.stringify({id, status: prev})});
+          await load();
+          toast("Restored to " + prev);
+        },
+      } : undefined);
     } else if (contrib) {
       await api("/api/contribution", {method: "POST", body: JSON.stringify({id: contrib.dataset.id, [contrib.dataset.field]: contrib.value})});
       toast("Contribution updated");
@@ -3351,7 +3645,100 @@ document.getElementById("q").addEventListener("input", (event) => {
   state.q = event.target.value.trim().toLowerCase();
   render();
 });
+document.getElementById("palette").addEventListener("input", (event) => {
+  if (event.target.id === "palette-input") {
+    state.paletteQ = event.target.value;
+    state.paletteIdx = 0;
+    renderPaletteList();
+  }
+});
+document.getElementById("palette").addEventListener("keydown", async (event) => {
+  const items = state._paletteItems || [];
+  if (!items.length) return;
+  if (event.key === "ArrowDown") {
+    event.preventDefault();
+    state.paletteIdx = (state.paletteIdx + 1) % items.length;
+    renderPaletteList();
+  } else if (event.key === "ArrowUp") {
+    event.preventDefault();
+    state.paletteIdx = (state.paletteIdx - 1 + items.length) % items.length;
+    renderPaletteList();
+  } else if (event.key === "Enter") {
+    event.preventDefault();
+    const chosen = items[state.paletteIdx];
+    document.getElementById("palette").close();
+    if (chosen && chosen.run) await chosen.run();
+  }
+});
+let _dragTask = null;
+document.body.addEventListener("dragstart", (event) => {
+  const card = event.target.closest && event.target.closest("[data-task-drag]");
+  if (!card) return;
+  _dragTask = { id: card.dataset.taskDrag, prev: card.dataset.taskStatus || "" };
+  card.classList.add("dragging");
+  if (event.dataTransfer) {
+    event.dataTransfer.effectAllowed = "move";
+    event.dataTransfer.setData("text/plain", _dragTask.id);
+  }
+});
+document.body.addEventListener("dragend", (event) => {
+  const card = event.target.closest && event.target.closest("[data-task-drag]");
+  if (card) card.classList.remove("dragging");
+  document.querySelectorAll(".col.drag-over").forEach(c => c.classList.remove("drag-over"));
+  _dragTask = null;
+});
+document.body.addEventListener("dragover", (event) => {
+  if (!_dragTask) return;
+  const col = event.target.closest && event.target.closest("[data-drop-status]");
+  if (!col) return;
+  event.preventDefault();
+  if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
+  document.querySelectorAll(".col.drag-over").forEach(c => { if (c !== col) c.classList.remove("drag-over"); });
+  col.classList.add("drag-over");
+});
+document.body.addEventListener("dragleave", (event) => {
+  const col = event.target.closest && event.target.closest("[data-drop-status]");
+  if (col && !col.contains(event.relatedTarget)) col.classList.remove("drag-over");
+});
+document.body.addEventListener("drop", async (event) => {
+  if (!_dragTask) return;
+  const col = event.target.closest && event.target.closest("[data-drop-status]");
+  if (!col) return;
+  event.preventDefault();
+  col.classList.remove("drag-over");
+  const { id, prev } = _dragTask;
+  const next = col.dataset.dropStatus;
+  _dragTask = null;
+  if (!id || !next || next === prev) return;
+  try {
+    await api("/api/task/status", {method: "POST", body: JSON.stringify({id, status: next})});
+    await load();
+    toast("Moved to " + next, {
+      undo: async () => {
+        await api("/api/task/status", {method: "POST", body: JSON.stringify({id, status: prev})});
+        await load();
+        toast("Restored to " + prev);
+      },
+    });
+  } catch (err) { toast(err.message); }
+});
 document.addEventListener("keydown", (event) => {
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
+    event.preventDefault();
+    const pal = document.getElementById("palette");
+    if (pal.open) pal.close();
+    else if (!document.body.classList.contains("first-run")) openPalette();
+    return;
+  }
+  if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
+    const form = event.target.closest && event.target.closest("#save-object, #save-spec");
+    if (form) {
+      event.preventDefault();
+      if (form.requestSubmit) form.requestSubmit();
+      else form.dispatchEvent(new Event("submit", { cancelable: true, bubbles: true }));
+      return;
+    }
+  }
   const tab = event.target.closest && event.target.closest('.tablist [role="tab"]');
   if (tab && ["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) {
     const list = tab.closest(".tablist");
@@ -3368,9 +3755,14 @@ document.addEventListener("keydown", (event) => {
     }
     return;
   }
-  if (event.key === "/" && document.activeElement.id !== "q"
-      && !["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName)
-      && !document.getElementById("reader").open && !document.getElementById("modal").open) {
+  const inField = ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName);
+  const modalOpen = document.getElementById("reader").open || document.getElementById("modal").open || document.getElementById("palette").open;
+  if (event.key === "?" && !inField && !modalOpen) {
+    event.preventDefault();
+    openShortcuts();
+    return;
+  }
+  if (event.key === "/" && document.activeElement.id !== "q" && !inField && !modalOpen) {
     event.preventDefault();
     document.getElementById("q").focus();
   }

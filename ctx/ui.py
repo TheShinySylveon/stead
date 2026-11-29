@@ -359,6 +359,23 @@ def _comment_eligible(root: Path, meta: dict) -> bool:
     return bool(meta.get("number"))
 
 
+def _inbox_preview(path: Path, title: str) -> str:
+    try:
+        with path.open("r", encoding="utf-8", errors="replace") as fh:
+            raw = fh.read(1024)
+    except OSError:
+        return ""
+    lines = [line.strip() for line in raw.splitlines() if line.strip()]
+    if lines and lines[0].startswith("#"):
+        heading = lines[0].lstrip("#").strip()
+        if heading.lower() == title.strip().lower():
+            lines = lines[1:]
+    text = " ".join(lines)
+    if len(text) > 160:
+        return text[:157].rstrip() + "…"
+    return text
+
+
 def list_inbox(root: Path) -> list[dict]:
     from ctx.inbox_import import list_notes
     status, rows = list_notes(root)
@@ -375,6 +392,7 @@ def list_inbox(root: Path) -> list[dict]:
             "name": row["name"],
             "kind": row["kind"],
             "title": row["title"],
+            "preview": _inbox_preview(path, row["title"]),
             "path": _rel(root, path),
             "updated": date.fromtimestamp(stat.st_mtime).isoformat(),
             "bytes": stat.st_size,
