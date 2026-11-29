@@ -438,6 +438,9 @@ def build_parser() -> argparse.ArgumentParser:
     cs.add_argument("--review", choices=CONTRIB_REVIEW)
     cs.add_argument("--role", choices=CONTRIB_ROLES)
     cs.add_argument("--method", choices=CONTRIB_METHODS)
+    cf = contrib.add_parser("file", help="file a local-only issue upstream on GitHub (opt-in per repo)")
+    cf.add_argument("--contribution", required=True)
+    cf.add_argument("--label", action="append", default=[], help="optional GitHub label(s)")
 
     actor = sub.add_parser("actor", help="humans and agents who write here").add_subparsers(dest="sub", required=True)
     aa = actor.add_parser("add", help="add an actor file")
@@ -851,6 +854,14 @@ def main(argv: list[str] | None = None) -> int:
         if args.sub == "set":
             return cmd_contribution_set(root, args.id, args.state, args.ci,
                                         args.review, args.role, args.method)
+        if args.sub == "file":
+            from ctx.issue_file import IssueFileError, file_issue
+            try:
+                res = file_issue(root, args.contribution, labels=args.label)
+            except IssueFileError as exc:
+                raise SystemExit(str(exc)) from exc
+            print(f"filed #{res['number']}: {res['url']}")
+            return 0
     if args.command == "actor":
         from ctx.ui import UiError, add_actor
         from ctx import objects

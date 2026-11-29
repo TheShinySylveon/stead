@@ -95,8 +95,8 @@ MAX_BODY = 512 * 1024
 MAX_NOTE = 200_000
 EDITABLE = ("project", "task", "document", "meeting")
 REPO_SAFETY_BOOLEANS = (
-    "allow_comment", "allow_test_edits", "allow_ci_edits", "allow_protected",
-    "merge_without_required_checks", "merge_without_review",
+    "allow_comment", "allow_issue_file", "allow_test_edits", "allow_ci_edits",
+    "allow_protected", "merge_without_required_checks", "merge_without_review",
 )
 REPO_SAFETY_TEXT = ("checks", "checks_isolation", "checks_image", "trust_checks")
 REPO_SAFETY_FIELDS = (*REPO_SAFETY_BOOLEANS, *REPO_SAFETY_TEXT, "protected_paths")
@@ -2341,6 +2341,15 @@ def dispatch(root: Path, method: str, path: str, query: dict,
         elif path == "/api/factory/publish":
             _require_confirm(payload, "publish")
             result = publish_contribution(root, payload.get("contribution") or "")
+        elif path == "/api/contribution/file":
+            _require_confirm(payload, "file_issue")
+            require_local_execution(root)
+            from ctx.issue_file import IssueFileError, file_issue
+            try:
+                labels = payload.get("labels") if isinstance(payload.get("labels"), list) else []
+                result = file_issue(root, payload.get("contribution") or "", labels=labels)
+            except IssueFileError as exc:
+                raise UiError(str(exc)) from exc
         elif path == "/api/factory/merge":
             _require_confirm(payload, "merge")
             result = merge_contribution(root, payload.get("contribution") or "")
