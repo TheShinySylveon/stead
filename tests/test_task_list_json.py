@@ -141,10 +141,11 @@ class TestCockpitExportParity(CtxTestCase):
     def test_export_read_only(self) -> None:
         # The endpoint must not write any Stead objects or call a model.
         # Verify the task files are untouched after the request.
-        before = sorted(p.name for p in (self.root / "context/tasks").iterdir())
+        tasks_dir = self.root / "context/tasks"
+        before = {p.name: p.read_bytes() for p in tasks_dir.iterdir()}
         ui.dispatch(self.root, "GET", "/api/tasks/export", {}, None,
                     token_ok=True, port=None, session_actor="", tasks=None)
-        after = sorted(p.name for p in (self.root / "context/tasks").iterdir())
+        after = {p.name: p.read_bytes() for p in tasks_dir.iterdir()}
         self.assertEqual(before, after)
 
 
