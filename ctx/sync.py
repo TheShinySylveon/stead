@@ -112,28 +112,43 @@ def _unresolved_pr_threads(url: str) -> int | None:
         return None
     owner, name, number = match.group(1), match.group(2), match.group(3)
     query = (
-        "query($owner:String!,$name:String!,$pr:Int!)"
+        "query($owner:String!,$name:String!,$pr:Int!,$after:String)"
         "{repository(owner:$owner,name:$name){pullRequest(number:$pr)"
-        "{reviewThreads(first:100){nodes{isResolved}}}}}"
+        "{reviewThreads(first:100,after:$after){"
+        "nodes{isResolved}pageInfo{hasNextPage endCursor}}}}}"
     )
-    try:
-        data = _gh_json([
+    unresolved = 0
+    cursor: str | None = None
+    for _page in range(20):
+        args = [
             "api", "graphql",
             "-f", f"query={query}",
             "-f", f"owner={owner}",
             "-f", f"name={name}",
             "-F", f"pr={number}",
-        ])
-    except (SystemExit, ValueError):
-        return None
-    if not isinstance(data, dict):
-        return None
-    repo = (data.get("data") or {}).get("repository") or {}
-    pr = repo.get("pullRequest") or {}
-    nodes = (pr.get("reviewThreads") or {}).get("nodes") or []
-    if not isinstance(nodes, list):
-        return None
-    return sum(1 for node in nodes if isinstance(node, dict) and not node.get("isResolved"))
+        ]
+        if cursor:
+            args += ["-f", f"after={cursor}"]
+        try:
+            data = _gh_json(args)
+        except (SystemExit, ValueError):
+            return None
+        if not isinstance(data, dict):
+            return None
+        repo = (data.get("data") or {}).get("repository") or {}
+        pr = repo.get("pullRequest") or {}
+        threads = pr.get("reviewThreads") or {}
+        nodes = threads.get("nodes") or []
+        if not isinstance(nodes, list):
+            return None
+        unresolved += sum(
+            1 for node in nodes if isinstance(node, dict) and not node.get("isResolved")
+        )
+        page_info = threads.get("pageInfo") or {}
+        if not page_info.get("hasNextPage") or not page_info.get("endCursor"):
+            break
+        cursor = str(page_info["endCursor"])
+    return unresolved
 
 
 def _enrich_pr(url: str) -> tuple[str, str]:

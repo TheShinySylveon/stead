@@ -292,8 +292,12 @@ function renderAddressSummary(s) {
     const loc = (item.path || "(general)") + (item.line ? ":" + item.line : "");
     return `<li><code>${esc(loc)}</code>${item.summary ? ` — ${esc(item.summary)}` : ""}</li>`;
   }).join("");
+  const jsonPayload = JSON.stringify(s, null, 2);
   return `<div class="result-note ok" data-address-summary role="status">
-    <strong>Addressed summary</strong> · commit <code>${esc(sha)}</code>${s.pushed ? " (pushed)" : " (local)"} · ${esc(resolved)} ${resolved === 1 ? "thread" : "threads"} resolved${files.length ? ` · files: ${esc(files.join(", "))}` : ""}
+    <div style="display:flex;justify-content:space-between;gap:8px;align-items:center;flex-wrap:wrap">
+      <span><strong>Addressed summary</strong> · commit <code>${esc(sha)}</code>${s.pushed ? " (pushed)" : " (local)"} · ${esc(resolved)} ${resolved === 1 ? "thread" : "threads"} resolved${files.length ? ` · files: ${esc(files.join(", "))}` : ""}</span>
+      <button type="button" class="quiet" data-copy-address-json="${esc(jsonPayload)}" style="min-height:26px;padding:2px 8px;font-size:var(--text-xs)">Copy JSON</button>
+    </div>
     ${locs ? `<ul class="address-list">${locs}</ul>` : ""}
   </div>`;
 }

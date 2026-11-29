@@ -131,6 +131,11 @@ document.body.addEventListener("click", async (event) => {
     await copyText(copyBtn.dataset.copy, copyBtn.dataset.copyLabel);
     return;
   }
+  const copyAddrBtn = event.target.closest("[data-copy-address-json]");
+  if (copyAddrBtn) {
+    await copyText(copyAddrBtn.dataset.copyAddressJson, "Address summary JSON");
+    return;
+  }
   const settingsTab = event.target.closest("[data-settings-tab]");
   if (settingsTab) {
     state.settingsTab = settingsTab.dataset.settingsTab;

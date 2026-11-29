@@ -113,6 +113,25 @@ class UxAddressSummaryTest(unittest.TestCase):
         self.assertEqual(called_args[:2], ["api", "graphql"])
         self.assertIn("reviewThreads", " ".join(called_args))
 
+        # Pagination across multiple pages of reviewThreads
+        page1 = {
+            "data": {"repository": {"pullRequest": {"reviewThreads": {
+                "nodes": [{"isResolved": False}, {"isResolved": True}],
+                "pageInfo": {"hasNextPage": True, "endCursor": "CUR1"},
+            }}}}
+        }
+        page2 = {
+            "data": {"repository": {"pullRequest": {"reviewThreads": {
+                "nodes": [{"isResolved": False}, {"isResolved": False}],
+                "pageInfo": {"hasNextPage": False, "endCursor": None},
+            }}}}
+        }
+        with patch.object(sync, "_gh_json", side_effect=[page1, page2]) as mock_paged:
+            paged_count = sync._unresolved_pr_threads("https://github.com/owner/app/pull/42")
+        self.assertEqual(paged_count, 3)
+        self.assertEqual(mock_paged.call_count, 2)
+        self.assertIn("after=CUR1", mock_paged.call_args_list[1][0][0])
+
         # Graceful fallback when gh fails / offline: returns None, never raises
         with patch.object(sync, "_gh_json", side_effect=SystemExit("offline")):
             self.assertIsNone(sync._unresolved_pr_threads("https://github.com/owner/app/pull/42"))
@@ -188,6 +207,7 @@ class UxAddressSummaryTest(unittest.TestCase):
         comments = [
             {"id": 101, "path": "app.py", "line": 2, "body": "Return 'hello' instead of 'hi'."},
             {"id": 102, "path": "app.py", "line": 1, "body": "Keep signature clean."},
+            {"id": 103, "path": "untouched.py", "line": 9, "body": "Unrelated comment."},
         ]
         res = agent.address_review(
             self.root, spec_id,
@@ -199,8 +219,9 @@ class UxAddressSummaryTest(unittest.TestCase):
         self.assertEqual(res["resolved"], 0)
         self.assertEqual(res["files"], ["app.py"])
         self.assertEqual(res["pr_url"], pr_url)
+        # Only comments on modified files are reported in addressed_comments
         self.assertEqual(len(res["addressed_comments"]), 2)
-        self.assertEqual(res["addressed_comments"][0]["path"], "app.py")
+        self.assertTrue(all(c["path"] == "app.py" for c in res["addressed_comments"]))
         self.assertEqual(res["addressed_comments"][0]["line"], 2)
         self.assertIn("hello", res["addressed_comments"][0]["summary"])
 
@@ -255,10 +276,39 @@ class UxAddressSummaryTest(unittest.TestCase):
         self.assertIn("ctx/sync.py:110", out)
         self.assertIn("https://github.com/owner/app/pull/99", out)
 
+    def test_resolve_review_threads_deduplicates_same_thread(self) -> None:
+        from ctx import agent_address
+        gql_threads = json.dumps({
+            "data": {"repository": {"pullRequest": {"reviewThreads": {"nodes": [
+                {"id": "THREAD_1", "comments": {"nodes": [
+                    {"databaseId": 101}, {"databaseId": 102},
+                ]}},
+            ]}}}}
+        })
+        mutations: list[list[str]] = []
+
+        def fake_run(cmd, _cwd):
+            if any("reviewThreads" in a for a in cmd):
+                return gql_threads
+            if any("resolveReviewThread" in a for a in cmd):
+                mutations.append(cmd)
+                return '{"data":{"resolveReviewThread":{"thread":{"isResolved":true}}}}'
+            return "{}"
+
+        resolved = agent_address._resolve_review_threads(
+            fake_run, "owner/app", 99,
+            [{"id": 101, "path": "app.py", "body": "First"},
+             {"id": 102, "path": "app.py", "body": "Follow-up in same thread"}],
+            "abcdef123456", self.root,
+        )
+        self.assertEqual(resolved, 1)
+        self.assertEqual(len(mutations), 1)
+
     def test_cockpit_html_parity_for_badge_and_address_summary(self) -> None:
         html = ui.render_page()
         self.assertIn("data-unresolved-comments", html)
         self.assertIn("data-address-summary", html)
+        self.assertIn("data-copy-address-json", html)
         self.assertIn("Addressed summary", html)
 
 
