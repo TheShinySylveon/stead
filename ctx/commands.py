@@ -319,7 +319,7 @@ def cmd_prompt_promote(root: Path, factory_name: str, version: str) -> int:
             (factory_name,),
         ).fetchone()
         current_prod = str(row[0]) if row else ""
-        if current_prod != expected_prev:
+        if current_prod != expected_prev and current_prod != version:
             conn.rollback()
             raise SystemExit(
                 f"refusing to promote {version}: production version changed "
