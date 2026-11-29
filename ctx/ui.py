@@ -638,7 +638,8 @@ def _alloc_actor(root: Path, title: str) -> tuple[str, Path]:
     return object_id, folder / f"{object_id.removeprefix('actor-')}.md"
 
 
-def snapshot(root: Path, port: int | None = None, session_actor: str = "") -> dict:
+def snapshot(root: Path, port: int | None = None, session_actor: str = "", *,
+             tls_enabled: bool = False) -> dict:
     """Everything the page needs, except object bodies (loaded on open)."""
     tasks = _list(root, "task")
     contribs = _list(root, "contribution")
@@ -677,8 +678,9 @@ def snapshot(root: Path, port: int | None = None, session_actor: str = "") -> di
         "spend": __import__("ctx.spend", fromlist=["summarize_spend"]).summarize_spend(root),
         "factory_stopped": safety.stopped(root),
         "tls_configured": bool(
-            (os.environ.get("STEAD_TLS_CERT") or "").strip()
-            and (os.environ.get("STEAD_TLS_KEY") or "").strip()
+            tls_enabled
+            or ((os.environ.get("STEAD_TLS_CERT") or "").strip()
+                and (os.environ.get("STEAD_TLS_KEY") or "").strip())
         ),
         "trusted_proxies": [
             p.strip() for p in (os.environ.get("STEAD_TRUSTED_PROXIES") or "").split(",") if p.strip()
@@ -2004,7 +2006,8 @@ def ensure_index(root: Path) -> None:
 def dispatch(root: Path, method: str, path: str, query: dict,
              payload: dict | None, *, token_ok: bool, port: int | None = None,
              session_actor: str = "",
-             tasks: TaskRunner | None = None) -> tuple[int, bytes, str]:
+             tasks: TaskRunner | None = None,
+             tls_enabled: bool = False) -> tuple[int, bytes, str]:
     """Handle one cockpit request. Returns (status, body, content-type)."""
     tasks = tasks or _RUNNER
     try:
@@ -2012,7 +2015,8 @@ def dispatch(root: Path, method: str, path: str, query: dict,
             page = PAGE_PATH.read_text(encoding="utf-8")
             return 200, page.encode("utf-8"), "text/html; charset=utf-8"
         if method == "GET" and path == "/api/snapshot":
-            return 200, _json(snapshot(root, port=port, session_actor=session_actor)), \
+            return 200, _json(snapshot(root, port=port, session_actor=session_actor,
+                                       tls_enabled=tls_enabled)), \
                 "application/json; charset=utf-8"
         if method == "GET" and path == "/api/wiki":
             return 200, _json(wiki_view(root, query.get("repo", ""), query.get("page", ""))), \
@@ -2689,7 +2693,8 @@ class CockpitHandler(BaseHTTPRequestHandler):
                 token_ok=token_ok,
                 port=self.server.server_address[1],
                 session_actor=self._session_actor(),
-                tasks=getattr(self.server, "tasks", None))
+                tasks=getattr(self.server, "tasks", None),
+                tls_enabled=bool(getattr(self.server, "tls", False)))
             if status == 200 and method == "POST":
                 if parsed.path == "/api/settings" and payload and payload.get("rotate"):
                     try:

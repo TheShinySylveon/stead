@@ -192,9 +192,10 @@ an **independent reviewer pass** (a fresh invocation that must approve the diff
 against the spec), which raises the cost of empty work. It is not a proof. The
 remaining piece is an **acceptance check** that exercises the actual feature
 independent of the model's tests — a per-spec `acceptance:` command (for
-example, run the new CLI flag and assert the behavior) executed in CI. That
-criterion→test mapping is still to build. `stead build --wait` can poll PR
-checks and record the outcome in the ledger.
+example, run the new CLI flag and assert the behavior) bound to the spec's
+domain-separated approval hash and executed during `stead build` or via
+`stead spec acceptance`. `stead build --wait` can poll PR checks and record
+the outcome in the ledger.
 
 ## GitHub writes beyond opening a PR
 
@@ -204,9 +205,12 @@ cockpit, publish, merge, and comment are reachable behind an explicit
 confirmation and are refused on a shared server; they are otherwise the same
 gated commands. The
 [MVP](mvp.md) requires Stead to **comment on the source issue linking the PR**
-so a human can merge and close together; filing issues upstream is deferred
-(humans file issues for now). The comment is gated like publish/merge: explicit
-per-repo `allow_comment: true`, `kind: own` only, never from assembly, never the
+so a human can merge and close together; Stead can also **file local-only
+issues upstream** via `stead contribution file` (or the cockpit `File upstream`
+button), gated like publish/merge with explicit per-repo `allow_issue_file: true`,
+`kind: own` only, confirmation in the cockpit, and refused on a shared server.
+The comment is likewise gated with explicit per-repo `allow_comment: true`,
+`kind: own` only, never from assembly, never the
 default, and idempotent (one marked comment, updated in place). Before posting,
 one read-only lookup verifies the number is a real upstream issue; a local-only
 spec (no issue, or a number that belongs to a PR — the number space is shared)
