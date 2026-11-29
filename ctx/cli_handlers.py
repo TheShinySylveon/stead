@@ -130,7 +130,7 @@ def _handle_model(args, root: Path) -> int:
                 print("  (none)")
             return 0
         if args.sub == "set":
-            shown = models.set_model(
+            models.set_model(
                 root, provider=args.provider, name=args.name,
                 base_url=args.base_url or "", api_key=args.key,
                 api_key_env=args.key_env,
@@ -144,7 +144,8 @@ def _handle_model(args, root: Path) -> int:
                       "It falls back to the builder model when unset.")
                 return 0
             print("model saved in stead.json (gitignored). The key was not printed.")
-        if args.sub == "profiles":
+            shown = models.public_model(root)
+        elif args.sub == "profiles":
             view = models.profiles_view(root)
             for role in models.MODEL_ROLES:
                 print(f"{role}: {view['roles'][role] or '(default)'}")
@@ -155,7 +156,7 @@ def _handle_model(args, root: Path) -> int:
             if not view["profiles"]:
                 print("(no saved profiles)")
             return 0
-        if args.sub == "add":
+        elif args.sub == "add":
             models.add_model(root, args.profile, provider=args.provider,
                              name=args.name, base_url=args.base_url or "",
                              api_key=args.key, api_key_env=args.key_env,
@@ -166,11 +167,11 @@ def _handle_model(args, root: Path) -> int:
             print(f"profile {args.profile} saved in stead.json (gitignored). "
                   "Bind it with `stead model role <job> <profile>`.")
             return 0
-        if args.sub == "remove":
+        elif args.sub == "remove":
             models.remove_model(root, args.profile)
             print(f"profile {args.profile} removed")
             return 0
-        if args.sub == "role":
+        elif args.sub == "role":
             profile = "" if args.profile == "-" else args.profile
             models.set_role(root, args.role, profile)
             print(f"{args.role} -> {profile or '(default)'}")
@@ -182,8 +183,9 @@ def _handle_model(args, root: Path) -> int:
     print(f"provider: {shown['provider'] or '(none)'}")
     print(f"model: {shown['name'] or '(none)'}")
     print(f"base_url: {shown['base_url'] or '(none)'}")
-    print(f"key: {'set (' + shown['key_from'] + ')' if shown['key_set'] else 'not set'} "
-          f"via {shown['key_env']}")
+    source_label = f"set ({shown['key_from']})" if shown["key_set"] else "not set"
+    env_name = shown["key_env"]
+    print(f"key: {source_label} via {env_name}")
     print(f"call timeout: {shown['call_timeout']}s")
     return 0
 
