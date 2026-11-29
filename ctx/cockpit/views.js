@@ -322,6 +322,22 @@ function renderRepos() {
     const buttons = (c.actions || []).map(a => a.key === "approve"
       ? `<button type="button" class="${expanded ? "quiet" : "primary"}" data-toggle-contrib="${esc(c.act_id)}">${expanded ? "Hide spec" : "Review spec"}</button>`
       : `<button type="button" class="${a.tone}" data-action="${a.key}" data-id="${esc(c.act_id)}" data-title="${esc(c.title)}">${esc(a.label)}</button>`).join("");
+    const approveAndBuildBtn = c.stage === "drafted" && !state.snap.shared_server
+      ? `<button type="button" class="quiet" data-approve-and-build="${esc(c.act_id)}" data-title="${esc(c.title)}">Approve &amp; Build</button>`
+      : "";
+    const r = c.readiness;
+    let readinessHtml = "";
+    if (r && !r.ready && r.hint) {
+      let fixBtn = "";
+      if (r.fix_action === "repo-settings" && c.repo) {
+        fixBtn = `<button type="button" class="quiet readiness-fix" data-repo-settings="${esc(c.repo)}">Set code path</button>`;
+      } else if (r.fix_action === "settings-model") {
+        fixBtn = `<button type="button" class="quiet readiness-fix" data-nav="settings" data-settings-jump="models">Configure model</button>`;
+      } else if (r.fix_action === "approve") {
+        fixBtn = `<button type="button" class="quiet readiness-fix" data-toggle-contrib="${esc(c.act_id)}">Review &amp; re-approve</button>`;
+      }
+      readinessHtml = `<div class="readiness-line" data-readiness-hint>${chip("Not ready", "doing")}<span class="meta">${esc(r.hint)}</span>${fixBtn}</div>`;
+    }
     const ciTone = c.ci === "pass" ? "pass" : c.ci === "fail" ? "fail" : "";
     const running = state.activity && state.activity.contribution === c.act_id;
     const actText = running ? "● " + (state.activity.line || "running…") : "";
@@ -336,8 +352,10 @@ function renderRepos() {
         <span class="chev" aria-hidden="true"></span>
       </button>
       ${flowTrack(c)}
+      ${readinessHtml}
       <div style="margin-top:8px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
         ${buttons}
+        ${approveAndBuildBtn}
         <span class="activity" data-activity="${esc(c.act_id)}">${esc(actText)}</span>
         ${String(c.url || "").startsWith("https://") ? `<a href="${esc(c.url)}" target="_blank" rel="noopener">GitHub</a>` : ""}
       </div>
@@ -1064,6 +1082,40 @@ function contributionDetail(data, title, id) {
   const stage = flow.stage || "";
   const primary = (flow.actions || []).map(a =>
     `<button type="button" class="${a.tone}" data-action="${a.key}" data-id="${esc(actId)}" data-title="${esc(title)}">${esc(a.label)}</button>`).join("");
+  const approveAndBuild = stage === "drafted" && !state.snap.shared_server
+    ? `<button type="button" class="primary" data-approve-and-build="${esc(actId)}" data-title="${esc(title)}">Approve &amp; Build</button>`
+    : "";
+  const ss = data.spec_summary || null;
+  let approvalHeader = "";
+  if (ss) {
+    const warnList = Array.isArray(ss.gate_warnings) ? ss.gate_warnings : [];
+    const warnCount = warnList.length;
+    const critLabel = ss.criteria_count + (ss.criteria_count === 1 ? " criterion" : " criteria");
+    const gateChip = chip(
+      warnCount === 0 ? "0 warnings" : warnCount + (warnCount === 1 ? " warning" : " warnings"),
+      warnCount === 0 ? "done" : "fail"
+    );
+    const statusChip = ss.approved
+      ? chip("Approved" + (ss.approved_date ? " · " + ss.approved_date : ""), "done")
+      : (ss.stale_approval ? chip("Edited since approval", "fail") : chip("Unapproved", "doing"));
+    const warningsHtml = warnCount > 0
+      ? `<ul class="approval-warnings">${warnList.map(w => `<li>${esc(w)}</li>`).join("")}</ul>`
+      : "";
+    const staleBanner = ss.stale_approval
+      ? `<div class="banner" data-stale-approval>
+          <span>Edited since approval — Re-approve</span>
+          ${state.snap.shared_server ? "" : `<span style="display:flex;gap:6px;flex-wrap:wrap">
+            <button type="button" class="primary" data-approve-spec="${esc(actId)}">Re-approve</button>
+            <button type="button" class="quiet" data-approve-and-build="${esc(actId)}" data-title="${esc(title)}">Approve &amp; Build</button>
+          </span>`}
+        </div>`
+      : "";
+    approvalHeader = `<div class="approval-header" data-approval-header>
+      <div class="chips">${chip(critLabel)}${gateChip}${statusChip}</div>
+      ${warningsHtml}
+      ${staleBanner}
+    </div>`;
+  }
   const metaFields = data.meta || {};
   const targetId = data.id || id;
   const sourceId = metaFields.drafted_from || targetId;
@@ -1119,11 +1171,13 @@ function contributionDetail(data, title, id) {
   if (dup && dup[1].trim() === String(title).trim()) body = body.slice(dup[0].length);
   return `
     <div class="contrib-detail">
+      ${approvalHeader}
       <div class="reader-body">${renderMarkdown(body)}</div>
       <div class="panel" style="padding:12px 14px;margin-top:12px">
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
           ${chip(flow.stage_label || "Ready to draft", done ? "done" : "doing")}
           ${primary}
+          ${approveAndBuild}
           ${viewDiff}
           ${review}
           ${redraft}

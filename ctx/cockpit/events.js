@@ -447,12 +447,48 @@ document.body.addEventListener("click", async (event) => {
       confirmLabel: "Approve spec",
     }))) return;
     try {
+      const targetId = approveSpec.dataset.approveSpec;
       const result = await api("/api/spec/approve", {method: "POST", body: JSON.stringify({
-        contribution: approveSpec.dataset.approveSpec,
+        contribution: targetId,
       })});
       toast("Spec approved (" + result.sha.slice(0, 12) + "…)");
+      const inDrawer = document.getElementById("reader").open && state.readerObj && state.readerObj.type === "contribution";
       await load();
+      if (inDrawer) await openReader("contribution", targetId);
     } catch (err) { toast(err.message); }
+    return;
+  }
+  const approveBuild = event.target.closest("[data-approve-and-build]");
+  if (approveBuild) {
+    const id = approveBuild.dataset.approveAndBuild;
+    const title = approveBuild.dataset.title || id;
+    if (!(await confirmDialog({
+      title: "Approve spec and start build?",
+      message: "Approve " + title + " (binding its current body hash) and immediately start a model build? It plans, runs checks, and commits to a branch. It opens a pull request only if this repo is set to auto-publish — otherwise use Publish.",
+      confirmLabel: "Approve & Build",
+    }))) return;
+    try {
+      approveBuild.disabled = true;
+      const approved = await api("/api/spec/approve", {method: "POST", body: JSON.stringify({contribution: id})});
+      toast(approved && approved.sha
+        ? "Spec approved (" + approved.sha.slice(0, 12) + "…) — starting build"
+        : "Spec approved — starting build");
+      const result = await awaitTask("/api/build", {contribution: id}, "Build", logFor(approveBuild));
+      const where = result && result.branch ? "Built on " + result.branch : "Build finished";
+      if (result && result.published) {
+        state.results[id] = { ok: true, text: where + ". Pull request opened" + (result.pr_url ? ": " + result.pr_url : ".") };
+        toast("Built and published");
+      } else {
+        state.results[id] = { ok: true, text: where + " (committed). No pull request was opened — use Publish to open one." };
+        toast(where);
+      }
+      await load();
+      await closeReader(true);
+    } catch (err) {
+      toast(err.message);
+    } finally {
+      approveBuild.disabled = false;
+    }
     return;
   }
   const actionBtn = event.target.closest("[data-action]");
@@ -1102,6 +1138,7 @@ document.body.addEventListener("click", async (event) => {
   }
   const nav = event.target.closest("[data-nav]");
   if (nav) {
+    if (nav.dataset.settingsJump) state.settingsTab = nav.dataset.settingsJump;
     await go(nav.dataset.nav);
     return;
   }
