@@ -101,6 +101,7 @@ ADMIN_ONLY_PATHS = frozenset({
     "/api/factory/start",
     "/api/init",
     "/api/doctor/fix",
+    "/api/sync/context",
 })
 
 
