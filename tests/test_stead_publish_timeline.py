@@ -67,6 +67,21 @@ class TestSteadPublishAndTimeline(unittest.TestCase):
             self.assertIn("Public architecture notes.", all_exported)
             self.assertNotIn("TOP SECRET PRIVATE NOTES", all_exported)
 
+            # Removing public opt-in and re-publishing prunes the old exported doc.
+            pub_doc["visibility"] = "private"
+            (root / "context/documents/arch.md").write_text(
+                frontmatter.dumps(pub_doc, "Now private.\n"), encoding="utf-8")
+            res2 = stead_publish.publish_stead_dir(root, "repo-me-app")
+            self.assertEqual(res2["docs"], 0)
+            all_exported2 = "\n".join(
+                p.read_text(encoding="utf-8") for p in stead_dir.rglob("*.md"))
+            self.assertNotIn("Public architecture notes.", all_exported2)
+
+            # Collision-free slugs for long IDs (>60 chars).
+            s1 = stead_publish._slug("contribution-very-long-organization-name-very-long-repository-issue-101")
+            s2 = stead_publish._slug("contribution-very-long-organization-name-very-long-repository-issue-102")
+            self.assertNotEqual(s1, s2)
+
     def test_global_timeline_orders_newest_first_and_filters(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

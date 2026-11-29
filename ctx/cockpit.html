@@ -1092,11 +1092,31 @@ function renderHome() {
         ${runRows || `<div class="empty">${pendingRuns.length ? "Pending runs are in Needs you." : "No factory runs yet."}</div>`}
         ${allFiltered.length > runs.length || state.showAllRuns ? `<button type="button" class="quiet" data-toggle-runs style="margin-top:10px">${state.showAllRuns ? "Show decided only" : `Show all ${allFiltered.length} runs`}</button>` : ""}
         <div class="section-title">Global timeline</div>
-        ${((s.timeline || []).filter(match).slice(0, 10)).length ? `<div class="list">${(s.timeline || []).filter(match).slice(0, 10).map(item => `
+        <div class="inline" style="gap:6px;margin-bottom:8px;flex-wrap:wrap">
+          <select id="timeline-kind" aria-label="Filter timeline by type" style="width:auto">
+            <option value="">All types</option>
+            ${["project", "task", "document", "meeting", "repo", "contribution", "run"].map(k => `<option value="${k}"${state.timelineKind === k ? " selected" : ""}>${k}</option>`).join("")}
+          </select>
+          <select id="timeline-repo" aria-label="Filter timeline by repo" style="width:auto">
+            <option value="">All repos</option>
+            ${(s.repos || []).map(r => `<option value="${esc(r.id)}"${state.timelineRepo === r.id ? " selected" : ""}>${esc(r.title)}</option>`).join("")}
+          </select>
+          <input type="date" id="timeline-since" aria-label="Timeline since date" value="${esc(state.timelineSince || "")}" style="width:auto">
+          <button type="button" class="quiet" data-export-timeline>Export JSON</button>
+        </div>
+        ${(() => {
+          const tItems = (s.timeline || []).filter(item => {
+            if (state.timelineKind && item.type !== state.timelineKind) return false;
+            if (state.timelineRepo && item.repo !== state.timelineRepo && item.id !== state.timelineRepo) return false;
+            if (state.timelineSince && String(item.when || "").slice(0, 10) < state.timelineSince) return false;
+            return match(item);
+          }).slice(0, 20);
+          return tItems.length ? `<div class="list">${tItems.map(item => `
           <button type="button" class="row" ${item.type === "run" ? `data-run-open="${esc(item.id)}"` : `data-open data-type="${esc(item.type)}" data-id="${esc(item.id)}"`}>
             <span><strong>${esc(item.title)}</strong><br><small>${esc(TYPE_LABEL[item.type] || item.type)} · ${esc(String(item.when || "").slice(0, 10))}</small></span>
             ${item.status ? chip(item.status) : ""}
-          </button>`).join("")}</div>` : `<div class="empty">No recent activity yet.</div>`}
+          </button>`).join("")}</div>` : `<div class="empty">No recent activity yet.</div>`;
+        })()}
       </section>
     </div>`;
 }
@@ -2921,6 +2941,23 @@ document.body.addEventListener("click", async (event) => {
     finally { draftSpec.disabled = false; }
     return;
   }
+  const exportTimeline = event.target.closest("[data-export-timeline]");
+  if (exportTimeline) {
+    try {
+      const qs = new URLSearchParams();
+      if (state.timelineKind) qs.set("kind", state.timelineKind);
+      if (state.timelineRepo) qs.set("repo", state.timelineRepo);
+      if (state.timelineSince) qs.set("since", state.timelineSince);
+      const rows = await api("/api/context/timeline?" + qs.toString());
+      const blob = new Blob([JSON.stringify(rows, null, 2)], {type: "application/json"});
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = "stead-timeline.json";
+      a.click();
+      URL.revokeObjectURL(a.href);
+    } catch (err) { toast(err.message); }
+    return;
+  }
   const pubStead = event.target.closest("[data-publish-stead]");
   if (pubStead) {
     try {
@@ -3352,6 +3389,21 @@ document.body.addEventListener("click", async (event) => {
   if (open && !event.target.closest("select")) openReader(open.dataset.type, open.dataset.id);
 });
 document.body.addEventListener("change", async (event) => {
+  if (event.target.id === "timeline-kind") {
+    state.timelineKind = event.target.value;
+    render();
+    return;
+  }
+  if (event.target.id === "timeline-repo") {
+    state.timelineRepo = event.target.value;
+    render();
+    return;
+  }
+  if (event.target.id === "timeline-since") {
+    state.timelineSince = event.target.value;
+    render();
+    return;
+  }
   if (event.target.id === "task-project-filter") {
     state.taskProject = event.target.value;
     render();

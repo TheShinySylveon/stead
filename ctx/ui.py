@@ -1972,6 +1972,20 @@ def dispatch(root: Path, method: str, path: str, query: dict,
         if method == "GET" and path == "/api/search":
             return 200, _json(search_objects(root, query.get("q", ""), query.get("repo", ""))), \
                 "application/json; charset=utf-8"
+        if method == "GET" and path == "/api/context/timeline":
+            from ctx.stead_publish import timeline as build_timeline
+            try:
+                lim = int(query.get("limit", "50"))
+            except ValueError:
+                lim = 50
+            entries = build_timeline(
+                root,
+                since=query.get("since", ""),
+                repo=query.get("repo", ""),
+                kind=query.get("kind", ""),
+                limit=lim,
+            )
+            return 200, _json(entries), "application/json; charset=utf-8"
         if method == "GET" and path == "/api/model/profiles":
             from ctx.models import profiles_view
             return 200, _json(profiles_view(root)), "application/json; charset=utf-8"
