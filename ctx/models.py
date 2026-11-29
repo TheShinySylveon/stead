@@ -62,6 +62,17 @@ class ModelError(Exception):
         super().__init__(message)
 
 
+class QuotaExceededError(ModelError):
+    """Provider returned HTTP 429 / 402 or an insufficient-quota error."""
+
+    def __init__(self, message: str, *, status_code: int = 429,
+                 retry_after: str = "", reset: str = ""):
+        super().__init__(message)
+        self.status_code = status_code
+        self.retry_after = retry_after
+        self.reset = reset
+
+
 DEFAULT_CALL_TIMEOUT = 300
 CALL_TIMEOUT_RANGE = (30, 7200)
 
@@ -396,6 +407,11 @@ def _add_usage(usage: dict, data: dict, prompt: str, text: str) -> None:
     always has a basis and never needs provider-specific pricing to be safe."""
     block = data.get("usage") if isinstance(data, dict) else None
     if isinstance(block, dict):
+        # Capture provider-reported USD cost when supplied (e.g. OpenRouter usage.cost).
+        raw_cost = block.get("cost", block.get("total_cost"))
+        if (isinstance(raw_cost, (int, float)) and not isinstance(raw_cost, bool)
+                and math.isfinite(raw_cost) and raw_cost >= 0):
+            usage["provider_cost_usd"] = float(usage.get("provider_cost_usd", 0.0)) + float(raw_cost)
         inp = block.get("prompt_tokens", block.get("input_tokens"))
         out = block.get("completion_tokens", block.get("output_tokens"))
         if (isinstance(inp, (int, float)) and not isinstance(inp, bool)
@@ -825,6 +841,26 @@ def _post(url: str, body: dict, headers: dict, api_key: str, timeout: float) -> 
         except (OSError, UnicodeDecodeError):
             pass  # a body we cannot read is still an error; report the code
         detail = _scrub(detail, api_key)
+        headers_obj = getattr(exc, "headers", None)
+        retry_after = str(headers_obj.get("Retry-After") or "").strip() if headers_obj else ""
+        reset = str(
+            (headers_obj.get("x-ratelimit-reset-requests")
+             or headers_obj.get("x-ratelimit-reset-tokens")
+             or headers_obj.get("x-ratelimit-reset")
+             or "") if headers_obj else ""
+        ).strip()
+        lower_detail = detail.lower()
+        if exc.code in (402, 429) or "insufficient_quota" in lower_detail or "quota exceeded" in lower_detail:
+            hints = []
+            if retry_after:
+                hints.append(f"retry-after={retry_after}")
+            if reset:
+                hints.append(f"reset={reset}")
+            hint_txt = f" ({', '.join(hints)})" if hints else ""
+            raise QuotaExceededError(
+                f"provider quota or rate limit exceeded ({exc.code}){hint_txt}: {detail}",
+                status_code=exc.code, retry_after=retry_after, reset=reset,
+            ) from exc
         raise ModelError(f"model request failed ({exc.code}) {detail}") from exc
     except urllib.error.URLError as exc:
         raise ModelError(f"could not reach the model: {_scrub(str(exc.reason), api_key)}") from exc

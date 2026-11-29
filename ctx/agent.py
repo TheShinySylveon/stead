@@ -231,6 +231,11 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
         raise BuildError(
             "max_tokens and max_cost_usd must be numbers (repo frontmatter)",
             reason="precondition") from exc
+    from ctx import spend as spend_ledger
+    try:
+        spend_ledger.check_spend_caps(root)
+    except spend_ledger.SpendCapError as exc:
+        raise BuildError(str(exc), reason="budget") from exc
     try:
         reach = permit(policy, None)
     except AutonomyError as exc:
@@ -453,13 +458,20 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
                 raise BuildError(
                     f"the build hit its token budget ({tokens_total} > {token_budget}). "
                     "Raise --max-tokens, or split the spec.", reason="budget")
-            if cost_budget and (prices[0] or prices[1]):
-                spent = (usage["prompt_tokens"] / 1e6 * prices[0]
-                         + usage["completion_tokens"] / 1e6 * prices[1])
-                if spent > cost_budget:
-                    raise BuildError(
-                        f"the build hit its cost budget (${spent:.2f} > ${cost_budget:.2f}). "
-                        "Raise --max-cost, or split the spec.", reason="budget")
+            spent = (
+                float(usage["provider_cost_usd"])
+                if "provider_cost_usd" in usage
+                else (usage["prompt_tokens"] / 1e6 * prices[0]
+                      + usage["completion_tokens"] / 1e6 * prices[1])
+            )
+            if cost_budget and spent > cost_budget:
+                raise BuildError(
+                    f"the build hit its cost budget (${spent:.2f} > ${cost_budget:.2f}). "
+                    "Raise --max-cost, or split the spec.", reason="budget")
+            try:
+                spend_ledger.check_spend_caps(root, extra_usd=spent)
+            except spend_ledger.SpendCapError as exc:
+                raise BuildError(str(exc), reason="budget") from exc
             action = _parse(reply)
             progress_log(f"step {_step + 1}/{max_steps}  {_describe(action)}  "
                  f"({len(full_prompt) // 1000}k chars sent, {_step_latency / 1000:.0f}s)")
@@ -913,8 +925,13 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
                     "step_logs": step_logs,
                     "tokens_in": usage["prompt_tokens"],
                     "tokens_out": usage["completion_tokens"],
-                    "cost_usd": round(usage["prompt_tokens"] / 1e6 * prices[0]
-                                      + usage["completion_tokens"] / 1e6 * prices[1], 4),
+                    "cost_usd": round(
+                        float(usage["provider_cost_usd"])
+                        if "provider_cost_usd" in usage
+                        else (usage["prompt_tokens"] / 1e6 * prices[0]
+                              + usage["completion_tokens"] / 1e6 * prices[1]),
+                        4,
+                    ),
                     "estimated_usage": bool(usage.get("estimated")),
                     "published": False,
                     "merged": False,
@@ -1007,6 +1024,27 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
                 pass  # a failed failure-record is not the failure itself
         raise
     finally:
+        if usage.get("prompt_tokens") or usage.get("completion_tokens"):
+            try:
+                has_provider_cost = "provider_cost_usd" in usage
+                total_cost = (
+                    float(usage["provider_cost_usd"])
+                    if has_provider_cost
+                    else (usage["prompt_tokens"] / 1e6 * prices[0]
+                          + usage["completion_tokens"] / 1e6 * prices[1])
+                )
+                spend_ledger.record_spend(
+                    root,
+                    prompt_tokens=usage.get("prompt_tokens", 0),
+                    completion_tokens=usage.get("completion_tokens", 0),
+                    cost_usd=total_cost,
+                    provider_reported=has_provider_cost,
+                    estimated=bool(usage.get("estimated")),
+                    role="build",
+                    contribution=str(spec.get("id") or contribution_ref),
+                )
+            except OSError:
+                pass
         _clear_started(root, body)
         try:
             if wt is not None:

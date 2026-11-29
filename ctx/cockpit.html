@@ -1759,8 +1759,11 @@ function renderSettings() {
         ${field("Builds/day", `<input type="number" name="max_builds_per_day" min="0" max="100" placeholder="3" value="${esc((state.snap.factory || {}).max_builds_per_day ?? 3)}" style="width:5.5em">`)}
         ${field("Max tokens", `<input type="number" name="max_tokens_per_build" min="0" placeholder="10000000" value="${esc((state.snap.factory || {}).max_tokens_per_build ?? 10000000)}" style="width:7.5em">`)}
         ${field("Max USD", `<input type="number" name="max_cost_per_build_usd" min="0" step="0.01" placeholder="0" value="${esc((state.snap.factory || {}).max_cost_per_build_usd ?? 0)}" style="width:5.5em">`)}
+        ${field("Max USD/day", `<input type="number" name="max_spend_per_day_usd" min="0" step="0.01" placeholder="0" value="${esc((state.snap.factory || {}).max_spend_per_day_usd ?? 0)}" style="width:5.5em">`)}
+        ${field("Max USD/mo", `<input type="number" name="max_spend_per_month_usd" min="0" step="0.01" placeholder="0" value="${esc((state.snap.factory || {}).max_spend_per_month_usd ?? 0)}" style="width:5.5em">`)}
         <button class="primary" type="submit">Save factory default</button>
       </form>
+      ${state.snap.spend ? `<p class="meta">Cumulative spend: $${Number(state.snap.spend.day_usd || 0).toFixed(4)} today · $${Number(state.snap.spend.month_usd || 0).toFixed(4)} this month (${Number(state.snap.spend.month_tokens || 0).toLocaleString()} tokens).</p>` : ""}
       <div class="inline" style="margin-top:8px;margin-bottom:0">
         ${stopped
           ? `<button type="button" class="primary" data-start>Resume builds</button>`
@@ -3482,6 +3485,8 @@ document.body.addEventListener("submit", async (event) => {
       if (data.max_builds_per_day !== "") body.max_builds_per_day = Number(data.max_builds_per_day);
       if (data.max_tokens_per_build !== "") body.max_tokens_per_build = Number(data.max_tokens_per_build);
       if (data.max_cost_per_build_usd !== "") body.max_cost_per_build_usd = Number(data.max_cost_per_build_usd);
+      if (data.max_spend_per_day_usd !== "") body.max_spend_per_day_usd = Number(data.max_spend_per_day_usd);
+      if (data.max_spend_per_month_usd !== "") body.max_spend_per_month_usd = Number(data.max_spend_per_month_usd);
       await api("/api/factory/defaults", {method: "POST", body: JSON.stringify(body)});
       toast("Factory default saved");
     } else if (form.id === "set-model") {
