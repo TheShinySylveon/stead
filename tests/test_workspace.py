@@ -3,6 +3,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -14,6 +15,21 @@ from urllib.request import Request, urlopen
 
 
 SOURCE = Path(__file__).resolve().parents[1]
+
+
+def _rmtree(path: Path) -> None:
+    """Remove a directory tree even when Windows read-only attributes are set."""
+    def _clear_ro(func, target, _exc):
+        try:
+            os.chmod(target, stat.S_IWRITE | stat.S_IREAD)
+        except OSError:
+            pass  # best-effort attribute reset before retry
+        func(target)
+
+    if sys.version_info >= (3, 12):
+        shutil.rmtree(path, onexc=_clear_ro)
+    else:
+        shutil.rmtree(path, onerror=_clear_ro)
 
 
 class WorkspaceTest(unittest.TestCase):
@@ -92,7 +108,7 @@ class WorkspaceTest(unittest.TestCase):
             self.assertFalse((app / "state.db").exists())
             self.assertFalse((app / "context").exists())
             # Remove the old app entirely; only the data folder survives replacement.
-            shutil.rmtree(app)
+            _rmtree(app)
             tasks = self.run_stead(replacement, "--root", str(workspace), "task", "list")
             self.assertIn("Check saved task", tasks)
             with self.cockpit(replacement, workspace) as url:
