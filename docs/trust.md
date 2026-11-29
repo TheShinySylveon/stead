@@ -215,31 +215,42 @@ is skipped cleanly, never posted onto `pull/<N>`. It carries no CI status today
 status could later be refreshed on `--wait`. It is lower-risk than merging but
 is still a public remote write under the user's identity.
 
-## Shared server: every account is an admin
+## Shared server: roles, rate limits, and TLS
 
 `stead ui --deploy` and the Docker image serve several people. Accounts are
-names with scrypt password hashes and a session cookie. There are no
-per-object permissions, no roles, and no approval queue for context edits.
+names with scrypt password hashes, a session cookie, and a role (`viewer`,
+`editor`, or `admin`, checked live on every request; role changes revoke active
+sessions). There are no per-object permissions or approval queues for context
+edits.
 
-- Any signed-in person can edit any context object.
+- **`viewer`**: read-only (all `POST` writes blocked with `403` except sign-out).
+- **`editor`**: can edit context objects, tasks, and inbox; admin routes
+  (`/api/account*`, `/api/settings`, `/api/hook`, `/api/model*`,
+  `/api/factory/defaults|stop|start`, `/api/init`) are blocked with `403`.
+- **`admin`**: full shared-server permissions (local execution and remote-write
+  refusals still apply).
+- **Rate limiting**: sliding-window limits per client IP (10 auth attempts/min on
+  `/api/session`, 60 writes/min on shared-server `POST` endpoints), with bounded
+  client tracking and explicit `STEAD_TRUSTED_PROXIES` support when deployed
+  behind a reverse proxy.
+- **Native TLS**: optional `--tls-cert` / `--tls-key` (or `STEAD_TLS_CERT` /
+  `STEAD_TLS_KEY`) enables TLS 1.2+ with deferred per-thread handshakes and
+  `Secure` session cookies. A reverse proxy is still recommended for SSO and
+  internet-facing deployments.
 - Factory runs from the cockpit are shadow-only and never push.
-- **The cockpit refuses to start a build on a shared server.** A build runs
-  model-written code on the host. `STEAD_ALLOW_SERVER_BUILD=1` overrides this
-  for a server you fully trust; do not set it for a team you do not control.
+- **The cockpit refuses to start a build or remote write on a shared server.**
+  A build runs model-written code on the host. `STEAD_ALLOW_SERVER_BUILD=1`
+  overrides only local builds for a server you fully trust; remote GitHub writes
+  (publish, merge, comment, issue filing) remain refused on a shared server.
 - **Execution fields are read-only in the cockpit on a shared server:**
   `checks:`, `checks_isolation`, `checks_image`, `protected_paths:`,
-  `trust_checks`, the `allow_*` flags, reach, trigger, `code_path`,
+  `trust_checks`, `executor`, `executor_command`, `require_independent_reviewer`,
+  the `allow_*` flags, `acceptance:`, reach, trigger, `code_path`,
   `default_branch`, the contribution `author` role, authoring a spec with
   acceptance criteria, spec approval, **the model endpoint, and the install
-  factory defaults**. The model endpoint matters because the configured model
-  (and its key) drives every scheduled build on the host; the install defaults
-  set trigger and reach for every repo without explicit values. Setting a model
-  also drops the stored key whenever `base_url` moves to a different host, so a
-  key never rides along to a new endpoint. Edit all of these on the machine that
-  runs builds.
-- Put the server behind a reverse proxy that terminates TLS and does SSO if
-  you expose it. The built-in server speaks HTTP, has no login rate limit, and
-  is not hardened for the public internet.
+  factory defaults**. Setting a model also drops the stored key whenever
+  `base_url` moves to a different host, so a key never rides along to a new
+  endpoint. Edit all of these on the machine that runs builds.
 
 ## What leaves the machine
 
@@ -291,19 +302,19 @@ agent cannot quietly rewrite the context that later builds depend on.
 What is built versus deferred is tracked in [MVP](mvp.md); these are the
 residual risks of the design, not the project status.
 
-- The independent reviewer is a separate model invocation, not a guarantee: it
-  can be fooled by a plausible diff, and unless `stead model set --review` names
-  another model it shares the builder's endpoint. The per-spec acceptance check
-  is still to build.
-- No token or dollar budget is enforced by the provider itself. Stead counts
-  usage (provider-reported, else estimated from characters) and aborts past
-  `max_tokens_per_build` (default 10M) or `max_cost_per_build_usd` (off until
-  prices are set). A provider-side quota is still worth setting for defense in
-  depth.
-- No per-object permissions or roles on the shared server.
-- No login rate limiting, TLS, or CSRF token beyond the custom `X-Ctx-Token`
-  header and `SameSite=Lax` session cookie. Use a proxy.
+- The independent reviewer runs deterministic pre-model static diff checks
+  (protected/secret/renamed/quoted paths) and structured criterion verification,
+  but the LLM pass is still not a formal guarantee; enable
+  `require_independent_reviewer: true` to require a reviewer model distinct from
+  the builder.
+- Stead enforces per-build token/USD budgets and cumulative daily/monthly USD
+  spend caps (`private/spend.jsonl`), and surfaces provider HTTP 429/402 quota
+  errors (`QuotaExceededError`). A provider-side quota is still worth setting
+  for defense in depth.
+- Shared-server permissions are role-based (`viewer`/`editor`/`admin`), not
+  per-object; use a reverse proxy with SSO if exposing beyond a trusted team.
 - Container isolation is per repo and opt-in, not enforced globally. Host
-  checks can still read any file your user can read.
+  checks (and host-trusted CLI executors) can still read any file your user can
+  read.
 - A model can still write a test-shaped file outside the protected globs if the
   repo's layout is unusual. Add it to `protected_paths:`.

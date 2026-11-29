@@ -676,6 +676,13 @@ def snapshot(root: Path, port: int | None = None, session_actor: str = "") -> di
         "factory": _factory_defaults(root),
         "spend": __import__("ctx.spend", fromlist=["summarize_spend"]).summarize_spend(root),
         "factory_stopped": safety.stopped(root),
+        "tls_configured": bool(
+            (os.environ.get("STEAD_TLS_CERT") or "").strip()
+            and (os.environ.get("STEAD_TLS_KEY") or "").strip()
+        ),
+        "trusted_proxies": [
+            p.strip() for p in (os.environ.get("STEAD_TRUSTED_PROXIES") or "").split(",") if p.strip()
+        ],
         "timeline": __import__("ctx.stead_publish", fromlist=["timeline"]).timeline(root, limit=30),
         "actor": _current_actor(root),
         "signed_in": session_actor,
