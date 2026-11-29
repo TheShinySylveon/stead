@@ -46,9 +46,10 @@ first project. The guide also covers setup without a browser.
 - **Write-back.** A delivered build writes a versioned `build-record`; decisions
   and glossary terms are only *proposed* to the inbox, never quietly written.
 - **A browser cockpit or the CLI.** Every workflow works from both sides — a
-  grouped local cockpit (Work, Code & Docs, Automation) with slide-over note and
-  repo-settings drawers, sub-tabbed settings, and JSON task export, plus an
-  optional shared Docker server ([deploy](docs/deploy.md)).
+  grouped local cockpit (Work, Code & Docs, Automation) with a `Ctrl+K` command
+  palette, drag-and-drop task board with undo, Wiki focus mode, slide-over note
+  (with Markdown preview) and repo-settings drawers, sub-tabbed settings, and
+  JSON task export, plus an optional shared Docker server ([deploy](docs/deploy.md)).
 - **Per-role model profiles.** Bind separate connections for `build`, `draft`,
   `review`, `address`, and `judge` (factory evals), with repeated eval history
   tracked before prompt promotion.
