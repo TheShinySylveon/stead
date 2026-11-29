@@ -309,9 +309,23 @@ def cmd_prompt_promote(root: Path, factory_name: str, version: str) -> int:
         against = f" against {comparison['previous_version']}" if comparison["previous_version"] else ""
         raise SystemExit(
             f"refusing to promote {version}{against}. Blocking evals: {', '.join(reasons)}")
-    recorded = record_promotion_comparison(root, comparison)
+    expected_prev = comparison["previous_version"]
     conn = db.connect(root)
     try:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute(
+            "SELECT version FROM prompt_versions "
+            "WHERE factory = ? AND status = 'production' LIMIT 1",
+            (factory_name,),
+        ).fetchone()
+        current_prod = str(row[0]) if row else ""
+        if current_prod != expected_prev:
+            conn.rollback()
+            raise SystemExit(
+                f"refusing to promote {version}: production version changed "
+                f"concurrently ({expected_prev or 'none'} -> {current_prod or 'none'}). "
+                "Re-run promotion to compare against the new baseline."
+            )
         conn.execute(
             "UPDATE prompt_versions SET status = 'retired' "
             "WHERE factory = ? AND status = 'production'", (factory_name,))
@@ -321,8 +335,15 @@ def cmd_prompt_promote(root: Path, factory_name: str, version: str) -> int:
             "ON CONFLICT(factory, version) DO UPDATE SET status = 'production'",
             (factory_name, version, _rel(root, prompt_path), date.today().isoformat()))
         conn.commit()
+    except BaseException:
+        try:
+            conn.rollback()
+        except Exception:
+            pass  # connection may already be rolled back or closed
+        raise
     finally:
         conn.close()
+    recorded = record_promotion_comparison(root, comparison)
     prev = comparison["previous_version"]
     suffix = f" (compared vs {prev}, recorded: {recorded})" if prev else f" (recorded: {recorded})"
     _info(f"{factory_name}: {version} is now production{suffix}")
