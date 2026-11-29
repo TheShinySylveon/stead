@@ -1548,6 +1548,15 @@ def dispatch(root: Path, method: str, path: str, query: dict,
                 result = test_model(root, timeout=60)
             except ModelError as exc:
                 raise UiError(str(exc)) from exc
+        elif path == "/api/model/bench":
+            from ctx.bench import bench_model
+            from ctx.models import ModelError
+            role = str(payload.get("role") or "build").strip() or "build"
+            timeout = _opt_int(payload, "timeout")
+            try:
+                result = bench_model(root, role=role, timeout=timeout)
+            except ModelError as exc:
+                raise UiError(str(exc)) from exc
         elif path == "/api/model/list":
             from ctx.models import ModelError, list_models
             try:

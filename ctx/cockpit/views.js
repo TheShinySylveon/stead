@@ -751,6 +751,11 @@ function renderSettings() {
         <div class="inline" style="margin:4px 0 0">
           <button class="primary" type="submit">Save model</button>
           <button type="button" class="quiet" data-model-test>Test connection</button>
+          <button type="button" class="quiet" data-model-bench>Bench model</button>
+          <select id="model-bench-role" aria-label="Bench role" style="width:auto">
+            ${(Object.keys(pv.roles || {}).length ? Object.keys(pv.roles) : ["build", "draft", "review", "address", "judge"]).map(r => `<option value="${esc(r)}">${esc(r)}</option>`).join("")}
+          </select>
+          <input type="number" id="model-bench-timeout" min="1" placeholder="timeout s" aria-label="Bench timeout seconds" style="width:96px">
           <button type="button" class="quiet" data-model-list>List models</button>
         </div>
       </form>
