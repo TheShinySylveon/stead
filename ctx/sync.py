@@ -102,6 +102,40 @@ def _github_url(url: str) -> str:
     return cleaned
 
 
+def _unresolved_pr_threads(url: str) -> int | None:
+    """Best-effort read-only unresolved review thread count for one PR (GraphQL query)."""
+    safe_url = _github_url(url)
+    if not safe_url:
+        return None
+    match = re.match(r"^https://github\.com/([^/]+)/([^/]+)/pull/(\d+)/?$", safe_url)
+    if not match:
+        return None
+    owner, name, number = match.group(1), match.group(2), match.group(3)
+    query = (
+        "query($owner:String!,$name:String!,$pr:Int!)"
+        "{repository(owner:$owner,name:$name){pullRequest(number:$pr)"
+        "{reviewThreads(first:100){nodes{isResolved}}}}}"
+    )
+    try:
+        data = _gh_json([
+            "api", "graphql",
+            "-f", f"query={query}",
+            "-f", f"owner={owner}",
+            "-f", f"name={name}",
+            "-F", f"pr={number}",
+        ])
+    except (SystemExit, ValueError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    repo = (data.get("data") or {}).get("repository") or {}
+    pr = repo.get("pullRequest") or {}
+    nodes = (pr.get("reviewThreads") or {}).get("nodes") or []
+    if not isinstance(nodes, list):
+        return None
+    return sum(1 for node in nodes if isinstance(node, dict) and not node.get("isResolved"))
+
+
 def _enrich_pr(url: str) -> tuple[str, str]:
     """Best-effort read-only CI + review decision for one PR (gh pr view)."""
     safe_url = _github_url(url)
@@ -171,6 +205,9 @@ def fetch_contributions(author: str = "@me", limit: int = 30,
                 item["ci"] = ci
                 if decision != "none":
                     item["review"] = decision
+                unresolved = _unresolved_pr_threads(item["url"])
+                if unresolved is not None:
+                    item["unresolved_comments"] = unresolved
             items[key] = item
     return list(items.values())
 
@@ -316,6 +353,8 @@ def write_contribution(root: Path, item: dict, login: str | None, today: str) ->
                  "kind": item["kind"], "number": item["number"], "url": item["url"],
                  "state": item["state"], "ci": item["ci"], "review": item["review"],
                  "visibility": "public"})
+    if item.get("unresolved_comments") is not None:
+        meta["unresolved_comments"] = int(item["unresolved_comments"])
     meta.setdefault("role", item["role"])  # respect a manually set role
     meta.setdefault("method", "spec-kit")  # user-owned choice; sync never overrides it
     if item.get("body_sha"):

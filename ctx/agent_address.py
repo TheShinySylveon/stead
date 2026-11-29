@@ -153,6 +153,24 @@ def _resolve_review_threads(run, owner_name: str, number, comments: list[dict],
     return resolved
 
 
+def _summarize_comments(comments: list[dict], limit: int = 20) -> list[dict]:
+    """Compact {path, line, summary} list for post-address reporting."""
+    out: list[dict] = []
+    for c in (comments or [])[:limit]:
+        if not isinstance(c, dict):
+            continue
+        body = " ".join(str(c.get("body") or "").split())
+        if len(body) > 120:
+            body = body[:117].rstrip() + "..."
+        line_val = c.get("line")
+        out.append({
+            "path": str(c.get("path") or ""),
+            "line": line_val if line_val not in (None, "") else "",
+            "summary": body,
+        })
+    return out
+
+
 def _address_prompt(comments: list[dict], tree: str) -> str:
     items = []
     for c in comments:
@@ -498,9 +516,13 @@ def address_review(root: Path, contribution_ref: str, *, responder=None,
                                                        comments, commit, anchor)
                     if resolved:
                         progress_log(f"resolved {resolved} review thread(s)")
-                return {"ok": True, "branch": branch, "commit": commit,
-                        "pushed": push, "files": sorted(files), "pr_url": pr_url,
-                        "resolved": resolved}
+                addressed_comments = _summarize_comments(comments)
+                res = {"ok": True, "branch": branch, "commit": commit,
+                       "pushed": push, "files": sorted(files), "pr_url": pr_url,
+                       "resolved": resolved,
+                       "addressed_comments": addressed_comments}
+                writeback.record_address(root, contribution_ref, res)
+                return res
             transcript.append(f"unknown action {kind!r}")
     finally:
         if wt is not None:

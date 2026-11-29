@@ -533,7 +533,11 @@ document.body.addEventListener("click", async (event) => {
         }))) return;
         const result = await awaitTask("/api/review/address", {contribution: id}, "Address review", logFor(actionBtn));
         const where = result && result.branch ? "Committed on " + result.branch : "Review addressed";
-        state.results[id] = { ok: true, text: where + (result && result.pushed ? " and pushed." : " (not pushed).") + (result && result.files && result.files.length ? " Files: " + result.files.join(", ") : "") };
+        state.results[id] = {
+          ok: true,
+          text: where + (result && result.pushed ? " and pushed." : " (not pushed).") + (result && result.files && result.files.length ? " Files: " + result.files.join(", ") : ""),
+          addressSummary: result || null,
+        };
         toast(where);
       } else if (act === "merge") {
         if (!(await confirmDialog({
