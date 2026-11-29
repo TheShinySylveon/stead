@@ -129,42 +129,24 @@ the loop completes on a model draft, but drafting is not yet unattended. The gat
 stack (path → symbol → data-model → citation, plus the completion-retry) catches
 data-model fabrication as a backstop; CLI-flag existence is the recorded gap.
 
-## Post-MVP list (MVP met — now the active roadmap)
+## Post-MVP roadmap (shipped through Phase 5)
 
-The definition of done is satisfied and the full loop is measured end to end.
-These items were deferred during the MVP and are now the active post-MVP work;
-each is filed as an issue so it is tracked, not lost. This is the *product*
-roadmap; the *engineering* autonomy roadmap is `PLAN.md` §7, now annotated with
-what already landed during the MVP (`edit`, budgets, lock recovery, and
-`address`).
+The definition of done is satisfied, the full loop is measured end to end, and
+all Phase 3–5 code roadmap items have now shipped on `main`:
 
-The headline three:
+- **Shared-server hardening** (roles `viewer`/`editor`/`admin`, live permission checks, sliding-window rate limiting with `STEAD_TRUSTED_PROXIES`, native TLS `--tls-cert`/`--tls-key`) — **shipped** (#64, PR #224).
+- **Eval redesign & no-regression promotion gate** (multi-run judge, relative comparison against production baseline, recorded promotion comparisons, code-pipeline replay evals) — **shipped** (#56/#186 PR #215, #57 PR #220).
+- **Filing issues upstream** (confirmation-gated, opt-in `allow_issue_file`, `kind: own` only, sync URL deduplication) — **shipped** (#63, PR #223).
+- **Per-spec acceptance check** (`acceptance:` bound to domain-separated spec approval hash, run in build and via CLI/cockpit) — **shipped** (#52, PR #216).
+- **Stronger, model-agnostic independent reviewer** (pre-model static diff checks for protected/secret/renamed/quoted paths, structured criterion-by-criterion verification, `require_independent_reviewer`) — **shipped** (#51, PR #219).
+- **Unified-diff edits & lifted per-file size cap** (`patch` action in build/address loops, payload-capped edits on >200KB files) — **shipped** (#55, PR #217).
+- **Cumulative spend caps & provider quota enforcement** (daily/monthly USD ledger `private/spend.jsonl`, provider-reported cost capture, HTTP 429/402 `QuotaExceededError`) — **shipped** (#53, PR #221).
+- **Pluggable sandboxed CLI executor** (`executor: cli` + `executor_command` behind mandatory Docker/host-trust gate and post-diff containment checks) — **shipped** (#54, PR #222).
+- **`.stead/` public context publish & global chronological timeline** (manifest-pruned public export, symlink guards, cross-context timeline with filters & JSON export) — **shipped** (#65, PR #225).
 
-1. **Shared-server hardening** (roles, permissions, rate limit, TLS) — issue #64,
-   [Trust](trust.md#shared-server-every-account-is-an-admin). Every account is an
-   admin today; this is the gate before anyone else is invited onto a shared
-   server.
-2. **Eval redesign** (pin judge model, multiple runs, compare vs previous version)
-   — issue #56, [Vision](vision.md), [Factories](factories.md). Makes the draft
-   gates and prompt promotion trustworthy enough to lean on.
-3. **Filing issues upstream** (Stead files issues, not just comments) — issue #63,
-   [Vision](vision.md). Closes the intake side of the loop, which a human still
-   drives today.
-
-Also filed, behind those:
-
-- Per-spec acceptance check in CI (the fail-before/pass-after gate already runs
-  locally) — issue #52, [Trust](trust.md#empty-work-ci-and-acceptance-checks).
-- Pluggable executor (headless agent CLI inside a sandbox) — issue #54;
-  unified-diff edits (lift the per-file size cap) — issue #55,
-  [Vision](vision.md).
-- `.stead/` publish, global search/timeline, kanban changes — issue #65,
-  [Vision](vision.md), `PLAN.md` §7.
-
-Small and near-term, from the full-loop measurement: a draft gate that verifies a
-CLI flag a plan names actually exists (recorded in [Dogfood](dogfood.md)). It is a
-backstop in the same family as the symbol/data gates — not the primary fix, which
-is model selection for the draft role.
+Remaining open roadmap items:
+- **External developer Alpha pilot** — issue #197 (human pilot).
+- **Ongoing dogfooding ledger** — issue #58 ([Dogfood](dogfood.md)).
 
 ## Rule
 

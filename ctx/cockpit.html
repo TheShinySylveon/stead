@@ -1865,7 +1865,7 @@ function renderSettings() {
     <div class="section-title" style="margin-top:0">Deployment mode</div>
     <div class="panel" style="padding:14px 16px;margin-bottom:16px">
       <strong>${d.deployment === "multi" ? "Shared server" : "This computer (local only)"}</strong>
-      <p class="meta">Bind ${esc(d.bind)} · port ${esc(d.port)} · token ${d.token_set ? "set" : "not set"} · ${(state.snap.accounts || []).length} sign-in${(state.snap.accounts || []).length === 1 ? "" : "s"}${state.snap.signed_in ? " · signed in as " + esc(state.snap.signed_in) : ""}. Local mode stays on this machine; shared server asks each person to sign in.</p>
+      <p class="meta">Bind ${esc(d.bind)} · port ${esc(d.port)} · token ${d.token_set ? "set" : "not set"} · ${(state.snap.accounts || []).length} sign-in${(state.snap.accounts || []).length === 1 ? "" : "s"}${state.snap.signed_in ? " · signed in as " + esc(state.snap.signed_in) : ""} · TLS ${location.protocol === "https:" || state.snap.tls_configured ? "enabled" : "off (use --tls-cert/--tls-key or reverse proxy)"}${(state.snap.trusted_proxies || []).length ? " · trusted proxies: " + esc(state.snap.trusted_proxies.join(", ")) : ""}. Local mode stays on this machine; shared server asks each person to sign in.</p>
       <div style="display:flex;gap:8px;flex-wrap:wrap">
         <button type="button" class="${d.deployment !== "multi" ? "primary" : "quiet"}" data-deploy="single">Use this computer</button>
         <button type="button" class="${d.deployment === "multi" ? "primary" : "quiet"}" data-deploy="multi">Use a shared server</button>

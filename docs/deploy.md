@@ -1,11 +1,13 @@
 # Deploying for several people
 
-> **Every account is an admin.** There are no roles and no per-object
-> permissions. A signed-in person can edit any context object. The cockpit
-> refuses to run a model build here, because that executes code on the host,
-> but this is not a multi-tenant service. Put it behind a reverse proxy with
-> TLS and SSO if you expose it; the built-in server speaks HTTP and has no
-> login rate limit. Read [Trust](trust.md).
+> **Shared-server hardening:** Accounts carry roles (`viewer`, `editor`, or
+> `admin`; the first account defaults to `admin`). Sliding-window rate limiting
+> protects `/api/session` and shared-server writes (set `STEAD_TRUSTED_PROXIES`
+> when behind a reverse proxy). Native TLS is available via `--tls-cert` /
+> `--tls-key` (or `STEAD_TLS_CERT` / `STEAD_TLS_KEY`). There are no per-object
+> permissions, and the cockpit refuses builds and remote GitHub writes here;
+> put it behind a reverse proxy with SSO if exposing it to the public internet.
+> Read [Trust](trust.md).
 
 Single-user is the default. `stead ui` binds to this computer and does not ask
 for a password. Multi-user is a shared server: one process, one index, several

@@ -143,11 +143,13 @@ python -m stead model profiles                 # list saved profiles and role bi
 python -m stead model role ROLE PROFILE        # bind build|draft|review|address|judge to a profile (PROFILE "-" = unbind)
 python -m stead model remove PROFILE
 python -m stead eval run [--factory F]        # structural check, no model
+python -m stead eval replay [--factory feature-builder] [--case ID] [--json]  # code-pipeline replay evals
 python -m stead repo set ID --trigger on-demand|watch --reach ghost|shadow|draft-pr|pr|merge
 python -m stead repo set ID --set checks_isolation=docker --set checks_image=python:3.12-slim
+python -m stead repo set ID --set executor=cli --set executor_command="codex exec --prompt-file {prompt_file}"
 python -m stead factory stop                  # .stead-stop: halt builds between steps
 python -m stead factory start                 # remove the stop file
-python -m stead factory defaults --max-builds-per-day N --build-minutes N [--max-tokens-per-build N] [--max-cost-per-build USD]
+python -m stead factory defaults --max-builds-per-day N --build-minutes N [--max-tokens-per-build N] [--max-cost-per-build USD] [--max-spend-per-day USD] [--max-spend-per-month USD]
 python -m stead factory watch                # watched feature specs; no push
 python -m stead factory new --name NAME --title T
 python -m stead factory delete --name NAME [--force]  # refuses shipped factories + run logs without --force
@@ -163,12 +165,14 @@ python -m stead improve reject NAME [--reason R]  # dismiss one
 python -m stead hook set                      # webhook token, printed once
 python -m stead factory publish --contribution ID  # isolated branch + pull request. Never merges.
 python -m stead build --contribution ID [--publish] [--merge] [--resume] [--wait] [--steps N] [--max-tokens N] [--max-cost USD]  # model plans, edits, checks, commits
-python -m stead review --contribution ID        # independent reviewer pass: approve or reject the branch diff
+python -m stead review --contribution ID [--require-independent]  # static diff checks + independent reviewer pass
 python -m stead address --contribution ID [--no-push]  # fix the PR's review comments, commit, and push
 python -m stead spec draft --contribution ID [--all] [--redraft]  # issue -> spec (model); --all drafts every open stead-build issue
-python -m stead spec approve --contribution ID  # bind approval to the spec body hash
+python -m stead spec approve --contribution ID  # bind approval to the spec body + acceptance hash
+python -m stead spec acceptance --contribution ID [--path DIR]    # run approved per-spec acceptance command
 python -m stead factory merge --contribution ID    # green checks + independent reviewer. Repo must say reach: merge.
-python -m stead account add --name NAME --actor ACTOR  # shared-server sign-in. Hash only.
+python -m stead account add --name NAME --actor ACTOR [--role viewer|editor|admin]  # shared-server sign-in. Hash only.
+python -m stead account role --name NAME --role viewer|editor|admin  # update a shared-server account role
 python -m stead init [--reset]                # rebuild markdown index (preserves runs unless --reset)
 python -m stead lock --contribution ID [--clear] [--force]  # inspect or clear a checkout build lock
 python -m stead settings deployment --mode single|multi     # switch deployment mode
@@ -178,12 +182,15 @@ python -m stead task list [--project P] [--status S] [--sort]
 python -m stead task set ID --status S
 python -m stead status PROJECT                # task rollup + recent factory runs
 python -m stead context search QUERY [--repo ID] [--json]  # read-only search over context objects
+python -m stead context publish --repo ID [--dir PATH]     # export public specs & opted-in docs to .stead/
+python -m stead context timeline [--since YYYY-MM-DD] [--repo ID] [--kind TYPE] [--limit N] [--json]  # global chronological timeline
 
 python -m stead repo add --title T [--url URL] [--kind own|oss] [--status active|paused|archived]
 python -m stead repo list [--kind own|oss] [--json]
 python -m stead contribution add --title T --repo REPO --kind issue|pr --number N [--role author|assignee|reviewer] [--state open|closed|merged] [--ci pending|pass|fail|none] [--method spec-kit|builtin]
 python -m stead contribution list [--repo R] [--kind issue|pr] [--role R] [--state S] [--json] [--count]
-python -m stead contribution set ID [--state S] [--ci C] [--review R] [--role R] [--method spec-kit|builtin]
+python -m stead contribution set ID [--state S] [--ci C] [--review R] [--role R] [--method spec-kit|builtin] [--acceptance CMD]
+python -m stead contribution file --contribution ID [--label L]  # file a local-only issue upstream (opt-in per own repo)
 python -m stead delete TYPE ID [--force]       # TYPE: project task document meeting repo actor contribution
 
 python -m stead sync github [--author @me] [--limit N]   # READ-ONLY refresh via gh
@@ -206,7 +213,7 @@ python -m stead metrics [--json] [--repo R] [--since YYYY-MM-DD]  # dogfood numb
 python -m stead metrics mark ID --correct true|false  # record the hand-checked rubric verdict
 python -m stead onboard --title T [--kind own|oss] [--url URL] [--path DIR] [--method spec-kit|builtin] [--no-specify]
 python -m stead welcome --title T [--url URL] # first run: one project, no Spec Kit
-python -m stead ui                            # local cockpit; empty checkout shows welcome
+python -m stead ui [--tls-cert CERT --tls-key KEY]  # local cockpit (or shared server with --deploy)
 python3 -m unittest discover -s tests -b     # run the test suite (buffered)
 ```
 
