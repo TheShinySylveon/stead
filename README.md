@@ -22,14 +22,10 @@ See [MVP status and roadmap](docs/mvp.md) for what's shipped and
 
 Requires Python 3.11+. No pip packages.
 
-```bash
-git clone https://github.com/TheShinySylveon/stead.git
-cd stead
-python -m stead ui
-```
-
-Open **http://127.0.0.1:8765/**. A fresh checkout shows Welcome — name a
-project and you're in. No browser? `python -m stead welcome --title "My Project"`.
+Follow [Getting started](docs/getting-started.md#install) for Windows or Linux.
+Keep the app checkout and your workspace in separate folders so replacing the
+app doesn't touch your notes. Open **http://127.0.0.1:8765/** and name your
+first project. The guide also covers setup without a browser.
 
 ![Stead cockpit](docs/images/cockpit.png)
 

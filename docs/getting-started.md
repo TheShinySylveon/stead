@@ -26,59 +26,97 @@ On Windows, `python` is often the same interpreter.
 
 ## Install
 
-```bash
-git clone https://github.com/TheShinySylveon/stead.git
-cd stead
-python -m stead ui
+Keep the app in `stead` and your data in a separate folder, `Stead Workspace`.
+Choose a new, empty workspace folder. If you already have data inside a Stead
+checkout, see [Copy an existing workspace](#copy-an-existing-workspace) first.
+
+**Windows PowerShell** (use `python` in place of `py -3` if that is your
+Python 3.11+ command):
+
+```powershell
+Set-Location $HOME
+git clone https://github.com/TheShinySylveon/stead.git stead
+New-Item -ItemType Directory -Path "$HOME\Stead Workspace"
+Set-Location "$HOME\stead"
+py -3 -m stead --root "$HOME\Stead Workspace" ui
 ```
 
-That opens a browser on **http://127.0.0.1:8765/** (port 8765 by default;
-`--port N` changes it). A fresh checkout has an empty `context/`
-folder. The page asks for a project title, an optional GitHub URL, and whether this
-copy is for this computer or a shared Docker server. Details:
-[First run](first-run.md) and [Deploy](deploy.md).
-
-Without a browser:
+**Linux:**
 
 ```bash
-python -m stead welcome --title "My Project"
+cd "$HOME"
+git clone https://github.com/TheShinySylveon/stead.git stead
+mkdir "$HOME/Stead Workspace"
+cd "$HOME/stead"
+python3 -m stead --root "$HOME/Stead Workspace" ui
 ```
+
+Run the launch command from the app checkout. Put `--root` **before** `ui`
+or any other subcommand. Always pass the same absolute data path; leaving
+out `--root` uses the current directory instead. If your launcher, app path,
+or workspace name differs, keep using the values that worked for you.
+
+The browser opens at **http://127.0.0.1:8765/** by default (`--port N` changes
+it). A new workspace shows Welcome. See [First run](first-run.md) for details
+and [Deploy](deploy.md) for shared-server instructions.
 
 ### Check that your first task is saved
 
 On **Welcome to Stead**, enter a **Project title**, leave the **GitHub URL**
 blank, keep **Just me on this computer** selected, and click **Create workspace**.
 Click **Continue on this computer** if shown. Go to **Tasks**, enter a task, and
-click **Add task**. Open the new `.md` file in
-`context/tasks/` in a text editor. Restart Stead from the same directory and
-check that the task is still there. You don't need a GitHub login, a model,
-Docker, or a network connection after cloning for this walkthrough.
+click **Add task**. Open the new `.md` file under `context/tasks/` inside
+**Stead Workspace**, not the app checkout. Restart using the same launch
+command and check that the task is still there. You don't need a GitHub login,
+a model, Docker, or a network connection after cloning for this walkthrough.
 
-The equivalent CLI path on a fresh checkout is:
+For a terminal-only walkthrough on a fresh workspace, use these subcommands
+with the same `--root` (Linux example):
 
 ```bash
-python -m stead welcome --title "My Project"
-python -m stead task add --title "Try Stead" --project project-my-project
-python -m stead task list --project project-my-project
+python3 -m stead --root "$HOME/Stead Workspace" init
+python3 -m stead --root "$HOME/Stead Workspace" welcome --title "My Project"
+python3 -m stead --root "$HOME/Stead Workspace" task add --title "Try Stead" --project project-my-project
+python3 -m stead --root "$HOME/Stead Workspace" task list --project project-my-project
 ```
 
 ### Back up before upgrading
 
-By default, Stead writes data under the directory where you started it. In
-this walkthrough that's the cloned checkout, not a system application folder.
-Start it from that same directory each time.
+Stop the cockpit, builds, and scheduled jobs. Make a private copy of the
+whole workspace, including hidden files. It can contain credentials and
+model prompts. A clone of the app alone is not a backup of your data.
 
-Before upgrading, stop the cockpit and any builds, then make a private copy of
-that checkout, including untracked files. A Git clone alone won't back up your
-untracked notes, `stead.json`, or factory run files. Treat the backup as private:
-configuration can contain credentials and run files can contain model prompts.
-Upgrade the original checkout to the intended release only after making the
-backup. If Git reports local changes it cannot preserve, stop rather than
-forcing the checkout. To roll back, start Stead from the backup copy instead.
+Update or replace the app checkout, then launch from that checkout with the
+same `--root`. Check that your tasks and notes are present before resuming
+jobs. To roll back after a failed upgrade, use the previous app version
+with the backup copy as `--root`, leaving the original data untouched.
 
-`state.db` is a rebuildable index. If you need to replace it, keep a backup and
-run `python -m stead init` in the restored checkout to index the Markdown. The
-index is not a substitute for your notes or factory run files.
+### Copy an existing workspace
+
+If you used to launch without `--root`, your data is in the directory from
+which you launched Stead. Nothing will move automatically.
+
+1. Stop Stead, builds, and scheduled jobs. Make a private backup of the old
+   directory, including untracked and hidden files. Keep the old directory
+   unchanged so you can return to it.
+2. Create a new, empty data folder **outside** the app checkout. Copy
+   `context/`, `inbox/`, `factories/` (including runs and eval results), and
+   any `stead.json` and `private/` from the old workspace. Only copy items
+   that exist. To preserve database-only history such as recorded runs and
+   verdicts, copy `state.db` and any `state.db-wal` and `state.db-shm` files
+   together from the stopped workspace. You can omit those files for a
+   Markdown-only copy, but that won't carry database-only history. Do not
+   copy the app source or `.git` into the new data directory.
+3. Launch the cockpit with `--root` pointing to the new folder. Confirm that
+   your tasks and notes are present, and use that same root with the CLI.
+   Review repo paths, external credentials, and scheduled jobs separately:
+   the copy does not change their locations or commands. Do not resume jobs
+   until they target the intended workspace. If anything is missing, stop
+   and return to the old workspace rather than deleting it.
+
+`state.db` indexes Markdown and also holds operational records. If you only
+need to rebuild the Markdown index, run `init` with the same `--root`; keep
+a backup and don't use `--reset` for a routine upgrade.
 
 ## What you get
 
