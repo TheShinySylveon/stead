@@ -381,6 +381,26 @@ function repoSafetyFields(repo) {
   </div>`;
 }
 
+function renderAddressSummary(s) {
+  if (!s || !s.commit) return "";
+  const sha = String(s.commit).slice(0, 12);
+  const resolved = Number(s.resolved || 0);
+  const files = Array.isArray(s.files) ? s.files : [];
+  const comments = Array.isArray(s.addressed_comments) ? s.addressed_comments : [];
+  const locs = comments.map(item => {
+    const loc = (item.path || "(general)") + (item.line ? ":" + item.line : "");
+    return `<li><code>${esc(loc)}</code>${item.summary ? ` — ${esc(item.summary)}` : ""}</li>`;
+  }).join("");
+  const jsonPayload = JSON.stringify(s, null, 2);
+  return `<div class="result-note ok" data-address-summary role="status">
+    <div style="display:flex;justify-content:space-between;gap:8px;align-items:center;flex-wrap:wrap">
+      <span><strong>Addressed summary</strong> · commit <code>${esc(sha)}</code>${s.pushed ? " (pushed)" : " (local)"} · ${esc(resolved)} ${resolved === 1 ? "thread" : "threads"} resolved${files.length ? ` · files: ${esc(files.join(", "))}` : ""}</span>
+      <button type="button" class="quiet" data-copy-address-json="${esc(jsonPayload)}" style="min-height:26px;padding:2px 8px;font-size:var(--text-xs)">Copy JSON</button>
+    </div>
+    ${locs ? `<ul class="address-list">${locs}</ul>` : ""}
+  </div>`;
+}
+
 function renderRepos() {
   const repos = state.snap.repos.filter(match);
   const allContribs = (state.snap.pipeline || []).filter(match);
@@ -437,8 +457,13 @@ function renderRepos() {
       readinessHtml = `<div class="readiness-line" data-readiness-hint>${chip("Not ready", "doing")}<span class="meta">${esc(r.hint)}</span>${fixBtn}</div>`;
     }
     const ciTone = c.ci === "pass" ? "pass" : c.ci === "fail" ? "fail" : "";
+    const unresolved = Number(c.unresolved_comments || 0);
+    const unresolvedBadge = unresolved > 0
+      ? `<span class="chip fail" data-unresolved-comments="${esc(unresolved)}">${esc(unresolved)} ${unresolved === 1 ? "comment" : "comments"}</span>`
+      : "";
     const running = state.activity && state.activity.contribution === c.act_id;
     const actText = running ? "● " + (state.activity.line || "running…") : "";
+    const addrSummary = (state.results[c.act_id] && state.results[c.act_id].addressSummary) || c.last_address || null;
     const failureHtml = failureRecoveryBanner(c.last_failure, c.act_id, c.repo, c.title);
     return `
     <div class="card" style="display:block">
@@ -447,7 +472,7 @@ function renderRepos() {
           <strong>${esc(c.title)}</strong>
           <span class="meta" style="display:block">${esc(c.kind)} #${esc(c.number)} · ${esc(repoName(c.repo))} · ${esc(ago(c.updated))}</span>
         </span>
-        <span class="chips">${c.ci && c.ci !== "none" ? chip("ci " + c.ci, ciTone) : ""}${c.review && c.review !== "none" ? chip(c.review, "review") : ""}</span>
+        <span class="chips">${c.ci && c.ci !== "none" ? chip("ci " + c.ci, ciTone) : ""}${c.review && c.review !== "none" ? chip(c.review, "review") : ""}${unresolvedBadge}</span>
         <span class="chev" aria-hidden="true"></span>
       </button>
       ${flowTrack(c)}
@@ -459,6 +484,7 @@ function renderRepos() {
         <span class="activity" data-activity="${esc(c.act_id)}">${esc(actText)}</span>
         ${String(c.url || "").startsWith("https://") ? `<a href="${esc(c.url)}" target="_blank" rel="noopener">GitHub</a>` : ""}
       </div>
+      ${addrSummary ? renderAddressSummary(addrSummary) : ""}
       <div class="contrib-slot" data-slot="${esc(c.act_id)}" hidden></div>
     </div>`;
   };
@@ -1249,7 +1275,10 @@ function contributionDetail(data, title, id) {
       </div>`}
     </details>`;
   const result = state.results[actId];
-  const resultNote = result ? `<div class="result-note ${result.ok ? "ok" : "bad"}" role="status">${esc(result.text)}</div>` : "";
+  const addrSummary = (result && result.addressSummary) || flow.last_address || null;
+  const resultNote = addrSummary
+    ? renderAddressSummary(addrSummary)
+    : (result ? `<div class="result-note ${result.ok ? "ok" : "bad"}" role="status">${esc(result.text)}</div>` : "");
   const buildOptions = ["approved", "built", "published"].includes(stage) ? `
     <details data-build-options style="margin-top:10px">
       <summary class="meta">Build options</summary>

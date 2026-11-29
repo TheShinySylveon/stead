@@ -422,10 +422,23 @@ def _handle_address(args, root: Path) -> int:
                                 progress=lambda line: print(line, file=sys.stderr, flush=True))
     except (BuildError, ModelError) as exc:
         raise SystemExit(str(exc)) from exc
+    if getattr(args, "json", False):
+        print(json.dumps(result, indent=2))
+        return 0
+    addressed = result.get("addressed_comments") or []
+    resolved = int(result.get("resolved") or 0)
     print(f"committed {result['commit'][:12]} on {result['branch']}"
           + (" and pushed" if result["pushed"] else " (not pushed)"))
+    print(f"addressed: {len(addressed)} comment{'s' if len(addressed) != 1 else ''}, "
+          f"resolved: {resolved} thread{'s' if resolved != 1 else ''}")
     print(f"files: {', '.join(result['files']) or '(none)'}")
     print(f"pr: {result['pr_url']}")
+    for item in addressed:
+        loc = item.get("path") or "(general)"
+        if item.get("line"):
+            loc = f"{loc}:{item['line']}"
+        summary = item.get("summary") or ""
+        print(f"  - {loc}" + (f": {summary}" if summary else ""))
     return 0
 
 

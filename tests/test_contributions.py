@@ -176,6 +176,13 @@ def fake_gh_run(args, **kwargs):
         stdout = json.dumps(FAKE_LABELED_ISSUES)
     elif rest[:2] == ["pr", "view"]:
         stdout = json.dumps(FAKE_ROLLUPS.get(rest[2], {}))
+    elif rest[:2] == ["api", "graphql"]:
+        query_arg = next((a for a in rest if a.startswith("query=")), "")
+        assert "mutation" not in query_arg.lower(), f"GraphQL call must be read-only: {args}"
+        assert query_arg.startswith("query=query"), f"expected read-only GraphQL query: {args}"
+        stdout = json.dumps({"data": {"repository": {"pullRequest": {
+            "reviewThreads": {"nodes": [], "pageInfo": {"hasNextPage": False, "endCursor": None}}
+        }}}})
     else:
         raise AssertionError(f"unexpected gh call (must be read-only): {args}")
     return mock.Mock(returncode=0, stdout=stdout, stderr="")

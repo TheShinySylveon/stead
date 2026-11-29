@@ -7,6 +7,7 @@ from mutation handlers and HTTP transport.
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import sys
@@ -26,6 +27,37 @@ def _tags(meta: dict) -> list[str]:
     return tags if isinstance(tags, list) else [str(tags)]
 
 
+def _unresolved_count(meta: dict | None) -> int:
+    """Non-negative integer count of unresolved PR review comments/threads."""
+    if not isinstance(meta, dict):
+        return 0
+    for key in ("unresolved_comments", "unresolved_threads", "review_comments"):
+        raw = meta.get(key)
+        if raw not in (None, ""):
+            try:
+                return max(0, int(str(raw).strip()))
+            except ValueError:
+                return 0
+    return 0
+
+
+def _last_address(record: dict | None) -> dict | None:
+    """Parse a persisted ``last_address`` JSON summary from a build record."""
+    if not isinstance(record, dict):
+        return None
+    raw = record.get("last_address")
+    if isinstance(raw, dict):
+        return raw if raw.get("commit") else None
+    if isinstance(raw, str) and raw.strip():
+        try:
+            parsed = json.loads(raw)
+        except ValueError:
+            return None
+        if isinstance(parsed, dict) and parsed.get("commit"):
+            return parsed
+    return None
+
+
 def _summary(root: Path, otype: str, path: Path, meta: dict) -> dict:
     ui = _ui()
     item = {
@@ -41,6 +73,11 @@ def _summary(root: Path, otype: str, path: Path, meta: dict) -> dict:
                 "auto_publish", "require_tests", "slop_gate"):
         if meta.get(key) not in (None, ""):
             item[key] = meta[key]
+    if otype == "contribution" and any(
+        meta.get(k) not in (None, "")
+        for k in ("unresolved_comments", "unresolved_threads", "review_comments")
+    ):
+        item["unresolved_comments"] = _unresolved_count(meta)
     if otype == "repo":
         if not ui.shared_server(root):
             from ctx.safety import truthy
@@ -127,6 +164,17 @@ def _build_records(root: Path) -> dict[str, dict]:
                     entry["error"] = extracted
             records[cid] = entry
     return records
+
+
+def _prs_by_url(objs: list) -> dict[str, dict]:
+    prs: dict[str, dict] = {}
+    for _path, meta, _body in objs:
+        if str(meta.get("kind") or "") != "pr":
+            continue
+        url = str(meta.get("url") or "").strip().rstrip("/")
+        if url:
+            prs[url] = meta
+    return prs
 
 
 def _model_configured(root: Path, role: str = "build") -> bool:
@@ -241,6 +289,7 @@ def _pipeline_contribs(root: Path) -> list[dict]:
     objs = list(objects.iter_objects(root, "contribution"))
     drafts = {str(meta["drafted_from"]): (meta, body)
               for _path, meta, body in objs if meta.get("drafted_from")}
+    prs_by_url = _prs_by_url(objs)
     shared = _ui().shared_server(root)
     model_cache: dict[str, bool] = {}
     out = []
@@ -252,7 +301,7 @@ def _pipeline_contribs(root: Path) -> list[dict]:
         if str(meta.get("kind") or "") == "pr" and _spec_for_pr(meta, records):
             continue
         summary = _summary(root, "contribution", path, meta)
-        summary.update(_flow_for(root, meta, body, drafts, records,
+        summary.update(_flow_for(root, meta, body, drafts, records, prs_by_url,
                                  shared=shared, model_cache=model_cache))
         out.append(summary)
     return out
@@ -263,14 +312,16 @@ def _contribution_flow(root: Path, cid: str) -> dict:
     objs = list(objects.iter_objects(root, "contribution"))
     drafts = {str(meta["drafted_from"]): (meta, body)
               for _path, meta, body in objs if meta.get("drafted_from")}
+    prs_by_url = _prs_by_url(objs)
     for _path, meta, body in objs:
         if str(meta.get("id") or "") == cid:
-            return _flow_for(root, meta, body, drafts, records)
+            return _flow_for(root, meta, body, drafts, records, prs_by_url)
     return {}
 
 
 def _flow_for(root: Path, meta: dict, body: str, drafts: dict,
-              records: dict, *, shared: bool | None = None,
+              records: dict, prs_by_url: dict | None = None, *,
+              shared: bool | None = None,
               model_cache: dict[str, bool] | None = None) -> dict:
     """The flow for one contribution, collapsing a source issue onto its draft
     and a Stead PR onto its build spec."""
@@ -286,7 +337,7 @@ def _flow_for(root: Path, meta: dict, body: str, drafts: dict,
         return flow
 
     if meta.get("drafted_from"):
-        return _with_readiness(_active_flow(root, meta, body, records), meta, body)
+        return _with_readiness(_active_flow(root, meta, body, records, prs_by_url), meta, body)
 
     if kind == "pr":
         spec_id = _spec_for_pr(meta, records)
@@ -294,7 +345,7 @@ def _flow_for(root: Path, meta: dict, body: str, drafts: dict,
             found = objects.find(root, "contribution", spec_id)
             if found is not None:
                 return _with_readiness(
-                    _active_flow(root, found[1], found[2], records), found[1], found[2])
+                    _active_flow(root, found[1], found[2], records, prs_by_url), found[1], found[2])
         if state == "merged":
             return _with_readiness(_flow("merged", "Merged", cid, []), meta, body)
         if state == "closed":
@@ -306,19 +357,20 @@ def _flow_for(root: Path, meta: dict, body: str, drafts: dict,
     # offering Build through its still-open draft.
     draft = drafts.get(cid)
     if draft is not None and str(draft[0].get("state") or "").lower() in ("merged", "closed"):
-        return _with_readiness(_active_flow(root, draft[0], draft[1], records), draft[0], draft[1])
+        return _with_readiness(_active_flow(root, draft[0], draft[1], records, prs_by_url), draft[0], draft[1])
     if state == "merged":
         return _with_readiness(_flow("merged", "Merged", cid, []), meta, body)
     if state == "closed":
         return _with_readiness(_flow("closed", "Closed", cid, []), meta, body)
     if draft is not None:
-        return _with_readiness(_active_flow(root, draft[0], draft[1], records), draft[0], draft[1])
+        return _with_readiness(_active_flow(root, draft[0], draft[1], records, prs_by_url), draft[0], draft[1])
     if _is_authored_spec(meta):
-        return _with_readiness(_active_flow(root, meta, body, records), meta, body)
+        return _with_readiness(_active_flow(root, meta, body, records, prs_by_url), meta, body)
     return _with_readiness(_flow("draft", "Ready to draft", cid, ["draft"]), meta, body)
 
 
-def _active_flow(root: Path, meta: dict, body: str, records: dict) -> dict:
+def _active_flow(root: Path, meta: dict, body: str, records: dict,
+                 prs_by_url: dict | None = None) -> dict:
     """The flow for an active spec (a draft or an authored spec)."""
     from ctx import spec as specmod
     cid = str(meta.get("id") or "")
@@ -336,7 +388,7 @@ def _active_flow(root: Path, meta: dict, body: str, records: dict) -> dict:
         return flow
     if _valid_build(record, meta):
         if record.get("pr_url"):
-            return _published_flow(root, meta, record)
+            return _published_flow(root, meta, record, prs_by_url)
         if record.get("branch"):
             return _flow("built", "Built", cid, ["publish"])
     flow = _flow("approved", "Approved", cid, ["build"])
@@ -346,7 +398,8 @@ def _active_flow(root: Path, meta: dict, body: str, records: dict) -> dict:
     return flow
 
 
-def _published_flow(root: Path, meta: dict, record: dict) -> dict:
+def _published_flow(root: Path, meta: dict, record: dict,
+                    prs_by_url: dict | None = None) -> dict:
     cid = str(meta.get("id") or "")
     outcome = str(record.get("outcome") or "") if record else ""
     if outcome == "merged":
@@ -359,7 +412,20 @@ def _published_flow(root: Path, meta: dict, record: dict) -> dict:
     if _comment_eligible(root, meta) and not _is_commented(record):
         actions.append("comment")
     actions.append("address")
-    return _flow("published", "PR opened", cid, actions)
+    flow = _flow("published", "PR opened", cid, actions)
+    pr_url = str(record.get("pr_url") or "").strip().rstrip("/") if record else ""
+    pr_meta = (prs_by_url or {}).get(pr_url) if pr_url else None
+    unresolved = _unresolved_count(pr_meta) if pr_meta is not None else _unresolved_count(meta)
+    flow["unresolved_comments"] = unresolved
+    if unresolved > 0:
+        label = f"Address {unresolved} comment" if unresolved == 1 else f"Address {unresolved} comments"
+        for action in flow["actions"]:
+            if action["key"] == "address":
+                action["label"] = label
+    last_addr = _last_address(record)
+    if last_addr is not None:
+        flow["last_address"] = last_addr
+    return flow
 
 
 def _is_commented(record: dict | None) -> bool:

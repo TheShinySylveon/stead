@@ -129,17 +129,19 @@ def _resolve_review_threads(run, owner_name: str, number, comments: list[dict],
                 if isinstance(c, dict) and c.get("databaseId") is not None}
         for cid in tids:
             thread_for[cid] = node.get("id")
-    resolved = 0
+    resolved_threads: set[str] = set()
     for comment in comments:
         cid = str(comment.get("id") or "")
         thread_id = thread_for.get(cid)
         if thread_id:
+            if thread_id in resolved_threads:
+                continue
             mutation = ("mutation($id:ID!){resolveReviewThread(input:{threadId:$id})"
                         "{thread{isResolved}}}")
             try:
                 run(["gh", "api", "graphql",
                      "-f", f"query={mutation}", "-F", f"id={thread_id}"], code)
-                resolved += 1
+                resolved_threads.add(thread_id)
                 continue
             except BuildError:
                 pass  # thread could not be resolved via GraphQL; fall back to REST reply
@@ -150,7 +152,39 @@ def _resolve_review_threads(run, owner_name: str, number, comments: list[dict],
                  "-f", f"body=Addressed in {commit}"], code)
         except BuildError:
             pass  # best-effort reply; commit and push already succeeded
-    return resolved
+    return len(resolved_threads)
+
+
+def _summarize_comments(comments: list[dict], files: set[str] | list[str] | None = None,
+                        limit: int = 20) -> list[dict]:
+    """Compact {path, line, summary} list for comments on modified files."""
+    touched = {str(f).lstrip("./").replace("\\", "/") for f in (files or []) if f}
+    matched: list[dict] = []
+    no_path: list[dict] = []
+    for c in (comments or []):
+        if not isinstance(c, dict):
+            continue
+        raw_path = str(c.get("path") or "").lstrip("./").replace("\\", "/")
+        if touched:
+            if raw_path and raw_path in touched:
+                matched.append(c)
+            elif not raw_path:
+                no_path.append(c)
+        else:
+            matched.append(c)
+    selected = matched if matched else no_path[:1]
+    out: list[dict] = []
+    for c in selected[:limit]:
+        body = " ".join(str(c.get("body") or "").split())
+        if len(body) > 120:
+            body = body[:117].rstrip() + "..."
+        line_val = c.get("line")
+        out.append({
+            "path": str(c.get("path") or ""),
+            "line": line_val if line_val not in (None, "") else "",
+            "summary": body,
+        })
+    return out
 
 
 def _address_prompt(comments: list[dict], tree: str) -> str:
@@ -498,9 +532,13 @@ def address_review(root: Path, contribution_ref: str, *, responder=None,
                                                        comments, commit, anchor)
                     if resolved:
                         progress_log(f"resolved {resolved} review thread(s)")
-                return {"ok": True, "branch": branch, "commit": commit,
-                        "pushed": push, "files": sorted(files), "pr_url": pr_url,
-                        "resolved": resolved}
+                addressed_comments = _summarize_comments(comments, files=files)
+                res = {"ok": True, "branch": branch, "commit": commit,
+                       "pushed": push, "files": sorted(files), "pr_url": pr_url,
+                       "resolved": resolved,
+                       "addressed_comments": addressed_comments}
+                writeback.record_address(root, contribution_ref, res)
+                return res
             transcript.append(f"unknown action {kind!r}")
     finally:
         if wt is not None:

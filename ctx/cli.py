@@ -586,6 +586,8 @@ def build_parser() -> argparse.ArgumentParser:
     adr.add_argument("--contribution", required=True)
     adr.add_argument("--no-push", action="store_true",
                      help="commit the fix locally; do not push to the PR")
+    adr.add_argument("--json", action="store_true",
+                     help="emit machine-readable JSON")
 
     sp = sub.add_parser("spec", help="approve a feature spec by its body hash").add_subparsers(dest="sub", required=True)
     spa = sp.add_parser("approve", help="approve the current body of a contribution as a build spec")

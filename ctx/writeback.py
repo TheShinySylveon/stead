@@ -455,6 +455,53 @@ def mark_commented(root: Path, contribution_ref: str) -> None:
                {"commented": "true"})
 
 
+def record_address(root: Path, contribution_ref: str, result: dict) -> dict | None:
+    """Persist a compact post-address summary on the newest build record.
+
+    Also decrements any cached ``unresolved_comments`` count on the matching
+    PR contribution when threads were resolved and pushed, so the cockpit
+    badge updates immediately before the next ``sync github``."""
+    summary = {
+        "commit": str(result.get("commit") or ""),
+        "branch": str(result.get("branch") or ""),
+        "pushed": bool(result.get("pushed")),
+        "resolved": int(result.get("resolved") or 0),
+        "files": [str(f) for f in (result.get("files") or [])][:20],
+        "pr_url": str(result.get("pr_url") or ""),
+        "addressed_comments": [
+            {
+                "path": str(c.get("path") or ""),
+                "line": c.get("line") if c.get("line") not in (None, "") else "",
+                "summary": str(c.get("summary") or "")[:120],
+            }
+            for c in (result.get("addressed_comments") or [])[:10]
+            if isinstance(c, dict)
+        ],
+    }
+    latest = (_latest_record(root, contribution_ref, delivered_only=True)
+              or _latest_record(root, contribution_ref))
+    if latest is not None:
+        _patch(root, "document", str(latest[1].get("id") or latest[0].stem),
+               {"last_address": json.dumps(summary, separators=(",", ":"))})
+    pr_url = summary["pr_url"].strip().rstrip("/")
+    if summary["pushed"] and summary["resolved"] > 0 and pr_url:
+        for path, meta, _body in objects.iter_objects(root, "contribution"):
+            if str(meta.get("kind") or "") != "pr":
+                continue
+            if str(meta.get("url") or "").strip().rstrip("/") != pr_url:
+                continue
+            raw = meta.get("unresolved_comments")
+            if raw not in (None, ""):
+                try:
+                    prev = max(0, int(str(raw).strip()))
+                except ValueError:
+                    prev = 0
+                _patch(root, "contribution", str(meta.get("id") or path.stem),
+                       {"unresolved_comments": str(max(0, prev - summary["resolved"]))})
+            break
+    return summary
+
+
 def contribution_pr_url(root: Path, contribution_ref: str) -> str:
     """The PR URL on the newest delivered build record for a contribution, or ""."""
     latest = _latest_record(root, contribution_ref, delivered_only=True)

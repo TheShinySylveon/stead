@@ -167,7 +167,7 @@ python -m stead factory publish --contribution ID  # isolated branch + pull requ
 python -m stead build --contribution ID [--publish] [--merge] [--resume] [--wait] [--steps N] [--max-tokens N] [--max-cost USD]  # model plans, edits, checks, commits
 python -m stead diff --contribution ID [--stat] [--json]   # inspect committed local git diff on a build branch
 python -m stead review --contribution ID [--require-independent]  # static diff checks + independent reviewer pass
-python -m stead address --contribution ID [--no-push]  # fix the PR's review comments, commit, and push
+python -m stead address --contribution ID [--no-push] [--json]  # fix the PR's review comments, commit, and push
 python -m stead spec draft --contribution ID [--all] [--redraft]  # issue -> spec (model); --all drafts every open stead-build issue
 python -m stead spec approve --contribution ID  # bind approval to the spec body + acceptance hash
 python -m stead spec acceptance --contribution ID [--path DIR]    # run approved per-spec acceptance command
