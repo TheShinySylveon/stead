@@ -449,6 +449,42 @@ class BuildTest(BuildFixture):
         self.assertIn("stopped", str(caught.exception))
         safety.set_stopped(self.root, False)
 
+    def test_stop_while_model_finishes_or_final_checks_run_never_publishes(self) -> None:
+        from ctx import publish, safety
+
+        for boundary in ("model", "check"):
+            with self.subTest(boundary=boundary):
+                fixture = BuildFixture()
+                self.addCleanup(fixture.doCleanups)
+                fixture.setUp()
+                fixture._set_repo(checks="python app.py")
+                replies = iter([
+                    {"action": "plan", "summary": "Change the greeting."},
+                    {"action": "write", "path": "app.py", "content": "print('new')\n"},
+                    {"action": "finish", "summary": "Updated greeting."},
+                ])
+
+                def respond(_prompt):
+                    reply = next(replies)
+                    if boundary == "model" and reply["action"] == "finish":
+                        safety.set_stopped(fixture.root, True)
+                    return json.dumps(reply)
+
+                def final_checks(*args):
+                    if boundary == "check":
+                        safety.set_stopped(fixture.root, True)
+                    return True, "", "docker"
+
+                with (mock.patch.object(agent, "_run_checks", side_effect=final_checks),
+                      mock.patch.object(publish, "publish", return_value={"url": "https://example.test/pr/1"}) as opened,
+                      self.assertRaisesRegex(agent.BuildError, "stopped by .stead-stop")):
+                    agent.build(fixture.root, "contribution-me-app-issue-42",
+                                responder=respond, publish=True)
+                opened.assert_not_called()
+                self.assertEqual(_git(fixture.code, "status", "--porcelain"), "")
+                self.assertEqual(_git(fixture.code, "worktree", "list", "--porcelain").count("worktree "), 1)
+                self.assertFalse(agent.lock_path(fixture.code).exists())
+
     def test_a_dead_owner_lock_is_reclaimed(self) -> None:
         import socket
         path = agent.lock_path(self.code)

@@ -408,6 +408,7 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
             if custom_responder:
                 usage["prompt_tokens"] += max(1, len(full_prompt) // 4)
                 usage["completion_tokens"] += max(1, len(replies[-1]) // 4)
+            _remain_running(root, deadline)
             tokens_total = usage["prompt_tokens"] + usage["completion_tokens"]
             if token_budget and tokens_total > token_budget:
                 raise BuildError(
@@ -775,6 +776,7 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
                             continue
                     progress_log("running the final checks")
                     ok, output, checks_mode = _run_checks(code, checks, repo_meta, deadline)
+                    _remain_running(root, deadline)
                     progress_log("final checks " + ("passed" if ok else
                                             f"failed (repair round {failures + 1})"))
                     if not ok:
@@ -879,6 +881,7 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
                     "merged": False,
                 }
                 if publish:
+                    _remain_running(root, deadline)
                     from ctx.publish import PublishError, publish as publish_pr
                     try:
                         opened = publish_pr(root, contribution_ref, code=code)
