@@ -15,12 +15,12 @@ for three things:
 1. A project title.
 2. An optional GitHub URL (`https://github.com/owner/name`).
 3. Who this copy is for:
-   - **This computer.** Loopback. No login.
-   - **Shared server.** Several people, via Docker. You get an access token
+   - **Just me on this computer** — loopback, no login.
+   - **Shared team server** — several people, via Docker. You get an access token
      once. It only opens the door until the first person has an account.
      This window does not open the port.
 
-Start writes:
+**Create workspace** writes:
 
 - `context/projects/<slug>.md` — the project.
 - `context/repos/<slug>.md` — a repo record linked to that project.
@@ -55,6 +55,54 @@ login. See [Deploy](deploy.md).
 - It does not open a public port, even if you chose Shared server.
 
 Those belong to later steps.
+
+## Windows: save a task and reopen it
+
+In PowerShell, from the Stead checkout, run `git --version` and
+`py -3 --version` to check your setup. You need Python 3.11 or newer.
+If `py` is missing or selects an older version, try `python --version`.
+If it opens Microsoft Store instead of printing a version, install a supported
+Python first. Stead itself needs no package install.
+
+Use one of these launch commands, according to which version check worked:
+
+```powershell
+py -3 -m stead ui
+```
+
+```powershell
+python -m stead ui
+```
+
+Leave PowerShell open. Stead opens the browser; if it doesn't, open the address
+printed in PowerShell. If Stead says the port is in use or unavailable, retry
+with a different port, for example:
+
+```powershell
+py -3 -m stead ui --port 8766
+```
+
+```powershell
+python -m stead ui --port 8766
+```
+
+Use the newly printed address. Changing ports doesn't move your notes.
+
+1. On **Welcome to Stead**, enter a **Project title**, leave the **GitHub URL**
+   blank, keep **Just me on this computer** selected, and click
+   **Create workspace**. Click **Continue on this computer** if shown. You
+   should see the regular navigation.
+2. Go to **Tasks**. In the **Add a new task…** field, type `Check saved task`,
+   select your project, and click **Add task**. Confirm the task appears. Its
+   Markdown is in `context\tasks\check-saved-task.md` in this checkout.
+3. Press **Ctrl+C** in the PowerShell window running Stead. Once the prompt
+   returns, repeat the command that worked, including any alternate port.
+   If Ctrl+C doesn't return the prompt, close only that PowerShell window,
+   open a new one, and return to the same checkout before restarting.
+4. Open or refresh the printed address and go to **Tasks**. Expect the regular
+   navigation, not Welcome, and the task you saved. If you see Welcome, check
+   that you launched Stead from the same checkout rather than recreating the
+   project.
 
 ## After the first project
 
