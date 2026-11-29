@@ -299,6 +299,8 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
     commit_base = ""
     base_tracked_cf: set[str] = set()
     branch_tracked: set[str] = set()
+    usage: dict = {"prompt_tokens": 0, "completion_tokens": 0}
+    prices: tuple[float, float] = (0.0, 0.0)
     progress_log = _Progress(root, spec, echo=progress)
     progress_log(f"build started: {spec.get('title') or contribution_ref}")
     try:
