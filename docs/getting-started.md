@@ -46,8 +46,10 @@ python -m stead welcome --title "My Project"
 
 ### Check that your first task is saved
 
-On Welcome, choose **This computer**, name a project, and leave GitHub URL blank.
-Go to **Tasks**, enter a task, and choose **Add task**. Open the new `.md` file in
+On **Welcome to Stead**, enter a **Project title**, leave the **GitHub URL**
+blank, keep **Just me on this computer** selected, and click **Create workspace**.
+Click **Continue on this computer** if shown. Go to **Tasks**, enter a task, and
+click **Add task**. Open the new `.md` file in
 `context/tasks/` in a text editor. Restart Stead from the same directory and
 check that the task is still there. You don't need a GitHub login, a model,
 Docker, or a network connection after cloning for this walkthrough.
