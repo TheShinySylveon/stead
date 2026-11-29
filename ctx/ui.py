@@ -26,7 +26,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from ctx import autonomy, commands, db, factory, frontmatter, objects
+from ctx import autonomy, commands, db, factory, frontmatter, objects, task_query
 from ctx.tasks import TaskRunner
 
 PKG_DIR = Path(__file__).resolve().parent
@@ -1936,6 +1936,9 @@ def dispatch(root: Path, method: str, path: str, query: dict,
             if task is None:
                 return 404, _json({"error": "task not found"}), "application/json; charset=utf-8"
             return 200, _json(task), "application/json; charset=utf-8"
+        if method == "GET" and path == "/api/tasks/export":
+            rows = task_query.task_list_rows(root)
+            return 200, _json(rows), "application/json; charset=utf-8"
         if method == "GET" and path == "/api/metrics":
             return 200, _json(metrics_report(root, query.get("repo", ""), query.get("since", ""))), \
                 "application/json; charset=utf-8"

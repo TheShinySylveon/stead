@@ -715,8 +715,10 @@ function renderTasks() {
       <select name="status" aria-label="Status">${options(choices, "to-do")}</select>
       <button class="primary" type="submit" ${projects.length ? "" : "disabled"}>Add task</button>
     </form>`;
+  const exportBtn = `<button type="button" class="linkish" data-export-tasks>Export all tasks as JSON</button>`;
   return `
     ${projects.length ? "" : `<div class="empty">Add a project first — tasks have to belong to one.</div>`}
+    ${exportBtn}
     ${tasks.length ? `<div class="board">${cols}</div>` : `<div class="empty">No tasks yet. Add the first one below.</div>`}
     ${disclose("Add a task", addTask)}`;
 }
@@ -1761,6 +1763,28 @@ document.querySelector(".skip").addEventListener("click", (event) => {
   document.getElementById("content").focus();
 });
 document.body.addEventListener("click", async (event) => {
+  const exportTasks = event.target.closest("[data-export-tasks]");
+  if (exportTasks) {
+    try {
+      exportTasks.disabled = true;
+      const rows = await api("/api/tasks/export");
+      const blob = new Blob([JSON.stringify(rows, null, 2)], {type: "application/json"});
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "tasks.json";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      toast("Downloaded tasks.json");
+    } catch (err) {
+      toast(err.message);
+    } finally {
+      exportTasks.disabled = false;
+    }
+    return;
+  }
   const lockRemove = event.target.closest("[data-lock-remove]");
   if (lockRemove) {
     const cid = lockRemove.dataset.lockRemove;
