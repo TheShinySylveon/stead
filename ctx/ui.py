@@ -98,6 +98,7 @@ EDITABLE = ("project", "task", "document", "meeting")
 REPO_SAFETY_BOOLEANS = (
     "allow_comment", "allow_test_edits", "allow_ci_edits", "allow_protected",
     "merge_without_required_checks", "merge_without_review",
+    "require_independent_reviewer",
 )
 REPO_SAFETY_TEXT = ("checks", "checks_isolation", "checks_image", "trust_checks")
 REPO_SAFETY_FIELDS = (*REPO_SAFETY_BOOLEANS, *REPO_SAFETY_TEXT, "protected_paths")
@@ -1581,14 +1582,16 @@ def draft_spec_task(root: Path, contribution: str, redraft: bool,
     return {"ok": True, "task": tasks.start("draft", contribution, run)}
 
 
-def review_task(root: Path, contribution: str, tasks: TaskRunner) -> dict:
+def review_task(root: Path, contribution: str, tasks: TaskRunner, *,
+                require_independent: bool = False) -> dict:
     """Run the independent reviewer off the request; poll /api/task."""
     from ctx.models import ModelError
     from ctx.review import ReviewError, review as run_review
 
     def run(_progress):
         try:
-            return run_review(root, contribution)
+            return run_review(root, contribution,
+                              require_independent=require_independent)
         except (ReviewError, ModelError, TimeoutError) as exc:
             raise UiError(str(exc)) from exc
     return {"ok": True, "task": tasks.start("review", contribution, run)}
@@ -2376,7 +2379,8 @@ def dispatch(root: Path, method: str, path: str, query: dict,
         elif path == "/api/spec/draft-all":
             result = draft_all_specs_task(root, tasks)
         elif path == "/api/review":
-            result = review_task(root, payload.get("contribution") or "", tasks)
+            result = review_task(root, payload.get("contribution") or "", tasks,
+                                 require_independent=bool(payload.get("require_independent")))
         elif path == "/api/review/address":
             result = address_review_task(root, payload.get("contribution") or "",
                                          not bool(payload.get("no_push")), tasks)
