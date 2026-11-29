@@ -87,6 +87,8 @@ def _check_exact_edit(reply: str) -> tuple[bool, str]:
         return False, "reply did not contain a valid JSON object"
     if obj.get("action") != "edit":
         return False, f"expected action='edit', got {obj.get('action')!r}"
+    if obj.get("path") != "greet.py":
+        return False, f"expected path='greet.py', got {obj.get('path')!r}"
     try:
         updated, note = patch.apply_edit(_EDIT_SNIPPET, obj.get("old"), obj.get("new"))
     except ValueError as exc:
@@ -102,6 +104,8 @@ def _check_unified_diff(reply: str) -> tuple[bool, str]:
         return False, "reply did not contain a valid JSON object"
     if obj.get("action") != "patch":
         return False, f"expected action='patch', got {obj.get('action')!r}"
+    if obj.get("path") != "calc.py":
+        return False, f"expected path='calc.py', got {obj.get('path')!r}"
     try:
         updated, note = patch.apply_unified_diff(_DIFF_SNIPPET, obj.get("diff"))
     except ValueError as exc:
@@ -168,7 +172,8 @@ def bench_model(
             passed, detail = verifier(reply)
         except (models.ModelError, TimeoutError) as exc:
             passed = False
-            detail = models._scrub(str(exc), api_key) or exc.__class__.__name__
+            detail = str(exc) or exc.__class__.__name__
+        detail = models._scrub(str(detail), api_key)
         ms = round((time.monotonic() - start) * 1000)
         results.append({
             "id": check_id,

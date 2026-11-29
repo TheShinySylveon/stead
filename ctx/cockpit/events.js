@@ -741,7 +741,12 @@ document.body.addEventListener("click", async (event) => {
     const out = document.getElementById("model-test-result");
     if (out) out.textContent = "Benchmarking model readiness…";
     try {
-      const r = await api("/api/model/bench", {method: "POST", body: "{}"});
+      const roleEl = document.getElementById("model-bench-role");
+      const timeoutEl = document.getElementById("model-bench-timeout");
+      const body = {role: (roleEl && roleEl.value) || "build"};
+      const rawTimeout = timeoutEl ? timeoutEl.value.trim() : "";
+      if (rawTimeout) body.timeout = rawTimeout;
+      const r = await api("/api/model/bench", {method: "POST", body: JSON.stringify(body)});
       if (out) {
         const verdict = r.ready ? "READY" : "NOT READY";
         const rows = (r.checks || []).map(c =>
