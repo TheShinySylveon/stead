@@ -35,6 +35,7 @@ from ctx.autonomy import (AutonomyError, effective, factory_defaults, permit)
 IGNORE_DIRS = {".git", "node_modules", ".venv", "venv", "__pycache__",
                ".specify", "dist", "build", ".next", "target"}
 MAX_FILE_BYTES = 200_000
+MAX_SEARCH_FILE_BYTES = 2_000_000
 MAX_READ_CHARS = 40_000
 MAX_PROMPT_CHARS = 1_000_000
 MAX_STEPS = 300
@@ -82,7 +83,7 @@ _ACTION_RESPONSE_FORMAT = {
             "type": "object",
             "properties": {
                 "action": {"type": "string", "enum": [
-                    "plan", "list", "read", "search", "write", "edit", "delete",
+                    "plan", "list", "read", "search", "write", "edit", "patch", "delete",
                     "check", "propose", "finish"]},
                 "path": {"type": "string"},
                 "content": {"type": "string"},
@@ -95,6 +96,7 @@ _ACTION_RESPONSE_FORMAT = {
                 "end": {"type": "integer"},
                 "old": {"type": "string"},
                 "new": {"type": "string"},
+                "diff": {"type": "string"},
                 "improvement_type": {"type": "string"},
                 "rationale": {"type": "string"},
                 "change": {"type": "string"},
@@ -108,7 +110,7 @@ _ACTION_RESPONSE_FORMAT = {
 # The fields the build loop reads from an action object. A test asserts each is
 # declared in the schema above, so a strict server never drops one.
 _ACTION_FIELDS = {"action", "path", "content", "summary", "query", "kind", "title", "text",
-                  "start", "end", "old", "new", "improvement_type", "rationale", "change"}
+                  "start", "end", "old", "new", "diff", "improvement_type", "rationale", "change"}
 
 
 class BuildError(Exception):
@@ -554,7 +556,7 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
                     "Plan recorded. Do not plan again. Next: read the target file, edit "
                     "it (or write a new file), run check, then finish. One action per reply.")
                 continue
-            if kind in ("write", "edit"):
+            if kind in ("write", "edit", "patch"):
                 if not plan:
                     raise BuildError(f"the model tried to {kind} before a plan. Planning comes first.",
                                      reason="protocol")
@@ -594,35 +596,44 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
                     raise BuildError(f"refusing to write {rel}: it looks like a secret file",
                                      reason="gate")
                 note = ""
-                if kind == "edit":
+                if kind in ("edit", "patch"):
                     if _ignored(target, code) or not target.is_file():
-                        transcript.append(f"edit: no file at {rel}. Use write to create a new file.")
+                        transcript.append(f"{kind}: no file at {rel}. Use write to create a new file.")
                         continue
                     if edit_fails.get(rel, 0) >= _EDIT_FAIL_AT and rel not in fresh_reads:
                         transcript.append(
                             f"Your last {_EDIT_FAIL_AT} edits on {rel} failed because "
-                            f"the `old` text did not match. Read {rel} again and copy "
-                            "the current text exactly before the next edit. Do not "
+                            f"the target text did not match. Read {rel} again and copy "
+                            "the current text exactly before the next edit or patch. Do not "
                             "edit it again until you have re-read it.")
                         continue
                     current = target.read_text(encoding="utf-8", errors="replace")
                     try:
-                        text, note = _apply_edit(current, action.get("old"), action.get("new"))
+                        if kind == "edit":
+                            text, note = _apply_edit(current, action.get("old"), action.get("new"))
+                        else:
+                            text, note = _apply_unified_diff(current, action.get("diff"))
                     except ValueError as exc:
                         edit_fails[rel] = edit_fails.get(rel, 0) + 1
                         fresh_reads.discard(rel)
-                        transcript.append(f"edit {rel}: {exc}")
+                        transcript.append(f"{kind} {rel}: {exc}")
                         continue
-                if kind == "edit":
                     edit_fails[rel] = 0
                     fresh_reads.discard(rel)
                 data = text.encode("utf-8")
-                if len(data) > MAX_FILE_BYTES:
-                    transcript.append(f"{kind}: {rel} would be over {MAX_FILE_BYTES} bytes")
-                    continue
-                # An edit spends only what it changed, not the whole file.
-                edits += (len(data) if kind == "write"
-                          else len(str(action.get("new") or "").encode("utf-8")))
+                if kind == "write":
+                    payload_bytes = len(data)
+                    if payload_bytes > MAX_FILE_BYTES:
+                        transcript.append(f"write: {rel} would be over {MAX_FILE_BYTES} bytes")
+                        continue
+                else:
+                    raw_payload = action.get("new") if kind == "edit" else action.get("diff")
+                    payload_bytes = len(str(raw_payload or "").encode("utf-8"))
+                    if payload_bytes > MAX_FILE_BYTES:
+                        transcript.append(f"{kind}: change payload for {rel} is over {MAX_FILE_BYTES} bytes")
+                        continue
+                # An edit or patch spends only what it changed, not the whole file.
+                edits += payload_bytes
                 if edits > MAX_TOTAL_EDITS:
                     raise BuildError("the model tried to write too much in one build",
                                      reason="budget")
@@ -633,7 +644,8 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
                 target.write_text(text, encoding="utf-8")
                 files[rel] = text
                 actions.append({"action": kind, "path": rel})
-                transcript.append(f"edited {rel}: {note}" if kind == "edit"
+                transcript.append(f"{'patched' if kind == 'patch' else 'edited'} {rel}: {note}"
+                                  if kind in ("edit", "patch")
                                   else f"wrote {rel} ({len(data)} bytes)")
                 # Anti-slop: feed advisory findings back so the model can fix
                 # them itself. Hard findings on a NEW file are enforced at
@@ -1210,7 +1222,7 @@ _ADDRESS_RESPONSE_FORMAT = {
             "type": "object",
             "properties": {
                 "action": {"type": "string", "enum": [
-                    "read", "list", "search", "write", "edit", "check", "finish"]},
+                    "read", "list", "search", "write", "edit", "patch", "check", "finish"]},
                 "path": {"type": "string"},
                 "content": {"type": "string"},
                 "summary": {"type": "string"},
@@ -1219,6 +1231,7 @@ _ADDRESS_RESPONSE_FORMAT = {
                 "end": {"type": "integer"},
                 "old": {"type": "string"},
                 "new": {"type": "string"},
+                "diff": {"type": "string"},
             },
             "required": ["action"],
             "additionalProperties": False,
@@ -1349,6 +1362,8 @@ def _address_prompt(comments: list[dict], tree: str) -> str:
         "- search: {\"action\":\"search\",\"query\":\"name\"}\n"
         "- edit a file: {\"action\":\"edit\",\"path\":\"a.py\",\"old\":\"the exact "
         "existing text\",\"new\":\"the replacement\"}\n"
+        "- patch a file with a unified diff: {\"action\":\"patch\",\"path\":\"a.py\","
+        "\"diff\":\"@@ -10,3 +10,4 @@\\n context\\n-old\\n+new\"}\n"
         "- write a whole file: {\"action\":\"write\",\"path\":\"a.py\","
         "\"content\":\"full new text\"}\n"
         "- run the repo checks: {\"action\":\"check\"}\n"
@@ -1542,7 +1557,7 @@ def address_review(root: Path, contribution_ref: str, *, responder=None,
                 hits = _search(code, query)
                 transcript.append(f"search {query!r}:\n" + ("\n".join(hits) or "no matches"))
                 continue
-            if kind in ("write", "edit"):
+            if kind in ("write", "edit", "patch"):
                 rel = _safe_rel(action.get("path") or "")
                 target = code / rel
                 resolved_rel = _resolved_rel(target, code)
@@ -1562,32 +1577,40 @@ def address_review(root: Path, contribution_ref: str, *, responder=None,
                     transcript.append("write: content must be a string")
                     continue
                 note = ""
-                if kind == "edit":
+                if kind in ("edit", "patch"):
                     if _ignored(target, code) or not target.is_file():
-                        transcript.append(f"edit: no file at {rel}. Use write to create a new file.")
+                        transcript.append(f"{kind}: no file at {rel}. Use write to create a new file.")
                         continue
                     if edit_fails.get(rel, 0) >= _EDIT_FAIL_AT and rel not in fresh_reads:
                         transcript.append(
                             f"Your last {_EDIT_FAIL_AT} edits on {rel} failed because "
-                            f"the `old` text did not match. Read {rel} again and copy "
-                            "the current text exactly before the next edit. Do not "
+                            f"the target text did not match. Read {rel} again and copy "
+                            "the current text exactly before the next edit or patch. Do not "
                             "edit it again until you have re-read it.")
                         continue
                     current = target.read_text(encoding="utf-8", errors="replace")
                     try:
-                        text, note = _apply_edit(current, action.get("old"), action.get("new"))
+                        if kind == "edit":
+                            text, note = _apply_edit(current, action.get("old"), action.get("new"))
+                        else:
+                            text, note = _apply_unified_diff(current, action.get("diff"))
                     except ValueError as exc:
                         edit_fails[rel] = edit_fails.get(rel, 0) + 1
                         fresh_reads.discard(rel)
-                        transcript.append(f"edit {rel}: {exc}")
+                        transcript.append(f"{kind} {rel}: {exc}")
                         continue
-                if kind == "edit":
                     edit_fails[rel] = 0
                     fresh_reads.discard(rel)
                 data = text.encode("utf-8")
-                if len(data) > MAX_FILE_BYTES:
-                    transcript.append(f"{kind}: {rel} would be over {MAX_FILE_BYTES} bytes")
-                    continue
+                if kind == "write":
+                    if len(data) > MAX_FILE_BYTES:
+                        transcript.append(f"write: {rel} would be over {MAX_FILE_BYTES} bytes")
+                        continue
+                else:
+                    raw_payload = action.get("new") if kind == "edit" else action.get("diff")
+                    if len(str(raw_payload or "").encode("utf-8")) > MAX_FILE_BYTES:
+                        transcript.append(f"{kind}: change payload for {rel} is over {MAX_FILE_BYTES} bytes")
+                        continue
                 if _ignored(target, code):
                     raise BuildError(f"refusing to write an ignored path: {rel}",
                                      reason="gate")
@@ -1595,7 +1618,8 @@ def address_review(root: Path, contribution_ref: str, *, responder=None,
                 target.write_text(text, encoding="utf-8")
                 files.add(rel)
                 edited = True
-                transcript.append(f"edited {rel}: {note}" if kind == "edit"
+                transcript.append(f"{'patched' if kind == 'patch' else 'edited'} {rel}: {note}"
+                                  if kind in ("edit", "patch")
                                   else f"wrote {rel} ({len(data)} bytes)")
                 continue
             if kind == "check":
@@ -1737,7 +1761,7 @@ def _describe(action: dict | None) -> str:
         return f"read {path}"
     if kind == "search":
         return f"search {str(action.get('query') or '')[:60]!r}"
-    if kind in ("write", "edit", "delete", "list"):
+    if kind in ("write", "edit", "patch", "delete", "list"):
         return f"{kind} {path}".strip()
     return kind
 
@@ -2149,7 +2173,7 @@ def _search(code: Path, query: str) -> list[str]:
         if safety.secret_by(path.relative_to(code).as_posix()) or safety.secret_by(resolved):
             continue
         try:
-            if path.stat().st_size > MAX_FILE_BYTES:
+            if path.stat().st_size > MAX_SEARCH_FILE_BYTES:
                 continue
             text = path.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError):
@@ -2259,6 +2283,113 @@ def _apply_edit(current: str, old, new) -> tuple[str, str]:
     updated = current.replace(old, new, 1)
     return updated, (f"replaced the text at line {line}; "
                      f"the file now has {len(updated.splitlines())} lines")
+
+
+_HUNK_RE = re.compile(
+    r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(?:\s.*)?$"
+)
+
+
+def _apply_unified_diff(current: str, diff_text) -> tuple[str, str]:
+    """Apply a single-file unified diff to ``current`` using stdlib only.
+
+    Supports one or more ``@@ -old_start,old_count +new_start,new_count @@``
+    hunks with optional ``---`` / ``+++`` headers. Raises ValueError with an
+    actionable message when the diff is malformed or a hunk does not match.
+    """
+    if not isinstance(diff_text, str) or not diff_text.strip():
+        raise ValueError("diff is required: a unified diff with @@ hunk headers")
+    had_trailing_nl = current.endswith("\n")
+    eol = "\r\n" if "\r\n" in current else "\n"
+    lines = current.replace("\r\n", "\n").split("\n")
+    if had_trailing_nl and lines and lines[-1] == "":
+        lines.pop()
+
+    raw_lines = diff_text.replace("\r\n", "\n").splitlines()
+    hunks: list[tuple[int, list[str], list[str]]] = []
+    idx = 0
+    while idx < len(raw_lines):
+        line = raw_lines[idx]
+        if line.startswith(("--- ", "+++ ", "diff --git ", "index ")):
+            idx += 1
+            continue
+        match = _HUNK_RE.match(line)
+        if not match:
+            if not line.strip() and not hunks:
+                idx += 1
+                continue
+            raise ValueError(
+                f"unexpected line outside a @@ hunk header: {line[:80]!r}")
+        old_start = int(match.group(1))
+        idx += 1
+        old_block: list[str] = []
+        new_block: list[str] = []
+        while idx < len(raw_lines) and not _HUNK_RE.match(raw_lines[idx]):
+            hline = raw_lines[idx]
+            if hline.startswith("\\ No newline at end of file"):
+                idx += 1
+                continue
+            if hline.startswith(" "):
+                old_block.append(hline[1:])
+                new_block.append(hline[1:])
+            elif hline.startswith("-"):
+                old_block.append(hline[1:])
+            elif hline.startswith("+"):
+                new_block.append(hline[1:])
+            elif hline == "":
+                old_block.append("")
+                new_block.append("")
+            else:
+                raise ValueError(
+                    f"invalid hunk line (must start with ' ', '+', or '-'): {hline[:80]!r}")
+            idx += 1
+        if not old_block and not new_block:
+            raise ValueError(f"empty hunk at @@ -{old_start} @@")
+        hunks.append((old_start, old_block, new_block))
+
+    if not hunks:
+        raise ValueError("diff contains no @@ hunk headers")
+
+    working = list(lines)
+    offset = 0
+    added = 0
+    removed = 0
+    for hunk_num, (old_start, old_block, new_block) in enumerate(hunks, 1):
+        old_len = len(old_block)
+        if old_len == 0:
+            # Pure insertion at old_start (0 means beginning of file).
+            pos = max(0, min(len(working), (old_start + offset) if old_start > 0 else 0))
+        else:
+            expected_pos = max(0, old_start - 1 + offset)
+            if working[expected_pos:expected_pos + old_len] == old_block:
+                pos = expected_pos
+            else:
+                # Fall back to a unique match in the file if line numbers shifted slightly.
+                matches = [
+                    i for i in range(0, len(working) - old_len + 1)
+                    if working[i:i + old_len] == old_block
+                ]
+                if len(matches) == 1:
+                    pos = matches[0]
+                elif len(matches) > 1:
+                    raise ValueError(
+                        f"hunk {hunk_num} (near line {old_start}) matched {len(matches)} "
+                        "places; include more context lines or accurate line numbers.")
+                else:
+                    sample = old_block[0][:80] if old_block else ""
+                    raise ValueError(
+                        f"hunk {hunk_num} (near line {old_start}) did not match the file "
+                        f"(expected {sample!r}). Read that line range again and retry.")
+        working[pos:pos + old_len] = new_block
+        offset += len(new_block) - old_len
+        added += sum(1 for x in new_block if x not in old_block) if old_len else len(new_block)
+        removed += sum(1 for x in old_block if x not in new_block) if new_block else old_len
+
+    updated = eol.join(working)
+    if had_trailing_nl or (working and diff_text.endswith("\n")):
+        updated += eol
+    return updated, (f"applied {len(hunks)} hunk(s) (+{added}/-{removed} lines); "
+                     f"the file now has {len(working)} lines")
 
 
 def _wait_for_checks(code: Path, number, minutes: int) -> None:
@@ -2400,6 +2531,7 @@ def _system_prompt(spec: dict, criteria: list[str], tree: str, has_checks: bool,
         '{"action":"read","path":"a.py","start":120,"end":220}, '
         '{"action":"search","query":"name"}, '
         '{"action":"edit","path":"a.py","old":"exact existing text","new":"replacement"}, '
+        '{"action":"patch","path":"a.py","diff":"@@ -10,3 +10,4 @@\\n context\\n-old\\n+new"}, '
         '{"action":"write","path":"new.py","content":"full file text"}, '
         '{"action":"delete","path":"old.py"}, {"action":"check"}, '
         '{"action":"propose","kind":"decision|glossary","title":"...","text":"..."}, '
@@ -2412,7 +2544,8 @@ def _system_prompt(spec: dict, criteria: list[str], tree: str, has_checks: bool,
         "read the real file, change it, run check, and finish. "
         "Do not write before the plan. "
         + check_line +
-        "To change an existing file, use edit: old must be copied exactly from a "
+        "To change an existing file, use edit (or patch with a unified diff for "
+        "multi-hunk changes or large files): for edit, old must be copied exactly from a "
         "read and match exactly one place; include a few surrounding lines to make "
         "it unique. write replaces the whole file, so use it for new files or small "
         "files you have read in full. A long file is shown in parts: search for a "
