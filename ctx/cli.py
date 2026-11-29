@@ -457,10 +457,15 @@ def build_parser() -> argparse.ArgumentParser:
     ac = account.add_parser("add", help="add a person. Prints a password once.")
     ac.add_argument("--name", required=True)
     ac.add_argument("--actor", required=True)
+    ac.add_argument("--role", default="admin", choices=("viewer", "editor", "admin"),
+                    help="shared-server role (viewer=read-only, editor=context edits, admin=full)")
     ac.add_argument("--password", help="optional. If omitted, one is generated and printed once.")
-    account.add_parser("list", help="list names and actors. Never prints a password.")
+    account.add_parser("list", help="list names, actors, and roles. Never prints a password.")
     ar = account.add_parser("reset", help="replace a password. Prints the new one once.")
     ar.add_argument("--name", required=True)
+    arole = account.add_parser("role", help="change an account's shared-server role")
+    arole.add_argument("--name", required=True)
+    arole.add_argument("--role", required=True, choices=("viewer", "editor", "admin"))
 
     inbox = sub.add_parser("inbox", help="unsorted capture").add_subparsers(dest="sub", required=True)
     imported = inbox.add_parser("import", help="copy a local .eml, .ics, .md, or .txt file into inbox/")
@@ -747,6 +752,10 @@ def build_parser() -> argparse.ArgumentParser:
                          help="shared server. Requires an access token. Prefer Docker.")
     cockpit.add_argument("--no-browser", action="store_true",
                          help="serve without opening a browser")
+    cockpit.add_argument("--tls-cert", default=None,
+                         help="optional PEM certificate file for native HTTPS (pair with --tls-key)")
+    cockpit.add_argument("--tls-key", default=None,
+                         help="optional PEM private key file for native HTTPS (pair with --tls-cert)")
 
     return p
 
@@ -1355,11 +1364,11 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{verb} {result['url']}")
         return 0
     if args.command == "account":
-        from ctx.accounts import AccountError, add, public_list, reset
+        from ctx.accounts import AccountError, add, public_list, reset, set_role
         try:
             if args.sub == "add":
-                shown = add(root, args.name, args.actor, args.password)
-                print(f"account {args.name.strip().lower()} -> {args.actor}")
+                shown = add(root, args.name, args.actor, args.password, role=args.role)
+                print(f"account {args.name.strip().lower()} -> {args.actor} ({args.role})")
                 if args.password:
                     print("password was not printed.")
                 else:
@@ -1370,10 +1379,14 @@ def main(argv: list[str] | None = None) -> int:
                 shown = reset(root, args.name)
                 print(f"password for {args.name.strip().lower()}, shown once: {shown}")
                 return 0
+            if args.sub == "role":
+                updated = set_role(root, args.name, args.role)
+                print(f"account {updated['name']} role set to {updated['role']}")
+                return 0
         except AccountError as exc:
             raise SystemExit(str(exc)) from exc
         for item in public_list(root):
-            print(f"{item['name']}  {item['actor']}")
+            print(f"{item['name']}  {item['actor']}  {item.get('role', 'admin')}")
         return 0
     if args.command == "factory" and args.sub == "watch":
         report = factory.watch_specs(root, build=args.build,
@@ -1481,5 +1494,6 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "ui":
         from ctx import ui as cockpit
         return cockpit.serve(root, args.host, args.port,
-                             open_browser=not args.no_browser, deploy=args.deploy)
+                             open_browser=not args.no_browser, deploy=args.deploy,
+                             tls_cert=args.tls_cert, tls_key=args.tls_key)
     raise SystemExit(f"unhandled command: {args.command}")
