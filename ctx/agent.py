@@ -429,6 +429,11 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
         fresh_reads: set[str] = set()
         checks_mode = "none" if ghost or not checks else "host"
         if exec_kind == "cli":
+            if max_tokens is not None or max_cost is not None:
+                raise BuildError(
+                    "pluggable CLI executors manage their own model calls; "
+                    "--max-tokens and --max-cost are not supported with executor=cli.",
+                    reason="precondition")
             progress_log("running pluggable CLI executor")
             remaining = max(30, int(deadline - time.monotonic()))
             ok, exec_out, exec_mode = exec_mod.run_cli_executor(
@@ -439,6 +444,10 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
                     f"pluggable CLI executor failed ({exec_mode}): {(exec_out or '').strip()[-800:]}",
                     reason="build")
             _verify_git_hygiene(code, git_before)
+            if _git(run, code, ["rev-parse", "HEAD"]).strip() != commit_base:
+                raise BuildError("CLI executor moved HEAD; refusing to commit", reason="tamper")
+            # Clear any index entries staged by the external CLI so only verified paths are committed.
+            _git(run, code, ["reset", "HEAD"])
             entries = _porcelain(run, code)
             try:
                 exec_changed, exec_deleted = exec_mod.verify_executor_changes(
@@ -447,13 +456,42 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
                 raise BuildError(str(exc), reason="gate") from exc
             if not exec_changed and not exec_deleted:
                 raise BuildError("pluggable CLI executor made no file changes", reason="build")
+            req_tests = str(repo_meta.get("require_tests", "true")).strip().lower() != "false"
+            test_files = [p for p in exec_changed if safety.is_test_path(p)]
+            if req_tests and criteria and not ghost and not test_files:
+                raise BuildError(
+                    "CLI executor made changes without adding or updating a test "
+                    "(repo has require_tests enabled).", reason="checks")
+            slop_enabled = str(repo_meta.get("slop_gate", "true")).strip().lower() != "false"
+            if slop_enabled and not ghost:
+                for rel_p in exec_changed:
+                    if rel_p.casefold() not in base_tracked_cf and (code / rel_p).is_file():
+                        hard_slop = [
+                            f for f in slop.slop_flags(
+                                rel_p, (code / rel_p).read_text(encoding="utf-8", errors="replace"))
+                            if f.get("hard")
+                        ]
+                        if hard_slop:
+                            raise BuildError(
+                                f"anti-slop gate blocked {rel_p}: {hard_slop[0]['message']}",
+                                reason="checks")
             if checks and not ghost:
                 ok_chk, chk_out, checks_mode = _run_checks(code, checks, repo_meta, deadline)
                 _verify_git_hygiene(code, git_before)
+                if _git(run, code, ["rev-parse", "HEAD"]).strip() != commit_base:
+                    raise BuildError("checks moved HEAD; refusing to commit", reason="tamper")
                 if not ok_chk:
                     raise BuildError(
                         "checks failed after CLI executor:\n" + (chk_out or "").strip()[-1000:],
                         reason="checks")
+                # Re-verify working tree after checks in case checks modified protected files.
+                _git(run, code, ["reset", "HEAD"])
+                post_entries = _porcelain(run, code)
+                try:
+                    exec_changed, exec_deleted = exec_mod.verify_executor_changes(
+                        post_entries, base_tracked_cf, repo_meta, ghost=ghost)
+                except exec_mod.ExecutorError as exc:
+                    raise BuildError(str(exc), reason="gate") from exc
             for rel_p in exec_changed:
                 _git(run, code, ["add", "--", rel_p])
             for rel_p in exec_deleted:
@@ -467,12 +505,14 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
                 "commit": commit_sha,
                 "files": exec_changed,
                 "deleted": exec_deleted,
+                "tests": test_files,
+                "checks": checks,
                 "plan": "Executed by pluggable CLI executor.",
                 "summary": f"CLI executor ({exec_mode}) updated {len(exec_changed)} file(s).",
                 "checks_mode": checks_mode,
                 "executor": "cli",
                 "steps": 1,
-                "elapsed": round(time.monotonic() - started, 1),
+                "elapsed_seconds": round(time.monotonic() - started, 1),
                 "published": False,
                 "merged": False,
             }
@@ -484,7 +524,21 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
                     raise BuildError(f"committed {commit_sha[:12]}, but publish failed: {exc}") from exc
                 result["published"] = True
                 result["pr_url"] = opened["url"]
-                if merge:
+                if safety.truthy(repo_meta.get("allow_comment")):
+                    from ctx.comment import CommentError, comment as post_comment
+                    try:
+                        post_comment(root, contribution_ref, opened["url"])
+                    except CommentError:
+                        pass  # PR is already published; comment failure does not fail build
+                if wait:
+                    try:
+                        pr_num = _pr_number(opened["url"])
+                        if not pr_num:
+                            raise BuildError("could not identify the PR number")
+                        _wait_for_checks(code, pr_num, wait_minutes)
+                    except BuildError as exc:
+                        result["pr_checks_error"] = str(exc)
+                if merge and not result.get("pr_checks_error"):
                     from ctx.merge import MergeError, merge as merge_pr
                     try:
                         merged = merge_pr(root, contribution_ref, code=code)
@@ -500,7 +554,11 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
                 record = writeback.record_delivery(root, contribution_ref, result, run_id)
                 result["record"] = record["id"]
             except writeback.WritebackError:
-                pass
+                pass  # commit succeeded; a ledger write error does not fail the build
+            if result.get("pr_checks_error"):
+                raise PublishedChecksError(
+                    f"PR already opened: {result['pr_url']}. "
+                    f"{result['pr_checks_error']}", reason="checks")
             return result
         for _step in range(max_steps):
             _remain_running(root, deadline)

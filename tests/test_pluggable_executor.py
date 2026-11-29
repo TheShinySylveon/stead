@@ -91,7 +91,7 @@ class TestPluggableExecutor(unittest.TestCase):
                 "status": "active", "kind": "own", "default_branch": "main",
                 "code_path": str(code), "reach": "shadow",
                 "executor": "cli", "executor_command": cmd,
-                "trust_checks": "host",
+                "trust_checks": "host", "require_tests": "false",
                 "checks": f'"{py}" -c "import app; assert app.VALUE in (1, 2)"',
             }
             (root / "context/repos/app.md").write_text(

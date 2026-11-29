@@ -13,6 +13,7 @@ explicitly accepts host execution with ``trust_checks: host``.
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 from ctx import safety
@@ -63,15 +64,27 @@ def run_cli_executor(code: Path, prompt_text: str, repo_meta: dict, *,
     """
     _kind, template = validate_executor(repo_meta)
     prompt_path = code / PROMPT_FILENAME
-    prompt_path.write_text(prompt_text, encoding="utf-8")
+    if prompt_path.exists() or prompt_path.is_symlink():
+        raise ExecutorError(
+            f"refusing to overwrite existing path {PROMPT_FILENAME} in checkout")
+    flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY
+    if hasattr(os, "O_NOFOLLOW"):
+        flags |= os.O_NOFOLLOW
+    try:
+        fd = os.open(str(prompt_path), flags, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(prompt_text)
+    except OSError as exc:
+        raise ExecutorError(f"could not create executor prompt file: {exc}") from exc
     command = template.replace("{prompt_file}", PROMPT_FILENAME)
     try:
         return safety.run_checks(code, command, repo_meta, timeout=timeout)
     finally:
         try:
-            prompt_path.unlink()
+            if not prompt_path.is_symlink():
+                prompt_path.unlink()
         except OSError:
-            pass
+            pass  # best-effort cleanup of temporary prompt file
 
 
 def verify_executor_changes(changed_entries: list[tuple[str, str]],
