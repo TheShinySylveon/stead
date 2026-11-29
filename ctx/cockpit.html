@@ -1252,6 +1252,7 @@ function repoSafetyFields(repo) {
     ${toggle("allow_protected", "Allow protected-path edits")}
     ${toggle("merge_without_required_checks", "Allow merge without required checks")}
     ${toggle("merge_without_review", "Allow merge without independent review")}
+    ${toggle("require_independent_reviewer", "Require reviewer model distinct from builder")}
   </div>`;
 }
 
@@ -2921,7 +2922,12 @@ document.body.addEventListener("click", async (event) => {
       reviewBtn.disabled = true;
       const result = await awaitTask("/api/review",
         {contribution: reviewBtn.dataset.review}, "Review", logFor(reviewBtn));
-      toast((result && result.verdict ? result.verdict + ": " : "") +
+      const crit = Array.isArray(result && result.criteria) ? result.criteria : [];
+      const metCount = crit.filter(c => c && c.status === "met").length;
+      const critSuffix = crit.length ? ` (${metCount}/${crit.length} criteria met)` : "";
+      const staticCount = Array.isArray(result && result.static_findings) ? result.static_findings.length : 0;
+      const staticSuffix = staticCount ? ` · ${staticCount} static finding(s)` : "";
+      toast((result && result.verdict ? result.verdict + critSuffix + staticSuffix + ": " : "") +
             ((result && result.reason) || "Review finished"));
     } catch (err) { toast(err.message); }
     finally { reviewBtn.disabled = false; }

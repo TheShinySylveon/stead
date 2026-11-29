@@ -548,6 +548,8 @@ def build_parser() -> argparse.ArgumentParser:
                           "Defaults to the install default.")
     rev = sub.add_parser("review", help="independent reviewer pass on a build branch. Approve or reject.")
     rev.add_argument("--contribution", required=True)
+    rev.add_argument("--require-independent", action="store_true",
+                     help="refuse to run unless the reviewer model is distinct from the builder model")
     adr = sub.add_parser("address", help="address the review comments on a published PR: fix, commit, push")
     adr.add_argument("--contribution", required=True)
     adr.add_argument("--no-push", action="store_true",
@@ -1175,11 +1177,25 @@ def main(argv: list[str] | None = None) -> int:
         from ctx.models import ModelError
         from ctx.review import ReviewError, review as run_review
         try:
-            result = run_review(root, args.contribution)
+            result = run_review(root, args.contribution,
+                                require_independent=bool(args.require_independent))
         except (ReviewError, ModelError) as exc:
             raise SystemExit(str(exc)) from exc
         print(f"verdict: {result['verdict']}")
         print(f"reason: {result['reason'] or '(none given)'}")
+        if result.get("static_findings"):
+            print(f"static findings: {len(result['static_findings'])}")
+            for f in result["static_findings"]:
+                print(f"  - [{f.get('severity')}] {f.get('rule')}: {f.get('detail')}")
+        if result.get("criteria"):
+            met = sum(1 for c in result["criteria"] if c.get("status") == "met")
+            print(f"criteria: {met}/{len(result['criteria'])} met")
+            for c in result["criteria"]:
+                mark = "x" if c.get("status") == "met" else " "
+                ev = f" ({c['evidence']})" if c.get("evidence") else ""
+                print(f"  - [{mark}] {c.get('criterion')}{ev}")
+        if result.get("same_model"):
+            print("note: reviewer ran on the same model as builder (`stead model set --review` for an independent model)")
         if result.get("record"):
             print(f"record: {result['record']['path']}")
         return 0 if result["verdict"] == "approve" else 1
