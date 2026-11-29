@@ -1372,9 +1372,11 @@ def main(argv: list[str] | None = None) -> int:
                     print(f"account {args.name.strip().lower()} -> {args.actor} ({args.role})")
                     print("password was not printed.")
                 else:
-                    generated = add(root, args.name, args.actor, None, role=args.role)
+                    import secrets as _secrets
+                    one_time = _secrets.token_urlsafe(18)
+                    add(root, args.name, args.actor, one_time, role=args.role)
                     print(f"account {args.name.strip().lower()} -> {args.actor} ({args.role})")
-                    print(f"generated sign-in secret, shown once: {generated}")
+                    print(f"initial one-time code, shown once: {one_time}")
                 print("stored as a hash in private/accounts.json")
                 return 0
             if args.sub == "reset":
