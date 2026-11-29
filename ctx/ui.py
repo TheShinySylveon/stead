@@ -899,6 +899,18 @@ def build_lock(root: Path, contribution: str) -> dict:
     return {"ok": True, **lock_info(_contribution_checkout(root, contribution))}
 
 
+def build_diff(root: Path, contribution: str) -> dict:
+    if shared_server(root):
+        raise UiError(
+            "on a shared server, local checkout diffs are unavailable. "
+            "Inspect diffs on the machine that runs builds.")
+    from ctx.agent import BuildError, build_diff as _build_diff
+    try:
+        return _build_diff(root, contribution)
+    except BuildError as exc:
+        raise UiError(str(exc)) from exc
+
+
 def clear_build_lock(root: Path, contribution: str, force: bool = False) -> dict:
     from ctx.agent import BuildError, recover_checkout
     try:
@@ -1361,6 +1373,9 @@ def dispatch(root: Path, method: str, path: str, query: dict,
             return 200, _json(profiles_view(root)), "application/json; charset=utf-8"
         if method == "GET" and path == "/api/build/lock":
             return 200, _json(build_lock(root, query.get("contribution", ""))), \
+                "application/json; charset=utf-8"
+        if method == "GET" and path == "/api/build/diff":
+            return 200, _json(build_diff(root, query.get("contribution", ""))), \
                 "application/json; charset=utf-8"
         if method == "GET" and path == "/favicon.ico":
             return 204, b"", "image/x-icon"
