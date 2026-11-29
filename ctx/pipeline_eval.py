@@ -33,10 +33,11 @@ def _safe_factory_dir(root: Path, factory_name: str) -> Path:
     if not _FACTORY_NAME_RE.match(name):
         raise PipelineEvalError(f"invalid factory name: {factory_name!r}")
     base = (root / "factories").resolve()
-    candidate = (base / name).resolve()
-    if not candidate.is_relative_to(base):
-        raise PipelineEvalError(f"factory path escapes factories/: {factory_name!r}")
-    return candidate
+    if base.is_dir():
+        for child in base.iterdir():
+            if child.is_dir() and child.name == name:
+                return child
+    raise PipelineEvalError(f"factory not found: {name!r}")
 
 
 def _git(cwd: Path, *args: str) -> str:
