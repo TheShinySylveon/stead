@@ -226,17 +226,33 @@ class ModelTest(unittest.TestCase):
                 models.set_model(self.root, provider="ollama", name="llama3.2",
                                  call_timeout=bad)
 
-    def test_build_timeout_is_a_clean_message_not_a_traceback(self) -> None:
+    def test_build_timeouts_have_the_same_guidance_in_cli_and_cockpit(self) -> None:
+        from ctx import agent, ui
+
         models.set_model(self.root, provider="ollama", name="llama3.2",
                          call_timeout=450)
-        with mock.patch("ctx.agent.build", side_effect=TimeoutError("timed out")):
-            with self.assertRaises(SystemExit) as caught:
-                cli.main(["--root", str(self.root), "build",
-                          "--contribution", "contribution-x"])
-        message = str(caught.exception.code)
-        self.assertIn("did not reply within 450s", message)
-        self.assertIn("--call-timeout", message)
-        self.assertIn("--retry", message)
+        tasks = mock.Mock()
+        tasks.start.side_effect = lambda _kind, _target, run: run(lambda _line: None)
+        for error in (TimeoutError("private transport details"),
+                      agent.BuildModelTimeout(60, "hosted-build")):
+            with self.subTest(error=type(error).__name__), mock.patch(
+                    "ctx.agent.build", side_effect=error):
+                with self.assertRaises(SystemExit) as caught:
+                    cli.main(["--root", str(self.root), "build",
+                              "--contribution", "contribution-x"])
+                with self.assertRaises(ui.UiError) as cockpit:
+                    ui.build_task(self.root, "contribution-x", None, None, None, None, tasks)
+                message = str(caught.exception.code)
+                self.assertEqual(message, str(cockpit.exception))
+                self.assertNotIn("450", message)
+                self.assertNotIn("private", message)
+                if isinstance(error, TimeoutError):
+                    self.assertIn("timed out", message)
+                    self.assertNotIn("model", message)
+                else:
+                    self.assertIn("60s", message)
+                    self.assertIn("hosted-build", message)
+                    self.assertIn("--retry", message)
 
     def test_prices_are_stored_for_a_cost_budget(self) -> None:
         models.set_model(self.root, provider="openai", name="gpt-test",

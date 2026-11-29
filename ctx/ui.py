@@ -1493,7 +1493,7 @@ def build_task(root: Path, contribution: str, max_minutes: int | None,
     """Build off the request; poll /api/task. The repo's auto_publish setting
     opens a PR after a successful build when its reach allows it."""
     require_local_execution(root)
-    from ctx.agent import BuildError, build
+    from ctx.agent import BUILD_TIMEOUT_FALLBACK, BuildError, build
     from ctx.models import ModelError
 
     do_publish = _repo_auto_publish(root, contribution) if publish is None else bool(publish)
@@ -1517,8 +1517,10 @@ def build_task(root: Path, contribution: str, max_minutes: int | None,
             kwargs["repair_rounds"] = max(0, repair_rounds)
         try:
             return build(root, contribution, **kwargs)
-        except (BuildError, ModelError, TimeoutError) as exc:
+        except (BuildError, ModelError) as exc:
             raise UiError(str(exc)) from exc
+        except TimeoutError:
+            raise UiError(BUILD_TIMEOUT_FALLBACK) from None
     return {"ok": True, "task": tasks.start("build", contribution, run)}
 
 
