@@ -51,10 +51,12 @@ class TestServerHardening(unittest.TestCase):
         self.assertIsNotNone(ui.check_permission("editor", "POST", "/api/account"))
         self.assertIsNotNone(ui.check_permission("editor", "POST", "/api/settings"))
         self.assertIsNotNone(ui.check_permission("editor", "POST", "/api/account/role"))
+        self.assertIsNotNone(ui.check_permission("editor", "POST", "/api/hook"))
 
         # Admin: allowed.
         self.assertIsNone(ui.check_permission("admin", "POST", "/api/account"))
         self.assertIsNone(ui.check_permission("admin", "POST", "/api/settings"))
+        self.assertIsNone(ui.check_permission("admin", "POST", "/api/hook"))
 
     def test_rate_limiter_enforces_window_and_recovers(self):
         limiter = ui.RateLimiter({"auth": (3, 60.0)})

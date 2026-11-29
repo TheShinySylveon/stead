@@ -102,6 +102,17 @@ def set_role(root: Path, name: str, role: str) -> dict:
     return {"name": name, "actor": found.get("actor") or "", "role": chosen_role}
 
 
+def role_for(root: Path, name: str) -> str:
+    """Return the current stored role for ``name``, or ``'viewer'`` if missing."""
+    wanted = (name or "").strip().lower()
+    if not wanted:
+        return "viewer"
+    for item in load(root):
+        if item.get("name") == wanted:
+            return (item.get("role") or DEFAULT_ROLE).strip().lower()
+    return "viewer"
+
+
 def reset(root: Path, name: str) -> str:
     """Replace the password. Returns the new one once."""
     name = _name(name)

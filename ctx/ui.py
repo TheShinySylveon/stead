@@ -2400,8 +2400,28 @@ class CockpitHandler(BaseHTTPRequestHandler):
         except AccountError:
             return 0
 
+    def setup(self) -> None:
+        if getattr(self.server, "tls", False) and isinstance(self.connection, ssl.SSLSocket):
+            self.connection.settimeout(10.0)
+            self.connection.do_handshake()
+            self.connection.settimeout(None)
+        super().setup()
+
+    def _client_ip(self) -> str:
+        peer = (self.client_address[0] if self.client_address else "unknown")
+        trusted = getattr(self.server, "trusted_proxies", frozenset())
+        if trusted and peer in trusted:
+            xff = (self.headers.get("X-Forwarded-For") or "").strip()
+            if xff:
+                parts = [p.strip() for p in xff.split(",") if p.strip()]
+                for ip in reversed(parts):
+                    if ip not in trusted:
+                        return ip
+                return parts[0]
+        return peer
+
     def _session_entry(self) -> tuple[str, str]:
-        """Return ``(actor, role)`` for the current session cookie, or ``("", "")``."""
+        """Return ``(actor, account_name)`` for the current session cookie, or ``("", "")``."""
         token = self._cookie("stead_session")
         if not token:
             return "", ""
@@ -2412,20 +2432,27 @@ class CockpitHandler(BaseHTTPRequestHandler):
                 return "", ""
             if isinstance(entry, tuple):
                 if len(entry) >= 3:
-                    actor, expires, role = entry[0], entry[1], entry[2]
+                    actor, expires, acct_name = entry[0], entry[1], entry[2]
                 else:
-                    actor, expires, role = entry[0], entry[1], "admin"
+                    actor, expires, acct_name = entry[0], entry[1], ""
                 if now > expires:
                     self.server.sessions.pop(token, None)
                     return "", ""
-                return str(actor), str(role)
-            return str(entry), "admin"
+                return str(actor), str(acct_name)
+            return str(entry), ""
 
     def _session_actor(self) -> str:
         return self._session_entry()[0]
 
     def _session_role(self) -> str:
-        return self._session_entry()[1] or "admin"
+        _actor, acct_name = self._session_entry()
+        if not acct_name:
+            return "admin"
+        from ctx.accounts import AccountError, role_for
+        try:
+            return role_for(self.server.root, acct_name)
+        except AccountError:
+            return "viewer"
 
     def _read_body(self, limit: int = MAX_BODY) -> bytes:
         raw_len = (self.headers.get("Content-Length") or "0").strip()
@@ -2490,7 +2517,7 @@ class CockpitHandler(BaseHTTPRequestHandler):
             return
         parsed = urlparse(self.path)
         limiter = getattr(self.server, "rate_limiter", None)
-        client_ip = (self.client_address[0] if self.client_address else "unknown")
+        client_ip = self._client_ip()
         if limiter is not None and method == "POST":
             bucket = "auth" if parsed.path == "/api/session" else (
                 "write" if getattr(self.server, "deployment", "single") == "multi" else "")
@@ -2555,7 +2582,7 @@ class CockpitHandler(BaseHTTPRequestHandler):
                             self.server.access_token = rotated
                     except (UnicodeDecodeError, json.JSONDecodeError, AttributeError):
                         pass  # token rotation response already succeeded; ignore parse noise
-                elif parsed.path == "/api/account/reset" and payload and payload.get("name"):
+                elif parsed.path in ("/api/account/reset", "/api/account/role") and payload and payload.get("name"):
                     self._revoke_account_sessions(str(payload.get("name") or ""))
             if parsed.path == "/" and status == 200:
                 body = body.replace(b"__CTX_TOKEN__", self.server.token.encode("ascii"), 1)
@@ -2680,7 +2707,7 @@ class CockpitHandler(BaseHTTPRequestHandler):
                     oldest = next(iter(self.server.sessions))
                     self.server.sessions.pop(oldest, None)
                 self.server.sessions[session] = (
-                    person["actor"], now + SESSION_TTL, person.get("role") or "admin"
+                    person["actor"], now + SESSION_TTL, person["name"]
                 )
             secure_attr = "; Secure" if getattr(self.server, "tls", False) else ""
             cookie = f"stead_session={session}; HttpOnly; SameSite=Lax; Path=/{secure_attr}"
@@ -2736,6 +2763,7 @@ ADMIN_ONLY_PATHS = frozenset({
     "/api/account/reset",
     "/api/account/role",
     "/api/settings",
+    "/api/hook",
     "/api/hook/set",
     "/api/model",
     "/api/model/profile",
@@ -2764,11 +2792,13 @@ class RateLimiter:
     """Pure-stdlib sliding-window rate limiter keyed by (client_ip, bucket)."""
 
     LIMITS = {"auth": (10, 60.0), "write": (60, 60.0)}
+    MAX_KEYS = 10_000
 
     def __init__(self, limits: dict[str, tuple[int, float]] | None = None):
         self._limits = dict(limits or self.LIMITS)
         self._hits: dict[tuple[str, str], list[float]] = {}
         self._lock = threading.Lock()
+        self._ops = 0
 
     def allow(self, client: str, bucket: str, now: float | None = None) -> tuple[bool, float]:
         max_reqs, window = self._limits.get(bucket, (60, 60.0))
@@ -2776,6 +2806,15 @@ class RateLimiter:
         cutoff = ts - window
         key = (client, bucket)
         with self._lock:
+            self._ops += 1
+            if self._ops % 256 == 0 or len(self._hits) > self.MAX_KEYS:
+                max_win = max((w for _m, w in self._limits.values()), default=60.0)
+                stale = [k for k, vals in self._hits.items()
+                         if not vals or vals[-1] <= ts - max_win]
+                for k in stale:
+                    self._hits.pop(k, None)
+                while len(self._hits) >= self.MAX_KEYS:
+                    self._hits.pop(next(iter(self._hits)), None)
             recent = [t for t in self._hits.get(key, []) if t > cutoff]
             if len(recent) >= max_reqs:
                 self._hits[key] = recent
@@ -2832,7 +2871,10 @@ def make_server(root: Path, host: str | None = None, port: int | None = None,
             ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
             ctx.minimum_version = ssl.TLSVersion.TLSv1_2
             ctx.load_cert_chain(certfile=cert_path, keyfile=key_path)
-            httpd.socket = ctx.wrap_socket(httpd.socket, server_side=True)
+            # Defer TLS handshake to worker threads (CockpitHandler.setup) so one
+            # slow/stalled client cannot block accept() for new visitors.
+            httpd.socket = ctx.wrap_socket(
+                httpd.socket, server_side=True, do_handshake_on_connect=False)
             httpd.tls = True
         except (ssl.SSLError, OSError) as exc:
             httpd.server_close()
@@ -2842,6 +2884,8 @@ def make_server(root: Path, host: str | None = None, port: int | None = None,
     httpd.sessions = {}
     httpd.sessions_lock = threading.Lock()
     httpd.rate_limiter = RateLimiter()
+    raw_proxies = os.environ.get("STEAD_TRUSTED_PROXIES", "")
+    httpd.trusted_proxies = frozenset(p.strip() for p in raw_proxies.split(",") if p.strip())
     httpd.tasks = TaskRunner()
     return httpd
 
