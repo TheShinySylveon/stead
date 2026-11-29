@@ -9,16 +9,19 @@ from __future__ import annotations
 import argparse
 import re
 import sys
-from datetime import date
 from pathlib import Path
 
 from ctx import db, factory, objects, task_query
 from ctx.commands import (
     CONTRIB_CI, CONTRIB_KINDS, CONTRIB_METHODS, CONTRIB_REVIEW, CONTRIB_ROLES,
     CONTRIB_STATES, REPO_KINDS, REPO_STATUSES, TASK_STATUSES, _info, _maybe_draft,
-    _model_timeout, _print_draft, _rel, cmd_contribution_add, cmd_contribution_set,
-    cmd_digest, cmd_prompt_promote, cmd_repo_add, cmd_sync_github, cmd_task_add,
+    _print_draft, cmd_digest, cmd_prompt_promote, cmd_sync_github, cmd_task_add,
     cmd_task_set,
+)
+from ctx.commands import (  # noqa: F401
+    cmd_contribution_add,
+    cmd_contribution_set,
+    cmd_repo_add,
 )
 
 
@@ -793,7 +796,7 @@ def main(argv: list[str] | None = None) -> int:
     if not argv:
         print("Stead")
         print("  python -m stead ui")
-        print("  python -m stead welcome --title \"My Project\"")
+        print('  python -m stead welcome --title "My Project"')
         print("  python -m stead --help")
         return 0
     args = build_parser().parse_args(argv)
@@ -805,28 +808,22 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "init":
         return cmd_init(root, reset=args.reset)
     if args.command == "doctor":
+        import json as _json
         from ctx import doctor
         report = doctor.run(root)
-        if args.json:
-            import json as _json
-            print(_json.dumps(report, indent=2))
-        else:
-            print(doctor.render(report))
+        print(_json.dumps(report, indent=2) if args.json else doctor.render(report))
         return 1 if report["errors"] else 0
     if args.command == "metrics":
         if getattr(args, "metrics_sub", None) == "mark":
             return cmd_metrics_mark(root, args.record, args.correct == "true",
                                     rule=getattr(args, "rule", ""))
+        import json as _json
         from ctx import metrics
         try:
             report = metrics.collect(root, repo=args.repo, since=args.since)
         except ValueError as exc:
             raise SystemExit(str(exc)) from exc
-        if args.json:
-            import json as _json
-            print(_json.dumps(report, indent=2))
-        else:
-            print(metrics.render(report))
+        print(_json.dumps(report, indent=2) if args.json else metrics.render(report))
         return 0
     if args.command == "task":
         if args.sub == "add":
@@ -836,91 +833,26 @@ def main(argv: list[str] | None = None) -> int:
                                  json=args.json)
         if args.sub == "set":
             return cmd_task_set(root, args.id, args.status)
-    if args.command == "repo":
-        if args.sub == "add":
-            return cmd_repo_add(root, args.title, args.url, args.kind, args.status,
-                                args.default_branch, args.contributing, args.notes)
-        if args.sub == "list":
-            return cmd_repo_list(root, args.kind, json=args.json)
-        if args.sub == "set":
-            from ctx.autonomy import AutonomyError, set_repo
-            try:
-                extra = {}
-                for item in args.set:
-                    key, _sep, value = item.partition("=")
-                    key = key.strip()
-                    if not key or not _sep:
-                        raise AutonomyError(f"--set needs KEY=VALUE, got {item!r}")
-                    raw = value.strip()
-                    if raw.lower() in {"true", "false"}:
-                        extra[key] = raw.lower() == "true"
-                    elif "," in raw:
-                        extra[key] = [part.strip() for part in raw.split(",") if part.strip()]
-                    else:
-                        extra[key] = raw
-                policy = set_repo(root, args.id, trigger=args.trigger, reach=args.reach,
-                                  code_path=args.path, extra=extra)
-            except AutonomyError as exc:
-                raise SystemExit(str(exc)) from exc
-            print(f"{args.id}: trigger {policy['trigger']}, ceiling {policy['ceiling']}")
-            if policy["ceiling"] == "merge":
-                print("merge is explicit on this repo. It is not the install default.")
-            from ctx import objects, safety
-            found = objects.find(root, "repo", args.id)
-            if found is not None:
-                meta = found[1]
-                raw_code = str(meta.get("code_path") or "").strip()
-                if raw_code and Path(raw_code).is_dir():
-                    for warning in safety.runner_warnings(Path(raw_code), meta):
-                        print(f"warning: {warning}")
-            print("nothing was pushed, opened, or merged")
-            return 0
-    if args.command == "contribution":
-        if args.sub == "add":
-            return cmd_contribution_add(root, args.title, args.repo, args.kind,
-                                        args.number, args.url, args.role,
-                                        args.state, args.ci, args.review,
-                                        args.method)
-        if args.sub == "list":
-            return cmd_contribution_list(root, args.repo, args.kind, args.role, args.state,
-                                         json=bool(args.json), count=bool(args.count))
-        if args.sub == "set":
-            return cmd_contribution_set(root, args.id, args.state, args.ci,
-                                        args.review, args.role, args.method,
-                                        acceptance=args.acceptance)
-        if args.sub == "file":
-            from ctx.issue_file import IssueFileError, file_issue
-            try:
-                res = file_issue(root, args.contribution, labels=args.label)
-            except IssueFileError as exc:
-                raise SystemExit(str(exc)) from exc
-            print(f"filed #{res['number']}: {res['url']}")
-            return 0
-    if args.command == "actor":
-        from ctx.ui import UiError, add_actor
-        from ctx import objects
-        if args.sub == "add":
-            try:
-                added = add_actor(root, args.title, args.kind)
-            except UiError as exc:
-                raise SystemExit(str(exc)) from exc
-            _info(f"added {added['id']} [{added['kind']}]")
-            return 0
-        if args.sub == "use":
-            from ctx.actors import ActorError, use
-            try:
-                chosen = use(root, args.id)
-            except ActorError as exc:
-                raise SystemExit(str(exc)) from exc
-            print(f"writing as {chosen}")
-            return 0
-        for _path, meta, _body in objects.iter_objects(root, "actor"):
-            print(f"{meta.get('id')}  {meta.get('kind', 'human')}  {meta.get('title')}")
-        return 0
     if args.command == "sync" and args.sub == "github":
         return cmd_sync_github(root, args.author, args.limit, args.offline, digest=args.digest,
                                repos=args.repo, all_repos=args.all_repos,
                                remember=args.remember)
+    if args.command == "digest":
+        return cmd_digest(root, live=args.live, generate=args.generate)
+    if args.command == "status":
+        return cmd_status(root, args.project)
+    if args.command == "prompt":
+        if args.sub == "list":
+            return cmd_prompt_list(root, args.factory)
+        if args.sub == "promote":
+            return cmd_prompt_promote(root, args.factory, args.version)
+    if args.command == "ui":
+        from ctx import ui as cockpit
+        return cockpit.serve(root, args.host, args.port,
+                             open_browser=not args.no_browser, deploy=args.deploy,
+                             tls_cert=args.tls_cert, tls_key=args.tls_key)
+
+    from ctx import cli_handlers as handlers
     if args.command == "model":
         from ctx import models
         try:
@@ -996,628 +928,30 @@ def main(argv: list[str] | None = None) -> int:
               f"via {shown['key_env']}")
         print(f"call timeout: {shown['call_timeout']}s")
         return 0
-    if args.command == "eval":
-        from ctx import models
-        if args.sub == "run":
-            checked = models.run_eval_checks(root, args.factory)
-            if not checked["ok"]:
-                for problem in checked["problems"]:
-                    print(problem)
-                return 1
-            gates = checked["spec_gates"]
-            tail = (f", spec gates {gates['passed']}/{gates['cases']}"
-                    if gates["cases"] else "")
-            print(f"eval files ok ({checked['cases']} cases{tail})")
-            return 0
-        if args.sub == "replay":
-            import json as _json
-            from ctx.pipeline_eval import PipelineEvalError, run_pipeline_evals
-            try:
-                report = run_pipeline_evals(root, args.factory, case_id=args.case)
-            except PipelineEvalError as exc:
-                raise SystemExit(str(exc)) from exc
-            if args.json:
-                print(_json.dumps(report, indent=2))
-            else:
-                print(f"{report['factory']} pipeline evals: {report['passed']}/{report['total']} passed")
-                for c in report["cases"]:
-                    status = "PASS" if c["passed"] else "FAIL"
-                    print(f"  [{status}] {c['id']}: checks={'pass' if c['checks_passed'] else 'fail'}, "
-                          f"diff={c['diff_lines']}/{c['max_diff_lines']} lines, "
-                          f"acceptance={c['human_acceptance']}")
-                if report.get("history"):
-                    print(f"past build-records: {len(report['history'])}")
-            return 0 if report["passed"] == report["total"] else 1
-        try:
-            if args.sub == "status":
-                report = models.eval_status(root, args.factory, args.version)
-                prev = report.get("previous_version")
-                vs = f" vs {prev}" if prev else ""
-                print(f"{report['factory']} · {report['version'] or 'no prompt version'}{vs}")
-                for case in report["cases"]:
-                    evidence = (f"{case['passes']}/{case['runs']} passed ({case['pass_rate']:.1%})"
-                                if case["runs"] else "no result")
-                    tail = ""
-                    if prev and case.get("previous"):
-                        p = case["previous"]
-                        prev_ev = (f"{p['passes']}/{p['runs']} ({p['pass_rate']:.1%})"
-                                   if p["runs"] else "no result")
-                        tail = f" · vs {prev}: {prev_ev} [{case['outcome'].replace('_', ' ')}]"
-                    print(f"{case['id']}: {evidence}{tail}")
-                return 0
-            judged = models.judge(root, args.factory, args.case, args.output,
-                                  prompt_version=args.prompt_version, runs=args.runs)
-        except (models.ModelError, OSError) as exc:
-            raise SystemExit(str(exc)) from exc
-        print(f"{judged['verdict']}: {judged['reason']}")
-        for record in judged.get("results", [judged]):
-            print(f"recorded: {record['path']}")
-        return 0 if judged["verdict"] == "pass" else 1
-    if args.command == "digest":
-        return cmd_digest(root, live=args.live, generate=args.generate)
-    if args.command == "status":
-        return cmd_status(root, args.project)
-    if args.command == "context" and args.sub == "search":
-        from ctx import search
-        try:
-            results = search.search(root, args.query, repo=args.repo)
-        except ValueError as exc:
-            raise SystemExit(str(exc)) from exc
-        if args.json:
-            import json as _json
-            print(_json.dumps(results, indent=2))
-        else:
-            print(search.render(results, args.query))
-        return 0
-    if args.command == "context" and args.sub == "publish":
-        from ctx.stead_publish import SteadPublishError, publish_stead_dir
-        try:
-            res = publish_stead_dir(root, args.repo, target_dir=args.target_dir)
-        except SteadPublishError as exc:
-            raise SystemExit(str(exc)) from exc
-        print(f"published .stead/ to {res['dir']} ({res['specs']} specs, {res['docs']} opted-in docs)")
-        return 0
-    if args.command == "context" and args.sub == "timeline":
-        import json as _json
-        from ctx.stead_publish import timeline as build_timeline
-        entries = build_timeline(root, since=args.since, repo=args.repo,
-                                 kind=args.kind, limit=args.limit)
-        if args.json:
-            print(_json.dumps(entries, indent=2))
-        else:
-            for item in entries:
-                status = f" [{item['status']}]" if item.get("status") else ""
-                print(f"{item['when'][:10]:10s}  {item['type']:12s}  {item['title']}{status}  ({item['id']})")
-            if not entries:
-                print("(no timeline entries)")
-        return 0
-    if args.command == "run" and args.sub == "log":
-        return cmd_run_log(root, args.factory, args.task, args.prompt_version,
-                           args.output, args.verdict, args.project, args.mode)
-    if args.command == "run" and args.sub == "file":
-        from ctx.deliver import DeliveryError, file_run
-        try:
-            filed = file_run(root, args.run, args.title)
-        except DeliveryError as exc:
-            raise SystemExit(str(exc)) from exc
-        print(f"filed {filed['id']} -> {_rel(root, filed['path'])}")
-        print("local document only. Nothing was posted, pushed, or merged.")
-        return 0
-    if args.command == "run" and args.sub == "verdict":
-        from ctx.ui import UiError, set_run_verdict
-        try:
-            updated = set_run_verdict(root, args.run, args.verdict, args.note)
-        except UiError as exc:
-            raise SystemExit(str(exc)) from exc
-        print(f"run #{updated['id']}: {updated['verdict']}")
-        return 0
-    if args.command == "prompt":
-        if args.sub == "list":
-            return cmd_prompt_list(root, args.factory)
-        if args.sub == "promote":
-            return cmd_prompt_promote(root, args.factory, args.version)
-    if args.command == "factory" and args.sub == "run":
-        return cmd_factory_run(root, args.factory, args.project, live=args.live,
-                               contribution=args.contribution, generate=args.generate,
-                               reach=args.reach)
-    if args.command == "inbox" and args.sub == "import":
-        from ctx.inbox_import import InboxImportError, import_file
-        try:
-            written = import_file(root, args.path)
-        except InboxImportError as exc:
-            raise SystemExit(str(exc)) from exc
-        for item in written:
-            print(f"inbox {item['name']}")
-        print("triage into context/. Nothing was posted.")
-        return 0
-    if args.command == "inbox" and args.sub == "list":
-        from ctx.inbox_import import list_notes
-        status, rows = list_notes(root)
-        if status == "missing":
-            print("inbox not found")
-            return 0
-        if status == "empty":
-            print("inbox is empty")
-            return 0
-        if args.kind:
-            rows = [r for r in rows if r["kind"] == args.kind]
-        if not rows:
-            print(f"no {args.kind} notes")
-            return 0
-        for row in rows:
-            print(f"{row['name']}  {row['kind']}  {row['title']}")
-        return 0
-    if args.command == "inbox" and args.sub in ("capture", "triage", "delete"):
-        from ctx.ui import UiError, capture, delete_inbox, triage_inbox
-        try:
-            if args.sub == "capture":
-                res = capture(root, args.title, args.body, source="the CLI")
-                print(f"captured {res['name']} -> {res['path']}")
-            elif args.sub == "triage":
-                res = triage_inbox(root, args.name, args.type, args.project, args.title)
-                print(f"triaged {args.name} -> {res['id']} ({res.get('type', args.type)})")
-            else:
-                delete_inbox(root, args.name)
-                print(f"deleted inbox/{args.name}")
-        except UiError as exc:
-            raise SystemExit(str(exc)) from exc
-        return 0
-    if args.command == "lock":
-        from ctx.ui import UiError, build_lock, clear_build_lock
-        try:
-            if args.clear:
-                res = clear_build_lock(root, args.contribution, force=args.force)
-                print(f"lock cleared: {res.get('removed', False)}")
-            else:
-                res = build_lock(root, args.contribution)
-                if not res.get("exists"):
-                    print("not locked")
-                else:
-                    print(f"locked pid={res.get('pid')} host={res.get('host')} stale={res.get('reclaimable')}")
-        except UiError as exc:
-            raise SystemExit(str(exc)) from exc
-        return 0
-    if args.command == "settings":
-        from ctx.config import ConfigError, choose, rotate_token
-        try:
-            if args.sub == "deployment":
-                res = choose(root, args.mode)
-                print(f"deployment: {res['deployment']} ({res['bind']}:{res['port']})")
-                if res.get("access_token"):
-                    print(f"access token, shown once: {res['access_token']}")
-            else:
-                token = rotate_token(root)
-                print(f"access token, shown once: {token}")
-        except ConfigError as exc:
-            raise SystemExit(str(exc)) from exc
-        return 0
-    if args.command == "improve":
-        from ctx.writeback import (WritebackError, accept_improvement,
-                                   edit_improvement, list_improvements,
-                                   reject_improvement)
-        if args.sub == "list":
-            rows = list_improvements(root)
-            if not rows:
-                print("no proposed improvements")
-                return 0
-            for row in rows:
-                print(f"{row['name']}  [{row['improvement_type']}]  {row['title']}")
-            return 0
-        try:
-            if args.sub == "accept":
-                result = accept_improvement(root, args.name)
-                print(f"accepted [{result['improvement_type']}]: {result['title']}")
-                print(f"applied: {result['path']}")
-                return 0
-            if args.sub == "edit":
-                result = edit_improvement(root, args.name, args.change)
-                print(f"updated {result['name']}")
-                return 0
-            result = reject_improvement(root, args.name, args.reason)
-            print(f"rejected {result['name']}")
-            return 0
-        except WritebackError as exc:
-            raise SystemExit(str(exc)) from exc
-    if args.command == "spec" and args.sub == "acceptance":
-        from ctx.spec import SpecError, run_acceptance
-        try:
-            res = run_acceptance(root, args.contribution,
-                                 code_path=Path(args.path) if args.path else None)
-        except SpecError as exc:
-            raise SystemExit(str(exc)) from exc
-        print(f"acceptance ({res['mode']}): {'pass' if res['ok'] else 'fail'} — {res['command']}")
-        if res["output"]:
-            print(res["output"].rstrip())
-        return 0 if res["ok"] else 1
-    if args.command == "spec" and args.sub == "approve":
-        from ctx.spec import SpecError, approve, source_changed_note
-        from ctx import objects
-        found = objects.find(root, "contribution", args.contribution)
-        if found is not None:
-            print("--- approving this body ---")
-            print(found[2].strip())
-            print("----------------------------")
-            note = source_changed_note(root, found[1])
-            if note:
-                print(note)
-        try:
-            approved = approve(root, args.contribution)
-        except SpecError as exc:
-            raise SystemExit(str(exc)) from exc
-        print(f"approved {approved['id']}")
-        print(f"spec sha256: {approved['sha']}")
-        print("any change to the body needs re-approval before a build")
-        return 0
-    if args.command == "spec" and args.sub == "draft":
-        from ctx.models import ModelError
-        from ctx.spec import SpecError, auto_draft, draft_spec
-        if args.all:
-            report = auto_draft(root)
-            for id_ in report["drafted"]:
-                print(f"drafted {id_}")
-            for skip in report["skipped"]:
-                print(f"skipped {skip['id']}: {skip['reason']}")
-            print(f"{len(report['drafted'])} drafted, {len(report['skipped'])} skipped")
-            print("never approves. Review and approve each with: "
-                  "python -m stead spec approve --contribution ID")
-            return 0
-        if not args.contribution:
-            raise SystemExit("spec draft needs --contribution ID or --all")
-        try:
-            drafted = draft_spec(root, args.contribution, redraft=args.redraft)
-        except (SpecError, ModelError) as exc:
-            raise SystemExit(str(exc)) from exc
-        except TimeoutError as exc:
-            raise _model_timeout(root, "spec draft") from exc
-        print(f"drafted {drafted['id']} -> {drafted['path']}")
-        print(f"from {drafted['drafted_from']} (the source issue body is untouched)")
-        for warning in drafted.get("warnings") or []:
-            print(f"warning: {warning}. Fix the plan before approving.")
-        print(f"review and approve it with: python -m stead spec approve "
-              f"--contribution {drafted['id']}")
-        return 0
-    if args.command == "review":
-        from ctx.models import ModelError
-        from ctx.review import ReviewError, review as run_review
-        try:
-            result = run_review(root, args.contribution,
-                                require_independent=bool(args.require_independent))
-        except (ReviewError, ModelError) as exc:
-            raise SystemExit(str(exc)) from exc
-        print(f"verdict: {result['verdict']}")
-        print(f"reason: {result['reason'] or '(none given)'}")
-        if result.get("static_findings"):
-            print(f"static findings: {len(result['static_findings'])}")
-            for f in result["static_findings"]:
-                print(f"  - [{f.get('severity')}] {f.get('rule')}: {f.get('detail')}")
-        if result.get("criteria"):
-            met = sum(1 for c in result["criteria"] if c.get("status") == "met")
-            print(f"criteria: {met}/{len(result['criteria'])} met")
-            for c in result["criteria"]:
-                mark = "x" if c.get("status") == "met" else " "
-                ev = f" ({c['evidence']})" if c.get("evidence") else ""
-                print(f"  - [{mark}] {c.get('criterion')}{ev}")
-        if result.get("same_model"):
-            print("note: reviewer ran on the same model as builder (`stead model set --review` for an independent model)")
-        if result.get("record"):
-            print(f"record: {result['record']['path']}")
-        return 0 if result["verdict"] == "approve" else 1
-    if args.command == "address":
-        from ctx.agent import BuildError, address_review
-        from ctx.models import ModelError
-        try:
-            result = address_review(root, args.contribution, push=not args.no_push,
-                                    progress=lambda line: print(line, file=sys.stderr, flush=True))
-        except (BuildError, ModelError) as exc:
-            raise SystemExit(str(exc)) from exc
-        print(f"committed {result['commit'][:12]} on {result['branch']}"
-              + (" and pushed" if result["pushed"] else " (not pushed)"))
-        print(f"files: {', '.join(result['files']) or '(none)'}")
-        print(f"pr: {result['pr_url']}")
-        return 0
-    if args.command == "build":
-        from ctx.agent import BUILD_TIMEOUT_FALLBACK, BuildError, build as run_build
-        from ctx.autonomy import repo_auto_publish
-        from ctx.models import ModelError
-        do_publish = bool(args.publish) or repo_auto_publish(root, args.contribution)
-        try:
-            result = run_build(root, args.contribution, publish=do_publish,
-                               merge=args.merge, resume=args.resume, retry=args.retry,
-                               wait=args.wait,
-                               wait_minutes=max(1, args.wait_minutes),
-                               repair_rounds=max(0, args.repair_rounds),
-                               max_steps=max(1, args.steps),
-                               max_minutes=max(1, args.max_minutes),
-                               max_tokens=args.max_tokens, max_cost=args.max_cost,
-                               progress=lambda line: print(line, file=sys.stderr, flush=True))
-        except (BuildError, ModelError) as exc:
-            raise SystemExit(str(exc)) from exc
-        except TimeoutError:
-            raise SystemExit(BUILD_TIMEOUT_FALLBACK) from None
-        print(f"plan: {result['plan']}")
-        print(f"files: {', '.join(result['files'])}")
-        print(f"branch: {result['branch']}  commit: {result['commit'][:12]}")
-        if result.get("reach") == "ghost":
-            print("checks: not run (ghost is purely spec, docs, and a code plan)")
-            print(f"plan and docs: {result.get('run_dir', '')} (for approval)")
-        elif result["checks"]:
-            print(f"checks: passed ({result['checks']})")
-        else:
-            print("checks: none configured on the repo")
-        if result["published"]:
-            print(f"opened {result['pr_url']}")
-            if result.get("comment"):
-                if result["comment"].get("skipped"):
-                    print(f"issue comment skipped: {result['comment'].get('reason')}")
-                else:
-                    print(f"commented on the issue: {result['comment'].get('url')}")
-            if result.get("comment_error"):
-                print(f"warning: issue comment failed: {result['comment_error']}")
-            if result.get("merged"):
-                print(f"merged {result['merged_url']}")
-            elif args.merge:
-                print("merge did not run. The checks may be pending or the repo moved.")
-        elif result.get("reach") == "ghost":
-            print("ghost run: no code was applied and nothing was pushed. "
-                  "Review the plan and docs, then raise the repo reach to build.")
-        else:
-            print("not pushed. Run with --publish, or:")
-            print(f"  python -m stead factory publish --contribution {args.contribution}")
-        if result.get("deleted"):
-            print(f"deleted: {', '.join(result['deleted'])}")
-        return 0
-    if args.command == "delete":
-        from ctx.ui import UiError, delete_object
-        try:
-            removed = delete_object(root, args.type, args.id, args.force)
-        except UiError as exc:
-            raise SystemExit(str(exc)) from exc
-        print(f"deleted {removed['type']} {removed['id']}")
-        print("git history keeps the old text.")
-        return 0
-    if args.command == "schedule":
-        from ctx.schedule import (ScheduleError, install, install_monitor,
-                                  monitor_show, show)
-        interval = getattr(args, "interval", None)
-        # The monitor cadence is sync + watch by definition; --watch only adds
-        # the build to the weekly job.
-        watch = args.watch or bool(interval)
-        if args.sub == "show":
-            if interval:
-                print(monitor_show(root, interval=interval,
-                                   watch=watch, merge=args.merge))
-            else:
-                print(show(root, args.project, watch=watch, merge=args.merge))
-            return 0
-        try:
-            if interval:
-                name = install_monitor(root, interval=interval,
-                                       watch=watch, merge=args.merge)
-            else:
-                name = install(root, project=args.project, watch=watch,
-                               merge=args.merge)
-        except ScheduleError as exc:
-            raise SystemExit(str(exc)) from exc
-        print(f"installed {name}")
-        if interval:
-            print("Monitor cadence. Read-only sync + watched build. Nothing merges "
-                  "unless the repo says reach: merge.")
-        else:
-            print("Friday 16:00. Read-only sync, local drafts. Nothing is posted.")
-        return 0
-    if args.command == "hook":
-        from ctx.config import hook_token, set_hook_token
-        if args.sub == "set":
-            token = set_hook_token(root)
-            print("webhook token, shown once:")
-            print(token)
-            print("stored in stead.json. POST /hook with header X-Stead-Hook.")
-            print("It only writes inbox/. It does not run a factory.")
-            return 0
-        print("webhook token: set" if hook_token(root) else "webhook token: not set")
-        return 0
-    if args.command == "factory" and args.sub == "new":
-        from ctx.scaffold import ScaffoldError, scaffold
-        try:
-            folder = scaffold(root, args.name, args.title)
-        except ScaffoldError as exc:
-            raise SystemExit(str(exc)) from exc
-        db.index_new_factory(root, folder.name)
-        print(f"scaffolded {folder.relative_to(root).as_posix()} (index updated)")
-        return 0
-    if args.command == "factory" and args.sub == "delete":
-        from ctx.scaffold import ScaffoldError, delete_factory
-        try:
-            removed = delete_factory(root, args.name, force=args.force)
-        except ScaffoldError as exc:
-            raise SystemExit(str(exc)) from exc
-        db.forget_factory(root, removed["name"])
-        print(f"deleted factory {removed['name']} (index updated)")
-        return 0
-    if args.command == "factory" and args.sub == "publish":
-        from ctx.publish import PublishError, publish
-        try:
-            opened = publish(root, args.contribution)
-        except PublishError as exc:
-            raise SystemExit(str(exc)) from exc
-        from ctx import writeback
-        writeback.mark_published(root, opened["repo"], opened["branch"], opened["url"])
-        print(f"opened {opened['url']}")
-        print(f"branch {opened['branch']} -> {opened['base']} [{opened['reach']}]")
-        print("not merged. A person reviews.")
-        return 0
-    if args.command == "factory" and args.sub == "merge":
-        from ctx.merge import MergeError, merge
-        try:
-            opened = merge(root, args.contribution)
-        except MergeError as exc:
-            raise SystemExit(str(exc)) from exc
-        print(f"merged {opened['url']}")
-        print(f"branch {opened['branch']} -> {opened['base']}")
-        print("branch protection was not bypassed.")
-        return 0
-    if args.command == "factory" and args.sub == "comment":
-        from ctx.comment import CommentError, comment
-        from ctx import writeback
-        pr_url = args.pr_url or writeback.contribution_pr_url(root, args.contribution)
-        if not pr_url:
-            raise SystemExit("no pull request URL to link; publish first or pass --pr-url")
-        try:
-            result = comment(root, args.contribution, pr_url)
-        except CommentError as exc:
-            raise SystemExit(str(exc)) from exc
-        writeback.mark_commented(root, args.contribution)
-        if result.get("skipped"):
-            print(f"skipped: {result.get('reason')}")
-            return 0
-        verb = "updated" if result.get("updated") else "created"
-        print(f"{verb} {result['url']}")
-        return 0
-    if args.command == "account":
-        from ctx.accounts import AccountError, add, public_list, reset, set_role
-        try:
-            if args.sub == "add":
-                if args.password:
-                    add(root, args.name, args.actor, args.password, role=args.role)
-                    print(f"account {args.name.strip().lower()} -> {args.actor} ({args.role})")
-                    print("password was not printed.")
-                else:
-                    import secrets as _secrets
-                    one_time = _secrets.token_urlsafe(18)
-                    add(root, args.name, args.actor, one_time, role=args.role)
-                    print(f"account {args.name.strip().lower()} -> {args.actor} ({args.role})")
-                    print(f"initial one-time code, shown once: {one_time}")
-                print("stored as a hash in private/accounts.json")
-                return 0
-            if args.sub == "reset":
-                shown = reset(root, args.name)
-                print(f"password for {args.name.strip().lower()}, shown once: {shown}")
-                return 0
-            if args.sub == "role":
-                updated = set_role(root, args.name, args.role)
-                print(f"account {updated['name']} role set to {updated['role']}")
-                return 0
-        except AccountError as exc:
-            raise SystemExit(str(exc)) from exc
-        for item in public_list(root):
-            print(f"{item['name']}  {item['actor']}  {item.get('role', 'admin')}")
-        return 0
-    if args.command == "factory" and args.sub == "watch":
-        report = factory.watch_specs(root, build=args.build,
-                                     publish=args.publish, merge=args.merge)
-        if report.get("stopped"):
-            print(f"stopped: {report.get('reason')}")
-            return 0
-        if not report["ran"] and not report["skipped"]:
-            print("no watched feature specs. Set a repo to --trigger watch,")
-            print("and tag an open authored issue feature-spec.")
-            return 0
-        for item in report["ran"]:
-            if item.get("remote") == "built":
-                state = "merged" if item.get("merged") else ("published" if item.get("published") else "committed")
-                print(f"built {item['id']} on {item.get('branch')} [{state}]")
-                continue
-            print(f"assembled {item['id']} reach {item['reach']} -> {item['run_dir']}")
-            if item.get("remote") == "not-implemented":
-                print("  assembled only. To open a pull request from an isolated branch:")
-                print(f"  python -m stead factory publish --contribution {item['id']}")
-        for item in report["skipped"]:
-            print(f"skipped {item['id']}: {item['reason']}")
-        return 0
-    if args.command == "factory" and args.sub in ("stop", "start"):
-        from ctx import safety
-        state = safety.set_stopped(root, args.sub == "stop")
-        if state["stopped"]:
-            print("stopped. Builds and watched runs halt between steps.")
-            print("existing processes finish their current step. Run "
-                  "`python -m stead factory start` to resume.")
-        else:
-            print("started. Builds and watched runs may run again.")
-        return 0
-    if args.command == "factory" and args.sub == "defaults":
-        from ctx.autonomy import AutonomyError, factory_defaults, set_defaults
-        try:
-            if (args.trigger or args.reach or args.max_builds_per_day is not None
-                    or args.build_minutes is not None
-                    or args.max_tokens_per_build is not None
-                    or args.max_cost_per_build is not None
-                    or args.max_spend_per_day is not None
-                    or args.max_spend_per_month is not None):
-                shown = set_defaults(
-                    root, trigger=args.trigger, reach=args.reach,
-                    max_builds_per_day=args.max_builds_per_day,
-                    build_minutes=args.build_minutes,
-                    max_tokens_per_build=args.max_tokens_per_build,
-                    max_cost_per_build_usd=args.max_cost_per_build,
-                    max_spend_per_day_usd=args.max_spend_per_day,
-                    max_spend_per_month_usd=args.max_spend_per_month)
-                print("install default saved in stead.json (gitignored)")
-            else:
-                shown = factory_defaults(root)
-        except AutonomyError as exc:
-            raise SystemExit(str(exc)) from exc
-        from ctx import spend as spend_ledger
-        summary = spend_ledger.summarize_spend(root)
-        print(f"trigger: {shown['trigger']}")
-        print(f"reach: {shown['reach']}")
-        print(f"max builds per day: {shown['max_builds_per_day']}")
-        print(f"minutes per build: {shown['build_minutes']}")
-        print(f"tokens per build: {shown['max_tokens_per_build'] or 'off'}")
-        print(f"cost per build (USD): {shown['max_cost_per_build_usd'] or 'off'}")
-        print(f"max spend per day (USD): {shown['max_spend_per_day_usd'] or 'off'} "
-              f"(today: ${summary['day_usd']:.4f})")
-        print(f"max spend per month (USD): {shown['max_spend_per_month_usd'] or 'off'} "
-              f"(this month: ${summary['month_usd']:.4f})")
-        print("merge is not an install default. Set it on the repo.")
-        return 0
-    if args.command == "welcome":
-        from ctx.onboard import OnboardError, welcome as run_welcome
-        try:
-            result = run_welcome(root, args.title, url=args.url)
-        except OnboardError as exc:
-            raise SystemExit(str(exc)) from exc
-        from ctx.config import ConfigError, choose
-        try:
-            chosen = choose(root, args.deployment)
-        except ConfigError as exc:
-            raise SystemExit(str(exc)) from exc
-        print(f"welcome {result['project']}")
-        print(f"repo: {result['repo']}")
-        print(f"deployment: {chosen['deployment']}")
-        if chosen.get("access_token"):
-            print("access token (shown once, not saved in git):")
-            print(chosen["access_token"])
-            print("Shared server: set STEAD_ACCESS_TOKEN to that value, then")
-            print("  docker compose up --build")
-            print("This computer stays loopback until you start that container.")
-        else:
-            print("context/ is yours now. Open the cockpit with: python -m stead ui")
-        return 0
-    if args.command == "onboard":
-        from ctx.onboard import OnboardError, onboard
-        try:
-            result = onboard(root, args.title, kind=args.kind, url=args.url,
-                             code_path=args.path, method=args.method,
-                             integration=args.integration,
-                             run_specify_init=not args.no_specify)
-        except OnboardError as exc:
-            raise SystemExit(str(exc)) from exc
-        print(f"onboarded {result['project']}")
-        print(f"repo: {result['repo']} [{result['kind']}]")
-        print(f"constitution: {result['constitution']}")
-        print(f"method: {result['method']}")
-        if result["code_path"]:
-            print(f"code path: {result['code_path']}")
-        print(f"specify: {result['specify']}")
-        if result["specify_detail"]:
-            print(result["specify_detail"])
-        if result["specify_command"] and result["specify"] != "ran":
-            print(f"command: {result['specify_command']}")
-        print("no push, no pull request")
-        return 0
-    if args.command == "ui":
-        from ctx import ui as cockpit
-        return cockpit.serve(root, args.host, args.port,
-                             open_browser=not args.no_browser, deploy=args.deploy,
-                             tls_cert=args.tls_cert, tls_key=args.tls_key)
+    dispatch_table = {
+        "repo": handlers._handle_repo,
+        "contribution": handlers._handle_contribution,
+        "actor": handlers._handle_actor,
+        "eval": handlers._handle_eval,
+        "context": handlers._handle_context,
+        "run": handlers._handle_run,
+        "inbox": handlers._handle_inbox,
+        "improve": handlers._handle_improve,
+        "spec": handlers._handle_spec,
+        "review": handlers._handle_review,
+        "address": handlers._handle_address,
+        "build": handlers._handle_build,
+        "schedule": handlers._handle_schedule,
+        "factory": handlers._handle_factory,
+        "account": handlers._handle_account,
+        "lock": handlers._handle_lock,
+        "settings": handlers._handle_settings,
+        "delete": handlers._handle_delete,
+        "hook": handlers._handle_hook,
+        "welcome": handlers._handle_welcome,
+        "onboard": handlers._handle_onboard,
+    }
+    handler = dispatch_table.get(args.command)
+    if handler is not None:
+        return handler(args, root)
     raise SystemExit(f"unhandled command: {args.command}")
