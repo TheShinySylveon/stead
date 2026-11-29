@@ -8,6 +8,7 @@ from mutation handlers and HTTP transport.
 from __future__ import annotations
 
 import os
+import re
 import sys
 from datetime import date
 from pathlib import Path
@@ -79,18 +80,52 @@ def _flow(stage: str, label: str, act_id: str, keys: list[str]) -> dict:
                          "tone": _FLOW_ACTIONS[k][1]} for k in keys]}
 
 
+def _extract_record_error(body: str) -> str:
+    """Pull a concise error snippet from a failed build record body."""
+    match = re.search(r"```[^\n]*\n(.*?)```", body or "", flags=re.DOTALL)
+    if not match:
+        return ""
+    snippet = " ".join(line.strip() for line in match.group(1).splitlines() if line.strip())
+    return snippet[:240]
+
+
+def _failure_recovery(record: dict | None, cid: str) -> dict | None:
+    """Map a failed build record to plain-English guidance and recovery actions."""
+    if not record or str(record.get("outcome") or "").lower() != "failed":
+        return None
+    from ctx.agent import failure_hint, failure_recovery_info
+    reason = str(record.get("reason") or "build").strip().lower() or "build"
+    guidance, actions = failure_recovery_info(reason)
+    error = str(record.get("error") or record.get("error_class") or "").strip()[:240]
+    return {
+        "reason": reason,
+        "error": error,
+        "guidance": guidance,
+        "cli_hint": failure_hint(reason, cid),
+        "recovery_actions": actions,
+        "record_id": str(record.get("id") or ""),
+    }
+
+
 def _build_records(root: Path) -> dict[str, dict]:
     """The newest build record per contribution id."""
     records: dict[str, dict] = {}
-    for _path, meta, _body in objects.iter_objects(root, "document"):
+    for _path, meta, body in objects.iter_objects(root, "document"):
         if "build-record" not in {str(t).lower() for t in _tags(meta)}:
             continue
         cid = str(meta.get("contribution") or "")
         if not cid:
             continue
         prev = records.get(cid)
-        if prev is None or str(meta.get("updated") or "") >= str(prev.get("updated") or ""):
-            records[cid] = meta
+        cur_key = (str(meta.get("updated") or ""), str(meta.get("id") or ""))
+        prev_key = (str(prev.get("updated") or ""), str(prev.get("id") or "")) if prev else ("", "")
+        if prev is None or cur_key >= prev_key:
+            entry = dict(meta)
+            if str(entry.get("outcome") or "").lower() == "failed" and not entry.get("error"):
+                extracted = _extract_record_error(body)
+                if extracted:
+                    entry["error"] = extracted
+            records[cid] = entry
     return records
 
 
@@ -176,15 +211,23 @@ def _active_flow(root: Path, meta: dict, body: str, records: dict) -> dict:
         return _flow("merged", "Merged", cid, [])
     if state == "closed":
         return _flow("closed", "Closed", cid, [])
-    if not specmod.is_approved(meta, body):
-        return _flow("drafted", "Drafted", cid, ["approve"])
     record = records.get(cid)
+    if not specmod.is_approved(meta, body):
+        flow = _flow("drafted", "Drafted", cid, ["approve"])
+        failure = _failure_recovery(record, cid)
+        if failure:
+            flow["last_failure"] = failure
+        return flow
     if _valid_build(record, meta):
         if record.get("pr_url"):
             return _published_flow(root, meta, record)
         if record.get("branch"):
             return _flow("built", "Built", cid, ["publish"])
-    return _flow("approved", "Approved", cid, ["build"])
+    flow = _flow("approved", "Approved", cid, ["build"])
+    failure = _failure_recovery(record, cid)
+    if failure:
+        flow["last_failure"] = failure
+    return flow
 
 
 def _published_flow(root: Path, meta: dict, record: dict) -> dict:
@@ -514,9 +557,11 @@ def _version() -> str:
 
 
 def snapshot(root: Path, port: int | None = None, session_actor: str = "", *,
-             tls_enabled: bool = False) -> dict:
+             session_role: str = "admin", tls_enabled: bool = False) -> dict:
     """Everything the page needs, except object bodies (loaded on open)."""
     ui = _ui()
+    shared = ui.shared_server(root)
+    role = (session_role or "admin").strip().lower() if shared else "admin"
     tasks = _list(root, "task")
     contribs = _list(root, "contribution")
     pipeline = _pipeline_contribs(root)
@@ -547,7 +592,8 @@ def snapshot(root: Path, port: int | None = None, session_actor: str = "", *,
         "version": _version(),
         "first_run": _needs_welcome(root),
         "deployment": _deployment_view(root, port),
-        "shared_server": ui.shared_server(root),
+        "shared_server": shared,
+        "session_role": role,
         "model": _model_view(root),
         "model_profiles": _profiles_view(root),
         "factory": _factory_defaults(root),
@@ -625,7 +671,10 @@ def object_detail(root: Path, otype: str, ref: str) -> dict:
     if otype == "project":
         detail["rollup"] = _project_rollup(root, meta.get("id", path.stem))
     if otype == "contribution":
-        detail["flow"] = _contribution_flow(root, detail["id"])
+        flow = _contribution_flow(root, detail["id"])
+        detail["flow"] = flow
+        if flow.get("last_failure"):
+            detail["last_failure"] = flow["last_failure"]
     return detail
 
 

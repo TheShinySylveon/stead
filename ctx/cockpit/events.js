@@ -131,6 +131,66 @@ document.body.addEventListener("click", async (event) => {
     await copyText(copyBtn.dataset.copy, copyBtn.dataset.copyLabel);
     return;
   }
+  const copyCliBtn = event.target.closest("[data-copy-cli]");
+  if (copyCliBtn) {
+    await copyText(copyCliBtn.dataset.copyCli, copyCliBtn.dataset.copyLabel || "CLI command");
+    return;
+  }
+  const recoverySettings = event.target.closest("[data-recovery-settings]");
+  if (recoverySettings) {
+    state.settingsTab = recoverySettings.dataset.recoverySettings || "models";
+    await go("settings");
+    return;
+  }
+  const recoveryClearLock = event.target.closest("[data-recovery-clear-lock]");
+  if (recoveryClearLock) {
+    const cid = recoveryClearLock.dataset.recoveryClearLock;
+    if (!(await confirmDialog({
+      title: "Clear stale build lock?",
+      message: "Remove a stale checkout build lock so you can retry the build? Only do this if no build is currently running.",
+      confirmLabel: "Clear lock",
+      danger: true,
+    }))) return;
+    try {
+      recoveryClearLock.disabled = true;
+      await api("/api/build/lock/remove", {method: "POST", body: JSON.stringify({contribution: cid, force: false})});
+      toast("Build lock cleared — ready to retry");
+      await load();
+    } catch (err) {
+      toast(err.message);
+    } finally {
+      recoveryClearLock.disabled = false;
+    }
+    return;
+  }
+  const recoveryBuild = event.target.closest("[data-recovery-retry], [data-recovery-resume]");
+  if (recoveryBuild) {
+    const isRetry = recoveryBuild.hasAttribute("data-recovery-retry");
+    const cid = isRetry ? recoveryBuild.dataset.recoveryRetry : recoveryBuild.dataset.recoveryResume;
+    const title = recoveryBuild.dataset.title || cid;
+    if (!(await confirmDialog({
+      title: isRetry ? "Retry build?" : "Resume build?",
+      message: (isRetry ? "Retry building " : "Resume building ") + title + " with the model?",
+      confirmLabel: isRetry ? "Retry build" : "Resume build",
+    }))) return;
+    try {
+      recoveryBuild.disabled = true;
+      const payload = isRetry ? {contribution: cid, retry: true} : {contribution: cid, resume: true};
+      const result = await awaitTask("/api/build", payload, isRetry ? "Retry build" : "Resume build", logFor(recoveryBuild));
+      const where = result && result.branch ? "Built on " + result.branch : "Build finished";
+      state.results[cid] = { ok: true, text: result && result.published
+        ? where + ". Pull request opened" + (result.pr_url ? ": " + result.pr_url : ".")
+        : where + " (committed). No pull request was opened — use Publish to open one." };
+      toast(where);
+      await load();
+      await closeReader(true);
+    } catch (err) {
+      toast(err.message);
+    } finally {
+      recoveryBuild.disabled = false;
+    }
+    return;
+  }
   const settingsTab = event.target.closest("[data-settings-tab]");
   if (settingsTab) {
     state.settingsTab = settingsTab.dataset.settingsTab;
