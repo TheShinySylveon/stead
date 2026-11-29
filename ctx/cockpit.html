@@ -1249,6 +1249,7 @@ function repoSafetyFields(repo) {
     ${select("executor", "Build executor", ["builtin", "cli"], repo.executor || "builtin")}
     ${input("executor_command", "Executor CLI command (e.g. codex exec --prompt-file {prompt_file})")}
     ${toggle("allow_comment", "Allow issue comments")}
+    ${toggle("allow_issue_file", "Allow filing issues upstream")}
     ${toggle("allow_test_edits", "Allow test edits")}
     ${toggle("allow_ci_edits", "Allow CI edits")}
     ${toggle("allow_protected", "Allow protected-path edits")}
@@ -2028,6 +2029,8 @@ function contributionDetail(data, title, id) {
     ? `<button type="button" class="quiet" data-review="${esc(actId)}">Review</button>` : "";
   const redraft = metaFields.kind === "issue" && stage && !done
     ? `<button type="button" class="quiet" data-action="redraft" data-id="${esc(sourceId)}" data-title="${esc(title)}">Redraft</button>` : "";
+  const fileUpstream = metaFields.kind === "issue" && !metaFields.url
+    ? `<span class="inline" style="gap:4px;margin:0"><input type="text" data-file-issue-labels aria-label="GitHub labels (comma-separated)" placeholder="labels (optional)" style="width:130px"><button type="button" class="quiet" data-file-issue="${esc(targetId)}" data-title="${esc(title)}">File upstream</button></span>` : "";
   const pipe = (state.snap.pipeline || []).find(x => x.act_id === actId) || {};
   const ceiling = repoCeiling(pipe.repo || flow.repo || "");
   const choices = state.snap.choices || {};
@@ -2079,6 +2082,7 @@ function contributionDetail(data, title, id) {
           ${primary}
           ${review}
           ${redraft}
+          ${fileUpstream}
         </div>
         ${resultNote}
         ${buildOptions}
@@ -2940,6 +2944,30 @@ document.body.addEventListener("click", async (event) => {
       await load();
     } catch (err) { toast(err.message); }
     finally { draftSpec.disabled = false; }
+    return;
+  }
+  const fileIssueBtn = event.target.closest("[data-file-issue]");
+  if (fileIssueBtn) {
+    const cid = fileIssueBtn.dataset.fileIssue;
+    const title = fileIssueBtn.dataset.title || cid;
+    if (!(await confirmDialog({
+      title: "File issue upstream?",
+      message: `Create a public GitHub issue for "${title}" using gh? Requires allow_issue_file: true on the repo.`,
+      confirmLabel: "File issue",
+    }))) return;
+    try {
+      fileIssueBtn.disabled = true;
+      const lblInput = fileIssueBtn.parentElement && fileIssueBtn.parentElement.querySelector("[data-file-issue-labels]");
+      const labels = lblInput && lblInput.value.trim()
+        ? lblInput.value.split(",").map(s => s.trim()).filter(Boolean) : [];
+      const result = await api("/api/contribution/file", {
+        method: "POST",
+        body: JSON.stringify({contribution: cid, confirm: "file_issue", labels}),
+      });
+      toast(`Filed #${result.number}: ${result.url}`);
+      await load();
+    } catch (err) { toast(err.message); }
+    finally { fileIssueBtn.disabled = false; }
     return;
   }
   const runAcc = event.target.closest("[data-run-acceptance]");

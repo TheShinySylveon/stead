@@ -172,12 +172,21 @@ def cmd_contribution_add(root: Path, title: str, repo: str, kind: str, number: i
         raise SystemExit(f"repo not found: {repo!r} — add it with `stead repo add` first")
     _rpath, rmeta, _rbody = found
     repo_id = rmeta["id"]
-    stem = f"{repo_id.removeprefix('repo-')}-{kind}-{number}"
-    path = root / "context" / "contributions" / f"{stem}.md"
-    if path.exists():
-        raise SystemExit(f"contribution already exists: contribution-{stem} "
-                         "— use `stead contribution set` to update it")
-    if not url and rmeta.get("url"):
+    if number == 0:
+        n = 1
+        while True:
+            stem = f"{repo_id.removeprefix('repo-')}-{kind}-local-{n}"
+            path = root / "context" / "contributions" / f"{stem}.md"
+            if not path.exists():
+                break
+            n += 1
+    else:
+        stem = f"{repo_id.removeprefix('repo-')}-{kind}-{number}"
+        path = root / "context" / "contributions" / f"{stem}.md"
+        if path.exists():
+            raise SystemExit(f"contribution already exists: contribution-{stem} "
+                             "— use `stead contribution set` to update it")
+    if not url and rmeta.get("url") and number > 0:
         url = f"{rmeta['url'].rstrip('/')}/{'pull' if kind == 'pr' else 'issues'}/{number}"
     today = date.today().isoformat()
     meta = {"id": f"contribution-{stem}", "type": "contribution", "title": title,

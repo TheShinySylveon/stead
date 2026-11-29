@@ -96,8 +96,8 @@ MAX_BODY = 512 * 1024
 MAX_NOTE = 200_000
 EDITABLE = ("project", "task", "document", "meeting")
 REPO_SAFETY_BOOLEANS = (
-    "allow_comment", "allow_test_edits", "allow_ci_edits", "allow_protected",
-    "merge_without_required_checks", "merge_without_review",
+    "allow_comment", "allow_issue_file", "allow_test_edits", "allow_ci_edits",
+    "allow_protected", "merge_without_required_checks", "merge_without_review",
     "require_independent_reviewer",
 )
 REPO_SAFETY_TEXT = (
@@ -997,12 +997,16 @@ def create_contribution(root: Path, payload: dict) -> dict:
     repo = (payload.get("repo") or "").strip()
     if not title or not repo:
         raise UiError("a contribution needs a title and a repo")
-    try:
-        number = int(payload.get("number"))
-    except (TypeError, ValueError) as exc:
-        raise UiError("number must be a positive integer") from exc
-    if number < 1:
-        raise UiError("number must be a positive integer")
+    raw_num = payload.get("number")
+    if raw_num in (None, "") and (payload.get("kind") or "issue") == "issue":
+        number = 0
+    else:
+        try:
+            number = int(raw_num)
+        except (TypeError, ValueError) as exc:
+            raise UiError("number must be a non-negative integer (0 for local-only issue)") from exc
+    if number < 0 or (number == 0 and (payload.get("kind") or "issue") != "issue"):
+        raise UiError("number must be a positive integer (or 0 for a local-only issue)")
     if shared_server(root):
         if (payload.get("criteria") or "").strip():
             raise UiError(
@@ -2415,6 +2419,15 @@ def dispatch(root: Path, method: str, path: str, query: dict,
         elif path == "/api/factory/publish":
             _require_confirm(payload, "publish")
             result = publish_contribution(root, payload.get("contribution") or "")
+        elif path == "/api/contribution/file":
+            _require_confirm(payload, "file_issue")
+            _refuse_shared_remote(root)
+            from ctx.issue_file import IssueFileError, file_issue
+            try:
+                labels = payload.get("labels") if isinstance(payload.get("labels"), list) else []
+                result = file_issue(root, payload.get("contribution") or "", labels=labels)
+            except IssueFileError as exc:
+                raise UiError(str(exc)) from exc
         elif path == "/api/factory/merge":
             _require_confirm(payload, "merge")
             result = merge_contribution(root, payload.get("contribution") or "")
