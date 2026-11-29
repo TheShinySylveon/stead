@@ -1367,12 +1367,14 @@ def main(argv: list[str] | None = None) -> int:
         from ctx.accounts import AccountError, add, public_list, reset, set_role
         try:
             if args.sub == "add":
-                shown = add(root, args.name, args.actor, args.password, role=args.role)
-                print(f"account {args.name.strip().lower()} -> {args.actor} ({args.role})")
                 if args.password:
+                    add(root, args.name, args.actor, args.password, role=args.role)
+                    print(f"account {args.name.strip().lower()} -> {args.actor} ({args.role})")
                     print("password was not printed.")
                 else:
-                    print(f"password, shown once: {shown}")
+                    generated = add(root, args.name, args.actor, None, role=args.role)
+                    print(f"account {args.name.strip().lower()} -> {args.actor} ({args.role})")
+                    print(f"generated sign-in secret, shown once: {generated}")
                 print("stored as a hash in private/accounts.json")
                 return 0
             if args.sub == "reset":
