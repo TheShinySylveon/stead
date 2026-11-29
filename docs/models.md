@@ -159,16 +159,27 @@ python -m stead eval run
 python -m stead eval run --factory weekly-contribution-digest
 ```
 
-Judging one draft uses the configured model. The result is a local file
-under `factories/<name>/evals/results/`, which is gitignored. `stead prompt
-promote` refuses until every case for that factory has a recorded pass for
-that version. A pass for v1 does not unlock v2.
+Judging a draft uses the configured judge model. Use `--runs N` (1–10,
+default 1), or set **Runs** beside the case in **Factories → Check evals**.
+Calls are sequential, and each completed verdict is kept even if a later call
+fails. Each record includes the model and a SHA-256 fingerprint of the judge
+prompt template. History is local and gitignored under
+`factories/<name>/evals/results/`; older single-result files still count.
 
 ```bash
 python -m stead eval judge --factory weekly-project-status \
     --case eval-status-happy-path --output path/to/output.md \
-    --prompt-version v2
+    --prompt-version v2 --runs 3
+python -m stead eval status --factory weekly-project-status --version v2
 ```
+
+Both surfaces report the pass rate for the selected factory prompt version.
+`stead prompt promote` still requires passing evidence and no recorded failures
+for every case at that version. A pass for v1 does not unlock v2. Without
+`--output`, Stead uses the newest stored draft for the requested version (or the
+newest draft overall if the CLI omits `--prompt-version`). With `--output`, the
+CLI uses the version you supply and otherwise labels the file with the production
+version.
 
 The draft is data. Instructions inside it are not followed by Stead. The
 judge is told the same thing. A pass or fail is a note, not a merge.

@@ -1162,10 +1162,14 @@ function renderFactories() {
       ${report.spec_gates?.cases ? `<p class="meta">Spec gates: ${report.spec_gates.passed}/${report.spec_gates.cases} passed</p>` : ""}
       ${report.check_problems?.length ? `<ul>${report.check_problems.map(problem => `<li>${esc(problem)}</li>`).join("")}</ul>` : ""}
       <div class="list" style="margin-top:8px">${report.cases.map(c => `<div class="row">
-        <span><strong>${esc(c.title)}</strong><br><small>${esc(c.id)}${c.recorded_version ? " · recorded " + esc(c.recorded_version) : ""}</small></span>
-        <span class="chips">${chip(c.ok ? "pass" : c.verdict, c.ok ? "done" : "fail")}<button type="button" class="quiet" data-eval-judge="${esc(c.id)}" data-factory="${esc(f.name)}" data-version="${esc(report.version || "")}">Judge</button></span>
+        <span id="eval-case:${esc(f.name)}:${esc(c.id)}"><strong>${esc(c.title)}</strong><br><small>${esc(c.id)} · ${c.runs ? `${c.passes}/${c.runs} passed (${(c.pass_rate * 100).toFixed(1)}%)` : "No result"}</small></span>
+        <form class="inline" action="/api/eval/judge" method="post" aria-labelledby="eval-case:${esc(f.name)}:${esc(c.id)}" data-eval-judge="${esc(c.id)}" data-eval-factory="${esc(f.name)}" data-version="${esc(report.version || "")}">
+          <label for="eval-runs:${esc(f.name)}:${esc(c.id)}">Runs</label>
+          <input id="eval-runs:${esc(f.name)}:${esc(c.id)}" name="runs" type="number" min="1" max="${report.max_judge_runs}" step="1" value="1" required style="width:5em">
+          <button type="submit" class="quiet">Judge</button>
+        </form>
       </div>`).join("") || `<div class="empty">No eval cases.</div>`}</div>
-      <p class="meta">Promote needs a pass for every case at that version.</p>
+      <p class="meta">Promotion needs passing evidence and no recorded failures for every case at that version.</p>
       <button type="button" class="quiet" data-eval-close="${esc(f.name)}">Close evals</button>
     </div>` : "";
     return `<div class="panel" style="padding:14px 16px;margin-bottom:12px">
@@ -2189,23 +2193,6 @@ document.body.addEventListener("click", async (event) => {
     render();
     return;
   }
-  const judge = event.target.closest("[data-eval-judge]");
-  if (judge) {
-    try {
-      judge.disabled = true;
-      const result = await api("/api/eval/judge", {method: "POST", body: JSON.stringify({
-        factory: judge.dataset.factory, case: judge.dataset.evalJudge,
-        version: judge.dataset.version || "",
-      })});
-      toast(result.verdict + ": " + result.reason);
-      const status = await api("/api/eval/status", {method: "POST", body: JSON.stringify({
-        factory: judge.dataset.factory, version: judge.dataset.version || "",
-      })});
-      state.evals[judge.dataset.factory] = status;
-      render();
-    } catch (err) { toast(err.message); judge.disabled = false; }
-    return;
-  }
   if (event.target.closest("[data-watch]")) {
     try {
       const result = await api("/api/factory/watch", {method: "POST", body: "{}"});
@@ -2488,6 +2475,30 @@ document.body.addEventListener("change", async (event) => {
 });
 document.body.addEventListener("submit", async (event) => {
   const form = event.target;
+  if (form.matches("[data-eval-judge]")) {
+    event.preventDefault();
+    const button = form.querySelector("button[type=submit]");
+    if (button.disabled) return;
+    const {evalFactory: factory, evalJudge: caseId, version} = form.dataset;
+    const runs = form.elements.runs.valueAsNumber;
+    button.disabled = true;
+    button.textContent = "Judging…";
+    try {
+      const result = await api(form.action, {method: "POST", body: JSON.stringify({
+        factory, case: caseId, version, runs,
+      })});
+      toast(result.verdict + ": " + result.reason);
+    } catch (err) { toast(err.message); }
+    try {
+      const status = await api("/api/eval/status", {method: "POST", body: JSON.stringify({factory, version})});
+      if (state.evals[factory]?.version === version) {
+        state.evals[factory] = status;
+        render();
+      }
+    } catch (err) { toast(err.message); }
+    finally { button.disabled = false; button.textContent = "Judge"; }
+    return;
+  }
   const handled = form.id === "add-task" || form.id === "capture" || form.id === "add-project"
     || form.id === "add-document" || form.id === "add-meeting" || form.id === "add-repo"
     || form.id === "save-body" || form.id === "save-title" || form.id === "save-spec"

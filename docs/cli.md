@@ -170,7 +170,8 @@ python -m stead repo set ID [--trigger on-demand|watch] [--reach ghost|shadow|dr
     [--path DIR] [--set KEY=VALUE ...]
 
 python -m stead eval run [--factory F]
-python -m stead eval judge --factory F --case ID --output PATH [--prompt-version V]
+python -m stead eval judge --factory F --case ID [--output PATH] [--prompt-version V] [--runs N]
+python -m stead eval status --factory F [--version V]
 ```
 
 `factory run` and `digest` assemble a prompt. They call a model only with

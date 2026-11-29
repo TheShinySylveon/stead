@@ -8,14 +8,15 @@ and the per-repo reach decides how far. Each one lives in `factories/<name>/`:
 - `prompts/vN.md` — versioned instructions. The highest version is production
   after `stead init`. Switch with `stead prompt promote`.
 - `evals/*.json` — cases and pass criteria. `stead eval run` checks that the
-  files are well-formed. `stead eval judge` asks the configured model about
-  one draft and records a pass or fail. `stead prompt promote` refuses until
-  every case has a recorded pass for that version.
+  files are well-formed. `stead eval judge` can judge one draft repeatedly and
+  keeps each verdict locally. `stead eval status` shows pass rates by prompt
+  version. `stead prompt promote` requires passing evidence and no failures
+  for each case at that version.
 - `runs/` — one directory per assembly. Gitignored. Safe to delete.
 
-The eval gate is a guardrail, not a proof. `eval judge` is a single-run pass/fail
-from the configured model, which is noisy; a pinned separate judge, repeated
-runs, and comparison against the previous prompt version are planned.
+The eval gate is a guardrail, not a proof. A separate judge and repeated runs
+make the evidence easier to interpret, but verdicts can still vary. Comparison
+against the previous production prompt is planned.
 `feature-builder` does not yet have code-pipeline evals (replay past specs,
 score on checks passed, diff size, human acceptance). See
 [Vision](vision.md#open-items-from-review).
