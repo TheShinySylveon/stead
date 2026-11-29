@@ -11,12 +11,13 @@ the copyright in code you write.
 ## Start here
 
 1. [Getting started](getting-started.md) — clone, requirements, first command.
-2. [MVP](mvp.md) — the one loop that must work; the focus filter for all other work.
 2. [First run](first-run.md) — the welcome screen, and what it does not do.
-3. [Concepts](concepts.md) — files, the index, and our twist on Notion's model.
-4. [Several people and agents](multi-actor.md) — git shares the files. SQLite stays local.
-5. [Deploy](deploy.md) — this computer, or a Docker shared server.
-6. [Trust](trust.md) — what is trusted, what merge requires, what leaves the machine.
+3. [Issue-to-merge walkthrough](walkthrough.md) — a real build, what it took, and where a person stepped in.
+4. [MVP](mvp.md) — the one loop that must work; the focus filter for all other work.
+5. [Concepts](concepts.md) — files, the index, and our twist on Notion's model.
+6. [Several people and agents](multi-actor.md) — git shares the files. SQLite stays local.
+7. [Deploy](deploy.md) — this computer, or a Docker shared server.
+8. [Trust](trust.md) — what is trusted, what merge requires, what leaves the machine.
 
 The long-range design is [Vision](vision.md): the autonomy slider, opt-in
 repo context, and one context graph across repos.
