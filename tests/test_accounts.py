@@ -35,7 +35,7 @@ class AccountTest(unittest.TestCase):
         self.assertNotIn(shown, text)
         self.assertNotIn("password", text)
         listed = accounts.public_list(self.root)
-        self.assertEqual(listed, [{"name": "ada", "actor": "actor-ada"}])
+        self.assertEqual(listed, [{"name": "ada", "actor": "actor-ada", "role": "admin"}])
         self.assertIsNone(accounts.verify(self.root, "ada", "nope"))
         self.assertEqual(accounts.verify(self.root, "ada", shown)["actor"], "actor-ada")
 

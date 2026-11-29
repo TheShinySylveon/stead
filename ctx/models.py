@@ -62,6 +62,17 @@ class ModelError(Exception):
         super().__init__(message)
 
 
+class QuotaExceededError(ModelError):
+    """Provider returned HTTP 429 / 402 or an insufficient-quota error."""
+
+    def __init__(self, message: str, *, status_code: int = 429,
+                 retry_after: str = "", reset: str = ""):
+        super().__init__(message)
+        self.status_code = status_code
+        self.retry_after = retry_after
+        self.reset = reset
+
+
 DEFAULT_CALL_TIMEOUT = 300
 CALL_TIMEOUT_RANGE = (30, 7200)
 
@@ -396,6 +407,11 @@ def _add_usage(usage: dict, data: dict, prompt: str, text: str) -> None:
     always has a basis and never needs provider-specific pricing to be safe."""
     block = data.get("usage") if isinstance(data, dict) else None
     if isinstance(block, dict):
+        # Capture provider-reported USD cost when supplied (e.g. OpenRouter usage.cost).
+        raw_cost = block.get("cost", block.get("total_cost"))
+        if (isinstance(raw_cost, (int, float)) and not isinstance(raw_cost, bool)
+                and math.isfinite(raw_cost) and raw_cost >= 0):
+            usage["provider_cost_usd"] = float(usage.get("provider_cost_usd", 0.0)) + float(raw_cost)
         inp = block.get("prompt_tokens", block.get("input_tokens"))
         out = block.get("completion_tokens", block.get("output_tokens"))
         if (isinstance(inp, (int, float)) and not isinstance(inp, bool)
@@ -638,18 +654,7 @@ def _eval_summary(records: list[dict]) -> dict:
             "ok": runs > 0 and passes == runs}
 
 
-def promotion_blockers(root: Path, factory_name: str, version: str) -> list[str]:
-    """Cases without passing evidence or with a failure for this prompt version."""
-    return [case["id"] for case in eval_status(root, factory_name, version)["cases"]
-            if not case["ok"]]
-
-
-def eval_status(root: Path, factory_name: str, version: str = "") -> dict:
-    """Per-case aggregate for one factory prompt version (defaults to production)."""
-    factory_dir = _factory_dir(root, factory_name)
-    if factory_dir is None:
-        raise ModelError(f"unknown factory: {factory_name}")
-    version = version or _production_version(root, factory_dir.name)
+def _raw_eval_cases(factory_dir: Path, version: str) -> list[dict]:
     folder = factory_dir / "evals"
     results = folder / "results"
     cases = []
@@ -671,8 +676,140 @@ def eval_status(root: Path, factory_name: str, version: str = "") -> dict:
                         records.append(result)
         cases.append({"id": case_id, "title": (case or {}).get("title") or case_id,
                       "recorded_version": version if records else "", **_eval_summary(records)})
-    return {"factory": factory_dir.name, "version": version, "cases": cases,
-            "max_judge_runs": MAX_JUDGE_RUNS}
+    return cases
+
+
+def _compare_case(cand: dict, prev: dict | None, relative: bool) -> tuple[str, bool]:
+    """Return (outcome, blocked) for one case under relative or absolute gating."""
+    if cand["runs"] == 0:
+        return "missing_evidence", True
+    if not relative or prev is None or prev["runs"] == 0:
+        return ("pass", False) if cand["ok"] else ("fail", True)
+    lhs = cand["passes"] * prev["runs"]
+    rhs = prev["passes"] * cand["runs"]
+    if lhs < rhs:
+        return "regression", True
+    if lhs > rhs:
+        return "improved", False
+    return "unchanged", False
+
+
+def promotion_comparison(root: Path, factory_name: str, version: str = "") -> dict:
+    """Compare candidate prompt evals against the current production version.
+
+    When a different production version exists, promotion is gated on no
+    regression per case (candidate pass rate >= previous pass rate) plus a
+    safety floor refusing missing evidence. Without a prior production version
+    (or when checking the current production version itself), falls back to the
+    absolute pass bar.
+    """
+    factory_dir = _factory_dir(root, factory_name)
+    if factory_dir is None:
+        raise ModelError(f"unknown factory: {factory_name}")
+    current_prod = _production_version(root, factory_dir.name)
+    target = version or current_prod
+    relative = bool(current_prod and target and current_prod != target)
+    prev_version = current_prod if relative else ""
+    cand_cases = _raw_eval_cases(factory_dir, target)
+    prev_by_id = ({c["id"]: c for c in _raw_eval_cases(factory_dir, prev_version)}
+                  if relative else {})
+    compared = []
+    counts = {"improved": 0, "unchanged": 0, "regression": 0,
+              "missing_evidence": 0, "pass": 0, "fail": 0}
+    blockers = []
+    for cand in cand_cases:
+        prev = prev_by_id.get(cand["id"])
+        outcome, blocked = _compare_case(cand, prev, relative)
+        counts[outcome] = counts.get(outcome, 0) + 1
+        if blocked:
+            blockers.append(cand["id"])
+        prev_view = None
+        if prev is not None:
+            prev_view = {
+                "version": prev_version,
+                "passes": prev["passes"],
+                "runs": prev["runs"],
+                "pass_rate": prev["pass_rate"],
+                "verdict": prev["verdict"],
+            }
+        compared.append({
+            **cand,
+            "previous": prev_view,
+            "outcome": outcome,
+            "blocked": blocked,
+        })
+    return {
+        "factory": factory_dir.name,
+        "version": target,
+        "previous_version": prev_version,
+        "mode": "relative" if relative else "absolute",
+        "blocked": bool(blockers),
+        "blockers": blockers,
+        "summary": counts,
+        "cases": compared,
+    }
+
+
+def promotion_blockers(root: Path, factory_name: str, version: str) -> list[str]:
+    """Cases blocking promotion (regressions or missing evidence vs production)."""
+    return promotion_comparison(root, factory_name, version)["blockers"]
+
+
+def record_promotion_comparison(root: Path, comparison: dict) -> str:
+    """Persist an auditable promotion comparison record under evals/promotions/."""
+    factory_dir = _factory_dir(root, comparison["factory"])
+    if factory_dir is None:
+        raise ModelError(f"unknown factory: {comparison['factory']}")
+    safe_ver = _safe_segment(comparison["version"], "version")
+    now = datetime.now(timezone.utc)
+    stamp = now.strftime("%Y%m%dT%H%M%SZ")
+    out_dir = factory_dir / "evals" / "promotions"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    out_path = out_dir / f"{stamp}-{safe_ver}-{uuid4().hex[:8]}.json"
+    record = {
+        "factory": comparison["factory"],
+        "candidate_version": comparison["version"],
+        "previous_version": comparison["previous_version"],
+        "mode": comparison["mode"],
+        "promoted_at": now.isoformat().replace("+00:00", "Z"),
+        "blocked": comparison["blocked"],
+        "blockers": comparison["blockers"],
+        "summary": comparison["summary"],
+        "cases": [
+            {
+                "id": c["id"],
+                "title": c["title"],
+                "outcome": c["outcome"],
+                "blocked": c["blocked"],
+                "candidate": {
+                    "passes": c["passes"],
+                    "runs": c["runs"],
+                    "pass_rate": c["pass_rate"],
+                    "verdict": c["verdict"],
+                },
+                "previous": c["previous"],
+            }
+            for c in comparison["cases"]
+        ],
+    }
+    out_path.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
+    return out_path.relative_to(root).as_posix()
+
+
+def eval_status(root: Path, factory_name: str, version: str = "") -> dict:
+    """Per-case aggregate and promotion comparison for one factory prompt version."""
+    comp = promotion_comparison(root, factory_name, version)
+    return {
+        "factory": comp["factory"],
+        "version": comp["version"],
+        "previous_version": comp["previous_version"],
+        "mode": comp["mode"],
+        "blocked": comp["blocked"],
+        "blockers": comp["blockers"],
+        "summary": comp["summary"],
+        "cases": comp["cases"],
+        "max_judge_runs": MAX_JUDGE_RUNS,
+    }
 
 
 def _factory_dir(root: Path, factory_name: str) -> Path | None:
@@ -825,6 +962,26 @@ def _post(url: str, body: dict, headers: dict, api_key: str, timeout: float) -> 
         except (OSError, UnicodeDecodeError):
             pass  # a body we cannot read is still an error; report the code
         detail = _scrub(detail, api_key)
+        headers_obj = getattr(exc, "headers", None)
+        retry_after = str(headers_obj.get("Retry-After") or "").strip() if headers_obj else ""
+        reset = str(
+            (headers_obj.get("x-ratelimit-reset-requests")
+             or headers_obj.get("x-ratelimit-reset-tokens")
+             or headers_obj.get("x-ratelimit-reset")
+             or "") if headers_obj else ""
+        ).strip()
+        lower_detail = detail.lower()
+        if exc.code in (402, 429) or "insufficient_quota" in lower_detail or "quota exceeded" in lower_detail:
+            hints = []
+            if retry_after:
+                hints.append(f"retry-after={retry_after}")
+            if reset:
+                hints.append(f"reset={reset}")
+            hint_txt = f" ({', '.join(hints)})" if hints else ""
+            raise QuotaExceededError(
+                f"provider quota or rate limit exceeded ({exc.code}){hint_txt}: {detail}",
+                status_code=exc.code, retry_after=retry_after, reset=reset,
+            ) from exc
         raise ModelError(f"model request failed ({exc.code}) {detail}") from exc
     except urllib.error.URLError as exc:
         raise ModelError(f"could not reach the model: {_scrub(str(exc.reason), api_key)}") from exc

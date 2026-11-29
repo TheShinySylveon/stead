@@ -17,6 +17,8 @@ import json
 import os
 import re
 import secrets
+import ssl
+import subprocess
 import sys
 import threading
 import time
@@ -95,10 +97,14 @@ MAX_BODY = 512 * 1024
 MAX_NOTE = 200_000
 EDITABLE = ("project", "task", "document", "meeting")
 REPO_SAFETY_BOOLEANS = (
-    "allow_comment", "allow_test_edits", "allow_ci_edits", "allow_protected",
-    "merge_without_required_checks", "merge_without_review",
+    "allow_comment", "allow_issue_file", "allow_test_edits", "allow_ci_edits",
+    "allow_protected", "merge_without_required_checks", "merge_without_review",
+    "require_independent_reviewer",
 )
-REPO_SAFETY_TEXT = ("checks", "checks_isolation", "checks_image", "trust_checks")
+REPO_SAFETY_TEXT = (
+    "checks", "checks_isolation", "checks_image", "trust_checks",
+    "executor", "executor_command",
+)
 REPO_SAFETY_FIELDS = (*REPO_SAFETY_BOOLEANS, *REPO_SAFETY_TEXT, "protected_paths")
 PROJECT_STATUSES = ("active", "paused", "done")
 
@@ -668,7 +674,9 @@ def snapshot(root: Path, port: int | None = None, session_actor: str = "") -> di
         "model": _model_view(root),
         "model_profiles": _profiles_view(root),
         "factory": _factory_defaults(root),
+        "spend": __import__("ctx.spend", fromlist=["summarize_spend"]).summarize_spend(root),
         "factory_stopped": safety.stopped(root),
+        "timeline": __import__("ctx.stead_publish", fromlist=["timeline"]).timeline(root, limit=30),
         "actor": _current_actor(root),
         "signed_in": session_actor,
         "actors": _list(root, "actor"),
@@ -991,12 +999,16 @@ def create_contribution(root: Path, payload: dict) -> dict:
     repo = (payload.get("repo") or "").strip()
     if not title or not repo:
         raise UiError("a contribution needs a title and a repo")
-    try:
-        number = int(payload.get("number"))
-    except (TypeError, ValueError) as exc:
-        raise UiError("number must be a positive integer") from exc
-    if number < 1:
-        raise UiError("number must be a positive integer")
+    raw_num = payload.get("number")
+    if raw_num in (None, "") and (payload.get("kind") or "issue") == "issue":
+        number = 0
+    else:
+        try:
+            number = int(raw_num)
+        except (TypeError, ValueError) as exc:
+            raise UiError("number must be a non-negative integer (0 for local-only issue)") from exc
+    if number < 0 or (number == 0 and (payload.get("kind") or "issue") != "issue"):
+        raise UiError("number must be a positive integer (or 0 for a local-only issue)")
     if shared_server(root):
         if (payload.get("criteria") or "").strip():
             raise UiError(
@@ -1580,14 +1592,16 @@ def draft_spec_task(root: Path, contribution: str, redraft: bool,
     return {"ok": True, "task": tasks.start("draft", contribution, run)}
 
 
-def review_task(root: Path, contribution: str, tasks: TaskRunner) -> dict:
+def review_task(root: Path, contribution: str, tasks: TaskRunner, *,
+                require_independent: bool = False) -> dict:
     """Run the independent reviewer off the request; poll /api/task."""
     from ctx.models import ModelError
     from ctx.review import ReviewError, review as run_review
 
     def run(_progress):
         try:
-            return run_review(root, contribution)
+            return run_review(root, contribution,
+                              require_independent=require_independent)
         except (ReviewError, ModelError, TimeoutError) as exc:
             raise UiError(str(exc)) from exc
     return {"ok": True, "task": tasks.start("review", contribution, run)}
@@ -1833,16 +1847,64 @@ def set_contribution(root: Path, payload: dict) -> dict:
         raise UiError("contribution id is required")
     fields = ("state", "ci", "review", "role", "method")
     updates = {key: payload[key] for key in fields if payload.get(key)}
-    if not updates:
+    has_acceptance = "acceptance" in payload
+    if not updates and not has_acceptance:
         raise UiError("nothing to set")
-    if shared_server(root) and "role" in updates:
+    if shared_server(root) and ("role" in updates or has_acceptance):
         raise UiError(
-            "on a shared server the author role is read-only. Set it on the "
-            "machine that runs builds.")
+            "on a shared server execution fields (role, acceptance) are read-only. "
+            "Set them on the machine that runs builds.")
     _call(commands.cmd_contribution_set, root, ref,
           updates.get("state"), updates.get("ci"), updates.get("review"),
-          updates.get("role"), updates.get("method"))
+          updates.get("role"), updates.get("method"),
+          acceptance=str(payload["acceptance"]) if has_acceptance else None)
     return {"ok": True}
+
+
+def _resolve_acceptance_checkout(root: Path, contribution: str,
+                                 requested: str) -> Path | None:
+    """Resolve an optional checkout override against known repo checkouts/worktrees."""
+    wanted = (requested or "").strip()
+    if not wanted:
+        return None
+    norm_wanted = os.path.normcase(os.path.normpath(os.path.expanduser(wanted)))
+    candidates: list[Path] = []
+    found = objects.find(root, "contribution", contribution)
+    if found is not None:
+        repo = objects.find(root, "repo", str(found[1].get("repo") or ""))
+        if repo is not None:
+            raw_code = str(repo[1].get("code_path") or "").strip()
+            if raw_code:
+                base = Path(raw_code).resolve()
+                candidates.append(base)
+                try:
+                    done = subprocess.run(
+                        ["git", "worktree", "list", "--porcelain"],
+                        cwd=base, capture_output=True, text=True,
+                        encoding="utf-8", errors="replace", timeout=10,
+                    )
+                    if done.returncode == 0:
+                        for line in done.stdout.splitlines():
+                            if line.startswith("worktree "):
+                                candidates.append(Path(line[9:].strip()).resolve())
+                except (OSError, subprocess.SubprocessError):
+                    pass  # fall back to repo code_path if git worktree listing is unavailable
+    for cand in candidates:
+        if os.path.normcase(os.path.normpath(str(cand))) == norm_wanted:
+            return cand
+    raise UiError(
+        "checkout override must match the repo's code_path or one of its registered git worktrees.")
+
+
+def run_spec_acceptance(root: Path, contribution: str, code_path: str = "") -> dict:
+    if shared_server(root):
+        raise UiError("on a shared server, running acceptance commands is disabled.")
+    from ctx.spec import SpecError, run_acceptance
+    try:
+        override = _resolve_acceptance_checkout(root, contribution, code_path)
+        return run_acceptance(root, contribution, code_path=override)
+    except SpecError as exc:
+        raise UiError(str(exc)) from exc
 
 
 def _public_run(info: dict) -> dict:
@@ -1971,6 +2033,20 @@ def dispatch(root: Path, method: str, path: str, query: dict,
         if method == "GET" and path == "/api/search":
             return 200, _json(search_objects(root, query.get("q", ""), query.get("repo", ""))), \
                 "application/json; charset=utf-8"
+        if method == "GET" and path == "/api/context/timeline":
+            from ctx.stead_publish import timeline as build_timeline
+            try:
+                lim = int(query.get("limit", "50"))
+            except ValueError:
+                lim = 50
+            entries = build_timeline(
+                root,
+                since=query.get("since", ""),
+                repo=query.get("repo", ""),
+                kind=query.get("kind", ""),
+                limit=lim,
+            )
+            return 200, _json(entries), "application/json; charset=utf-8"
         if method == "GET" and path == "/api/model/profiles":
             from ctx.models import profiles_view
             return 200, _json(profiles_view(root)), "application/json; charset=utf-8"
@@ -2111,6 +2187,8 @@ def dispatch(root: Path, method: str, path: str, query: dict,
                     build_minutes=_opt_int(payload, "build_minutes"),
                     max_tokens_per_build=_opt_int(payload, "max_tokens_per_build"),
                     max_cost_per_build_usd=_opt_float(payload, "max_cost_per_build_usd"),
+                    max_spend_per_day_usd=_opt_float(payload, "max_spend_per_day_usd"),
+                    max_spend_per_month_usd=_opt_float(payload, "max_spend_per_month_usd"),
                 )
                 result["ok"] = True
             except AutonomyError as exc:
@@ -2224,11 +2302,19 @@ def dispatch(root: Path, method: str, path: str, query: dict,
         elif path == "/api/account":
             from ctx.accounts import AccountError, add
             try:
-                shown = add(root, payload.get("name") or "", payload.get("actor") or "")
+                role = (payload.get("role") or "admin").strip().lower()
+                shown = add(root, payload.get("name") or "", payload.get("actor") or "", role=role)
             except AccountError as exc:
                 raise UiError(str(exc)) from exc
             result = {"ok": True, "name": (payload.get("name") or "").strip().lower(),
-                      "password": shown}
+                      "role": role, "password": shown}
+        elif path == "/api/account/role":
+            from ctx.accounts import AccountError, set_role
+            try:
+                updated = set_role(root, payload.get("name") or "", payload.get("role") or "")
+            except AccountError as exc:
+                raise UiError(str(exc)) from exc
+            result = {"ok": True, **updated}
         elif path == "/api/actor":
             result = add_actor(root, payload.get("title") or "", payload.get("kind") or "human")
         elif path == "/api/run/file":
@@ -2244,6 +2330,13 @@ def dispatch(root: Path, method: str, path: str, query: dict,
             result = watch_now(root, bool(payload.get("build")),
                                publish=bool(payload.get("publish")),
                                merge=bool(payload.get("merge")))
+        elif path == "/api/context/publish":
+            require_local_execution(root)
+            from ctx.stead_publish import SteadPublishError, publish_stead_dir
+            try:
+                result = publish_stead_dir(root, payload.get("repo") or "")
+            except SteadPublishError as exc:
+                raise UiError(str(exc)) from exc
         elif path == "/api/eval/run":
             result = check_evals(root, payload.get("factory") or "")
         elif path == "/api/eval/status":
@@ -2260,6 +2353,11 @@ def dispatch(root: Path, method: str, path: str, query: dict,
             result = wiki_action(root, payload.get("action") or "", payload)
         elif path == "/api/spec/approve":
             result = approve_spec(root, payload.get("contribution") or "")
+        elif path == "/api/spec/acceptance":
+            result = run_spec_acceptance(
+                root, payload.get("contribution") or "",
+                code_path=str(payload.get("path") or ""),
+            )
         elif path == "/api/build":
             if payload.get("publish") or payload.get("merge"):
                 _require_confirm(payload, "build publish/merge")
@@ -2289,6 +2387,16 @@ def dispatch(root: Path, method: str, path: str, query: dict,
         elif path == "/api/eval/judge":
             result = judge_eval(root, payload.get("factory") or "", payload.get("case") or "",
                                 payload.get("version") or "", payload.get("runs", 1))
+        elif path == "/api/eval/replay":
+            require_local_execution(root)
+            from ctx.pipeline_eval import PipelineEvalError, run_pipeline_evals
+            try:
+                result = run_pipeline_evals(
+                    root, payload.get("factory") or "feature-builder",
+                    case_id=payload.get("case") or "",
+                )
+            except PipelineEvalError as exc:
+                raise UiError(str(exc)) from exc
         elif path == "/api/object/delete":
             result = delete_object(root, payload.get("type") or "",
                                    payload.get("id") or "", bool(payload.get("force")),
@@ -2322,7 +2430,8 @@ def dispatch(root: Path, method: str, path: str, query: dict,
         elif path == "/api/spec/draft-all":
             result = draft_all_specs_task(root, tasks)
         elif path == "/api/review":
-            result = review_task(root, payload.get("contribution") or "", tasks)
+            result = review_task(root, payload.get("contribution") or "", tasks,
+                                 require_independent=bool(payload.get("require_independent")))
         elif path == "/api/review/address":
             result = address_review_task(root, payload.get("contribution") or "",
                                          not bool(payload.get("no_push")), tasks)
@@ -2341,6 +2450,15 @@ def dispatch(root: Path, method: str, path: str, query: dict,
         elif path == "/api/factory/publish":
             _require_confirm(payload, "publish")
             result = publish_contribution(root, payload.get("contribution") or "")
+        elif path == "/api/contribution/file":
+            _require_confirm(payload, "file_issue")
+            _refuse_shared_remote(root)
+            from ctx.issue_file import IssueFileError, file_issue
+            try:
+                labels = payload.get("labels") if isinstance(payload.get("labels"), list) else []
+                result = file_issue(root, payload.get("contribution") or "", labels=labels)
+            except IssueFileError as exc:
+                raise UiError(str(exc)) from exc
         elif path == "/api/factory/merge":
             _require_confirm(payload, "merge")
             result = merge_contribution(root, payload.get("contribution") or "")
@@ -2391,22 +2509,59 @@ class CockpitHandler(BaseHTTPRequestHandler):
         except AccountError:
             return 0
 
-    def _session_actor(self) -> str:
+    def setup(self) -> None:
+        if getattr(self.server, "tls", False) and isinstance(self.connection, ssl.SSLSocket):
+            self.connection.settimeout(10.0)
+            self.connection.do_handshake()
+            self.connection.settimeout(None)
+        super().setup()
+
+    def _client_ip(self) -> str:
+        peer = (self.client_address[0] if self.client_address else "unknown")
+        trusted = getattr(self.server, "trusted_proxies", frozenset())
+        if trusted and peer in trusted:
+            xff = (self.headers.get("X-Forwarded-For") or "").strip()
+            if xff:
+                parts = [p.strip() for p in xff.split(",") if p.strip()]
+                for ip in reversed(parts):
+                    if ip not in trusted:
+                        return ip
+                return parts[0]
+        return peer
+
+    def _session_entry(self) -> tuple[str, str]:
+        """Return ``(actor, account_name)`` for the current session cookie, or ``("", "")``."""
         token = self._cookie("stead_session")
         if not token:
-            return ""
+            return "", ""
         now = time.monotonic()
         with self.server.sessions_lock:
             entry = self.server.sessions.get(token)
             if not entry:
-                return ""
+                return "", ""
             if isinstance(entry, tuple):
-                actor, expires = entry
+                if len(entry) >= 3:
+                    actor, expires, acct_name = entry[0], entry[1], entry[2]
+                else:
+                    actor, expires, acct_name = entry[0], entry[1], ""
                 if now > expires:
                     self.server.sessions.pop(token, None)
-                    return ""
-                return actor
-            return str(entry)
+                    return "", ""
+                return str(actor), str(acct_name)
+            return str(entry), ""
+
+    def _session_actor(self) -> str:
+        return self._session_entry()[0]
+
+    def _session_role(self) -> str:
+        _actor, acct_name = self._session_entry()
+        if not acct_name:
+            return "admin"
+        from ctx.accounts import AccountError, role_for
+        try:
+            return role_for(self.server.root, acct_name)
+        except AccountError:
+            return "viewer"
 
     def _read_body(self, limit: int = MAX_BODY) -> bytes:
         raw_len = (self.headers.get("Content-Length") or "0").strip()
@@ -2470,6 +2625,23 @@ class CockpitHandler(BaseHTTPRequestHandler):
             self._reject(403, "cockpit only answers on loopback")
             return
         parsed = urlparse(self.path)
+        limiter = getattr(self.server, "rate_limiter", None)
+        client_ip = self._client_ip()
+        if limiter is not None and method == "POST":
+            bucket = "auth" if parsed.path == "/api/session" else (
+                "write" if getattr(self.server, "deployment", "single") == "multi" else "")
+            if bucket:
+                allowed, retry_after = limiter.allow(client_ip, bucket)
+                if not allowed:
+                    self.send_response(429)
+                    body_429 = _json({"error": "rate limit exceeded; slow down and try again"})
+                    self.send_header("Content-Type", "application/json; charset=utf-8")
+                    self.send_header("Content-Length", str(len(body_429)))
+                    self.send_header("Retry-After", str(max(1, int(retry_after))))
+                    self.send_header("Connection", "close")
+                    self.end_headers()
+                    self.wfile.write(body_429)
+                    return
         if method == "POST" and parsed.path == "/hook":
             self._capture_hook()
             return
@@ -2482,6 +2654,12 @@ class CockpitHandler(BaseHTTPRequestHandler):
                 return
             self._reject(401, "sign in required")
             return
+        if (getattr(self.server, "deployment", "single") == "multi"
+                and self._session_actor()):
+            perm_err = check_permission(self._session_role(), method, parsed.path)
+            if perm_err:
+                self._reject(403, perm_err)
+                return
         if method == "POST" and parsed.path == "/api/inbox/import":
             self._import_upload()
             return
@@ -2513,7 +2691,7 @@ class CockpitHandler(BaseHTTPRequestHandler):
                             self.server.access_token = rotated
                     except (UnicodeDecodeError, json.JSONDecodeError, AttributeError):
                         pass  # token rotation response already succeeded; ignore parse noise
-                elif parsed.path == "/api/account/reset" and payload and payload.get("name"):
+                elif parsed.path in ("/api/account/reset", "/api/account/role") and payload and payload.get("name"):
                     self._revoke_account_sessions(str(payload.get("name") or ""))
             if parsed.path == "/" and status == 200:
                 body = body.replace(b"__CTX_TOKEN__", self.server.token.encode("ascii"), 1)
@@ -2637,8 +2815,11 @@ class CockpitHandler(BaseHTTPRequestHandler):
                 if len(self.server.sessions) >= MAX_SESSIONS:
                     oldest = next(iter(self.server.sessions))
                     self.server.sessions.pop(oldest, None)
-                self.server.sessions[session] = (person["actor"], now + SESSION_TTL)
-            cookie = f"stead_session={session}; HttpOnly; SameSite=Lax; Path=/"
+                self.server.sessions[session] = (
+                    person["actor"], now + SESSION_TTL, person["name"]
+                )
+            secure_attr = "; Secure" if getattr(self.server, "tls", False) else ""
+            cookie = f"stead_session={session}; HttpOnly; SameSite=Lax; Path=/{secure_attr}"
             self._send_session(cookie, ctype)
             return
         expected = getattr(self.server, "access_token", "") or ""
@@ -2646,7 +2827,8 @@ class CockpitHandler(BaseHTTPRequestHandler):
         if not expected or not token or not secrets.compare_digest(token, expected):
             self._reject(401, "access token required")
             return
-        cookie = f"stead_access={token}; HttpOnly; SameSite=Lax; Path=/"
+        secure_attr = "; Secure" if getattr(self.server, "tls", False) else ""
+        cookie = f"stead_access={token}; HttpOnly; SameSite=Lax; Path=/{secure_attr}"
         self._send_session(cookie, ctype)
 
     def _session_fields(self, raw: bytes, ctype: str) -> dict:
@@ -2685,15 +2867,84 @@ class CockpitHandler(BaseHTTPRequestHandler):
         self._handle("POST")
 
 
+ADMIN_ONLY_PATHS = frozenset({
+    "/api/account",
+    "/api/account/reset",
+    "/api/account/role",
+    "/api/settings",
+    "/api/hook",
+    "/api/hook/set",
+    "/api/model",
+    "/api/model/profile",
+    "/api/model/role",
+    "/api/model/remove",
+    "/api/factory/defaults",
+    "/api/factory/stop",
+    "/api/factory/start",
+    "/api/init",
+})
+
+
+def check_permission(role: str, method: str, path: str) -> str | None:
+    """Return an error message if ``role`` may not perform ``method`` on ``path``."""
+    r = (role or "admin").strip().lower()
+    if method != "POST" or path == "/api/session/end":
+        return None
+    if r == "viewer":
+        return "viewer accounts are read-only"
+    if r == "editor" and path in ADMIN_ONLY_PATHS:
+        return "admin role required for this action"
+    return None
+
+
+class RateLimiter:
+    """Pure-stdlib sliding-window rate limiter keyed by (client_ip, bucket)."""
+
+    LIMITS = {"auth": (10, 60.0), "write": (60, 60.0)}
+    MAX_KEYS = 10_000
+
+    def __init__(self, limits: dict[str, tuple[int, float]] | None = None):
+        self._limits = dict(limits or self.LIMITS)
+        self._hits: dict[tuple[str, str], list[float]] = {}
+        self._lock = threading.Lock()
+        self._ops = 0
+
+    def allow(self, client: str, bucket: str, now: float | None = None) -> tuple[bool, float]:
+        max_reqs, window = self._limits.get(bucket, (60, 60.0))
+        ts = time.monotonic() if now is None else now
+        cutoff = ts - window
+        key = (client, bucket)
+        with self._lock:
+            self._ops += 1
+            if self._ops % 256 == 0 or len(self._hits) > self.MAX_KEYS:
+                max_win = max((w for _m, w in self._limits.values()), default=60.0)
+                stale = [k for k, vals in self._hits.items()
+                         if not vals or vals[-1] <= ts - max_win]
+                for k in stale:
+                    self._hits.pop(k, None)
+                while len(self._hits) >= self.MAX_KEYS:
+                    self._hits.pop(next(iter(self._hits)), None)
+            recent = [t for t in self._hits.get(key, []) if t > cutoff]
+            if len(recent) >= max_reqs:
+                self._hits[key] = recent
+                retry_after = max(1.0, window - (ts - recent[0]))
+                return False, retry_after
+            recent.append(ts)
+            self._hits[key] = recent
+            return True, 0.0
+
+
 class CockpitServer(ThreadingHTTPServer):
     def __init__(self, root: Path, address: tuple[str, int], token: str):
         self.root = root
         self.token = token
+        self.tls = False
         super().__init__(address, CockpitHandler)
 
 
 def make_server(root: Path, host: str | None = None, port: int | None = None,
-                deploy: bool = False) -> CockpitServer:
+                deploy: bool = False, tls_cert: str | None = None,
+                tls_key: str | None = None) -> CockpitServer:
     from ctx.config import ConfigError, effective
     try:
         cfg = effective(root, deploy=deploy)
@@ -2710,6 +2961,10 @@ def make_server(root: Path, host: str | None = None, port: int | None = None,
         raise SystemExit(
             "multi-user mode needs a person account, or an access token until "
             "the first account exists")
+    cert_path = (tls_cert or os.environ.get("STEAD_TLS_CERT") or "").strip()
+    key_path = (tls_key or os.environ.get("STEAD_TLS_KEY") or "").strip()
+    if bool(cert_path) != bool(key_path):
+        raise SystemExit("TLS requires both --tls-cert and --tls-key (or STEAD_TLS_CERT and STEAD_TLS_KEY)")
     ensure_index(root)
     try:
         httpd = CockpitServer(root, (bind, listen_port), secrets.token_urlsafe(24))
@@ -2720,20 +2975,39 @@ def make_server(root: Path, host: str | None = None, port: int | None = None,
         raise SystemExit(
             f"Stead could not listen on {bind}:{listen_port}: the port is in use or unavailable. "
             "Run the same command with a different --port value.") from None
+    if cert_path and key_path:
+        try:
+            ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+            ctx.load_cert_chain(certfile=cert_path, keyfile=key_path)
+            # Defer TLS handshake to worker threads (CockpitHandler.setup) so one
+            # slow/stalled client cannot block accept() for new visitors.
+            httpd.socket = ctx.wrap_socket(
+                httpd.socket, server_side=True, do_handshake_on_connect=False)
+            httpd.tls = True
+        except (ssl.SSLError, OSError) as exc:
+            httpd.server_close()
+            raise SystemExit(f"could not enable TLS: {exc}") from exc
     httpd.deployment = cfg["deployment"]
     httpd.access_token = cfg["access_token"]
     httpd.sessions = {}
     httpd.sessions_lock = threading.Lock()
+    httpd.rate_limiter = RateLimiter()
+    raw_proxies = os.environ.get("STEAD_TRUSTED_PROXIES", "")
+    httpd.trusted_proxies = frozenset(p.strip() for p in raw_proxies.split(",") if p.strip())
     httpd.tasks = TaskRunner()
     return httpd
 
 
 def serve(root: Path, host: str | None = None, port: int | None = None,
-          open_browser: bool = True, deploy: bool = False) -> int:
-    httpd = make_server(root, host, port, deploy=deploy)
+          open_browser: bool = True, deploy: bool = False,
+          tls_cert: str | None = None, tls_key: str | None = None) -> int:
+    httpd = make_server(root, host, port, deploy=deploy,
+                        tls_cert=tls_cert, tls_key=tls_key)
     bound_host, bound_port = httpd.server_address[:2]
     shown = "127.0.0.1" if bound_host in ("0.0.0.0", "::") else bound_host
-    url = f"http://{shown}:{bound_port}/"
+    scheme = "https" if httpd.tls else "http"
+    url = f"{scheme}://{shown}:{bound_port}/"
     print(f"Stead\n  {url}")
     if httpd.deployment == "multi":
         print("  shared server · sign in required · markdown is the source of truth · Ctrl+C to stop")

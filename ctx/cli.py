@@ -438,6 +438,10 @@ def build_parser() -> argparse.ArgumentParser:
     cs.add_argument("--review", choices=CONTRIB_REVIEW)
     cs.add_argument("--role", choices=CONTRIB_ROLES)
     cs.add_argument("--method", choices=CONTRIB_METHODS)
+    cs.add_argument("--acceptance", help="per-spec acceptance check command (blank clears)")
+    cf = contrib.add_parser("file", help="file a local-only issue upstream on GitHub (opt-in per repo)")
+    cf.add_argument("--contribution", required=True)
+    cf.add_argument("--label", action="append", default=[], help="optional GitHub label(s)")
 
     actor = sub.add_parser("actor", help="humans and agents who write here").add_subparsers(dest="sub", required=True)
     aa = actor.add_parser("add", help="add an actor file")
@@ -452,15 +456,30 @@ def build_parser() -> argparse.ArgumentParser:
     cs.add_argument("query", help="text to find in titles or bodies")
     cs.add_argument("--repo", help="only this repo id and objects that reference it")
     cs.add_argument("--json", action="store_true", help="machine-readable list")
+    cpub = ctx.add_parser("publish", help="export a repo's opted-in public context to .stead/")
+    cpub.add_argument("--repo", required=True, help="repo id or slug")
+    cpub.add_argument("--dir", dest="target_dir", default=None,
+                      help="optional output directory (defaults to <code_path>/.stead)")
+    ctim = ctx.add_parser("timeline", help="chronological timeline across all context and runs")
+    ctim.add_argument("--since", default="", help="earliest YYYY-MM-DD date")
+    ctim.add_argument("--repo", default="", help="filter to a repo id")
+    ctim.add_argument("--kind", default="", help="filter by type (project, task, document, meeting, repo, contribution, run)")
+    ctim.add_argument("--limit", type=int, default=50, help="max entries (default 50)")
+    ctim.add_argument("--json", action="store_true", help="machine-readable list")
 
     account = sub.add_parser("account", help="shared-server sign-in. Not a login on this computer.").add_subparsers(dest="sub", required=True)
     ac = account.add_parser("add", help="add a person. Prints a password once.")
     ac.add_argument("--name", required=True)
     ac.add_argument("--actor", required=True)
+    ac.add_argument("--role", default="admin", choices=("viewer", "editor", "admin"),
+                    help="shared-server role (viewer=read-only, editor=context edits, admin=full)")
     ac.add_argument("--password", help="optional. If omitted, one is generated and printed once.")
-    account.add_parser("list", help="list names and actors. Never prints a password.")
+    account.add_parser("list", help="list names, actors, and roles. Never prints a password.")
     ar = account.add_parser("reset", help="replace a password. Prints the new one once.")
     ar.add_argument("--name", required=True)
+    arole = account.add_parser("role", help="change an account's shared-server role")
+    arole.add_argument("--name", required=True)
+    arole.add_argument("--role", required=True, choices=("viewer", "editor", "admin"))
 
     inbox = sub.add_parser("inbox", help="unsorted capture").add_subparsers(dest="sub", required=True)
     imported = inbox.add_parser("import", help="copy a local .eml, .ics, .md, or .txt file into inbox/")
@@ -548,6 +567,8 @@ def build_parser() -> argparse.ArgumentParser:
                           "Defaults to the install default.")
     rev = sub.add_parser("review", help="independent reviewer pass on a build branch. Approve or reject.")
     rev.add_argument("--contribution", required=True)
+    rev.add_argument("--require-independent", action="store_true",
+                     help="refuse to run unless the reviewer model is distinct from the builder model")
     adr = sub.add_parser("address", help="address the review comments on a published PR: fix, commit, push")
     adr.add_argument("--contribution", required=True)
     adr.add_argument("--no-push", action="store_true",
@@ -563,6 +584,9 @@ def build_parser() -> argparse.ArgumentParser:
                      help="draft every open stead-build issue with no draft yet. Never approves.")
     spd.add_argument("--redraft", action="store_true",
                      help="replace the body of the existing draft and clear its approval")
+    spx = sp.add_parser("acceptance", help="run a contribution's approved acceptance: check command")
+    spx.add_argument("--contribution", required=True)
+    spx.add_argument("--path", help="override repo checkout path (useful in CI)")
 
     sy = sub.add_parser("sync", help="sync external context (read-only)").add_subparsers(dest="sub", required=True)
     sg = sy.add_parser("github", help="cache your GitHub PRs/reviews/issues via gh (READ-ONLY)")
@@ -640,6 +664,10 @@ def build_parser() -> argparse.ArgumentParser:
     es = ev.add_parser("status", help="show per-case pass rates from local history")
     es.add_argument("--factory", required=True)
     es.add_argument("--version", default="", help="factory prompt version (defaults to production)")
+    ep = ev.add_parser("replay", help="replay code-pipeline evals (checks, diff size, human acceptance)")
+    ep.add_argument("--factory", default="feature-builder")
+    ep.add_argument("--case", default="", help="optional single pipeline eval case id")
+    ep.add_argument("--json", action="store_true", help="emit machine-readable JSON")
 
     dg = sub.add_parser("digest", help="assemble the weekly contribution digest")
     dg.add_argument("--shadow", action="store_true", help="shadow mode (default)")
@@ -717,6 +745,10 @@ def build_parser() -> argparse.ArgumentParser:
                       help="token budget for each build (0 = off)")
     fdef.add_argument("--max-cost-per-build", type=float,
                       help="USD budget for each build, needs model prices (0 = off)")
+    fdef.add_argument("--max-spend-per-day", type=float,
+                      help="cumulative daily USD spend cap across builds (0 = off)")
+    fdef.add_argument("--max-spend-per-month", type=float,
+                      help="cumulative monthly USD spend cap across builds (0 = off)")
     fr.add_parser("stop", help="create .stead-stop: builds stop between steps")
     fr.add_parser("start", help="remove .stead-stop and allow builds again")
 
@@ -747,6 +779,10 @@ def build_parser() -> argparse.ArgumentParser:
                          help="shared server. Requires an access token. Prefer Docker.")
     cockpit.add_argument("--no-browser", action="store_true",
                          help="serve without opening a browser")
+    cockpit.add_argument("--tls-cert", default=None,
+                         help="optional PEM certificate file for native HTTPS (pair with --tls-key)")
+    cockpit.add_argument("--tls-key", default=None,
+                         help="optional PEM private key file for native HTTPS (pair with --tls-cert)")
 
     return p
 
@@ -850,7 +886,16 @@ def main(argv: list[str] | None = None) -> int:
                                          json=bool(args.json), count=bool(args.count))
         if args.sub == "set":
             return cmd_contribution_set(root, args.id, args.state, args.ci,
-                                        args.review, args.role, args.method)
+                                        args.review, args.role, args.method,
+                                        acceptance=args.acceptance)
+        if args.sub == "file":
+            from ctx.issue_file import IssueFileError, file_issue
+            try:
+                res = file_issue(root, args.contribution, labels=args.label)
+            except IssueFileError as exc:
+                raise SystemExit(str(exc)) from exc
+            print(f"filed #{res['number']}: {res['url']}")
+            return 0
     if args.command == "actor":
         from ctx.ui import UiError, add_actor
         from ctx import objects
@@ -964,14 +1009,41 @@ def main(argv: list[str] | None = None) -> int:
                     if gates["cases"] else "")
             print(f"eval files ok ({checked['cases']} cases{tail})")
             return 0
+        if args.sub == "replay":
+            import json as _json
+            from ctx.pipeline_eval import PipelineEvalError, run_pipeline_evals
+            try:
+                report = run_pipeline_evals(root, args.factory, case_id=args.case)
+            except PipelineEvalError as exc:
+                raise SystemExit(str(exc)) from exc
+            if args.json:
+                print(_json.dumps(report, indent=2))
+            else:
+                print(f"{report['factory']} pipeline evals: {report['passed']}/{report['total']} passed")
+                for c in report["cases"]:
+                    status = "PASS" if c["passed"] else "FAIL"
+                    print(f"  [{status}] {c['id']}: checks={'pass' if c['checks_passed'] else 'fail'}, "
+                          f"diff={c['diff_lines']}/{c['max_diff_lines']} lines, "
+                          f"acceptance={c['human_acceptance']}")
+                if report.get("history"):
+                    print(f"past build-records: {len(report['history'])}")
+            return 0 if report["passed"] == report["total"] else 1
         try:
             if args.sub == "status":
                 report = models.eval_status(root, args.factory, args.version)
-                print(f"{report['factory']} · {report['version'] or 'no prompt version'}")
+                prev = report.get("previous_version")
+                vs = f" vs {prev}" if prev else ""
+                print(f"{report['factory']} · {report['version'] or 'no prompt version'}{vs}")
                 for case in report["cases"]:
                     evidence = (f"{case['passes']}/{case['runs']} passed ({case['pass_rate']:.1%})"
                                 if case["runs"] else "no result")
-                    print(f"{case['id']}: {evidence}")
+                    tail = ""
+                    if prev and case.get("previous"):
+                        p = case["previous"]
+                        prev_ev = (f"{p['passes']}/{p['runs']} ({p['pass_rate']:.1%})"
+                                   if p["runs"] else "no result")
+                        tail = f" · vs {prev}: {prev_ev} [{case['outcome'].replace('_', ' ')}]"
+                    print(f"{case['id']}: {evidence}{tail}")
                 return 0
             judged = models.judge(root, args.factory, args.case, args.output,
                                   prompt_version=args.prompt_version, runs=args.runs)
@@ -996,6 +1068,28 @@ def main(argv: list[str] | None = None) -> int:
             print(_json.dumps(results, indent=2))
         else:
             print(search.render(results, args.query))
+        return 0
+    if args.command == "context" and args.sub == "publish":
+        from ctx.stead_publish import SteadPublishError, publish_stead_dir
+        try:
+            res = publish_stead_dir(root, args.repo, target_dir=args.target_dir)
+        except SteadPublishError as exc:
+            raise SystemExit(str(exc)) from exc
+        print(f"published .stead/ to {res['dir']} ({res['specs']} specs, {res['docs']} opted-in docs)")
+        return 0
+    if args.command == "context" and args.sub == "timeline":
+        import json as _json
+        from ctx.stead_publish import timeline as build_timeline
+        entries = build_timeline(root, since=args.since, repo=args.repo,
+                                 kind=args.kind, limit=args.limit)
+        if args.json:
+            print(_json.dumps(entries, indent=2))
+        else:
+            for item in entries:
+                status = f" [{item['status']}]" if item.get("status") else ""
+                print(f"{item['when'][:10]:10s}  {item['type']:12s}  {item['title']}{status}  ({item['id']})")
+            if not entries:
+                print("(no timeline entries)")
         return 0
     if args.command == "run" and args.sub == "log":
         return cmd_run_log(root, args.factory, args.task, args.prompt_version,
@@ -1124,6 +1218,17 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         except WritebackError as exc:
             raise SystemExit(str(exc)) from exc
+    if args.command == "spec" and args.sub == "acceptance":
+        from ctx.spec import SpecError, run_acceptance
+        try:
+            res = run_acceptance(root, args.contribution,
+                                 code_path=Path(args.path) if args.path else None)
+        except SpecError as exc:
+            raise SystemExit(str(exc)) from exc
+        print(f"acceptance ({res['mode']}): {'pass' if res['ok'] else 'fail'} — {res['command']}")
+        if res["output"]:
+            print(res["output"].rstrip())
+        return 0 if res["ok"] else 1
     if args.command == "spec" and args.sub == "approve":
         from ctx.spec import SpecError, approve, source_changed_note
         from ctx import objects
@@ -1175,11 +1280,25 @@ def main(argv: list[str] | None = None) -> int:
         from ctx.models import ModelError
         from ctx.review import ReviewError, review as run_review
         try:
-            result = run_review(root, args.contribution)
+            result = run_review(root, args.contribution,
+                                require_independent=bool(args.require_independent))
         except (ReviewError, ModelError) as exc:
             raise SystemExit(str(exc)) from exc
         print(f"verdict: {result['verdict']}")
         print(f"reason: {result['reason'] or '(none given)'}")
+        if result.get("static_findings"):
+            print(f"static findings: {len(result['static_findings'])}")
+            for f in result["static_findings"]:
+                print(f"  - [{f.get('severity')}] {f.get('rule')}: {f.get('detail')}")
+        if result.get("criteria"):
+            met = sum(1 for c in result["criteria"] if c.get("status") == "met")
+            print(f"criteria: {met}/{len(result['criteria'])} met")
+            for c in result["criteria"]:
+                mark = "x" if c.get("status") == "met" else " "
+                ev = f" ({c['evidence']})" if c.get("evidence") else ""
+                print(f"  - [{mark}] {c.get('criterion')}{ev}")
+        if result.get("same_model"):
+            print("note: reviewer ran on the same model as builder (`stead model set --review` for an independent model)")
         if result.get("record"):
             print(f"record: {result['record']['path']}")
         return 0 if result["verdict"] == "approve" else 1
@@ -1355,25 +1474,33 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{verb} {result['url']}")
         return 0
     if args.command == "account":
-        from ctx.accounts import AccountError, add, public_list, reset
+        from ctx.accounts import AccountError, add, public_list, reset, set_role
         try:
             if args.sub == "add":
-                shown = add(root, args.name, args.actor, args.password)
-                print(f"account {args.name.strip().lower()} -> {args.actor}")
                 if args.password:
+                    add(root, args.name, args.actor, args.password, role=args.role)
+                    print(f"account {args.name.strip().lower()} -> {args.actor} ({args.role})")
                     print("password was not printed.")
                 else:
-                    print(f"password, shown once: {shown}")
+                    import secrets as _secrets
+                    one_time = _secrets.token_urlsafe(18)
+                    add(root, args.name, args.actor, one_time, role=args.role)
+                    print(f"account {args.name.strip().lower()} -> {args.actor} ({args.role})")
+                    print(f"initial one-time code, shown once: {one_time}")
                 print("stored as a hash in private/accounts.json")
                 return 0
             if args.sub == "reset":
                 shown = reset(root, args.name)
                 print(f"password for {args.name.strip().lower()}, shown once: {shown}")
                 return 0
+            if args.sub == "role":
+                updated = set_role(root, args.name, args.role)
+                print(f"account {updated['name']} role set to {updated['role']}")
+                return 0
         except AccountError as exc:
             raise SystemExit(str(exc)) from exc
         for item in public_list(root):
-            print(f"{item['name']}  {item['actor']}")
+            print(f"{item['name']}  {item['actor']}  {item.get('role', 'admin')}")
         return 0
     if args.command == "factory" and args.sub == "watch":
         report = factory.watch_specs(root, build=args.build,
@@ -1413,24 +1540,34 @@ def main(argv: list[str] | None = None) -> int:
             if (args.trigger or args.reach or args.max_builds_per_day is not None
                     or args.build_minutes is not None
                     or args.max_tokens_per_build is not None
-                    or args.max_cost_per_build is not None):
+                    or args.max_cost_per_build is not None
+                    or args.max_spend_per_day is not None
+                    or args.max_spend_per_month is not None):
                 shown = set_defaults(
                     root, trigger=args.trigger, reach=args.reach,
                     max_builds_per_day=args.max_builds_per_day,
                     build_minutes=args.build_minutes,
                     max_tokens_per_build=args.max_tokens_per_build,
-                    max_cost_per_build_usd=args.max_cost_per_build)
+                    max_cost_per_build_usd=args.max_cost_per_build,
+                    max_spend_per_day_usd=args.max_spend_per_day,
+                    max_spend_per_month_usd=args.max_spend_per_month)
                 print("install default saved in stead.json (gitignored)")
             else:
                 shown = factory_defaults(root)
         except AutonomyError as exc:
             raise SystemExit(str(exc)) from exc
+        from ctx import spend as spend_ledger
+        summary = spend_ledger.summarize_spend(root)
         print(f"trigger: {shown['trigger']}")
         print(f"reach: {shown['reach']}")
         print(f"max builds per day: {shown['max_builds_per_day']}")
         print(f"minutes per build: {shown['build_minutes']}")
         print(f"tokens per build: {shown['max_tokens_per_build'] or 'off'}")
         print(f"cost per build (USD): {shown['max_cost_per_build_usd'] or 'off'}")
+        print(f"max spend per day (USD): {shown['max_spend_per_day_usd'] or 'off'} "
+              f"(today: ${summary['day_usd']:.4f})")
+        print(f"max spend per month (USD): {shown['max_spend_per_month_usd'] or 'off'} "
+              f"(this month: ${summary['month_usd']:.4f})")
         print("merge is not an install default. Set it on the repo.")
         return 0
     if args.command == "welcome":
@@ -1481,5 +1618,6 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "ui":
         from ctx import ui as cockpit
         return cockpit.serve(root, args.host, args.port,
-                             open_browser=not args.no_browser, deploy=args.deploy)
+                             open_browser=not args.no_browser, deploy=args.deploy,
+                             tls_cert=args.tls_cert, tls_key=args.tls_key)
     raise SystemExit(f"unhandled command: {args.command}")

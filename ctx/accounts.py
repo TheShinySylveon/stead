@@ -19,6 +19,15 @@ from ctx import objects
 
 _NAME = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$")
 _SCRYPT = {"n": 2**14, "r": 8, "p": 1, "dklen": 32}
+ROLES = ("viewer", "editor", "admin")
+DEFAULT_ROLE = "admin"
+
+
+def _role(role: str | None) -> str:
+    value = (role or DEFAULT_ROLE).strip().lower()
+    if value not in ROLES:
+        raise AccountError(f"role must be one of: {', '.join(ROLES)}")
+    return value
 
 
 class AccountError(Exception):
@@ -49,14 +58,19 @@ def count(root: Path) -> int:
 
 
 def public_list(root: Path) -> list[dict]:
-    """Names and actors only. Never salts or hashes."""
-    return [{"name": item.get("name") or "", "actor": item.get("actor") or ""}
-            for item in load(root)]
+    """Names, actors, and roles only. Never salts or hashes."""
+    return [{
+        "name": item.get("name") or "",
+        "actor": item.get("actor") or "",
+        "role": (item.get("role") or DEFAULT_ROLE).strip().lower(),
+    } for item in load(root)]
 
 
-def add(root: Path, name: str, actor_id: str, password: str | None = None) -> str:
+def add(root: Path, name: str, actor_id: str, password: str | None = None,
+        role: str = DEFAULT_ROLE) -> str:
     """Create an account. Returns the password once. Stores only the hash."""
     name = _name(name)
+    chosen_role = _role(role)
     actor_id = (actor_id or "").strip()
     if objects.find(root, "actor", actor_id) is None:
         raise AccountError(f"actor not found: {actor_id}")
@@ -67,9 +81,36 @@ def add(root: Path, name: str, actor_id: str, password: str | None = None) -> st
     if len(shown) < 12:
         raise AccountError("password must be at least 12 characters")
     salt, digest = _hash(shown)
-    accounts.append({"name": name, "actor": actor_id, "salt": salt, "hash": digest})
+    accounts.append({
+        "name": name, "actor": actor_id, "role": chosen_role,
+        "salt": salt, "hash": digest,
+    })
     _save(root, accounts)
     return shown
+
+
+def set_role(root: Path, name: str, role: str) -> dict:
+    """Change an existing account's role (viewer, editor, admin)."""
+    name = _name(name)
+    chosen_role = _role(role)
+    accounts = load(root)
+    found = next((item for item in accounts if item.get("name") == name), None)
+    if found is None:
+        raise AccountError(f"account not found: {name}")
+    found["role"] = chosen_role
+    _save(root, accounts)
+    return {"name": name, "actor": found.get("actor") or "", "role": chosen_role}
+
+
+def role_for(root: Path, name: str) -> str:
+    """Return the current stored role for ``name``, or ``'viewer'`` if missing."""
+    wanted = (name or "").strip().lower()
+    if not wanted:
+        return "viewer"
+    for item in load(root):
+        if item.get("name") == wanted:
+            return (item.get("role") or DEFAULT_ROLE).strip().lower()
+    return "viewer"
 
 
 def reset(root: Path, name: str) -> str:
@@ -107,7 +148,11 @@ def verify(root: Path, name: str, password: str) -> dict | None:
         except ValueError:
             return None
         if secrets.compare_digest(digest, expected):
-            return {"name": wanted, "actor": item.get("actor") or ""}
+            return {
+                "name": wanted,
+                "actor": item.get("actor") or "",
+                "role": (item.get("role") or DEFAULT_ROLE).strip().lower(),
+            }
         return None
     # Equalize timing when the username does not exist.
     _hash(password, _DUMMY_SALT)
