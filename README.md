@@ -16,7 +16,8 @@ its own limit: for example, draft a plan only, open a PR, or merge after the
 configured checks pass. Build records go back into the same Markdown store.
 
 See [MVP status and roadmap](docs/mvp.md) for what's shipped and
-[Dogfood results](docs/dogfood.md) for what was tested end to end.
+[the issue-to-merge walkthrough](docs/walkthrough.md) for a real run, including
+where a person had to step in.
 
 ## Quick start
 
