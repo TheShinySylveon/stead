@@ -33,6 +33,28 @@ jobs:
         run: python -m pip install ruff==0.8.6
       - name: Ruff
         run: ruff check --output-format=github .
+      - name: Cockpit JS syntax & offline check
+        run: |
+          node --check ctx/cockpit/state.js
+          node --check ctx/cockpit/views.js
+          node --check ctx/cockpit/events.js
+          python - <<'PY'
+          import pathlib, re, subprocess, tempfile
+          from ctx import ui
+          html = ui.render_page()
+          assert "INLINE:" not in html, "unexpanded inline marker in cockpit HTML"
+          assert not re.search(r"<script\s+src=", html, re.I), "external script tag in offline cockpit"
+          assert not re.search(r"<link\s+[^>]*href=", html, re.I), "external link tag in offline cockpit"
+          match = re.search(r"<script>(.*)</script>", html, re.S)
+          assert match, "missing inline <script> block"
+          with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False, encoding="utf-8") as fh:
+              fh.write(match.group(1))
+              tmp = pathlib.Path(fh.name)
+          try:
+              subprocess.run(["node", "--check", str(tmp)], check=True)
+          finally:
+              tmp.unlink(missing_ok=True)
+          PY
 
   test-windows:
     name: tests (windows / Python ${{ matrix.python-version }})
