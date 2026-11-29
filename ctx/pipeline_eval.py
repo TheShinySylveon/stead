@@ -13,6 +13,7 @@ No network access and no remote GitHub writes ever occur during replay.
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import tempfile
 from datetime import datetime, timezone
@@ -20,9 +21,22 @@ from pathlib import Path
 
 from ctx import frontmatter, safety
 
+_FACTORY_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
+
 
 class PipelineEvalError(Exception):
     pass
+
+
+def _safe_factory_dir(root: Path, factory_name: str) -> Path:
+    name = (factory_name or "").strip()
+    if not _FACTORY_NAME_RE.match(name):
+        raise PipelineEvalError(f"invalid factory name: {factory_name!r}")
+    base = (root / "factories").resolve()
+    candidate = (base / name).resolve()
+    if not candidate.is_relative_to(base):
+        raise PipelineEvalError(f"factory path escapes factories/: {factory_name!r}")
+    return candidate
 
 
 def _git(cwd: Path, *args: str) -> str:
@@ -49,7 +63,7 @@ def _diff_line_count(cwd: Path) -> int:
 
 def list_pipeline_cases(root: Path, factory_name: str = "feature-builder") -> list[dict]:
     """Load all code-pipeline fixture cases from ``factories/<name>/evals/pipeline/*.json``."""
-    folder = root / "factories" / factory_name / "evals" / "pipeline"
+    folder = _safe_factory_dir(root, factory_name) / "evals" / "pipeline"
     if not folder.is_dir():
         return []
     cases: list[dict] = []
@@ -198,12 +212,12 @@ def run_pipeline_evals(root: Path, factory_name: str = "feature-builder", *,
         "cases": results,
         "history": history,
     }
-    out_dir = root / "factories" / factory_name / "evals" / "pipeline-runs"
+    out_dir = _safe_factory_dir(root, factory_name) / "evals" / "pipeline-runs"
     try:
         out_dir.mkdir(parents=True, exist_ok=True)
         out_path = out_dir / f"{stamp}.json"
         out_path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-        report["saved"] = out_path.relative_to(root).as_posix()
+        report["saved"] = out_path.relative_to(root.resolve()).as_posix()
     except OSError:
-        pass
+        pass  # best-effort report persistence; in-memory report still returned
     return report
