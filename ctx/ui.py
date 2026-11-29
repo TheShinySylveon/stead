@@ -1664,9 +1664,10 @@ def comment_contribution(root: Path, contribution: str, pr_url: str) -> dict:
     return {"ok": True, **result}
 
 
-def judge_eval(root: Path, factory_name: str, case_id: str, version: str = "") -> dict:
-    """Judge the newest draft for one factory. Local result file only."""
-    from ctx.models import ModelError, _factory_dir, _safe_segment, judge, latest_draft
+def judge_eval(root: Path, factory_name: str, case_id: str, version: str = "",
+               runs: int = 1) -> dict:
+    """Judge a stored draft and retain the evidence locally."""
+    from ctx.models import ModelError, _factory_dir, _safe_segment, judge
     try:
         safe_factory = _safe_segment(factory_name, "factory")
     except ModelError as exc:
@@ -1674,10 +1675,7 @@ def judge_eval(root: Path, factory_name: str, case_id: str, version: str = "") -
     if _factory_dir(root, safe_factory) is None:
         raise UiError(f"unknown factory: {safe_factory}", 404)
     try:
-        output_text, recorded_version = latest_draft(root, safe_factory)
-        return judge(root, safe_factory, case_id, None,
-                     prompt_version=version or recorded_version,
-                     output_text=output_text)
+        return judge(root, safe_factory, case_id, None, prompt_version=version, runs=runs)
     except ModelError as exc:
         raise UiError(str(exc)) from exc
 
@@ -2225,9 +2223,12 @@ def dispatch(root: Path, method: str, path: str, query: dict,
         elif path == "/api/eval/run":
             result = check_evals(root, payload.get("factory") or "")
         elif path == "/api/eval/status":
-            from ctx.models import eval_status
+            from ctx.models import ModelError, eval_status
             factory_name = payload.get("factory") or ""
-            result = eval_status(root, factory_name, payload.get("version") or "")
+            try:
+                result = eval_status(root, factory_name, payload.get("version") or "")
+            except ModelError as exc:
+                raise UiError(str(exc)) from exc
             checks = check_evals(root, factory_name)
             result["spec_gates"] = checks["spec_gates"]
             result["check_problems"] = checks["problems"]
@@ -2262,8 +2263,8 @@ def dispatch(root: Path, method: str, path: str, query: dict,
             result = clear_build_lock(root, payload.get("contribution") or "",
                                       force=bool(payload.get("force")))
         elif path == "/api/eval/judge":
-            result = judge_eval(root, payload.get("factory") or "",
-                                payload.get("case") or "", payload.get("version") or "")
+            result = judge_eval(root, payload.get("factory") or "", payload.get("case") or "",
+                                payload.get("version") or "", payload.get("runs", 1))
         elif path == "/api/object/delete":
             result = delete_object(root, payload.get("type") or "",
                                    payload.get("id") or "", bool(payload.get("force")),
