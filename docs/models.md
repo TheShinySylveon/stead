@@ -184,8 +184,13 @@ python -m stead eval status --factory weekly-project-status --version v2
 ```
 
 Both surfaces report the pass rate for the selected factory prompt version.
-`stead prompt promote` still requires passing evidence and no recorded failures
-for every case at that version. A pass for v1 does not unlock v2. Without
+`stead prompt promote` requires passing evidence at the candidate version and
+enforces a no-regression gate against the current production baseline: for every
+eval case where production has recorded evidence, the candidate's pass rate must
+be at least as high as production's (any drop blocks promotion). When no baseline
+evidence exists for a case, it falls back to requiring passing evidence with no
+recorded failures. Each promotion records the comparison under
+`factories/<name>/evals/promotions/`. A pass for v1 does not unlock v2. Without
 `--output`, Stead uses the newest stored draft for the requested version (or the
 newest draft overall if the CLI omits `--prompt-version`). With `--output`, the
 CLI uses the version you supply and otherwise labels the file with the production

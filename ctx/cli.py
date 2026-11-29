@@ -972,11 +972,19 @@ def main(argv: list[str] | None = None) -> int:
         try:
             if args.sub == "status":
                 report = models.eval_status(root, args.factory, args.version)
-                print(f"{report['factory']} · {report['version'] or 'no prompt version'}")
+                prev = report.get("previous_version")
+                vs = f" vs {prev}" if prev else ""
+                print(f"{report['factory']} · {report['version'] or 'no prompt version'}{vs}")
                 for case in report["cases"]:
                     evidence = (f"{case['passes']}/{case['runs']} passed ({case['pass_rate']:.1%})"
                                 if case["runs"] else "no result")
-                    print(f"{case['id']}: {evidence}")
+                    tail = ""
+                    if prev and case.get("previous"):
+                        p = case["previous"]
+                        prev_ev = (f"{p['passes']}/{p['runs']} ({p['pass_rate']:.1%})"
+                                   if p["runs"] else "no result")
+                        tail = f" · vs {prev}: {prev_ev} [{case['outcome'].replace('_', ' ')}]"
+                    print(f"{case['id']}: {evidence}{tail}")
                 return 0
             judged = models.judge(root, args.factory, args.case, args.output,
                                   prompt_version=args.prompt_version, runs=args.runs)
