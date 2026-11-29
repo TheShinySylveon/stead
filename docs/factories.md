@@ -10,8 +10,9 @@ and the per-repo reach decides how far. Each one lives in `factories/<name>/`:
 - `evals/*.json` — cases and pass criteria. `stead eval run` checks that the
   files are well-formed. `stead eval judge` can judge one draft repeatedly and
   keeps each verdict locally. `stead eval status` shows pass rates by prompt
-  version. `stead prompt promote` requires passing evidence and no failures
-  for each case at that version.
+  version. `stead prompt promote` enforces a no-regression gate against the
+  current production baseline (falling back to requiring passing evidence with
+  no recorded failures when no baseline exists) and records each comparison.
 - `runs/` — one directory per assembly. Gitignored. Safe to delete.
 
 The eval gate is a guardrail, not a proof. A separate judge and repeated runs
