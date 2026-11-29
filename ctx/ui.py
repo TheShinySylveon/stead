@@ -17,6 +17,7 @@ import json
 import os
 import re
 import secrets
+import subprocess
 import sys
 import threading
 import time
@@ -97,8 +98,12 @@ EDITABLE = ("project", "task", "document", "meeting")
 REPO_SAFETY_BOOLEANS = (
     "allow_comment", "allow_issue_file", "allow_test_edits", "allow_ci_edits",
     "allow_protected", "merge_without_required_checks", "merge_without_review",
+    "require_independent_reviewer",
 )
-REPO_SAFETY_TEXT = ("checks", "checks_isolation", "checks_image", "trust_checks")
+REPO_SAFETY_TEXT = (
+    "checks", "checks_isolation", "checks_image", "trust_checks",
+    "executor", "executor_command",
+)
 REPO_SAFETY_FIELDS = (*REPO_SAFETY_BOOLEANS, *REPO_SAFETY_TEXT, "protected_paths")
 PROJECT_STATUSES = ("active", "paused", "done")
 
@@ -668,6 +673,7 @@ def snapshot(root: Path, port: int | None = None, session_actor: str = "") -> di
         "model": _model_view(root),
         "model_profiles": _profiles_view(root),
         "factory": _factory_defaults(root),
+        "spend": __import__("ctx.spend", fromlist=["summarize_spend"]).summarize_spend(root),
         "factory_stopped": safety.stopped(root),
         "actor": _current_actor(root),
         "signed_in": session_actor,
@@ -1584,14 +1590,16 @@ def draft_spec_task(root: Path, contribution: str, redraft: bool,
     return {"ok": True, "task": tasks.start("draft", contribution, run)}
 
 
-def review_task(root: Path, contribution: str, tasks: TaskRunner) -> dict:
+def review_task(root: Path, contribution: str, tasks: TaskRunner, *,
+                require_independent: bool = False) -> dict:
     """Run the independent reviewer off the request; poll /api/task."""
     from ctx.models import ModelError
     from ctx.review import ReviewError, review as run_review
 
     def run(_progress):
         try:
-            return run_review(root, contribution)
+            return run_review(root, contribution,
+                              require_independent=require_independent)
         except (ReviewError, ModelError, TimeoutError) as exc:
             raise UiError(str(exc)) from exc
     return {"ok": True, "task": tasks.start("review", contribution, run)}
@@ -1837,16 +1845,64 @@ def set_contribution(root: Path, payload: dict) -> dict:
         raise UiError("contribution id is required")
     fields = ("state", "ci", "review", "role", "method")
     updates = {key: payload[key] for key in fields if payload.get(key)}
-    if not updates:
+    has_acceptance = "acceptance" in payload
+    if not updates and not has_acceptance:
         raise UiError("nothing to set")
-    if shared_server(root) and "role" in updates:
+    if shared_server(root) and ("role" in updates or has_acceptance):
         raise UiError(
-            "on a shared server the author role is read-only. Set it on the "
-            "machine that runs builds.")
+            "on a shared server execution fields (role, acceptance) are read-only. "
+            "Set them on the machine that runs builds.")
     _call(commands.cmd_contribution_set, root, ref,
           updates.get("state"), updates.get("ci"), updates.get("review"),
-          updates.get("role"), updates.get("method"))
+          updates.get("role"), updates.get("method"),
+          acceptance=str(payload["acceptance"]) if has_acceptance else None)
     return {"ok": True}
+
+
+def _resolve_acceptance_checkout(root: Path, contribution: str,
+                                 requested: str) -> Path | None:
+    """Resolve an optional checkout override against known repo checkouts/worktrees."""
+    wanted = (requested or "").strip()
+    if not wanted:
+        return None
+    norm_wanted = os.path.normcase(os.path.normpath(os.path.expanduser(wanted)))
+    candidates: list[Path] = []
+    found = objects.find(root, "contribution", contribution)
+    if found is not None:
+        repo = objects.find(root, "repo", str(found[1].get("repo") or ""))
+        if repo is not None:
+            raw_code = str(repo[1].get("code_path") or "").strip()
+            if raw_code:
+                base = Path(raw_code).resolve()
+                candidates.append(base)
+                try:
+                    done = subprocess.run(
+                        ["git", "worktree", "list", "--porcelain"],
+                        cwd=base, capture_output=True, text=True,
+                        encoding="utf-8", errors="replace", timeout=10,
+                    )
+                    if done.returncode == 0:
+                        for line in done.stdout.splitlines():
+                            if line.startswith("worktree "):
+                                candidates.append(Path(line[9:].strip()).resolve())
+                except (OSError, subprocess.SubprocessError):
+                    pass  # fall back to repo code_path if git worktree listing is unavailable
+    for cand in candidates:
+        if os.path.normcase(os.path.normpath(str(cand))) == norm_wanted:
+            return cand
+    raise UiError(
+        "checkout override must match the repo's code_path or one of its registered git worktrees.")
+
+
+def run_spec_acceptance(root: Path, contribution: str, code_path: str = "") -> dict:
+    if shared_server(root):
+        raise UiError("on a shared server, running acceptance commands is disabled.")
+    from ctx.spec import SpecError, run_acceptance
+    try:
+        override = _resolve_acceptance_checkout(root, contribution, code_path)
+        return run_acceptance(root, contribution, code_path=override)
+    except SpecError as exc:
+        raise UiError(str(exc)) from exc
 
 
 def _public_run(info: dict) -> dict:
@@ -2115,6 +2171,8 @@ def dispatch(root: Path, method: str, path: str, query: dict,
                     build_minutes=_opt_int(payload, "build_minutes"),
                     max_tokens_per_build=_opt_int(payload, "max_tokens_per_build"),
                     max_cost_per_build_usd=_opt_float(payload, "max_cost_per_build_usd"),
+                    max_spend_per_day_usd=_opt_float(payload, "max_spend_per_day_usd"),
+                    max_spend_per_month_usd=_opt_float(payload, "max_spend_per_month_usd"),
                 )
                 result["ok"] = True
             except AutonomyError as exc:
@@ -2264,6 +2322,11 @@ def dispatch(root: Path, method: str, path: str, query: dict,
             result = wiki_action(root, payload.get("action") or "", payload)
         elif path == "/api/spec/approve":
             result = approve_spec(root, payload.get("contribution") or "")
+        elif path == "/api/spec/acceptance":
+            result = run_spec_acceptance(
+                root, payload.get("contribution") or "",
+                code_path=str(payload.get("path") or ""),
+            )
         elif path == "/api/build":
             if payload.get("publish") or payload.get("merge"):
                 _require_confirm(payload, "build publish/merge")
@@ -2293,6 +2356,16 @@ def dispatch(root: Path, method: str, path: str, query: dict,
         elif path == "/api/eval/judge":
             result = judge_eval(root, payload.get("factory") or "", payload.get("case") or "",
                                 payload.get("version") or "", payload.get("runs", 1))
+        elif path == "/api/eval/replay":
+            require_local_execution(root)
+            from ctx.pipeline_eval import PipelineEvalError, run_pipeline_evals
+            try:
+                result = run_pipeline_evals(
+                    root, payload.get("factory") or "feature-builder",
+                    case_id=payload.get("case") or "",
+                )
+            except PipelineEvalError as exc:
+                raise UiError(str(exc)) from exc
         elif path == "/api/object/delete":
             result = delete_object(root, payload.get("type") or "",
                                    payload.get("id") or "", bool(payload.get("force")),
@@ -2326,7 +2399,8 @@ def dispatch(root: Path, method: str, path: str, query: dict,
         elif path == "/api/spec/draft-all":
             result = draft_all_specs_task(root, tasks)
         elif path == "/api/review":
-            result = review_task(root, payload.get("contribution") or "", tasks)
+            result = review_task(root, payload.get("contribution") or "", tasks,
+                                 require_independent=bool(payload.get("require_independent")))
         elif path == "/api/review/address":
             result = address_review_task(root, payload.get("contribution") or "",
                                          not bool(payload.get("no_push")), tasks)
