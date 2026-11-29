@@ -389,6 +389,53 @@ class ModelTest(unittest.TestCase):
         self.assertNotIn("api_key", recorded)
         self.assertIn("pass", recorded)
 
+    def test_eval_judge_uses_bound_judge_then_build_profile_then_legacy_model(self) -> None:
+        root = _root()
+        self.addCleanup(lambda: __import__("shutil").rmtree(root.parent, ignore_errors=True))
+        models.set_model(root, provider="ollama", name="legacy-model")
+        models.add_model(root, "builder", provider="ollama", name="build-model")
+        models.add_model(root, "grader", provider="ollama", name="judge-model")
+        models.set_role(root, "build", "builder")
+
+        for judge, build, expected in (("grader", "builder", "judge-model"),
+                                       ("", "builder", "build-model"),
+                                       ("", "", "legacy-model")):
+            with self.subTest(expected=expected):
+                models.set_role(root, "judge", judge)
+                models.set_role(root, "build", build)
+
+                def transport(body, settings):
+                    self.assertEqual(settings["name"], expected)
+                    self.assertEqual(body["model"], expected)
+                    return {"choices": [{"message": {"content": "verdict: pass\nreason: meets criteria"}}]}
+
+                result = models.judge(root, "weekly-project-status", "eval-ok", None,
+                                      output_text="The project is fine.", transport=transport)
+                self.assertEqual(result["model"], expected)
+                recorded = json.loads((root / result["path"]).read_text(encoding="utf-8"))
+                self.assertEqual(recorded["model"], expected)
+
+    def test_eval_timeout_uses_selected_profile_and_timeout(self) -> None:
+        root = _root()
+        models.set_model(root, provider="ollama", name="legacy", call_timeout=90)
+        models.add_model(root, "builder", provider="ollama", name="build-model", call_timeout=120)
+        models.add_model(root, "evaluator", provider="ollama", name="judge-model", call_timeout=180)
+        models.set_role(root, "build", "builder")
+        draft = root / "draft.md"
+        draft.write_text("A draft.", encoding="utf-8")
+        args = ["--root", str(root), "eval", "judge", "--factory", "weekly-project-status",
+                "--case", "eval-ok", "--output", str(draft)]
+        for binding, seconds, advice in (("evaluator", 180, "stead model add evaluator"),
+                                         ("", 120, "stead model add builder")):
+            models.set_role(root, "judge", binding)
+            with self.subTest(binding=binding), \
+                 mock.patch.object(models, "complete", side_effect=TimeoutError) as complete:
+                with self.assertRaises(SystemExit) as caught:
+                    cli.main(args)
+                self.assertIn(f"{seconds}s", str(caught.exception))
+                self.assertIn(advice, str(caught.exception))
+                self.assertEqual(complete.call_args.kwargs["timeout"], seconds)
+
     def test_write_output_does_not_execute_the_draft(self) -> None:
         root = _root()
         self.addCleanup(lambda: __import__("shutil").rmtree(root.parent, ignore_errors=True))
