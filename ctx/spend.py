@@ -30,8 +30,8 @@ def compute_cost_usd(prompt_tokens: int, completion_tokens: int,
     if provider_cost_usd is not None and provider_cost_usd >= 0:
         return round(float(provider_cost_usd), 6)
     s = settings or {}
-    in_price = float(s.get("input_price") or 0.0)
-    out_price = float(s.get("output_price") or 0.0)
+    in_price = float(s.get("input_price_per_mtok", s.get("input_price", 0.0)) or 0.0)
+    out_price = float(s.get("output_price_per_mtok", s.get("output_price", 0.0)) or 0.0)
     if in_price <= 0 and out_price <= 0:
         return 0.0
     usd = (max(0, int(prompt_tokens)) / 1_000_000.0) * in_price + (

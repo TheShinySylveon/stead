@@ -5,10 +5,10 @@ from __future__ import annotations
 import io
 import tempfile
 import unittest
+import unittest.mock
 import urllib.error
 from datetime import datetime, timezone
 from pathlib import Path
-from unittest import mock
 
 from ctx import autonomy, models, spend
 
@@ -63,12 +63,19 @@ class TestSpendCapAndQuota(unittest.TestCase):
             hdrs=hdrs,
             fp=io.BytesIO(b'{"error":{"code":"insufficient_quota","message":"quota exceeded"}}'),
         )
-        with mock.patch.object(models._OPENER, "open", side_effect=err):
+        with unittest.mock.patch.object(models._OPENER, "open", side_effect=err):
             with self.assertRaises(models.QuotaExceededError) as caught:
                 models._post("https://api.example.com/v1/chat/completions", {}, {}, "", 5)
         self.assertEqual(caught.exception.status_code, 429)
         self.assertEqual(caught.exception.retry_after, "30")
         self.assertIn("retry-after=30", str(caught.exception))
+
+    def test_compute_cost_usd_supports_mtok_keys(self):
+        usd = spend.compute_cost_usd(
+            1_000_000, 500_000,
+            settings={"input_price_per_mtok": 3.0, "output_price_per_mtok": 15.0},
+        )
+        self.assertAlmostEqual(usd, 10.5, places=4)
 
 
 if __name__ == "__main__":
