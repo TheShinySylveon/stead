@@ -936,6 +936,42 @@ document.body.addEventListener("click", async (event) => {
     } catch (err) { if (out) out.textContent = err.message; toast(err.message); }
     return;
   }
+  const doctorFixBtn = event.target.closest("[data-doctor-fix], [data-doctor-preview]");
+  if (doctorFixBtn) {
+    const dryRun = doctorFixBtn.hasAttribute("data-doctor-preview");
+    try {
+      const result = await api("/api/doctor/fix", {
+        method: "POST",
+        body: JSON.stringify({dry_run: dryRun}),
+      });
+      const fixed = result.fixed || [];
+      const parts = [];
+      if (fixed.length) {
+        const verb = dryRun ? "Would fix " : "Fixed ";
+        parts.push(verb + fixed.length + " file(s): " +
+          fixed.slice(0, 4).map(f => f.path + " (" + (f.changes || []).join(", ") + ")").join("; "));
+      } else {
+        parts.push("No safe fixes needed.");
+      }
+      if (result.reindexed) parts.push("Index rebuilt.");
+      const report = result.report || await api("/api/doctor");
+      const problems = (report.errors || []).concat(report.warnings || []);
+      parts.push(problems.length
+        ? problems.length + " remaining: " + problems.slice(0, 4).map(e => e.message).join(" · ")
+        : "No problems found.");
+      toast(fixed.length
+        ? (dryRun ? "Preview: " : "Fixed ") + fixed.length + " file(s)"
+        : "No safe fixes needed");
+      if (!dryRun && (fixed.length || result.reindexed)) await load();
+      const out = document.getElementById("doctor-result");
+      if (out) out.textContent = parts.join(" ");
+    } catch (err) {
+      const out = document.getElementById("doctor-result");
+      if (out) out.textContent = err.message;
+      toast(err.message);
+    }
+    return;
+  }
   if (event.target.closest("[data-search-close]")) { clearSearch(); document.getElementById("q").focus(); return; }
   if (event.target.closest("[data-metrics]")) {
     await loadMetrics();

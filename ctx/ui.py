@@ -1067,6 +1067,11 @@ def rebuild_index(root: Path, *, reset: bool = False) -> dict:
     return {"ok": True, **counts}
 
 
+def doctor_fix(root: Path, *, dry_run: bool = False) -> dict:
+    from ctx import doctor
+    return doctor.fix(root, dry_run=dry_run)
+
+
 def hook_view(root: Path) -> dict:
     from ctx.config import hook_token
     return {"ok": True, "set": bool(hook_token(root))}
@@ -1739,6 +1744,8 @@ def dispatch(root: Path, method: str, path: str, query: dict,
                                     payload.get("version") or "")
         elif path == "/api/init":
             result = rebuild_index(root, reset=bool(payload.get("reset")))
+        elif path == "/api/doctor/fix":
+            result = doctor_fix(root, dry_run=bool(payload.get("dry_run")))
         elif path == "/api/hook":
             result = hook_new(root) if payload.get("create") else hook_view(root)
         elif path == "/api/schedule":

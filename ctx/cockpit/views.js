@@ -908,6 +908,8 @@ function renderSettings() {
       <div style="display:flex;gap:8px;flex-wrap:wrap">
         <button type="button" class="quiet" data-init>Rebuild index</button>
         <button type="button" class="quiet" data-doctor>Run doctor</button>
+        <button type="button" class="quiet" data-doctor-preview>Preview fixes</button>
+        <button type="button" class="quiet" data-doctor-fix>Fix safe issues</button>
       </div>
       <div class="meta" id="doctor-result" style="margin-top:8px"></div>
     </div>

@@ -362,6 +362,10 @@ def build_parser() -> argparse.ArgumentParser:
     init_p.add_argument("--reset", action="store_true",
                         help="drop and recreate all tables including runs and prompt promotions")
     doc = sub.add_parser("doctor", help="lint frontmatter, ids, dates, and relations")
+    doc.add_argument("--fix", action="store_true",
+                     help="safely repair mechanical frontmatter/index drift")
+    doc.add_argument("--dry-run", action="store_true",
+                     help="preview --fix repairs without writing to disk")
     doc.add_argument("--json", action="store_true", help="machine-readable report")
     met = sub.add_parser("metrics", help="dogfood numbers from the build records")
     met.add_argument("--repo", help="only this repo id")
@@ -822,6 +826,10 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "doctor":
         import json as _json
         from ctx import doctor
+        if args.fix:
+            result = doctor.fix(root, dry_run=args.dry_run)
+            print(_json.dumps(result, indent=2) if args.json else doctor.render_fix(result))
+            return 1 if result["report"]["errors"] else 0
         report = doctor.run(root)
         print(_json.dumps(report, indent=2) if args.json else doctor.render(report))
         return 1 if report["errors"] else 0
