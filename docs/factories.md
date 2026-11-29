@@ -100,6 +100,18 @@ the inbox. Each build records its plan and summary under
 document under `context/documents/`. On merge it marks the contribution merged
 and closes linked tasks; the next bundle reads the prior records.
 
+If CI hasn't registered checks on a new PR yet, **Wait for checks** (CLI:
+`--wait`) treats that as pending, not as a passing or failing check. If the
+wait times out or detects a failure after publishing, Stead keeps the PR and
+its build record. Follow the PR link and check the status on GitHub;
+don't rebuild or republish just to see whether CI has finished.
+
+**Stop** (`stead factory stop`) does not interrupt a model request or check
+already running. The builder checks the stop file when that operation returns
+and before publishing. If a push has already started, check GitHub for the
+existing branch or PR before retrying. Use `stead factory start` (or **Start**
+in the cockpit) to lift the stop for future builds.
+
 ### context-maintenance
 
 A triage note for one checkout: inbox notes waiting, relations that point at a
