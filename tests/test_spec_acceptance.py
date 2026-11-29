@@ -6,8 +6,8 @@ import shutil
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
-from unittest import mock
 
 from ctx import cli, commands, db, objects, spec, ui
 
@@ -78,8 +78,23 @@ class SpecAcceptanceTest(unittest.TestCase):
                        "--contribution", self.cid])
         self.assertEqual(rc, 1)
 
+    def test_require_approval_and_domain_separated_hash(self) -> None:
+        # Prose ending in "\n\nacceptance:<cmd>" must never collide with an
+        # approved executable acceptance command.
+        self.assertNotEqual(
+            spec.body_hash("Hello world\n\nacceptance:echo pwn"),
+            spec.body_hash("Hello world", "echo pwn"),
+        )
+        # Approving a spec with acceptance: passes require_approval cleanly.
+        cmd_ok = f'"{sys.executable}" -c "print(\'ok\')"'
+        commands.cmd_contribution_set(self.root, self.cid, acceptance=cmd_ok)
+        spec.approve(self.root, self.cid)
+        found = objects.find(self.root, "contribution", self.cid)
+        assert found is not None
+        spec.require_approval(found[1], found[2])
+
     def test_shared_server_refuses_acceptance_edit_and_execution(self) -> None:
-        with mock.patch("ctx.ui.shared_server", return_value=True):
+        with unittest.mock.patch("ctx.ui.shared_server", return_value=True):
             with self.assertRaisesRegex(ui.UiError, "read-only"):
                 ui.set_contribution(self.root, {"id": self.cid, "acceptance": "echo hi"})
             with self.assertRaisesRegex(ui.UiError, "disabled"):

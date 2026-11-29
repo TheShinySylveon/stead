@@ -255,7 +255,7 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
         from ctx import writeback as writeback_mod
         attempts = writeback_mod.build_failure_attempts(
             root, str(repo_meta.get("id") or ""),
-            spec_approval_mod.body_hash(body))
+            spec_approval_mod.body_hash(body, str(spec.get("acceptance") or "")))
         if attempts:
             raise BuildError(
                 "this spec already had a failed build attempt for its approved "

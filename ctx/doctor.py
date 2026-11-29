@@ -97,7 +97,7 @@ def run(root: Path) -> dict:
                     spec_sha = str(meta.get("spec_sha") or "")
                     if not spec_sha:
                         warnings.append(_issue(relative, "no spec_sha (unapproved)"))
-                    elif spec_sha != _body_hash(body):
+                    elif spec_sha != _body_hash(body, str(meta.get("acceptance") or "")):
                         warnings.append(_issue(
                             relative, "body changed (spec_sha mismatch)"))
     return {"checked": checked, "errors": errors, "warnings": warnings}
@@ -130,12 +130,11 @@ def _issue(path: str, message: str) -> dict:
     return {"path": path, "message": message}
 
 
-def _body_hash(body: str) -> str:
-    """The approval hash `spec_sha` stores: SHA-256 of the stripped body. Reuses
-    the same rule as `ctx.spec.body_hash` so doctor flags exactly what approval
-    would flag."""
-    import hashlib
-    return hashlib.sha256(body.strip().encode("utf-8")).hexdigest()
+def _body_hash(body: str, acceptance: str = "") -> str:
+    """The approval hash `spec_sha` stores. Delegates to `ctx.spec.body_hash`
+    so doctor flags exactly what approval would flag."""
+    from ctx.spec import body_hash
+    return body_hash(body, acceptance)
 
 
 def render(report: dict) -> str:

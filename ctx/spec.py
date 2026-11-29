@@ -32,7 +32,10 @@ def body_hash(body: str, acceptance: str = "") -> str:
     payload = body.strip()
     cmd = (acceptance or "").strip()
     if cmd:
-        payload = f"{payload}\n\nacceptance:{cmd}"
+        # Unambiguous domain-separated, length-prefixed encoding so prose in
+        # body can never collide with an approved executable acceptance command.
+        raw = f"stead-spec-v2\0{len(payload.encode('utf-8'))}\0{payload}\0{cmd}"
+        return hashlib.sha256(raw.encode("utf-8")).hexdigest()
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
@@ -117,10 +120,10 @@ def require_approval(meta: dict, body: str) -> None:
         raise SpecError(
             "this spec is not approved. A person must run "
             "`python -m stead spec approve --contribution ID` after reading it.")
-    if saved != body_hash(body):
+    if saved != body_hash(body, str(meta.get("acceptance") or "")):
         raise SpecError(
-            "the spec body changed since it was approved. Re-read it and run "
-            "`python -m stead spec approve --contribution ID` again.")
+            "the spec body or acceptance command changed since it was approved. "
+            "Re-read it and run `python -m stead spec approve --contribution ID` again.")
 
 
 def is_approved(meta: dict, body: str) -> bool:

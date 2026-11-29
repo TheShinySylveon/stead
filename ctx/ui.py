@@ -1847,12 +1847,13 @@ def set_contribution(root: Path, payload: dict) -> dict:
     return {"ok": True}
 
 
-def run_spec_acceptance(root: Path, contribution: str) -> dict:
+def run_spec_acceptance(root: Path, contribution: str, code_path: str = "") -> dict:
     if shared_server(root):
         raise UiError("on a shared server, running acceptance commands is disabled.")
     from ctx.spec import SpecError, run_acceptance
     try:
-        return run_acceptance(root, contribution)
+        override = Path(code_path).expanduser() if (code_path or "").strip() else None
+        return run_acceptance(root, contribution, code_path=override)
     except SpecError as exc:
         raise UiError(str(exc)) from exc
 
@@ -2273,7 +2274,10 @@ def dispatch(root: Path, method: str, path: str, query: dict,
         elif path == "/api/spec/approve":
             result = approve_spec(root, payload.get("contribution") or "")
         elif path == "/api/spec/acceptance":
-            result = run_spec_acceptance(root, payload.get("contribution") or "")
+            result = run_spec_acceptance(
+                root, payload.get("contribution") or "",
+                code_path=str(payload.get("path") or ""),
+            )
         elif path == "/api/build":
             if payload.get("publish") or payload.get("merge"):
                 _require_confirm(payload, "build publish/merge")

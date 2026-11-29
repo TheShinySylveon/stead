@@ -2021,6 +2021,7 @@ function contributionDetail(data, title, id) {
       </div>
       ${state.snap.shared_server ? "" : `<div class="inline fields" style="margin-top:8px;margin-bottom:0">
         ${field("Acceptance command <span class=\"meta\">optional</span>", `<input type="text" data-set-contrib data-id="${esc(targetId)}" data-field="acceptance" value="${esc(metaFields.acceptance || "")}" placeholder="e.g. python -m unittest tests.test_feature" style="min-width:260px">`)}
+        ${metaFields.acceptance ? field("Checkout path <span class=\"meta\">optional</span>", `<input type="text" data-acceptance-path value="" placeholder="repo code_path" style="min-width:160px">`) : ""}
         ${metaFields.acceptance ? `<button type="button" class="quiet" data-run-acceptance="${esc(targetId)}">Run acceptance</button>` : ""}
       </div>`}
     </details>`;
@@ -2923,7 +2924,11 @@ document.body.addEventListener("click", async (event) => {
   if (runAcc) {
     try {
       runAcc.disabled = true;
-      const res = await api("/api/spec/acceptance", {method: "POST", body: JSON.stringify({contribution: runAcc.dataset.runAcceptance})});
+      const box = runAcc.closest(".fields");
+      const pathInput = box && box.querySelector("[data-acceptance-path]");
+      const payload = {contribution: runAcc.dataset.runAcceptance};
+      if (pathInput && pathInput.value.trim()) payload.path = pathInput.value.trim();
+      const res = await api("/api/spec/acceptance", {method: "POST", body: JSON.stringify(payload)});
       toast(res.ok ? "Acceptance passed (" + res.mode + ")" : "Acceptance failed: " + (res.output || "").slice(0, 120));
     } catch (err) { toast(err.message); }
     finally { runAcc.disabled = false; }
