@@ -137,6 +137,101 @@ def _body_hash(body: str, acceptance: str = "") -> str:
     return body_hash(body, acceptance)
 
 
+def _infer_title(body: str, path: Path) -> str:
+    """Derive a title from the first Markdown H1 heading, or fall back to filename stem."""
+    for line in body.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("# "):
+            heading = stripped[2:].strip().rstrip("#").strip()
+            if heading:
+                return heading
+    return path.stem
+
+
+def fix(root: Path, *, dry_run: bool = False) -> dict:
+    """Safely repair mechanical frontmatter/index drift without altering semantic content.
+
+    Only fills:
+    - missing or blank ``updated:`` -> today's ISO date
+    - missing ``type:`` -> singular type from the object's parent folder
+    - missing ``title:`` -> first ``# Heading`` or filename stem
+    - rebuilds ``state.db`` via ``db.init_db(root)`` (preserving runs) when missing
+      or when any markdown file was repaired (and not ``dry_run``).
+
+    Never alters ``id:``, ``created:``, body text, or broken relations.
+    """
+    from ctx import db
+
+    today = date.today().isoformat()
+    fixed: list[dict] = []
+
+    for otype, folder_name in TYPE_DIRS.items():
+        folder = root / "context" / folder_name
+        if not folder.is_dir():
+            continue
+        for path in sorted(folder.glob("*.md")):
+            relative = path.relative_to(root).as_posix()
+            try:
+                text = path.read_text(encoding="utf-8")
+                meta, body = frontmatter.parse(text)
+            except (OSError, UnicodeDecodeError, ValueError):
+                continue
+            if not meta:
+                continue
+
+            changes: list[str] = []
+            if not str(meta.get("updated") or "").strip():
+                meta["updated"] = today
+                changes.append(f"updated={today}")
+            if not str(meta.get("type") or "").strip():
+                meta["type"] = otype
+                changes.append(f"type={otype}")
+            if not str(meta.get("title") or "").strip():
+                inferred = _infer_title(body, path)
+                meta["title"] = inferred
+                changes.append(f"title={inferred!r}")
+
+            if changes:
+                fixed.append({"path": relative, "changes": changes})
+                if not dry_run:
+                    rendered = frontmatter.dumps(meta, body)
+                    if text.endswith("\n") and not rendered.endswith("\n"):
+                        rendered += "\n"
+                    path.write_text(rendered, encoding="utf-8")
+
+    db_missing = not db.db_path(root).exists()
+    reindexed = False
+    if not dry_run and (db_missing or fixed):
+        try:
+            db.init_db(root)
+            reindexed = True
+        except (KeyError, ValueError, OSError):
+            reindexed = False
+
+    return {
+        "ok": True,
+        "dry_run": dry_run,
+        "fixed": fixed,
+        "reindexed": reindexed,
+        "report": run(root),
+    }
+
+
+def render_fix(result: dict) -> str:
+    lines: list[str] = []
+    prefix = "would fix" if result.get("dry_run") else "fixed"
+    fixed = result.get("fixed") or []
+    if fixed:
+        for item in fixed:
+            lines.append(f"{prefix}   {item['path']}: {', '.join(item['changes'])}")
+    else:
+        lines.append("no safe fixes needed")
+    if result.get("reindexed"):
+        lines.append("reindexed state.db")
+    lines.append(render(result["report"]))
+    return "\n".join(lines)
+
+
 def render(report: dict) -> str:
     lines = [f"checked {report['checked']} objects"]
     for issue in report["errors"]:
