@@ -122,6 +122,7 @@ def _readiness(root: Path, stage: str, meta: dict, body: str, *,
     missing: list[str] = []
     hints: list[str] = []
     fix_action = ""
+    repo_meta = _repo_for(root, meta) if stage in ("approved", "built") else None
 
     if stage == "drafted":
         from ctx import spec as specmod
@@ -131,7 +132,6 @@ def _readiness(root: Path, stage: str, meta: dict, body: str, *,
             fix_action = "approve"
 
     if stage in ("approved", "built"):
-        repo_meta = _repo_for(root, meta)
         raw_code = str((repo_meta or {}).get("code_path") or "").strip()
         if not raw_code:
             missing.append("code_path")
@@ -147,7 +147,11 @@ def _readiness(root: Path, stage: str, meta: dict, body: str, *,
             if not fix_action:
                 fix_action = "repo-settings"
 
-    if stage in ("draft", "approved") and not is_shared:
+    uses_cli_executor = (
+        stage == "approved"
+        and str((repo_meta or {}).get("executor") or "").strip().lower() == "cli"
+    )
+    if stage in ("draft", "approved") and not is_shared and not uses_cli_executor:
         role = "draft" if stage == "draft" else "build"
         if not _has_model(role):
             missing.append("model")
@@ -176,12 +180,13 @@ def _spec_summary(root: Path, meta: dict, body: str) -> dict | None:
     description, criteria = factory.split_spec(body)
     plan = factory.spec_plan(body)
     warnings = list(factory.spec_flags(description, criteria, plan=plan))
-    repo_meta = _repo_for(root, meta)
-    raw_code = str((repo_meta or {}).get("code_path") or "").strip()
-    if raw_code:
-        code = Path(raw_code).expanduser()
-        if code.is_dir():
-            warnings.extend(specmod.plan_flag_warnings(plan, code))
+    if plan and specmod._PLAN_FLAG.search(plan):
+        repo_meta = _repo_for(root, meta)
+        raw_code = str((repo_meta or {}).get("code_path") or "").strip()
+        if raw_code:
+            code = Path(raw_code).expanduser()
+            if code.is_dir():
+                warnings.extend(specmod.plan_flag_warnings(plan, code))
     approved = specmod.is_approved(meta, body)
     stale = bool(meta.get("spec_sha")) and not approved
     return {

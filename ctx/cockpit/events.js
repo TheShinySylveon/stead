@@ -464,7 +464,7 @@ document.body.addEventListener("click", async (event) => {
     const title = approveBuild.dataset.title || id;
     if (!(await confirmDialog({
       title: "Approve spec and start build?",
-      message: "Approve " + title + " (binding its current body hash) and immediately start a model build? It plans, runs checks, and commits to a branch.",
+      message: "Approve " + title + " (binding its current body hash) and immediately start a model build? It plans, runs checks, and commits to a branch. It opens a pull request only if this repo is set to auto-publish — otherwise use Publish.",
       confirmLabel: "Approve & Build",
     }))) return;
     try {

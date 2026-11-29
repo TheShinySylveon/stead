@@ -37,7 +37,8 @@ class UxReadinessApproveTest(unittest.TestCase):
         (self.root / "inbox").mkdir()
         db.init_db(self.root)
 
-    def _write_repo(self, repo_id: str = "repo-app", code_path: str = "") -> None:
+    def _write_repo(self, repo_id: str = "repo-app", code_path: str = "",
+                    extra: dict | None = None) -> None:
         meta = {
             "id": repo_id, "type": "repo", "title": "App",
             "created": "2026-11-29", "updated": "2026-11-29",
@@ -45,6 +46,8 @@ class UxReadinessApproveTest(unittest.TestCase):
         }
         if code_path:
             meta["code_path"] = code_path
+        if extra:
+            meta.update(extra)
         (self.root / "context/repos/app.md").write_text(
             frontmatter.dumps(meta, "# App\n"), encoding="utf-8",
         )
@@ -238,6 +241,37 @@ class UxReadinessApproveTest(unittest.TestCase):
                 ])
         mock_build.assert_not_called()
 
+    def test_pipeline_readiness_cli_executor_does_not_require_model(self) -> None:
+        code_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(code_dir.cleanup)
+        self._write_repo(code_path=code_dir.name, extra={"executor": "cli"})
+        self._write_contrib("contribution-app-issue-1", tags=["feature-spec"])
+        spec.approve(self.root, "contribution-app-issue-1")
+
+        # No model configured, but executor: cli manages its own model calls.
+        snap = ui.snapshot(self.root)
+        card = snap["pipeline"][0]
+        self.assertEqual(card["stage"], "approved")
+        self.assertTrue(card["readiness"]["ready"])
+        self.assertEqual(card["readiness"]["missing"], [])
+
+    def test_object_detail_skips_checkout_scan_when_plan_has_no_cli_flags(self) -> None:
+        code_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(code_dir.cleanup)
+        self._write_repo(code_path=code_dir.name)
+        self._write_contrib("contribution-app-issue-1", tags=["feature-spec"])
+
+        with patch("ctx.spec.plan_flag_warnings", return_value=[]) as mock_scan:
+            ui.object_detail(self.root, "contribution", "contribution-app-issue-1")
+        mock_scan.assert_not_called()
+
+        # When the plan mentions a --flag token, plan_flag_warnings IS invoked.
+        flag_body = VALID_SPEC_BODY + "Use the existing `--verbose` flag in `ctx/cli.py`.\n"
+        self._write_contrib("contribution-app-issue-2", number=2, tags=["feature-spec"], body=flag_body)
+        with patch("ctx.spec.plan_flag_warnings", return_value=[]) as mock_scan2:
+            ui.object_detail(self.root, "contribution", "contribution-app-issue-2")
+        mock_scan2.assert_called_once()
+
     def test_cockpit_html_exposes_readiness_and_approve_build_controls(self) -> None:
         html = ui.render_page()
         for needle in (
@@ -248,6 +282,7 @@ class UxReadinessApproveTest(unittest.TestCase):
             "data-readiness-hint",
             "data-settings-jump",
             "Approve &amp; Build",
+            "only if this repo is set to auto-publish",
         ):
             self.assertIn(needle, html, needle)
 
