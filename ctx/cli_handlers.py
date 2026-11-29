@@ -416,6 +416,7 @@ def _handle_build(args, root: Path) -> int:
     from ctx.agent import (
         BUILD_TIMEOUT_FALLBACK,
         BuildError,
+        BuildModelTimeout,
         build as run_build,
         failure_hint,
     )
@@ -435,7 +436,7 @@ def _handle_build(args, root: Path) -> int:
     except BuildError as exc:
         reason = getattr(exc, "reason", "build") or "build"
         msg = str(exc)
-        if reason != "precondition":
+        if not isinstance(exc, BuildModelTimeout) and reason != "precondition":
             hint = failure_hint(reason, args.contribution)
             if hint and hint not in msg:
                 msg = f"{msg}\nHint: {hint}"
@@ -443,8 +444,7 @@ def _handle_build(args, root: Path) -> int:
     except ModelError as exc:
         raise SystemExit(str(exc)) from exc
     except TimeoutError:
-        hint = failure_hint("timeout", args.contribution)
-        raise SystemExit(f"{BUILD_TIMEOUT_FALLBACK}\nHint: {hint}") from None
+        raise SystemExit(BUILD_TIMEOUT_FALLBACK) from None
     print(f"plan: {result['plan']}")
     print(f"files: {', '.join(result['files'])}")
     print(f"branch: {result['branch']}  commit: {result['commit'][:12]}")

@@ -1,3 +1,27 @@
+function buildPayloadFrom(el, id, overrides = {}) {
+  const payload = {contribution: id};
+  const detail = el && el.closest ? el.closest(".contrib-detail") : null;
+  if (detail) {
+    const opt = (name) => {
+      const input = detail.querySelector('[data-build-options] [name="' + name + '"]');
+      return input && input.value !== "" ? Number(input.value) : undefined;
+    };
+    const chk = (name) => {
+      const input = detail.querySelector('[data-build-options] [name="' + name + '"]');
+      return !!(input && input.checked);
+    };
+    const mm = opt("max_minutes"); if (mm) payload.max_minutes = mm;
+    const ms = opt("max_steps"); if (ms) payload.max_steps = ms;
+    // 0 means "off" for tokens/cost and must reach the server; only an empty field is omitted.
+    const mt = opt("max_tokens"); if (mt !== undefined) payload.max_tokens = mt;
+    const mc = opt("max_cost"); if (mc !== undefined) payload.max_cost = mc;
+    if (chk("resume")) payload.resume = true;
+    if (chk("retry")) payload.retry = true;
+    if (chk("wait")) payload.wait = true;
+  }
+  return Object.assign(payload, overrides);
+}
+
 document.addEventListener("input", (event) => {
   if (event.target.closest("#save-object, #reader #save-spec") && (event.target.tagName === "TEXTAREA" || event.target.tagName === "INPUT")) {
     setReaderDirty(true);
@@ -170,12 +194,14 @@ document.body.addEventListener("click", async (event) => {
     const title = recoveryBuild.dataset.title || cid;
     if (!(await confirmDialog({
       title: isRetry ? "Retry build?" : "Resume build?",
-      message: (isRetry ? "Retry building " : "Resume building ") + title + " with the model?",
+      message: (isRetry ? "Retry building " : "Resume building ") + title +
+        " with the model? It plans, runs checks, and commits to a branch. " +
+        "It opens a pull request only if this repo is set to auto-publish — otherwise use Publish.",
       confirmLabel: isRetry ? "Retry build" : "Resume build",
     }))) return;
     try {
       recoveryBuild.disabled = true;
-      const payload = isRetry ? {contribution: cid, retry: true} : {contribution: cid, resume: true};
+      const payload = buildPayloadFrom(recoveryBuild, cid, isRetry ? {retry: true} : {resume: true});
       const result = await awaitTask("/api/build", payload, isRetry ? "Retry build" : "Resume build", logFor(recoveryBuild));
       const where = result && result.branch ? "Built on " + result.branch : "Build finished";
       state.results[cid] = { ok: true, text: result && result.published
@@ -186,6 +212,13 @@ document.body.addEventListener("click", async (event) => {
       await closeReader(true);
     } catch (err) {
       toast(err.message);
+      try {
+        await load();
+        const reader = document.getElementById("reader");
+        if (reader && reader.open && state.readerObj && state.readerObj.type === "contribution") {
+          await openReader(state.readerObj.type, state.readerObj.id);
+        }
+      } catch {}
     } finally {
       recoveryBuild.disabled = false;
     }
@@ -539,26 +572,7 @@ document.body.addEventListener("click", async (event) => {
           message: "Build " + title + " with the model? It plans, runs checks, and commits to a branch. It opens a pull request only if this repo is set to auto-publish — otherwise use Publish.",
           confirmLabel: "Start build",
         }))) return;
-        const payload = {contribution: id};
-        const detail = actionBtn.closest(".contrib-detail");
-        if (detail) {
-          const opt = (name) => {
-            const el = detail.querySelector('[data-build-options] [name="' + name + '"]');
-            return el && el.value !== "" ? Number(el.value) : undefined;
-          };
-          const chk = (name) => {
-            const el = detail.querySelector('[data-build-options] [name="' + name + '"]');
-            return !!(el && el.checked);
-          };
-          const mm = opt("max_minutes"); if (mm) payload.max_minutes = mm;
-          const ms = opt("max_steps"); if (ms) payload.max_steps = ms;
-          // 0 means "off" for tokens/cost and must reach the server; only an empty field is omitted.
-          const mt = opt("max_tokens"); if (mt !== undefined) payload.max_tokens = mt;
-          const mc = opt("max_cost"); if (mc !== undefined) payload.max_cost = mc;
-          if (chk("resume")) payload.resume = true;
-          if (chk("retry")) payload.retry = true;
-          if (chk("wait")) payload.wait = true;
-        }
+        const payload = buildPayloadFrom(actionBtn, id);
         const result = await awaitTask("/api/build", payload, "Build", logFor(actionBtn));
         const where = result && result.branch ? "Built on " + result.branch : "Build finished";
         if (result && result.published) {

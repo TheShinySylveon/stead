@@ -6,7 +6,7 @@ import argparse
 import tempfile
 import unittest
 from pathlib import Path
-from unittest import mock
+from unittest.mock import patch
 
 from ctx import agent, cli_handlers, commands, db, frontmatter, spec, ui, ui_snapshot, writeback
 
@@ -130,8 +130,8 @@ class FailureRecoveryTests(unittest.TestCase):
                 max_tokens=None,
                 max_cost=None,
             )
-            with mock.patch("ctx.autonomy.repo_auto_publish", return_value=False), \
-                 mock.patch("ctx.agent.build", side_effect=agent.BuildError("timed out", reason="timeout")):
+            with patch("ctx.autonomy.repo_auto_publish", return_value=False), \
+                 patch("ctx.agent.build", side_effect=agent.BuildError("timed out", reason="timeout")):
                 with self.assertRaises(SystemExit) as ctx_exc:
                     cli_handlers._handle_build(args, root)
             msg = str(ctx_exc.exception)
