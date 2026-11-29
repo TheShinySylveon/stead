@@ -7,7 +7,8 @@ size (lines added + removed), and combines that with human acceptance (either
 from the fixture or from recorded ``build-record`` rubric verdicts in
 ``context/documents/``).
 
-No network access and no remote GitHub writes ever occur during replay.
+Fixture checks run on the host with a scrubbed environment via
+``safety.run_checks`` (so fixture commands themselves are not network-isolated).
 """
 
 from __future__ import annotations
@@ -219,6 +220,6 @@ def run_pipeline_evals(root: Path, factory_name: str = "feature-builder", *,
         out_path = out_dir / f"{stamp}.json"
         out_path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
         report["saved"] = out_path.relative_to(root.resolve()).as_posix()
-    except OSError:
-        pass  # best-effort report persistence; in-memory report still returned
+    except OSError as exc:
+        raise PipelineEvalError(f"could not save pipeline eval report: {exc}") from exc
     return report
