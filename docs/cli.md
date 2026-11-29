@@ -9,8 +9,13 @@ python -m stead --help
 python -m stead <command> --help
 ```
 
-`--root` defaults to the current directory. Point it at a checkout if you are
-not standing in one.
+Run the Python module from the app checkout. `--root` is the data folder,
+not the location of the app. For a new local setup, [create a separate
+workspace](getting-started.md#install) and pass its absolute path before the
+subcommand, for example `python3 -m stead --root "$HOME/Stead Workspace" ui`.
+Use that same root for other commands such as `init` and `task list`. If you
+omit `--root`, the current directory is used, as before. The commands below
+omit the flag for brevity.
 
 ## First run and setup
 

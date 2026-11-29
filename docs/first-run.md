@@ -1,13 +1,12 @@
 # First run
 
-A fresh checkout has no projects. Stead notices that and shows Welcome
-instead of the normal cockpit.
+An empty workspace has no projects, so Stead shows Welcome instead of the
+normal cockpit. Follow [Install](getting-started.md#install) to create a
+workspace outside the app checkout. Run Stead from the app checkout and use
+the same `--root` path for the cockpit and terminal commands. If you already
+have a workspace, use its existing root rather than creating a new one.
 
 ## In the browser
-
-```bash
-python -m stead ui
-```
 
 On this computer the server binds to `127.0.0.1` only. The first page asks
 for three things:
@@ -20,7 +19,7 @@ for three things:
      once. It only opens the door until the first person has an account.
      This window does not open the port.
 
-**Create workspace** writes:
+**Create workspace** writes these files under your `--root` directory:
 
 - `context/projects/<slug>.md` — the project.
 - `context/repos/<slug>.md` — a repo record linked to that project.
@@ -31,13 +30,16 @@ for three things:
 
 Then the normal cockpit opens on this computer. Nothing was posted.
 
-The same step from a terminal:
+The same step from a terminal (Linux examples; on Windows use the launcher
+and workspace path from the Windows section below):
 
 ```bash
-python -m stead welcome --title "My Project"
-python -m stead welcome --title "My Project" --url https://github.com/owner/name
-python -m stead welcome --title "Team notes" --deployment multi
+python3 -m stead --root "$HOME/Stead Workspace" init
+python3 -m stead --root "$HOME/Stead Workspace" welcome --title "My Project"
+python3 -m stead --root "$HOME/Stead Workspace" welcome --title "My Project" --url https://github.com/owner/name
 ```
+
+For a shared server, see [Deploy](deploy.md) before using `--deployment multi`.
 
 `--deployment` is `single` (default) or `multi`. Multi prints the access
 token once and tells you to start Docker. After the first
@@ -64,14 +66,16 @@ If `py` is missing or selects an older version, try `python --version`.
 If it opens Microsoft Store instead of printing a version, install a supported
 Python first. Stead itself needs no package install.
 
-Use one of these launch commands, according to which version check worked:
+For a new workspace, run `init` once as shown in [Install](getting-started.md#install)
+before opening the cockpit. Use one of these launch commands, according to
+which version check worked:
 
 ```powershell
-py -3 -m stead ui
+py -3 -m stead --root "$HOME\Stead Workspace" ui
 ```
 
 ```powershell
-python -m stead ui
+python -m stead --root "$HOME\Stead Workspace" ui
 ```
 
 Leave PowerShell open. Stead opens the browser; if it doesn't, open the address
@@ -79,11 +83,11 @@ printed in PowerShell. If Stead says the port is in use or unavailable, retry
 with a different port, for example:
 
 ```powershell
-py -3 -m stead ui --port 8766
+py -3 -m stead --root "$HOME\Stead Workspace" ui --port 8766
 ```
 
 ```powershell
-python -m stead ui --port 8766
+python -m stead --root "$HOME\Stead Workspace" ui --port 8766
 ```
 
 Use the newly printed address. Changing ports doesn't move your notes.
@@ -94,15 +98,16 @@ Use the newly printed address. Changing ports doesn't move your notes.
    should see the regular navigation.
 2. Go to **Tasks**. In the **Add a new task…** field, type `Check saved task`,
    select your project, and click **Add task**. Confirm the task appears. Its
-   Markdown is in `context\tasks\check-saved-task.md` in this checkout.
+   Markdown is at `context\tasks\check-saved-task.md` inside **Stead Workspace**,
+   not the app checkout.
 3. Press **Ctrl+C** in the PowerShell window running Stead. Once the prompt
    returns, repeat the command that worked, including any alternate port.
    If Ctrl+C doesn't return the prompt, close only that PowerShell window,
    open a new one, and return to the same checkout before restarting.
 4. Open or refresh the printed address and go to **Tasks**. Expect the regular
    navigation, not Welcome, and the task you saved. If you see Welcome, check
-   that you launched Stead from the same checkout rather than recreating the
-   project.
+   that the command still points to your existing `--root` rather than
+   recreating the project.
 
 ## After the first project
 
@@ -114,7 +119,7 @@ Use the newly printed address. Changing ports doesn't move your notes.
 | The Spec Kit rules | [Spec Kit](spec-kit-workflow.md) |
 
 ```bash
-python -m stead onboard --title "My App" --kind own --method spec-kit \
+python3 -m stead --root "$HOME/Stead Workspace" onboard --title "My App" --kind own --method spec-kit \
     --path /path/to/the/code
 ```
 
