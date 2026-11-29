@@ -11,6 +11,7 @@ from __future__ import annotations
 import contextlib
 import contextvars
 import email
+import errno
 import io
 import json
 import os
@@ -2690,7 +2691,15 @@ def make_server(root: Path, host: str | None = None, port: int | None = None,
             "multi-user mode needs a person account, or an access token until "
             "the first account exists")
     ensure_index(root)
-    httpd = CockpitServer(root, (bind, listen_port), secrets.token_urlsafe(24))
+    try:
+        httpd = CockpitServer(root, (bind, listen_port), secrets.token_urlsafe(24))
+    except OSError as exc:
+        # Windows can report access denied for a port held with an exclusive bind.
+        if exc.errno != errno.EADDRINUSE and getattr(exc, "winerror", None) not in (10013, 10048):
+            raise
+        raise SystemExit(
+            f"Stead could not listen on {bind}:{listen_port}: the port is in use or unavailable. "
+            "Run the same command with a different --port value.") from None
     httpd.deployment = cfg["deployment"]
     httpd.access_token = cfg["access_token"]
     httpd.sessions = {}

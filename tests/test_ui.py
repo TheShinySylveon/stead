@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import errno
 import json
+import socket
 import threading
 import unittest
 import urllib.error
 import urllib.request
 from pathlib import Path
+from unittest import mock
 
 from ctx import cli, db, frontmatter, ui
 
@@ -29,6 +32,36 @@ def make_root(base: Path) -> Path:
         "Draft a weekly status update from the bundle below.\n", encoding="utf-8")
     (root / "inbox/README.md").write_text("# Inbox\n", encoding="utf-8")
     return root
+
+
+class CockpitStartupTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = __import__("tempfile").TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = make_root(Path(self._tmp.name))
+
+    def test_occupied_port_reports_retry_for_same_workspace(self) -> None:
+        with socket.socket() as occupied:
+            if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+                occupied.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+            occupied.bind(("127.0.0.1", 0))
+            occupied.listen()
+            port = occupied.getsockname()[1]
+            with self.assertRaises(SystemExit) as error:
+                cli.main(["--root", str(self.root), "ui", "--no-browser", "--port", str(port)])
+            self.assertIn(f"127.0.0.1:{port}", str(error.exception))
+            self.assertIn("--port", str(error.exception))
+            with ui.make_server(self.root, "127.0.0.1", 0) as retry:
+                self.assertNotEqual(retry.server_address[1], port)
+                self.assertEqual(retry.root, self.root)
+                self.assertTrue((retry.root / "context/projects/demo.md").is_file())
+
+    def test_unrelated_startup_error_is_not_reported_as_port_conflict(self) -> None:
+        error = PermissionError(errno.EACCES, "test access denied")
+        with (mock.patch.object(ui, "CockpitServer", side_effect=error),
+              self.assertRaises(PermissionError) as caught):
+            ui.make_server(self.root, "127.0.0.1", 0)
+        self.assertIs(caught.exception, error)
 
 
 class UiTestCase(unittest.TestCase):

@@ -56,6 +56,53 @@ login. See [Deploy](deploy.md).
 
 Those belong to later steps.
 
+## Windows: save a task and reopen it
+
+In PowerShell, from the Stead checkout, run `git --version` and
+`py -3 --version` to check your setup. You need Python 3.11 or newer.
+If `py` is missing or selects an older version, try `python --version`.
+If it opens Microsoft Store instead of printing a version, install a supported
+Python first. Stead itself needs no package install.
+
+Use one of these launch commands, according to which version check worked:
+
+```powershell
+py -3 -m stead ui
+```
+
+```powershell
+python -m stead ui
+```
+
+Leave PowerShell open. Stead opens the browser; if it doesn't, open the address
+printed in PowerShell. If Stead says the port is in use or unavailable, retry
+with a different port, for example:
+
+```powershell
+py -3 -m stead ui --port 8766
+```
+
+```powershell
+python -m stead ui --port 8766
+```
+
+Use the newly printed address. Changing ports doesn't move your notes.
+
+1. In **Welcome**, name a project, leave the GitHub URL blank, keep **This
+   computer** selected, and click **Start**. Click **Continue on this computer**
+   if shown. You should see the regular navigation.
+2. Go to **Tasks** → **Add a task**. Type `Check saved task`, select your
+   project, and click **Add task**. Confirm the task appears. Its Markdown is
+   in `context\tasks\check-saved-task.md` in this checkout.
+3. Press **Ctrl+C** in the PowerShell window running Stead. Once the prompt
+   returns, repeat the command that worked, including any alternate port.
+   If Ctrl+C doesn't return the prompt, close only that PowerShell window,
+   open a new one, and return to the same checkout before restarting.
+4. Open or refresh the printed address and go to **Tasks**. Expect the regular
+   navigation, not Welcome, and the task you saved. If you see Welcome, check
+   that you launched Stead from the same checkout rather than recreating the
+   project.
+
 ## After the first project
 
 | Want | Where |
