@@ -76,7 +76,7 @@ def list_pipeline_cases(root: Path, factory_name: str = "feature-builder") -> li
             raise PipelineEvalError(f"invalid pipeline eval {path.name}: {exc}") from exc
         if not isinstance(data, dict) or not data.get("id"):
             raise PipelineEvalError(f"pipeline eval {path.name} missing id")
-        data["_path"] = path.relative_to(root).as_posix()
+        data["_path"] = path.relative_to(root.resolve()).as_posix()
         cases.append(data)
     return cases
 
