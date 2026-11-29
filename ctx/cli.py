@@ -854,9 +854,73 @@ def main(argv: list[str] | None = None) -> int:
 
     from ctx import cli_handlers as handlers
     if args.command == "model":
-        shown = handlers._handle_model(args, root)
-        if isinstance(shown, int):
-            return shown
+        from ctx import models
+        try:
+            if args.sub == "test":
+                result = models.test_model(root, prompt=args.prompt,
+                                           timeout=max(1, args.timeout))
+                print(f"ok: {result['provider']} {result['name']} @ {result['base_url']}")
+                print(f"latency: {result['ms']} ms")
+                print(f"reply: {result['reply']}")
+                return 0
+            if args.sub == "list":
+                result = models.list_models(root)
+                print(f"{result['provider']} @ {result['base_url']}")
+                for mid in result["models"]:
+                    print(f"  {mid}")
+                if not result["models"]:
+                    print("  (none)")
+                return 0
+            if args.sub == "set":
+                shown = models.set_model(
+                    root, provider=args.provider, name=args.name,
+                    base_url=args.base_url or "", api_key=args.key,
+                    api_key_env=args.key_env,
+                    block="reviewer" if args.review else "model",
+                    input_price=args.input_price,
+                    output_price=args.output_price,
+                    call_timeout=args.call_timeout,
+                    context=getattr(args, "context", None))
+                if args.review:
+                    print("reviewer model saved in stead.json (gitignored). "
+                          "It falls back to the builder model when unset.")
+                    return 0
+                print("model saved in stead.json (gitignored). The key was not printed.")
+            if args.sub == "profiles":
+                view = models.profiles_view(root)
+                for role in models.MODEL_ROLES:
+                    print(f"{role}: {view['roles'][role] or '(default)'}")
+                for name, p in view["profiles"].items():
+                    key = "set" if p["key_set"] else "not set"
+                    print(f"profile {name}: {p['provider']} {p['name']} "
+                          f"@ {p['base_url'] or '(preset)'} (key {key})")
+                if not view["profiles"]:
+                    print("(no saved profiles)")
+                return 0
+            if args.sub == "add":
+                models.add_model(root, args.profile, provider=args.provider,
+                                 name=args.name, base_url=args.base_url or "",
+                                 api_key=args.key, api_key_env=args.key_env,
+                                 input_price=args.input_price,
+                                 output_price=args.output_price,
+                                 call_timeout=args.call_timeout,
+                                 context=getattr(args, "context", None))
+                print(f"profile {args.profile} saved in stead.json (gitignored). "
+                      "Bind it with `stead model role <job> <profile>`.")
+                return 0
+            if args.sub == "remove":
+                models.remove_model(root, args.profile)
+                print(f"profile {args.profile} removed")
+                return 0
+            if args.sub == "role":
+                profile = "" if args.profile == "-" else args.profile
+                models.set_role(root, args.role, profile)
+                print(f"{args.role} -> {profile or '(default)'}")
+                return 0
+            else:
+                shown = models.public_model(root)
+        except models.ModelError as exc:
+            raise SystemExit(str(exc)) from exc
         print(f"provider: {shown['provider'] or '(none)'}")
         print(f"model: {shown['name'] or '(none)'}")
         print(f"base_url: {shown['base_url'] or '(none)'}")
