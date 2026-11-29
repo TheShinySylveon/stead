@@ -116,12 +116,37 @@ class BuildError(Exception):
 
     Reasons: precondition (nothing was built), infrastructure (the model could
     not be reached), protocol (the model broke the action protocol), gate
-    (protected path), checks, budget, tamper (checks changed things), build.
+    (protected path), checks, budget, timeout, tamper (checks changed things), build.
     """
 
     def __init__(self, message: str, reason: str = "build"):
         super().__init__(message)
         self.reason = reason
+
+
+BUILD_TIMEOUT_FALLBACK = (
+    "the build timed out. Check the build log and any existing draft PR before retrying."
+)
+
+
+class BuildModelTimeout(BuildError):
+    """A timeout from a Build model call with known connection settings."""
+
+    def __init__(self, seconds: int, profile: str):
+        if profile:
+            connection = f"Build profile '{profile}'"
+            settings = "Settings → Model profiles & role bindings"
+            command = f"stead model add {profile} ... --call-timeout SECONDS"
+        else:
+            connection = "the default Build model"
+            settings = "Settings → Default model"
+            command = "stead model set ... --call-timeout SECONDS"
+        super().__init__(
+            f"the request to {connection} hit its {seconds}s call timeout. "
+            f"Raise the limit in {settings} or with `{command}`, or use a faster model. "
+            "Then use Retry in the cockpit or `stead build ... --retry`.",
+            reason="timeout",
+        )
 
 
 class PublishedChecksError(BuildError):
@@ -339,26 +364,40 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
                 "input_price_per_mtok and output_price_per_mtok must be numbers "
                 "(repo frontmatter)", reason="precondition") from exc
         if responder is None:
+            from urllib.error import URLError
+
             from ctx import models
             settings = models.resolve(root, "build")
             prompt_budget = _prompt_budget(settings)
+            call_timeout = settings["call_timeout"]
+            profile = settings["profile"]
+
+            def complete(prompt, **kwargs):
+                try:
+                    return models.complete(prompt, settings, timeout=call_timeout,
+                                           usage=usage, **kwargs)
+                except TimeoutError:
+                    raise BuildModelTimeout(call_timeout, profile) from None
+                except models.ModelError as exc:
+                    # urllib wraps a connection timeout in URLError; `_post`
+                    # preserves it as the cause of ModelError.
+                    cause = exc.__cause__
+                    if isinstance(cause, URLError) and isinstance(cause.reason, TimeoutError):
+                        raise BuildModelTimeout(call_timeout, profile) from None
+                    raise
 
             def responder(prompt):
                 if responder._plain:
-                    return models.complete(prompt, settings, timeout=settings["call_timeout"],
-                                           usage=usage)
+                    return complete(prompt)
                 try:
-                    return models.complete(prompt, settings, timeout=settings["call_timeout"],
-                                           usage=usage,
-                                           response_format=_ACTION_RESPONSE_FORMAT)
+                    return complete(prompt, response_format=_ACTION_RESPONSE_FORMAT)
                 except models.ModelError as exc:
                     # A server that does not support structured output rejects
                     # it with a 400 naming `response_format`. Retry once without
                     # it and remember to skip it for the rest of the build.
                     if "response_format" in str(exc):
                         responder._plain = True
-                        return models.complete(prompt, settings, timeout=settings["call_timeout"],
-                                               usage=usage)
+                        return complete(prompt)
                     raise
 
             responder._plain = False

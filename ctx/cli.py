@@ -1197,7 +1197,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"pr: {result['pr_url']}")
         return 0
     if args.command == "build":
-        from ctx.agent import BuildError, build as run_build
+        from ctx.agent import BUILD_TIMEOUT_FALLBACK, BuildError, build as run_build
         from ctx.autonomy import repo_auto_publish
         from ctx.models import ModelError
         do_publish = bool(args.publish) or repo_auto_publish(root, args.contribution)
@@ -1213,14 +1213,8 @@ def main(argv: list[str] | None = None) -> int:
                                progress=lambda line: print(line, file=sys.stderr, flush=True))
         except (BuildError, ModelError) as exc:
             raise SystemExit(str(exc)) from exc
-        except TimeoutError as exc:
-            from ctx import models as models_mod
-            seconds = models_mod.public_model(root)["call_timeout"]
-            raise SystemExit(
-                f"the model did not reply within {seconds}s, so the build stopped. "
-                "The failure is recorded. Raise the limit with "
-                "`stead model set ... --call-timeout SECONDS` or use a faster model, "
-                "then re-run with --retry (a timeout uses the spec's attempt).") from exc
+        except TimeoutError:
+            raise SystemExit(BUILD_TIMEOUT_FALLBACK) from None
         print(f"plan: {result['plan']}")
         print(f"files: {', '.join(result['files'])}")
         print(f"branch: {result['branch']}  commit: {result['commit'][:12]}")

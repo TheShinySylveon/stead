@@ -1010,8 +1010,12 @@ class AttemptGateTest(BuildFixture):
         self.assertNotIn(str(wt), _git(self.code, "worktree", "list"))
 
     def test_model_timeout_after_edit_leaves_checkout_clean_and_allows_retry(self) -> None:
-        from ctx import publish, writeback
+        from ctx import models, publish, writeback
 
+        models.set_model(self.root, provider="ollama", name="legacy", call_timeout=300)
+        models.add_model(self.root, "hosted-build", provider="openai", name="test-model",
+                         api_key="synthetic-test-secret", call_timeout=60)
+        models.set_role(self.root, "build", "hosted-build")
         contribution = "contribution-me-app-issue-42"
         base = _git(self.code, "rev-parse", "HEAD")
         replies = [
@@ -1019,14 +1023,26 @@ class AttemptGateTest(BuildFixture):
             {"action": "write", "path": "app.py", "content": "print('new')\n"},
             {"action": "finish", "summary": "Updated greeting."},
         ]
+        def answer(reply):
+            return {"choices": [{"message": {"content": json.dumps(reply)}}]}
+
         with (mock.patch.object(publish, "publish") as opened,
-              self.assertRaisesRegex(TimeoutError, "hosted read timed out")):
-            agent.build(self.root, contribution, publish=True, responder=mock.Mock(side_effect=[
-                json.dumps(replies[0]), json.dumps(replies[1]), TimeoutError("hosted read timed out"),
-            ]))
+              mock.patch.object(models, "_post", side_effect=[
+                  answer(replies[0]), answer(replies[1]), TimeoutError("synthetic-test-secret"),
+              ]) as post,
+              self.assertRaises(agent.BuildError) as caught):
+            agent.build(self.root, contribution, publish=True)
+        message = str(caught.exception)
+        self.assertIn("60s", message)
+        self.assertIn("stead model add hosted-build", message)
+        self.assertNotIn("300s", message)
+        self.assertNotIn("synthetic-test-secret", message)
+        self.assertEqual([call.args[-1] for call in post.call_args_list], [60, 60, 60])
         opened.assert_not_called()
-        _path, record, _body = writeback._latest_record(self.root, contribution)
+        _path, record, body = writeback._latest_record(self.root, contribution)
         self.assertEqual(record["outcome"], "failed")
+        self.assertEqual(record["reason"], "timeout")
+        self.assertNotIn("synthetic-test-secret", body)
         self.assertEqual(_git(self.code, "rev-parse", "HEAD"), base)
         self.assertEqual(_git(self.code, "status", "--porcelain"), "")
         self.assertEqual(_git(self.code, "worktree", "list", "--porcelain").count("worktree "), 1)
@@ -1528,6 +1544,35 @@ class ContextWiringTest(BuildFixture):
             result = agent.build(self.root, "contribution-me-app-issue-42")
         self.assertTrue(result["ok"])
         self.assertEqual(timeouts, [900, 900, 900])
+
+    def test_legacy_build_timeout_during_plain_response_fallback(self) -> None:
+        from ctx import models
+
+        models.set_model(self.root, provider="ollama", name="legacy", call_timeout=450)
+        with (mock.patch.object(models, "complete", side_effect=[
+                  models.ModelError("response_format is unsupported"), TimeoutError(),
+              ]) as complete,
+              self.assertRaises(agent.BuildError) as caught):
+            agent.build(self.root, "contribution-me-app-issue-42")
+        message = str(caught.exception)
+        self.assertIn("450s", message)
+        self.assertIn("Settings → Default model", message)
+        self.assertIn("stead model set", message)
+        self.assertEqual(complete.call_count, 2)
+        self.assertNotIn("response_format", complete.call_args.kwargs)
+
+    def test_build_reports_wrapped_connection_timeout(self) -> None:
+        from urllib.error import URLError
+
+        from ctx import models
+
+        models.set_model(self.root, provider="ollama", name="legacy", call_timeout=45)
+        with (mock.patch.object(models._OPENER, "open",
+                                side_effect=URLError(TimeoutError("connect timed out"))),
+              self.assertRaises(agent.BuildModelTimeout) as caught):
+            agent.build(self.root, "contribution-me-app-issue-42")
+        self.assertIn("45s", str(caught.exception))
+        self.assertEqual(caught.exception.reason, "timeout")
 
     def test_build_prompt_includes_the_approved_spec_and_context(self) -> None:
         from ctx import spec as spec_approval, writeback
