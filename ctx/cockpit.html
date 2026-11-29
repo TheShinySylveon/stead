@@ -618,13 +618,14 @@ function setMobileNav(open) {
   if (sidebar) sidebar.classList.toggle("nav-open", open);
   if (toggle) toggle.setAttribute("aria-expanded", String(open));
 }
-async function go(view) {
-  if (!VALID_VIEWS.has(view)) return;
+async function go(view, { reposTab } = {}) {
+  if (!VALID_VIEWS.has(view)) return false;
   const changed = view !== state.view;
   if (!(await closeReader(false))) {
     if (location.hash !== "#" + state.view) history.replaceState(null, "", "#" + state.view);
-    return;
+    return false;
   }
+  if (view === "repos" && reposTab) state.reposTab = reposTab;
   state.view = view;
   state.settingsToken = "";
   setMobileNav(false);
@@ -637,6 +638,7 @@ async function go(view) {
   }
   // A new view is a new page: put focus on its heading so it is announced.
   if (changed) document.getElementById("title").focus({ preventScroll: true });
+  return true;
 }
 
 function when(value) {
@@ -763,7 +765,7 @@ function paletteItems(query) {
   };
   for (const [id, label] of VIEWS) add(label, "Go to section", "View", () => go(id));
   add("Sync GitHub", "Refresh read-only PRs and issues", "Action", async () => {
-    await go("repos");
+    if (!(await go("repos", { reposTab: "pipeline" }))) return;
     const btn = document.querySelector('[data-sync="0"]');
     if (btn) btn.click();
   });
@@ -778,15 +780,19 @@ function paletteItems(query) {
     if (inp) inp.focus();
   });
   add("Keyboard shortcuts", "Show shortcuts cheatsheet", "Action", () => openShortcuts());
+  const replaceReader = (run) => async () => {
+    if (await closeReader(false)) await run();
+  };
+  const read = (type, id) => replaceReader(() => openReader(type, id));
   for (const r of (s.repos || [])) {
-    add("Configure " + r.title, r.url || r.kind || "Repo settings", "Action", () => openRepoSettings(r.id));
+    add("Configure " + r.title, r.url || r.kind || "Repo settings", "Action", replaceReader(() => openRepoSettings(r.id)));
   }
-  for (const p of (s.projects || [])) add(p.title, p.status || "active", "Project", () => openReader("project", p.id));
-  for (const t of (s.tasks || [])) add(t.title, (t.status || "to-do") + " · " + projectName(t.project), "Task", () => openReader("task", t.id));
-  for (const d of (s.documents || [])) add(d.title, projectName(d.project), "Document", () => openReader("document", d.id));
-  for (const m of (s.meetings || [])) add(m.title, projectName(m.project), "Meeting", () => openReader("meeting", m.id));
-  for (const c of (s.pipeline || [])) add(c.title, repoName(c.repo) + " · #" + c.number, "Pipeline", () => openReader("contribution", c.act_id || c.id));
-  for (const i of (s.inbox || [])) add(i.title || i.name, i.updated || "Inbox", "Inbox", () => openReader("inbox", i.name));
+  for (const p of (s.projects || [])) add(p.title, p.status || "active", "Project", read("project", p.id));
+  for (const t of (s.tasks || [])) add(t.title, (t.status || "to-do") + " · " + projectName(t.project), "Task", read("task", t.id));
+  for (const d of (s.documents || [])) add(d.title, projectName(d.project), "Document", read("document", d.id));
+  for (const m of (s.meetings || [])) add(m.title, projectName(m.project), "Meeting", read("meeting", m.id));
+  for (const c of (s.pipeline || [])) add(c.title, repoName(c.repo) + " · #" + c.number, "Pipeline", read("contribution", c.act_id || c.id));
+  for (const i of (s.inbox || [])) add(i.title || i.name, i.updated || "Inbox", "Inbox", read("inbox", i.name));
   return out.slice(0, 16);
 }
 function renderPaletteList() {
@@ -2414,7 +2420,11 @@ document.body.addEventListener("click", async (event) => {
   if (event.target.closest("#toast-undo")) {
     const fn = toast._undo;
     hideToast();
-    if (fn) await fn();
+    try {
+      if (fn) await fn();
+    } catch (err) {
+      toast("Undo failed: " + err.message);
+    }
     return;
   }
   if (event.target.closest("#nav-toggle")) {
@@ -2457,6 +2467,7 @@ document.body.addEventListener("click", async (event) => {
           prevEl.innerHTML = renderMarkdown((ta && ta.value) || "_Nothing to preview._");
         }
       }
+      readerTab.focus();
     }
     return;
   }
@@ -3655,15 +3666,15 @@ document.getElementById("palette").addEventListener("input", (event) => {
 document.getElementById("palette").addEventListener("keydown", async (event) => {
   const items = state._paletteItems || [];
   if (!items.length) return;
-  if (event.key === "ArrowDown") {
+  const focused = event.target.closest("[data-palette-idx]");
+  if (event.key === "ArrowDown" || event.key === "ArrowUp") {
     event.preventDefault();
-    state.paletteIdx = (state.paletteIdx + 1) % items.length;
+    const current = focused ? Number(focused.dataset.paletteIdx) : state.paletteIdx;
+    const step = event.key === "ArrowDown" ? 1 : -1;
+    state.paletteIdx = (current + step + items.length) % items.length;
     renderPaletteList();
-  } else if (event.key === "ArrowUp") {
-    event.preventDefault();
-    state.paletteIdx = (state.paletteIdx - 1 + items.length) % items.length;
-    renderPaletteList();
-  } else if (event.key === "Enter") {
+    if (focused) event.currentTarget.querySelector(`[data-palette-idx="${state.paletteIdx}"]`).focus();
+  } else if (event.key === "Enter" && event.target.id === "palette-input" && !event.isComposing) {
     event.preventDefault();
     const chosen = items[state.paletteIdx];
     document.getElementById("palette").close();
