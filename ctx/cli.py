@@ -452,6 +452,16 @@ def build_parser() -> argparse.ArgumentParser:
     cs.add_argument("query", help="text to find in titles or bodies")
     cs.add_argument("--repo", help="only this repo id and objects that reference it")
     cs.add_argument("--json", action="store_true", help="machine-readable list")
+    cpub = ctx.add_parser("publish", help="export a repo's opted-in public context to .stead/")
+    cpub.add_argument("--repo", required=True, help="repo id or slug")
+    cpub.add_argument("--dir", dest="target_dir", default=None,
+                      help="optional output directory (defaults to <code_path>/.stead)")
+    ctim = ctx.add_parser("timeline", help="chronological timeline across all context and runs")
+    ctim.add_argument("--since", default="", help="earliest YYYY-MM-DD date")
+    ctim.add_argument("--repo", default="", help="filter to a repo id")
+    ctim.add_argument("--kind", default="", help="filter by type (project, task, document, meeting, repo, contribution, run)")
+    ctim.add_argument("--limit", type=int, default=50, help="max entries (default 50)")
+    ctim.add_argument("--json", action="store_true", help="machine-readable list")
 
     account = sub.add_parser("account", help="shared-server sign-in. Not a login on this computer.").add_subparsers(dest="sub", required=True)
     ac = account.add_parser("add", help="add a person. Prints a password once.")
@@ -996,6 +1006,28 @@ def main(argv: list[str] | None = None) -> int:
             print(_json.dumps(results, indent=2))
         else:
             print(search.render(results, args.query))
+        return 0
+    if args.command == "context" and args.sub == "publish":
+        from ctx.stead_publish import SteadPublishError, publish_stead_dir
+        try:
+            res = publish_stead_dir(root, args.repo, target_dir=args.target_dir)
+        except SteadPublishError as exc:
+            raise SystemExit(str(exc)) from exc
+        print(f"published .stead/ to {res['dir']} ({res['specs']} specs, {res['docs']} opted-in docs)")
+        return 0
+    if args.command == "context" and args.sub == "timeline":
+        import json as _json
+        from ctx.stead_publish import timeline as build_timeline
+        entries = build_timeline(root, since=args.since, repo=args.repo,
+                                 kind=args.kind, limit=args.limit)
+        if args.json:
+            print(_json.dumps(entries, indent=2))
+        else:
+            for item in entries:
+                status = f" [{item['status']}]" if item.get("status") else ""
+                print(f"{item['when'][:10]:10s}  {item['type']:12s}  {item['title']}{status}  ({item['id']})")
+            if not entries:
+                print("(no timeline entries)")
         return 0
     if args.command == "run" and args.sub == "log":
         return cmd_run_log(root, args.factory, args.task, args.prompt_version,

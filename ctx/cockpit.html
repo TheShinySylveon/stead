@@ -1091,6 +1091,12 @@ function renderHome() {
         <div class="section-title">Recent runs${allFiltered.length !== runs.length ? ` (${runs.length} of ${allFiltered.length})` : ""}</div>
         ${runRows || `<div class="empty">${pendingRuns.length ? "Pending runs are in Needs you." : "No factory runs yet."}</div>`}
         ${allFiltered.length > runs.length || state.showAllRuns ? `<button type="button" class="quiet" data-toggle-runs style="margin-top:10px">${state.showAllRuns ? "Show decided only" : `Show all ${allFiltered.length} runs`}</button>` : ""}
+        <div class="section-title">Global timeline</div>
+        ${((s.timeline || []).filter(match).slice(0, 10)).length ? `<div class="list">${(s.timeline || []).filter(match).slice(0, 10).map(item => `
+          <button type="button" class="row" ${item.type === "run" ? `data-run-open="${esc(item.id)}"` : `data-open data-type="${esc(item.type)}" data-id="${esc(item.id)}"`}>
+            <span><strong>${esc(item.title)}</strong><br><small>${esc(TYPE_LABEL[item.type] || item.type)} · ${esc(String(item.when || "").slice(0, 10))}</small></span>
+            ${item.status ? chip(item.status) : ""}
+          </button>`).join("")}</div>` : `<div class="empty">No recent activity yet.</div>`}
       </section>
     </div>`;
 }
@@ -2277,7 +2283,7 @@ function openRepoSettings(repoId) {
       ${field("Require tests", `<select data-set-repo data-id="${esc(r.id)}" data-field="require_tests">${options(["off", "on"], String(r.require_tests || "").toLowerCase() === "false" ? "off" : "on")}</select>`)}
       ${field("Anti-slop gate", `<select data-set-repo data-id="${esc(r.id)}" data-field="slop_gate">${options(["off", "on"], String(r.slop_gate || "").toLowerCase() === "false" ? "off" : "on")}</select>`)}
     </div>
-    ${state.snap.shared_server ? `<p class="meta" style="margin-top:16px">Execution and safety fields are read-only on a shared server.</p>` : `<div class="section-title">Containment &amp; safety</div>${repoSafetyFields(r)}`}`;
+    ${state.snap.shared_server ? `<p class="meta" style="margin-top:16px">Execution and safety fields are read-only on a shared server.</p>` : `<div class="section-title">Containment &amp; safety</div>${repoSafetyFields(r)}<div style="margin-top:12px"><button type="button" class="quiet" data-publish-stead="${esc(r.id)}">Publish .stead/ context</button></div>`}`;
   panel.setAttribute("aria-labelledby", "reader-title");
 }
 async function closeReader(force) {
@@ -2913,6 +2919,16 @@ document.body.addEventListener("click", async (event) => {
       await load();
     } catch (err) { toast(err.message); }
     finally { draftSpec.disabled = false; }
+    return;
+  }
+  const pubStead = event.target.closest("[data-publish-stead]");
+  if (pubStead) {
+    try {
+      pubStead.disabled = true;
+      const result = await api("/api/context/publish", {method: "POST", body: JSON.stringify({repo: pubStead.dataset.publishStead})});
+      toast(`Published .stead/ (${result.specs} specs, ${result.docs} docs)`);
+    } catch (err) { toast(err.message); }
+    finally { pubStead.disabled = false; }
     return;
   }
   const reviewBtn = event.target.closest("[data-review]");
