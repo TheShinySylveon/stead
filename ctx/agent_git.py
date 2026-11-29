@@ -493,9 +493,10 @@ def build_diff(root: Path, contribution_ref: str, *,
                max_bytes: int = DIFF_MAX_BYTES, runner=None) -> dict:
     """Return the committed local git diff for a contribution's build branch.
 
-    Read-only: runs ``git diff --stat`` and ``git diff`` against the repo's
-    default branch with checkout hooks disabled. Caps the diff output at
-    ``max_bytes`` (UTF-8 bytes) and sets ``truncated`` when capped.
+    Read-only: runs ``git diff --no-color --stat`` and ``git diff --no-color``
+    using merge-base triple-dot syntax (``<default>...<branch>``) with checkout
+    hooks disabled. Streams the patch with a bounded read up to ``max_bytes``
+    (UTF-8 bytes) and sets ``truncated`` when capped.
     """
     BuildError = _agent().BuildError
     found = objects.find(root, "contribution", contribution_ref)
@@ -520,17 +521,23 @@ def build_diff(root: Path, contribution_ref: str, *,
         raise BuildError(
             f"build branch {branch} does not exist locally. Run `stead build` first.",
             reason="precondition")
-    stat = _git(run, anchor, ["diff", "--stat", f"{default}..{branch}"]).rstrip()
-    raw_diff = _git(run, anchor, ["diff", f"{default}..{branch}"])
+    diff_range = f"{default}...{branch}"
+    stat = _git(run, anchor, ["diff", "--no-color", "--stat", diff_range]).rstrip()
     limit = max(0, int(max_bytes))
-    encoded = raw_diff.encode("utf-8")
-    truncated = len(encoded) > limit
+    patch_args = ["diff", "--no-color", diff_range]
+    if runner is not None:
+        raw_diff = _git(run, anchor, patch_args)
+        encoded = raw_diff.encode("utf-8")
+        truncated = len(encoded) > limit
+        raw_bytes = encoded[:limit] if truncated else encoded
+    else:
+        raw_bytes, truncated = _git_run_bounded(["git", *patch_args], anchor, limit)
     if truncated:
-        diff = encoded[:limit].decode("utf-8", errors="ignore")
+        diff = raw_bytes.decode("utf-8", errors="ignore")
         if "\n" in diff:
             diff = diff.rsplit("\n", 1)[0] + "\n"
     else:
-        diff = raw_diff
+        diff = raw_bytes.decode("utf-8", errors="replace")
     return {
         "ok": True,
         "branch": branch,
@@ -539,6 +546,56 @@ def build_diff(root: Path, contribution_ref: str, *,
         "diff": diff,
         "truncated": truncated,
     }
+
+
+def _git_run_bounded(argv: list[str], cwd: Path, limit: int) -> tuple[bytes, bool]:
+    """Run git with hooks disabled and read at most ``limit`` bytes from stdout."""
+    BuildError = _agent().BuildError
+    with safety.hooks_disabled() as folder:
+        cmd = safety.disable_hooks(argv, folder)
+        try:
+            proc = subprocess.Popen(
+                cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            )
+        except FileNotFoundError as exc:
+            raise BuildError(f"{argv[0]} is not installed") from exc
+        buf = bytearray()
+        truncated = False
+        stderr_bytes = b""
+        try:
+            assert proc.stdout is not None and proc.stderr is not None
+            target = limit + 1
+            while len(buf) < target:
+                chunk = proc.stdout.read(min(8192, target - len(buf)))
+                if not chunk:
+                    break
+                buf.extend(chunk)
+            if len(buf) > limit:
+                truncated = True
+                del buf[limit:]
+                proc.stdout.close()
+                proc.terminate()
+                try:
+                    proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait()
+                proc.stderr.close()
+            else:
+                stderr_bytes = proc.stderr.read()
+                proc.stdout.close()
+                proc.stderr.close()
+                rc = proc.wait()
+                if rc != 0:
+                    detail = (stderr_bytes or bytes(buf)).decode(
+                        "utf-8", errors="replace").strip()
+                    raise BuildError(detail or f"{argv[0]} failed")
+        except Exception:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+            raise
+        return bytes(buf), truncated
 
 
 def _git(run, code: Path, args: list[str]) -> str:

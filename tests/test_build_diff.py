@@ -92,6 +92,53 @@ class BuildDiffTest(unittest.TestCase):
         self.assertLessEqual(len(res["diff"].encode("utf-8")), 300)
         self.assertIn("hello.py", res["stat"])
 
+    def test_build_diff_uses_merge_base_when_main_advances(self) -> None:
+        self._commit_build_branch()
+        # Advance main after the build branch was created; this unrelated commit
+        # must not appear as a removal in the build branch diff.
+        (self.code / "unrelated.py").write_text("VALUE = 123\n", encoding="utf-8")
+        _git(self.code, "add", "unrelated.py")
+        _git(self.code, "commit", "-m", "advance main")
+
+        res = agent.build_diff(self.root, "contribution-app-issue-42")
+        self.assertTrue(res["ok"])
+        self.assertIn("hello.py", res["stat"])
+        self.assertNotIn("unrelated.py", res["stat"])
+        self.assertNotIn("unrelated.py", res["diff"])
+        self.assertNotIn("VALUE = 123", res["diff"])
+
+    def test_build_diff_disables_ansi_color_codes(self) -> None:
+        self._commit_build_branch()
+        _git(self.code, "config", "color.ui", "always")
+        _git(self.code, "config", "color.diff", "always")
+        res = agent.build_diff(self.root, "contribution-app-issue-42")
+        self.assertTrue(res["ok"])
+        self.assertNotIn("\x1b[", res["stat"])
+        self.assertNotIn("\x1b[", res["diff"])
+        self.assertIn("+    return 'hello world'", res["diff"])
+
+    def test_build_diff_supports_custom_runner(self) -> None:
+        seen: list[list[str]] = []
+
+        def fake_runner(argv, _cwd):
+            seen.append(list(argv))
+            if "branch" in argv:
+                return f"  {self.branch}\n"
+            if "--stat" in argv:
+                return " hello.py | 2 +-\n 1 file changed, 1 insertion(+), 1 deletion(-)\n"
+            return "diff --git a/hello.py b/hello.py\n+new line\n" + ("+pad\n" * 50)
+
+        res = agent.build_diff(self.root, "contribution-app-issue-42",
+                               max_bytes=60, runner=fake_runner)
+        self.assertTrue(res["ok"])
+        self.assertTrue(res["truncated"])
+        self.assertLessEqual(len(res["diff"].encode("utf-8")), 60)
+        diff_calls = [cmd for cmd in seen if "diff" in cmd]
+        self.assertEqual(len(diff_calls), 2)
+        for cmd in diff_calls:
+            self.assertIn("--no-color", cmd)
+            self.assertIn(f"main...{self.branch}", cmd)
+
     def test_build_diff_missing_branch_raises(self) -> None:
         with self.assertRaisesRegex(agent.BuildError, "does not exist locally"):
             agent.build_diff(self.root, "contribution-app-issue-42")
