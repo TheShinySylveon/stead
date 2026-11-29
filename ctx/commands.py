@@ -203,7 +203,8 @@ def cmd_contribution_add(root: Path, title: str, repo: str, kind: str, number: i
 
 def cmd_contribution_set(root: Path, contrib_id: str, state: str | None = None,
                          ci: str | None = None, review: str | None = None,
-                         role: str | None = None, method: str | None = None) -> int:
+                         role: str | None = None, method: str | None = None,
+                         acceptance: str | None = None) -> int:
     db.require_db(root)
     updates = {}
     for label, value, allowed in (("state", state, CONTRIB_STATES),
@@ -215,14 +216,20 @@ def cmd_contribution_set(root: Path, contrib_id: str, state: str | None = None,
             if value not in allowed:
                 raise SystemExit(f"invalid {label} {value!r}; choose from {allowed}")
             updates[label] = value
+    if acceptance is not None:
+        updates["acceptance"] = acceptance.strip()
     if not updates:
         raise SystemExit("nothing to set — pass at least one of "
-                         "--state/--ci/--review/--role/--method")
+                         "--state/--ci/--review/--role/--method/--acceptance")
     found = objects.find(root, "contribution", contrib_id)
     if found is None:
         raise SystemExit(f"contribution not found: {contrib_id!r}")
     path, meta, body = found
-    meta.update(updates)
+    for k, v in updates.items():
+        if k == "acceptance" and v == "":
+            meta.pop("acceptance", None)
+        else:
+            meta[k] = v
     meta["updated"] = date.today().isoformat()
     from ctx.actors import stamp
     stamp(root, meta)
