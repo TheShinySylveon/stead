@@ -142,14 +142,14 @@ def _resolve_review_threads(run, owner_name: str, number, comments: list[dict],
                 resolved += 1
                 continue
             except BuildError:
-                pass
+                pass  # thread could not be resolved via GraphQL; fall back to REST reply
         # Fall back to a reply, which at least marks the thread addressed.
         try:
             run(["gh", "api", "-X", "POST",
                  f"repos/{owner_name}/pulls/{number}/comments/{cid}/replies",
                  "-f", f"body=Addressed in {commit}"], code)
         except BuildError:
-            pass
+            pass  # best-effort reply; commit and push already succeeded
     return resolved
 
 

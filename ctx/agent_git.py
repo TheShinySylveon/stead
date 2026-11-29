@@ -127,7 +127,7 @@ def _unlock(path: Path) -> None:
     try:
         path.unlink()
     except OSError:
-        pass
+        pass  # lock file already removed or inaccessible during best-effort unlock
 
 
 def lock_info(code: Path) -> dict:
@@ -258,7 +258,7 @@ def _clear_started(root: Path, body: str) -> None:
     try:
         _marker_path(root, body).unlink()
     except OSError:
-        pass
+        pass  # marker already removed or missing
 
 
 def _reclaim_stale_started(run, anchor: Path, root: Path, spec: dict,
@@ -292,7 +292,7 @@ def _reclaim_stale_started(run, anchor: Path, root: Path, spec: dict,
     try:
         _git(run, anchor, ["worktree", "prune"])
     except (BuildError, OSError):
-        pass
+        pass  # worktree prune is best-effort cleanup
     from ctx import writeback
     try:
         writeback.record_failure(
@@ -370,7 +370,7 @@ def _remove_path(path: Path) -> None:
         elif path.exists() or path.is_symlink():
             path.unlink()
     except OSError:
-        pass
+        pass  # best-effort removal of stray build leftover
 
 
 def _tracked_files(run, code: Path) -> set[str]:

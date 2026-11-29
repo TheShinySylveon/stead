@@ -6,7 +6,7 @@ independently from snapshot serialization and mutation handlers.
 
 from __future__ import annotations
 
-import email
+import email.policy
 import errno
 import json
 import os
@@ -15,7 +15,6 @@ import ssl
 import threading
 import time
 import webbrowser
-from email import policy
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
@@ -415,7 +414,7 @@ class CockpitHandler(BaseHTTPRequestHandler):
             return
         message = email.message_from_bytes(
             f"Content-Type: {ctype}\r\nMIME-Version: 1.0\r\n\r\n".encode() + raw,
-            policy=policy.default)
+            policy=email.policy.default)
         part = next((item for item in message.iter_parts() if item.get_filename()), None)
         if part is None:
             self._reject(400, "no file in the upload")
@@ -512,7 +511,7 @@ class CockpitHandler(BaseHTTPRequestHandler):
             self._reject(401, "access token required")
             return
         secure_attr = "; Secure" if getattr(self.server, "tls", False) else ""
-        cookie = f"stead_access={token}; HttpOnly; SameSite=Lax; Path=/{secure_attr}"
+        cookie = f"stead_access={expected}; HttpOnly; SameSite=Lax; Path=/{secure_attr}"
         self._send_session(cookie, ctype)
 
     def _session_fields(self, raw: bytes, ctype: str) -> dict:
