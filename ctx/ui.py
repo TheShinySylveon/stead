@@ -417,10 +417,11 @@ def _attention(tasks: list[dict], contribs: list[dict], inbox: list[dict]) -> li
 
 
 def _factories(root: Path, runs: list[dict]) -> list[dict]:
-    from ctx.scaffold import INPUTS, factory_meta
+    from ctx.scaffold import INPUTS, _shipped_factories, factory_meta
     folder = root / "factories"
     if not folder.is_dir():
         return []
+    shipped = _shipped_factories()
     out = []
     for fdir in sorted(p for p in folder.iterdir() if p.is_dir()):
         prompts = []
@@ -436,6 +437,7 @@ def _factories(root: Path, runs: list[dict]) -> list[dict]:
             "name": fdir.name,
             "needs": declared if declared in INPUTS else FACTORY_NEEDS.get(fdir.name, "project"),
             "blurb": str(meta.get("title") or ""),
+            "shipped": fdir.name in shipped,
             "prompts": prompts,
             "evals": evals,
             "recent_runs": recent,
@@ -617,7 +619,7 @@ def snapshot(root: Path, port: int | None = None, session_actor: str = "") -> di
     contribs = _list(root, "contribution")
     pipeline = _pipeline_contribs(root)
     inbox = list_inbox(root)
-    from ctx import writeback
+    from ctx import safety, writeback
     improvements = writeback.list_improvements(root)
     runs = _runs(root)
     projects = _list(root, "project")
@@ -647,6 +649,7 @@ def snapshot(root: Path, port: int | None = None, session_actor: str = "") -> di
         "model": _model_view(root),
         "model_profiles": _profiles_view(root),
         "factory": _factory_defaults(root),
+        "factory_stopped": safety.stopped(root),
         "actor": _current_actor(root),
         "signed_in": session_actor,
         "actors": _list(root, "actor"),
