@@ -676,6 +676,7 @@ def snapshot(root: Path, port: int | None = None, session_actor: str = "") -> di
         "factory": _factory_defaults(root),
         "spend": __import__("ctx.spend", fromlist=["summarize_spend"]).summarize_spend(root),
         "factory_stopped": safety.stopped(root),
+        "timeline": __import__("ctx.stead_publish", fromlist=["timeline"]).timeline(root, limit=30),
         "actor": _current_actor(root),
         "signed_in": session_actor,
         "actors": _list(root, "actor"),
@@ -2032,6 +2033,20 @@ def dispatch(root: Path, method: str, path: str, query: dict,
         if method == "GET" and path == "/api/search":
             return 200, _json(search_objects(root, query.get("q", ""), query.get("repo", ""))), \
                 "application/json; charset=utf-8"
+        if method == "GET" and path == "/api/context/timeline":
+            from ctx.stead_publish import timeline as build_timeline
+            try:
+                lim = int(query.get("limit", "50"))
+            except ValueError:
+                lim = 50
+            entries = build_timeline(
+                root,
+                since=query.get("since", ""),
+                repo=query.get("repo", ""),
+                kind=query.get("kind", ""),
+                limit=lim,
+            )
+            return 200, _json(entries), "application/json; charset=utf-8"
         if method == "GET" and path == "/api/model/profiles":
             from ctx.models import profiles_view
             return 200, _json(profiles_view(root)), "application/json; charset=utf-8"
@@ -2315,6 +2330,13 @@ def dispatch(root: Path, method: str, path: str, query: dict,
             result = watch_now(root, bool(payload.get("build")),
                                publish=bool(payload.get("publish")),
                                merge=bool(payload.get("merge")))
+        elif path == "/api/context/publish":
+            require_local_execution(root)
+            from ctx.stead_publish import SteadPublishError, publish_stead_dir
+            try:
+                result = publish_stead_dir(root, payload.get("repo") or "")
+            except SteadPublishError as exc:
+                raise UiError(str(exc)) from exc
         elif path == "/api/eval/run":
             result = check_evals(root, payload.get("factory") or "")
         elif path == "/api/eval/status":
