@@ -90,6 +90,26 @@ index is not a substitute for your notes or factory run files.
 | `private/` | Gitignored. Shared-server account hashes. Created on the first `account add`. |
 | `docs/` | These pages. |
 
+## Report a problem from the Alpha walkthrough
+
+Use [GitHub Issues](https://github.com/TheShinySylveon/stead/issues) for a
+report you can share publicly. Include the tag or commit, OS and Python
+version, the step that failed, and what you expected instead. If you can,
+reproduce it with a made-up project and task. For a draft PR problem, include
+whether GitHub already shows the PR and its current check status; share a link
+only if the repository is public and safe to identify.
+
+Don't attach your data directory, `stead.json`, `state.db`, factory run
+files, or raw logs. These can contain credentials, notes, or model prompts.
+Remove private repo names, titles, usernames, and paths from any message or
+screenshot. If you can't share a useful public report, contact the person who
+invited you and ask for a private route before sending anything.
+
+For the first-run check, record how long it took to save and reopen the task,
+whether someone had to help, and the first step where you got stuck. If you
+try the optional factory, note any time you had to intervene and whether
+Stead was useful enough to try on a second issue.
+
 ## Tests
 
 From the repository root:

@@ -1009,6 +1009,32 @@ class AttemptGateTest(BuildFixture):
         self.assertTrue(result["ok"])
         self.assertNotIn(str(wt), _git(self.code, "worktree", "list"))
 
+    def test_model_timeout_after_edit_leaves_checkout_clean_and_allows_retry(self) -> None:
+        from ctx import publish, writeback
+
+        contribution = "contribution-me-app-issue-42"
+        base = _git(self.code, "rev-parse", "HEAD")
+        replies = [
+            {"action": "plan", "summary": "Change the greeting."},
+            {"action": "write", "path": "app.py", "content": "print('new')\n"},
+            {"action": "finish", "summary": "Updated greeting."},
+        ]
+        with (mock.patch.object(publish, "publish") as opened,
+              self.assertRaisesRegex(TimeoutError, "hosted read timed out")):
+            agent.build(self.root, contribution, publish=True, responder=mock.Mock(side_effect=[
+                json.dumps(replies[0]), json.dumps(replies[1]), TimeoutError("hosted read timed out"),
+            ]))
+        opened.assert_not_called()
+        _path, record, _body = writeback._latest_record(self.root, contribution)
+        self.assertEqual(record["outcome"], "failed")
+        self.assertEqual(_git(self.code, "rev-parse", "HEAD"), base)
+        self.assertEqual(_git(self.code, "status", "--porcelain"), "")
+        self.assertEqual(_git(self.code, "worktree", "list", "--porcelain").count("worktree "), 1)
+        self.assertFalse(agent.lock_path(self.code).exists())
+        retried = agent.build(self.root, contribution, retry=True, responder=self._responder(replies))
+        self.assertTrue(retried["ok"])
+        self.assertFalse(retried["published"])
+
     def test_a_timeout_is_its_own_failure_class(self) -> None:
         import socket
         self.assertEqual(agent._failure_reason(socket.timeout("t")), "timeout")
