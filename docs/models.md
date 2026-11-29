@@ -74,7 +74,9 @@ In **Settings → Model profiles**, add `Qwen` and `DeepSeek` with provider
 **Custom**, the model IDs and URLs below, and the named key environment
 variables. Bind **Build** and **Draft** to `Qwen`, and **Review** and **Address**
 to `DeepSeek`. If the profiles already exist, only change the role bindings.
-The same setup in the CLI, after setting the two key variables privately:
+The same setup in the CLI, after setting the two key variables privately.
+If you use a separate workspace, insert `--root "<workspace>"` after
+`-m stead` in each command so the cockpit sees the same profiles:
 
 ```bash
 python -m stead model add Qwen --provider custom --name qwen3.8-flash --base-url https://us-east-1.maas.qwencloudapi.com/compatible-mode/v1 --key-env QWEN_API_KEY
@@ -86,11 +88,19 @@ python -m stead model role address DeepSeek
 python -m stead model profiles
 ```
 
-The two endpoints passed connection checks. Qwen drafting has also been used
-in [dogfood](dogfood.md); the hosted build and review combination is still a
-pilot candidate, not a proven default. Review draft PRs yourself and don't
-run automatic review fixes for the pilot. Eval judging is outside the pilot;
-no Judge profile is needed for it.
+The two hosted endpoints passed simple connection checks. Those checks do not
+validate every role. Here is what the pilot rehearsals actually exercised:
+
+| Role | Pilot binding | Evidence and limits |
+| --- | --- | --- |
+| Default / generation | No separate binding | Explicit Build and Draft bindings cover builds and model-generated factory drafts, respectively. Unbound roles can still use existing workspace settings. |
+| Build | Qwen (`qwen3.8-flash`) | Qwen and DeepSeek both passed the same synthetic build fixture with network-disabled container checks. Qwen then opened two correct, green drafts in a disposable repo. |
+| Draft | Qwen | A [dogfood draft](dogfood.md#full-loop-with-a-model-draft-2026-11-27-the-number-that-was-missing) reached merge after a person removed an invented flag and approved the corrected spec. Review every draft. |
+| Review and Address | DeepSeek (`deepseek-v4-pro`) | Separate from Build. Connectivity and the build fixture passed, but neither review reliability nor automatic fixes were validated for the pilot. Review drafts yourself; do not run automatic review fixes. |
+| Judge | Unbound for the pilot | An unbound Judge uses the active Build profile. Eval judging is outside this pilot and was not validated here. |
+
+This is one tested profile setup, not a recommendation to trust either model
+with private code or unattended delivery.
 
 ## Verify it works
 
