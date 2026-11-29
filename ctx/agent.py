@@ -363,7 +363,12 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
             raise BuildError(
                 "input_price_per_mtok and output_price_per_mtok must be numbers "
                 "(repo frontmatter)", reason="precondition") from exc
-        if responder is None:
+        from ctx import executor as exec_mod
+        try:
+            exec_kind, _exec_cmd = exec_mod.validate_executor(repo_meta)
+        except exec_mod.ExecutorError as exc:
+            raise BuildError(str(exc), reason="precondition") from exc
+        if responder is None and exec_kind != "cli":
             from urllib.error import URLError
 
             from ctx import models
@@ -423,6 +428,80 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
         edit_fails: dict[str, int] = {}
         fresh_reads: set[str] = set()
         checks_mode = "none" if ghost or not checks else "host"
+        if exec_kind == "cli":
+            progress_log("running pluggable CLI executor")
+            remaining = max(30, int(deadline - time.monotonic()))
+            ok, exec_out, exec_mode = exec_mod.run_cli_executor(
+                code, prompt, repo_meta, timeout=remaining)
+            progress_log(f"CLI executor finished ({'ok' if ok else 'FAILED'}, {exec_mode})")
+            if not ok:
+                raise BuildError(
+                    f"pluggable CLI executor failed ({exec_mode}): {(exec_out or '').strip()[-800:]}",
+                    reason="build")
+            _verify_git_hygiene(code, git_before)
+            entries = _porcelain(run, code)
+            try:
+                exec_changed, exec_deleted = exec_mod.verify_executor_changes(
+                    entries, base_tracked_cf, repo_meta, ghost=ghost)
+            except exec_mod.ExecutorError as exc:
+                raise BuildError(str(exc), reason="gate") from exc
+            if not exec_changed and not exec_deleted:
+                raise BuildError("pluggable CLI executor made no file changes", reason="build")
+            if checks and not ghost:
+                ok_chk, chk_out, checks_mode = _run_checks(code, checks, repo_meta, deadline)
+                _verify_git_hygiene(code, git_before)
+                if not ok_chk:
+                    raise BuildError(
+                        "checks failed after CLI executor:\n" + (chk_out or "").strip()[-1000:],
+                        reason="checks")
+            for rel_p in exec_changed:
+                _git(run, code, ["add", "--", rel_p])
+            for rel_p in exec_deleted:
+                _git(run, code, ["rm", "-f", "--", rel_p])
+            commit_msg = f"stead: {spec.get('title') or contribution_ref} (cli executor)"
+            _git(run, code, ["commit", "-m", commit_msg])
+            commit_sha = _git(run, code, ["rev-parse", "HEAD"]).strip()
+            result = {
+                "contribution": spec.get("id") or contribution_ref,
+                "branch": branch,
+                "commit": commit_sha,
+                "files": exec_changed,
+                "deleted": exec_deleted,
+                "plan": "Executed by pluggable CLI executor.",
+                "summary": f"CLI executor ({exec_mode}) updated {len(exec_changed)} file(s).",
+                "checks_mode": checks_mode,
+                "executor": "cli",
+                "steps": 1,
+                "elapsed": round(time.monotonic() - started, 1),
+                "published": False,
+                "merged": False,
+            }
+            if publish:
+                from ctx.publish import PublishError, publish as publish_pr
+                try:
+                    opened = publish_pr(root, contribution_ref, code=code)
+                except PublishError as exc:
+                    raise BuildError(f"committed {commit_sha[:12]}, but publish failed: {exc}") from exc
+                result["published"] = True
+                result["pr_url"] = opened["url"]
+                if merge:
+                    from ctx.merge import MergeError, merge as merge_pr
+                    try:
+                        merged = merge_pr(root, contribution_ref, code=code)
+                    except MergeError as exc:
+                        raise BuildError(f"opened {opened['url']}, but merge failed: {exc}") from exc
+                    result["merged"] = bool(merged.get("merged"))
+                    result["merged_url"] = merged.get("url") or opened["url"]
+            run_id = _record_run(root, spec, result, mode="live" if publish else "shadow",
+                                 transcript=[exec_out[-2000:] if exec_out else ""], replies=[])
+            progress_log.finish(root / result["run_dir"])
+            from ctx import writeback
+            try:
+                record = writeback.record_delivery(root, contribution_ref, result, run_id)
+                result["record"] = record["id"]
+            except writeback.WritebackError:
+                pass
+            return result
         for _step in range(max_steps):
             _remain_running(root, deadline)
             if plan and not files and not deleted:

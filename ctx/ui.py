@@ -98,7 +98,10 @@ REPO_SAFETY_BOOLEANS = (
     "allow_comment", "allow_test_edits", "allow_ci_edits", "allow_protected",
     "merge_without_required_checks", "merge_without_review",
 )
-REPO_SAFETY_TEXT = ("checks", "checks_isolation", "checks_image", "trust_checks")
+REPO_SAFETY_TEXT = (
+    "checks", "checks_isolation", "checks_image", "trust_checks",
+    "executor", "executor_command",
+)
 REPO_SAFETY_FIELDS = (*REPO_SAFETY_BOOLEANS, *REPO_SAFETY_TEXT, "protected_paths")
 PROJECT_STATUSES = ("active", "paused", "done")
 

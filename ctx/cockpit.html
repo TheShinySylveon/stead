@@ -1246,6 +1246,8 @@ function repoSafetyFields(repo) {
     ${input("checks_image", "Checks Docker image")}
     ${input("protected_paths", "Protected paths (comma-separated)", Array.isArray(repo.protected_paths) ? repo.protected_paths.join(", ") : repo.protected_paths)}
     ${select("trust_checks", "Trust host checks for merge", ["off", "host"], repo.trust_checks || "off")}
+    ${select("executor", "Build executor", ["builtin", "cli"], repo.executor || "builtin")}
+    ${input("executor_command", "Executor CLI command (e.g. codex exec --prompt-file {prompt_file})")}
     ${toggle("allow_comment", "Allow issue comments")}
     ${toggle("allow_test_edits", "Allow test edits")}
     ${toggle("allow_ci_edits", "Allow CI edits")}
