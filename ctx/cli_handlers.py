@@ -465,6 +465,28 @@ def _handle_build(args, root: Path) -> int:
     return 0
 
 
+def _handle_diff(args, root: Path) -> int:
+    from ctx.agent import BuildError, build_diff
+    try:
+        res = build_diff(root, args.contribution)
+    except BuildError as exc:
+        raise SystemExit(str(exc)) from exc
+    if args.json:
+        print(json.dumps(res, indent=2))
+        return 0
+    print(f"branch: {res['branch']} (base: {res['base']})")
+    if res["stat"]:
+        print(res["stat"])
+    else:
+        print("(no committed changes ahead of base)")
+    if not args.stat and res["diff"]:
+        print()
+        print(res["diff"].rstrip("\n"))
+        if res["truncated"]:
+            print("\n(diff truncated)")
+    return 0
+
+
 def _handle_schedule(args, root: Path) -> int:
     from ctx.schedule import (
         ScheduleError,

@@ -189,6 +189,34 @@ document.body.addEventListener("click", async (event) => {
     }
     return;
   }
+  const diffBtn = event.target.closest("[data-build-diff]");
+  if (diffBtn) {
+    const cid = diffBtn.dataset.buildDiff;
+    const detail = diffBtn.closest(".contrib-detail");
+    const panel = detail && detail.querySelector("[data-diff-panel]");
+    if (!panel) return;
+    if (!panel.hidden && panel.dataset.loaded === "1") {
+      panel.hidden = true;
+      diffBtn.textContent = "View diff";
+      return;
+    }
+    try {
+      diffBtn.disabled = true;
+      panel.hidden = false;
+      panel.innerHTML = `<p class="meta" style="padding:8px 12px;margin:0">Loading diff…</p>`;
+      const info = await api("/api/build/diff?contribution=" + encodeURIComponent(cid));
+      renderDiffPanel(panel, info);
+      panel.dataset.loaded = "1";
+      diffBtn.textContent = "Hide diff";
+    } catch (err) {
+      panel.dataset.loaded = "";
+      panel.innerHTML = `<div class="result-note bad" style="margin:8px">${esc(err.message)}</div>`;
+      toast(err.message);
+    } finally {
+      diffBtn.disabled = false;
+    }
+    return;
+  }
   const lockRemove = event.target.closest("[data-lock-remove]");
   if (lockRemove) {
     const cid = lockRemove.dataset.lockRemove;
@@ -736,6 +764,28 @@ document.body.addEventListener("click", async (event) => {
     } catch (err) { if (out) out.textContent = err.message; toast(err.message); }
     return;
   }
+  const modelBench = event.target.closest("[data-model-bench]");
+  if (modelBench) {
+    const out = document.getElementById("model-test-result");
+    if (out) out.textContent = "Benchmarking model readiness…";
+    try {
+      const roleEl = document.getElementById("model-bench-role");
+      const timeoutEl = document.getElementById("model-bench-timeout");
+      const body = {role: (roleEl && roleEl.value) || "build"};
+      const rawTimeout = timeoutEl ? timeoutEl.value.trim() : "";
+      if (rawTimeout) body.timeout = rawTimeout;
+      const r = await api("/api/model/bench", {method: "POST", body: JSON.stringify(body)});
+      if (out) {
+        const verdict = r.ready ? "READY" : "NOT READY";
+        const rows = (r.checks || []).map(c =>
+          `<div style="margin-top:2px"><strong>${c.passed ? "PASS" : "FAIL"}</strong> · ${esc(c.label || c.id)} (${c.ms} ms) — ${esc(c.detail || "")}</div>`
+        ).join("");
+        out.innerHTML = `<div><strong>${verdict}</strong> · ${esc(r.model || r.role)} (${r.passed}/${r.total} passed)</div>${rows}`;
+      }
+      toast(r.ready ? "Model is ready for builds" : "Model failed readiness checks");
+    } catch (err) { if (out) out.textContent = err.message; toast(err.message); }
+    return;
+  }
   const modelList = event.target.closest("[data-model-list]");
   if (modelList) {
     const out = document.getElementById("model-test-result");
@@ -927,6 +977,42 @@ document.body.addEventListener("click", async (event) => {
         ? problems.slice(0, 6).map(e => e.message).join(" · ")
         : "No problems found.";
     } catch (err) { if (out) out.textContent = err.message; toast(err.message); }
+    return;
+  }
+  const doctorFixBtn = event.target.closest("[data-doctor-fix], [data-doctor-preview]");
+  if (doctorFixBtn) {
+    const dryRun = doctorFixBtn.hasAttribute("data-doctor-preview");
+    try {
+      const result = await api("/api/doctor/fix", {
+        method: "POST",
+        body: JSON.stringify({dry_run: dryRun}),
+      });
+      const fixed = result.fixed || [];
+      const parts = [];
+      if (fixed.length) {
+        const verb = dryRun ? "Would fix " : "Fixed ";
+        parts.push(verb + fixed.length + " file(s): " +
+          fixed.slice(0, 4).map(f => f.path + " (" + (f.changes || []).join(", ") + ")").join("; "));
+      } else {
+        parts.push("No safe fixes needed.");
+      }
+      if (result.reindexed) parts.push("Index rebuilt.");
+      const report = result.report || await api("/api/doctor");
+      const problems = (report.errors || []).concat(report.warnings || []);
+      parts.push(problems.length
+        ? problems.length + " remaining: " + problems.slice(0, 4).map(e => e.message).join(" · ")
+        : "No problems found.");
+      toast(fixed.length
+        ? (dryRun ? "Preview: " : "Fixed ") + fixed.length + " file(s)"
+        : "No safe fixes needed");
+      if (!dryRun && (fixed.length || result.reindexed)) await load();
+      const out = document.getElementById("doctor-result");
+      if (out) out.textContent = parts.join(" ");
+    } catch (err) {
+      const out = document.getElementById("doctor-result");
+      if (out) out.textContent = err.message;
+      toast(err.message);
+    }
     return;
   }
   if (event.target.closest("[data-search-close]")) { clearSearch(); document.getElementById("q").focus(); return; }

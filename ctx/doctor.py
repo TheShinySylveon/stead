@@ -10,6 +10,8 @@ from __future__ import annotations
 
 from datetime import date
 from pathlib import Path
+import re
+import sqlite3
 
 from ctx import frontmatter
 from ctx.objects import TYPE_DIRS
@@ -135,6 +137,134 @@ def _body_hash(body: str, acceptance: str = "") -> str:
     so doctor flags exactly what approval would flag."""
     from ctx.spec import body_hash
     return body_hash(body, acceptance)
+
+
+def _infer_title(body: str, path: Path) -> str:
+    """Derive a title from the first Markdown H1 heading, or fall back to filename stem."""
+    for line in body.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("# "):
+            heading = re.sub(r"\s+#+\s*$", "", stripped[2:].strip()).strip()
+            if heading:
+                return heading
+    return path.stem
+
+
+def _patch_frontmatter(raw_text: str, updates: dict[str, str]) -> str:
+    """Patch only the frontmatter block in place, preserving comments, key order,
+    line endings, and exact body bytes."""
+    lines = raw_text.splitlines(keepends=True)
+    if not lines or lines[0].strip() != "---":
+        return raw_text
+    end = next(i for i in range(1, len(lines)) if lines[i].strip() == "---")
+    eol = "\r\n" if lines[0].endswith("\r\n") else "\n"
+
+    fm_lines = list(lines[1:end])
+    remaining = dict(updates)
+    for idx, raw in enumerate(fm_lines):
+        stripped = raw.strip()
+        if not stripped or stripped.startswith("#") or stripped.startswith("-"):
+            continue
+        if ":" not in stripped:
+            continue
+        key, _, _val = stripped.partition(":")
+        key = key.strip()
+        if key in remaining:
+            fm_lines[idx] = f"{key}: {frontmatter._fmt_scalar(remaining.pop(key))}{eol}"
+
+    for key, val in remaining.items():
+        fm_lines.append(f"{key}: {frontmatter._fmt_scalar(val)}{eol}")
+
+    return "".join([lines[0], *fm_lines, *lines[end:]])
+
+
+def fix(root: Path, *, dry_run: bool = False) -> dict:
+    """Safely repair mechanical frontmatter/index drift without altering semantic content.
+
+    Only fills:
+    - missing or blank ``updated:`` -> today's ISO date
+    - missing ``type:`` -> singular type from the object's parent folder
+    - missing ``title:`` -> first ``# Heading`` or filename stem
+    - rebuilds ``state.db`` via ``db.init_db(root)`` (preserving runs) when missing
+      or when any markdown file was repaired (and not ``dry_run``).
+
+    Never alters ``id:``, ``created:``, body text, or broken relations.
+    """
+    from ctx import db
+
+    today = date.today().isoformat()
+    fixed: list[dict] = []
+
+    for otype, folder_name in TYPE_DIRS.items():
+        folder = root / "context" / folder_name
+        if not folder.is_dir():
+            continue
+        for path in sorted(folder.glob("*.md")):
+            relative = path.relative_to(root).as_posix()
+            try:
+                raw_text = path.read_bytes().decode("utf-8")
+                meta, body = frontmatter.parse(raw_text)
+            except (OSError, UnicodeDecodeError, ValueError):
+                continue
+            if not meta:
+                continue
+
+            changes: list[str] = []
+            updates: dict[str, str] = {}
+            if not str(meta.get("updated") or "").strip():
+                updates["updated"] = today
+                changes.append(f"updated={today}")
+            if not str(meta.get("type") or "").strip():
+                updates["type"] = otype
+                changes.append(f"type={otype}")
+            if not str(meta.get("title") or "").strip():
+                inferred = _infer_title(body, path)
+                updates["title"] = inferred
+                changes.append(f"title={inferred!r}")
+
+            if changes:
+                fixed.append({"path": relative, "changes": changes})
+                if not dry_run:
+                    patched = _patch_frontmatter(raw_text, updates)
+                    path.write_bytes(patched.encode("utf-8"))
+
+    db_missing = not db.db_path(root).exists()
+    reindexed = False
+    reindex_error = ""
+    if not dry_run and (db_missing or fixed):
+        try:
+            db.init_db(root)
+            reindexed = True
+        except (KeyError, ValueError, OSError, sqlite3.Error) as exc:
+            reindexed = False
+            reindex_error = str(exc)
+
+    report = run(root)
+    if reindex_error:
+        report["errors"].append(_issue("state.db", f"index rebuild failed: {reindex_error}"))
+
+    return {
+        "ok": True,
+        "dry_run": dry_run,
+        "fixed": fixed,
+        "reindexed": reindexed,
+        "report": report,
+    }
+
+
+def render_fix(result: dict) -> str:
+    lines: list[str] = []
+    prefix = "would fix" if result.get("dry_run") else "fixed"
+    fixed = result.get("fixed") or []
+    if fixed:
+        for item in fixed:
+            lines.append(f"{prefix}   {item['path']}: {', '.join(item['changes'])}")
+    else:
+        lines.append("no safe fixes needed")
+    if result.get("reindexed"):
+        lines.append("reindexed state.db")
+    lines.append(render(result["report"]))
+    return "\n".join(lines)
 
 
 def render(report: dict) -> str:

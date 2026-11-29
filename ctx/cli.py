@@ -362,6 +362,10 @@ def build_parser() -> argparse.ArgumentParser:
     init_p.add_argument("--reset", action="store_true",
                         help="drop and recreate all tables including runs and prompt promotions")
     doc = sub.add_parser("doctor", help="lint frontmatter, ids, dates, and relations")
+    doc.add_argument("--fix", action="store_true",
+                     help="safely repair mechanical frontmatter/index drift")
+    doc.add_argument("--dry-run", action="store_true",
+                     help="preview --fix repairs without writing to disk")
     doc.add_argument("--json", action="store_true", help="machine-readable report")
     met = sub.add_parser("metrics", help="dogfood numbers from the build records")
     met.add_argument("--repo", help="only this repo id")
@@ -568,6 +572,12 @@ def build_parser() -> argparse.ArgumentParser:
     bld.add_argument("--max-cost", type=float,
                      help="USD budget for this build (needs model prices). "
                           "Defaults to the install default.")
+    df = sub.add_parser("diff", help="inspect the committed local git diff on a contribution's build branch")
+    df.add_argument("--contribution", required=True)
+    df.add_argument("--stat", action="store_true",
+                    help="show only the diffstat summary")
+    df.add_argument("--json", action="store_true",
+                    help="emit machine-readable JSON")
     rev = sub.add_parser("review", help="independent reviewer pass on a build branch. Approve or reject.")
     rev.add_argument("--contribution", required=True)
     rev.add_argument("--require-independent", action="store_true",
@@ -640,6 +650,12 @@ def build_parser() -> argparse.ArgumentParser:
     mt = model.add_parser("test", help="one live call to prove the model works. Never prints the key.")
     mt.add_argument("--prompt", default="Reply with exactly one word: ok")
     mt.add_argument("--timeout", type=int, default=60)
+    mb = model.add_parser("bench", help="run readiness self-tests against the configured model")
+    mb.add_argument("--role", default="build", choices=MODEL_ROLES,
+                    help="model role to test (default: build)")
+    mb.add_argument("--timeout", type=int, default=None,
+                    help="per-check timeout in seconds")
+    mb.add_argument("--json", action="store_true", help="output JSON")
     model.add_parser("list", help="list model ids the endpoint offers")
     model.add_parser("profiles", help="list saved model profiles and role bindings")
     ma = model.add_parser("add", help="save a named provider connection (a profile)")
@@ -817,6 +833,10 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "doctor":
         import json as _json
         from ctx import doctor
+        if args.fix:
+            result = doctor.fix(root, dry_run=args.dry_run)
+            print(_json.dumps(result, indent=2) if args.json else doctor.render_fix(result))
+            return 1 if result["report"]["errors"] else 0
         report = doctor.run(root)
         print(_json.dumps(report, indent=2) if args.json else doctor.render(report))
         return 1 if report["errors"] else 0
@@ -873,6 +893,21 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"latency: {result['ms']} ms")
                 print(f"reply: {result['reply']}")
                 return 0
+            if args.sub == "bench":
+                import json
+                from ctx import bench
+                result = bench.bench_model(root, role=args.role, timeout=args.timeout)
+                if args.json:
+                    print(json.dumps(result, indent=2))
+                else:
+                    target = f"{result['provider']} {result['model']}".strip() or "(configured)"
+                    print(f"model bench ({result['role']}: {target})")
+                    for chk in result["checks"]:
+                        mark = "PASS" if chk["passed"] else "FAIL"
+                        print(f"  [{mark}] {chk['id']} ({chk['ms']} ms) — {chk['detail']}")
+                    verdict = "READY" if result["ready"] else "NOT READY"
+                    print(f"verdict: {verdict} ({result['passed']}/{result['total']} passed)")
+                return 0 if result["ready"] else 1
             if args.sub == "list":
                 result = models.list_models(root)
                 print(f"{result['provider']} @ {result['base_url']}")
@@ -951,6 +986,7 @@ def main(argv: list[str] | None = None) -> int:
         "review": handlers._handle_review,
         "address": handlers._handle_address,
         "build": handlers._handle_build,
+        "diff": handlers._handle_diff,
         "schedule": handlers._handle_schedule,
         "factory": handlers._handle_factory,
         "account": handlers._handle_account,

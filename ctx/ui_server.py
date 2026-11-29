@@ -92,6 +92,7 @@ ADMIN_ONLY_PATHS = frozenset({
     "/api/hook",
     "/api/hook/set",
     "/api/model",
+    "/api/model/bench",
     "/api/model/profile",
     "/api/model/role",
     "/api/model/remove",
@@ -99,6 +100,7 @@ ADMIN_ONLY_PATHS = frozenset({
     "/api/factory/stop",
     "/api/factory/start",
     "/api/init",
+    "/api/doctor/fix",
     "/api/sync/context",
 })
 
