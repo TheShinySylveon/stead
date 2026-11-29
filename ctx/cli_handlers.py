@@ -337,6 +337,23 @@ def _handle_spec(args, root: Path) -> int:
         print(f"approved {approved['id']}")
         print(f"spec sha256: {approved['sha']}")
         print("any change to the body needs re-approval before a build")
+        if getattr(args, "build", False):
+            import types
+            build_args = types.SimpleNamespace(
+                contribution=approved["id"],
+                publish=False,
+                merge=False,
+                resume=False,
+                retry=False,
+                wait=False,
+                wait_minutes=30,
+                repair_rounds=2,
+                steps=300,
+                max_minutes=240,
+                max_tokens=None,
+                max_cost=None,
+            )
+            return _handle_build(build_args, root)
         return 0
     if args.sub == "draft":
         from ctx.models import ModelError
