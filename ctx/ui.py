@@ -25,6 +25,23 @@ from ctx.tasks import TaskRunner
 
 PKG_DIR = Path(__file__).resolve().parent
 PAGE_PATH = PKG_DIR / "cockpit.html"
+COCKPIT_DIR = PKG_DIR / "cockpit"
+_COCKPIT_INLINES = (
+    ("/* INLINE:styles.css */", "styles.css"),
+    ("// INLINE:state.js", "state.js"),
+    ("// INLINE:views.js", "views.js"),
+    ("// INLINE:events.js", "events.js"),
+)
+
+
+def render_page() -> str:
+    """Assemble the self-contained offline cockpit HTML from local template + assets."""
+    html = PAGE_PATH.read_text(encoding="utf-8")
+    for marker, filename in _COCKPIT_INLINES:
+        if marker in html:
+            asset = (COCKPIT_DIR / filename).read_text(encoding="utf-8")
+            html = html.replace(marker, asset, 1)
+    return html
 _RUNNER = TaskRunner()
 _STDOUT_LOCK = threading.Lock()
 _SERVER_DEPLOYMENT: contextvars.ContextVar[str] = contextvars.ContextVar(
@@ -1294,8 +1311,7 @@ def dispatch(root: Path, method: str, path: str, query: dict,
     tasks = tasks or _RUNNER
     try:
         if method == "GET" and path == "/":
-            page = PAGE_PATH.read_text(encoding="utf-8")
-            return 200, page.encode("utf-8"), "text/html; charset=utf-8"
+            return 200, render_page().encode("utf-8"), "text/html; charset=utf-8"
         if method == "GET" and path == "/api/snapshot":
             return 200, _json(snapshot(root, port=port, session_actor=session_actor,
                                        tls_enabled=tls_enabled)), \

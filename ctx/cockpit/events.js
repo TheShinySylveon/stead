@@ -1,0 +1,1534 @@
+document.addEventListener("input", (event) => {
+  if (event.target.closest("#save-object, #reader #save-spec") && (event.target.tagName === "TEXTAREA" || event.target.tagName === "INPUT")) {
+    setReaderDirty(true);
+  }
+});
+// Unsaved-changes guard when Esc is pressed inside #reader, plus Safari light-dismiss fallback.
+document.getElementById("reader").addEventListener("cancel", (event) => {
+  if (state.dirty) {
+    event.preventDefault();
+    const notice = document.getElementById("reader-dirty-msg");
+    if (notice) notice.classList.add("visible");
+    closeReader(false);
+  }
+});
+document.getElementById("reader").addEventListener("close", () => {
+  setReaderDirty(false);
+  state.readerObj = null;
+  state.readerMode = "read";
+});
+if (!("closedBy" in HTMLDialogElement.prototype)) {
+  const outside = (e, dlg) => {
+    const r = dlg.getBoundingClientRect();
+    return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+  };
+  for (const dlg of document.querySelectorAll("dialog")) {
+    let pressedOutside = false;
+    dlg.addEventListener("pointerdown", (e) => { pressedOutside = outside(e, dlg); });
+    dlg.addEventListener("pointerup", (e) => {
+      if (pressedOutside && outside(e, dlg) && dlg.getAttribute("closedby") === "any") dlg.close();
+    });
+  }
+}
+
+document.querySelector(".skip").addEventListener("click", (event) => {
+  event.preventDefault();
+  document.getElementById("content").focus();
+});
+document.body.addEventListener("toggle", (event) => {
+  const det = event.target;
+  if (det && det.tagName === "DETAILS" && det.dataset.discloseKey) {
+    if (det.open) state.openDetails.add(det.dataset.discloseKey);
+    else state.openDetails.delete(det.dataset.discloseKey);
+  }
+}, true);
+document.body.addEventListener("click", async (event) => {
+  if (event.target.closest("#palette-open")) {
+    openPalette();
+    return;
+  }
+  const palItem = event.target.closest("[data-palette-idx]");
+  if (palItem) {
+    const item = (state._paletteItems || [])[Number(palItem.dataset.paletteIdx)];
+    document.getElementById("palette").close();
+    if (item && item.run) await item.run();
+    return;
+  }
+  if (event.target.closest("#toast-undo")) {
+    const fn = toast._undo;
+    hideToast();
+    try {
+      if (fn) await fn();
+    } catch (err) {
+      toast("Undo failed: " + err.message);
+    }
+    return;
+  }
+  if (event.target.closest("#nav-toggle")) {
+    const sidebar = document.getElementById("sidebar");
+    setMobileNav(!(sidebar && sidebar.classList.contains("nav-open")));
+    return;
+  }
+  if (event.target.closest("#toast-close")) {
+    hideToast();
+    return;
+  }
+  const pipeRepo = event.target.closest("[data-pipeline-repo]");
+  if (pipeRepo) {
+    state.pipelineRepo = pipeRepo.dataset.pipelineRepo;
+    render();
+    return;
+  }
+  if (event.target.closest("[data-wiki-focus]")) {
+    state.wikiFocus = !state.wikiFocus;
+    render();
+    return;
+  }
+  const readerTab = event.target.closest("[data-reader-tab]");
+  if (readerTab) {
+    const tab = readerTab.dataset.readerTab;
+    const form = document.getElementById("save-object");
+    if (form) {
+      form.querySelectorAll("[data-reader-tab]").forEach(b => {
+        const sel = b.dataset.readerTab === tab;
+        b.setAttribute("aria-selected", String(sel));
+        b.tabIndex = sel ? 0 : -1;
+      });
+      const writeEl = form.querySelector("[data-editor-write]");
+      const prevEl = form.querySelector("[data-editor-preview]");
+      if (writeEl) writeEl.hidden = tab !== "write";
+      if (prevEl) {
+        prevEl.hidden = tab !== "preview";
+        if (tab === "preview") {
+          const ta = form.querySelector('textarea[name="body"]');
+          prevEl.innerHTML = renderMarkdown((ta && ta.value) || "_Nothing to preview._");
+        }
+      }
+      readerTab.focus();
+    }
+    return;
+  }
+  const quickStatus = event.target.closest("[data-quick-status]");
+  if (quickStatus) {
+    const id = quickStatus.dataset.id;
+    const next = quickStatus.dataset.quickStatus;
+    const prev = quickStatus.dataset.prev;
+    try {
+      await api("/api/task/status", {method: "POST", body: JSON.stringify({id, status: next})});
+      await load();
+      toast("Moved to " + next, {
+        undo: async () => {
+          await api("/api/task/status", {method: "POST", body: JSON.stringify({id, status: prev})});
+          await load();
+          toast("Restored to " + prev);
+        },
+      });
+    } catch (err) { toast(err.message); }
+    return;
+  }
+  const copyBtn = event.target.closest("[data-copy]");
+  if (copyBtn) {
+    await copyText(copyBtn.dataset.copy, copyBtn.dataset.copyLabel);
+    return;
+  }
+  const settingsTab = event.target.closest("[data-settings-tab]");
+  if (settingsTab) {
+    state.settingsTab = settingsTab.dataset.settingsTab;
+    render();
+    const active = document.querySelector(`[data-settings-tab="${state.settingsTab}"]`);
+    if (active) active.focus();
+    return;
+  }
+  const reposTab = event.target.closest("[data-repos-tab]");
+  if (reposTab) {
+    state.reposTab = reposTab.dataset.reposTab;
+    render();
+    const active = document.querySelector(`[data-repos-tab="${state.reposTab}"]`);
+    if (active) active.focus();
+    return;
+  }
+  const repoSettingsBtn = event.target.closest("[data-repo-settings]");
+  if (repoSettingsBtn) {
+    openRepoSettings(repoSettingsBtn.dataset.repoSettings);
+    return;
+  }
+  if (event.target.closest("[data-reader-edit]")) {
+    state.readerMode = "edit";
+    renderReaderObject();
+    return;
+  }
+  if (event.target.closest("[data-reader-cancel]")) {
+    if (state.dirty) {
+      const ok = await confirmDialog({ title: "Discard unsaved changes?", message: "Your edits haven't been saved yet.", confirmLabel: "Discard", danger: true });
+      if (!ok) return;
+    }
+    setReaderDirty(false);
+    state.readerMode = "read";
+    renderReaderObject();
+    return;
+  }
+  const exportTasks = event.target.closest("[data-export-tasks]");
+  if (exportTasks) {
+    try {
+      exportTasks.disabled = true;
+      const rows = await api("/api/tasks/export");
+      const blob = new Blob([JSON.stringify(rows, null, 2)], {type: "application/json"});
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "tasks.json";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      toast("Downloaded tasks.json");
+    } catch (err) {
+      toast(err.message);
+    } finally {
+      exportTasks.disabled = false;
+    }
+    return;
+  }
+  const lockRemove = event.target.closest("[data-lock-remove]");
+  if (lockRemove) {
+    const cid = lockRemove.dataset.lockRemove;
+    const live = lockRemove.dataset.live === "1";
+    if (!(await confirmDialog({
+      title: "Remove build lock?",
+      message: live
+        ? "A build process may still be running (the lock's PID is alive). Remove the lock anyway? Only do this if you are sure no build is running."
+        : "Remove the build lock? Only do this if no build is running.",
+      confirmLabel: "Remove lock",
+      danger: true,
+    }))) return;
+    try {
+      lockRemove.disabled = true;
+      await api("/api/build/lock/remove", {method: "POST", body: JSON.stringify({contribution: cid, force: live})});
+      toast("Build lock removed");
+      const holder = lockRemove.closest("[data-build-lock]");
+      const info = await api("/api/build/lock?contribution=" + encodeURIComponent(cid));
+      if (holder) renderBuildLock(holder, cid, info);
+    } catch (err) { toast(err.message); }
+    finally { lockRemove.disabled = false; }
+    return;
+  }
+  const verdict = event.target.closest("[data-verdict]");
+  if (verdict) {
+    try {
+      const note = verdict.parentElement && verdict.parentElement.querySelector("[data-run-note]");
+      const runId = Number(verdict.dataset.run);
+      await api("/api/run/verdict", {method: "POST", body: JSON.stringify({
+        id: runId, verdict: verdict.dataset.verdict, output: note ? note.value : "",
+      })});
+      toast(verdict.dataset.verdict === "approved" ? "Run approved" : "Run rejected");
+      await load();
+      if (document.getElementById("reader").open && state.readerObj && state.readerObj.type === "run") {
+        await openRun(runId);
+      }
+    } catch (err) {
+      toast(err.message);
+    }
+    return;
+  }
+  const draftAll = event.target.closest("[data-draft-all]");
+  if (draftAll) {
+    if (state.draftAllBusy) return;
+    try {
+      state.draftAllBusy = true;
+      state.globalActivity = "Drafting specs with the model…";
+      render();
+      const result = await awaitTask("/api/spec/draft-all", {}, "Draft all specs");
+      const drafted = result.drafted || [];
+      const skipped = result.skipped || [];
+      const summary = `Drafted ${drafted.length}; skipped ${skipped.length}.`;
+      toast(skipped.length ? `${summary} ${skipped.map(item => `${item.id}: ${item.reason}`).join("; ")}` : summary);
+      await load();
+    } catch (err) {
+      toast(err.message);
+    } finally {
+      state.draftAllBusy = false;
+      state.globalActivity = "";
+      render();
+    }
+    return;
+  }
+  const sync = event.target.closest("[data-sync]");
+  if (sync) {
+    try {
+      sync.disabled = true;
+      const scope = ((document.getElementById("sync-scope") || {}).value || "")
+        .split(",").map(s => s.trim()).filter(Boolean);
+      const body = {offline: sync.dataset.sync === "1"};
+      if (scope.length) { body.repos = scope; body.remember = true; }
+      await api("/api/sync", {method: "POST", body: JSON.stringify(body)});
+      toast(sync.dataset.sync === "1" ? "Re-indexed local cache" : "GitHub cache refreshed");
+      await load();
+    } catch (err) {
+      toast(err.message);
+    } finally {
+      sync.disabled = false;
+    }
+    return;
+  }
+  const deploy = event.target.closest("[data-deploy]");
+  if (deploy) {
+    try {
+      const result = await api("/api/settings", {method: "POST", body: JSON.stringify({deployment: deploy.dataset.deploy})});
+      state.settingsToken = result.access_token || "";
+      toast(result.deployment === "multi" ? "Shared server selected" : "This computer selected");
+      await load();
+    } catch (err) { toast(err.message); }
+    return;
+  }
+  const rotate = event.target.closest("[data-rotate-token]");
+  if (rotate) {
+    try {
+      const result = await api("/api/settings", {method: "POST", body: JSON.stringify({rotate: true})});
+      state.settingsToken = result.access_token || "";
+      toast("Token rotated");
+      await load();
+    } catch (err) { toast(err.message); }
+    return;
+  }
+  const remove = event.target.closest("[data-delete-inbox]");
+  if (remove) {
+    if (!(await confirmDialog({
+      title: "Delete inbox note?",
+      message: "This removes the note from inbox/. Files in context/ are untouched.",
+      confirmLabel: "Delete",
+      danger: true,
+    }))) return;
+    try {
+      await api("/api/inbox/delete", {method: "POST", body: JSON.stringify({name: remove.dataset.deleteInbox})});
+      toast("Inbox note deleted");
+      await load();
+    } catch (err) {
+      toast(err.message);
+    }
+    return;
+  }
+  const acceptImprove = event.target.closest("[data-improve-accept]");
+  if (acceptImprove) {
+    if (!(await confirmDialog({
+      title: "Accept improvement?",
+      message: "Eval cases and prompts are applied immediately; code proposals are filed as a task.",
+      confirmLabel: "Accept",
+    }))) return;
+    try {
+      const result = await api("/api/improve/accept", {method: "POST", body: JSON.stringify({name: acceptImprove.dataset.improveAccept})});
+      toast("Accepted: " + (result.title || "") + " → " + (result.path || ""));
+      await load();
+    } catch (err) { toast(err.message); }
+    return;
+  }
+  const rejectImprove = event.target.closest("[data-improve-reject]");
+  if (rejectImprove) {
+    if (!(await confirmDialog({
+      title: "Reject improvement?",
+      message: "This dismisses the proposed improvement.",
+      confirmLabel: "Reject",
+      danger: true,
+    }))) return;
+    try {
+      await api("/api/improve/reject", {method: "POST", body: JSON.stringify({name: rejectImprove.dataset.improveReject})});
+      toast("Rejected");
+      await load();
+    } catch (err) { toast(err.message); }
+    return;
+  }
+  const editImprove = event.target.closest("[data-improve-edit]");
+  if (editImprove) {
+    const name = editImprove.dataset.improveEdit;
+    const item = (state.snap.improvements || []).find(i => i.name === name);
+    const change = await promptDialog({
+      title: "Edit proposed change",
+      message: item ? item.title : "",
+      value: item ? item.change : "",
+      multiline: true,
+      confirmLabel: "Save change",
+    });
+    if (change === null) return;
+    try {
+      await api("/api/improve/edit", {method: "POST", body: JSON.stringify({name, change})});
+      toast("Change updated");
+      await load();
+    } catch (err) { toast(err.message); }
+    return;
+  }
+  const runOpen = event.target.closest("[data-run-open]");
+  if (runOpen) { openRun(runOpen.dataset.runOpen); return; }
+  if (event.target.closest("[data-toggle-runs]")) {
+    state.showAllRuns = !state.showAllRuns;
+    render();
+    return;
+  }
+  const removeObject = event.target.closest("[data-delete-object]");
+  if (removeObject) {
+    const type = removeObject.dataset.deleteType;
+    const id = removeObject.dataset.deleteObject;
+    if (!(await confirmDialog({
+      title: "Delete " + type + "?",
+      message: "Remove " + objectTitle(type, id) + "? Git history keeps the previous versions.",
+      confirmLabel: "Delete",
+      danger: true,
+    }))) return;
+    try {
+      await api("/api/object/delete", {method: "POST", body: JSON.stringify({type, id})});
+      toast("Deleted " + id);
+      await closeReader(true);
+      await load();
+    } catch (err) {
+      if (/still has/i.test(err.message) && (await confirmDialog({
+        title: "Force delete " + type + "?",
+        message: err.message + "\n\nDelete it anyway?",
+        confirmLabel: "Delete anyway",
+        danger: true,
+      }))) {
+        try {
+          await api("/api/object/delete", {method: "POST", body: JSON.stringify({type, id, force: true})});
+          toast("Deleted " + id);
+          await closeReader(true);
+          await load();
+        } catch (forced) { toast(forced.message); }
+      } else {
+        toast(err.message);
+      }
+    }
+    return;
+  }
+  if (event.target.closest("[data-signout]")) {
+    try {
+      await api("/api/session/end", {method: "POST", body: "{}"});
+      window.location.reload();
+    } catch (err) { toast(err.message); }
+    return;
+  }
+  const fileRun = event.target.closest("[data-file-run]");  if (fileRun) {
+    try {
+      const result = await api("/api/run/file", {method: "POST", body: JSON.stringify({id: Number(fileRun.dataset.fileRun)})});
+      toast("Filed " + result.id);
+      await load();
+    } catch (err) { toast(err.message); }
+    return;
+  }
+  const approveSpec = event.target.closest("[data-approve-spec]");
+  if (approveSpec) {
+    if (!(await confirmDialog({
+      title: "Approve spec?",
+      message: "Approve this spec body for building? Any later edit will need re-approval.",
+      confirmLabel: "Approve spec",
+    }))) return;
+    try {
+      const result = await api("/api/spec/approve", {method: "POST", body: JSON.stringify({
+        contribution: approveSpec.dataset.approveSpec,
+      })});
+      toast("Spec approved (" + result.sha.slice(0, 12) + "…)");
+      await load();
+    } catch (err) { toast(err.message); }
+    return;
+  }
+  const actionBtn = event.target.closest("[data-action]");
+  if (actionBtn) {
+    const id = actionBtn.dataset.id;
+    const title = actionBtn.dataset.title || id;
+    const act = actionBtn.dataset.action;
+    try {
+      actionBtn.disabled = true;
+      if (act === "draft" || act === "redraft") {
+        await awaitTask("/api/spec/draft", {contribution: id, redraft: act === "redraft"}, act === "redraft" ? "Redraft spec" : "Draft spec", logFor(actionBtn));
+        toast(act === "redraft" ? "Redrafted. Re-approve before building." : "Drafted. Now approve it.");
+      } else if (act === "approve") {
+        if (!(await confirmDialog({
+          title: "Approve spec?",
+          message: "Approve this spec body for building? Any later edit needs re-approval.",
+          confirmLabel: "Approve",
+        }))) return;
+        const approved = await api("/api/spec/approve", {method: "POST", body: JSON.stringify({contribution: id})});
+        toast(approved && approved.warning ? "Spec approved (" + approved.warning + ")" : "Spec approved");
+      } else if (act === "build") {
+        if (!(await confirmDialog({
+          title: "Start model build?",
+          message: "Build " + title + " with the model? It plans, runs checks, and commits to a branch. It opens a pull request only if this repo is set to auto-publish — otherwise use Publish.",
+          confirmLabel: "Start build",
+        }))) return;
+        const payload = {contribution: id};
+        const detail = actionBtn.closest(".contrib-detail");
+        if (detail) {
+          const opt = (name) => {
+            const el = detail.querySelector('[data-build-options] [name="' + name + '"]');
+            return el && el.value !== "" ? Number(el.value) : undefined;
+          };
+          const chk = (name) => {
+            const el = detail.querySelector('[data-build-options] [name="' + name + '"]');
+            return !!(el && el.checked);
+          };
+          const mm = opt("max_minutes"); if (mm) payload.max_minutes = mm;
+          const ms = opt("max_steps"); if (ms) payload.max_steps = ms;
+          // 0 means "off" for tokens/cost and must reach the server; only an empty field is omitted.
+          const mt = opt("max_tokens"); if (mt !== undefined) payload.max_tokens = mt;
+          const mc = opt("max_cost"); if (mc !== undefined) payload.max_cost = mc;
+          if (chk("resume")) payload.resume = true;
+          if (chk("retry")) payload.retry = true;
+          if (chk("wait")) payload.wait = true;
+        }
+        const result = await awaitTask("/api/build", payload, "Build", logFor(actionBtn));
+        const where = result && result.branch ? "Built on " + result.branch : "Build finished";
+        if (result && result.published) {
+          state.results[id] = { ok: true, text: where + ". Pull request opened" + (result.pr_url ? ": " + result.pr_url : ".") };
+          toast("Built and published");
+        } else {
+          state.results[id] = { ok: true, text: where + " (committed). No pull request was opened — use Publish to open one." };
+          toast(where);
+        }
+      } else if (act === "publish") {
+        if (!(await confirmDialog({
+          title: "Publish pull request?",
+          message: "This pushes an isolated branch and opens a PR on GitHub. It never merges.",
+          confirmLabel: "Publish PR",
+        }))) return;
+        const published = await api("/api/factory/publish", {method: "POST", body: JSON.stringify({contribution: id, confirm: true})});
+        state.results[id] = { ok: true, text: "Pull request opened" + (published && published.url ? ": " + published.url : ".") };
+        toast("Published");
+      } else if (act === "comment") {
+        if (!(await confirmDialog({
+          title: "Post GitHub comment?",
+          message: "Post a comment on the issue linking the pull request?",
+          confirmLabel: "Post comment",
+        }))) return;
+        const commented = await api("/api/factory/comment", {method: "POST", body: JSON.stringify({contribution: id, confirm: true})});
+        toast(commented && commented.skipped ? "Comment skipped: " + (commented.reason || "no upstream issue") : "Commented");
+      } else if (act === "address") {
+        if (!(await confirmDialog({
+          title: "Address review comments?",
+          message: "Reads the PR review comments, fixes the code, commits, and pushes to the PR branch.",
+          confirmLabel: "Address review",
+        }))) return;
+        const result = await awaitTask("/api/review/address", {contribution: id}, "Address review", logFor(actionBtn));
+        const where = result && result.branch ? "Committed on " + result.branch : "Review addressed";
+        state.results[id] = { ok: true, text: where + (result && result.pushed ? " and pushed." : " (not pushed).") + (result && result.files && result.files.length ? " Files: " + result.files.join(", ") : "") };
+        toast(where);
+      } else if (act === "merge") {
+        if (!(await confirmDialog({
+          title: "Merge pull request?",
+          message: "Merges only when the repo says reach: merge and checks are green.",
+          confirmLabel: "Merge PR",
+          danger: true,
+        }))) return;
+        await api("/api/factory/merge", {method: "POST", body: JSON.stringify({contribution: id, confirm: true})});
+        toast("Merged");
+      }
+      await load();
+      await closeReader(true);
+    } catch (err) {
+      toast(err.message);
+      if (act === "build" && /holds the lock/i.test(String(err.message || ""))) {
+        if (await confirmDialog({
+          title: "Remove stale build lock?",
+          message: "Another build holds the lock for this checkout. Remove it? Only do this if no build is running.",
+          confirmLabel: "Remove lock",
+          danger: true,
+        })) {
+          try {
+            await api("/api/build/lock/remove", {method: "POST", body: JSON.stringify({contribution: id, force: true})});
+            toast("Build lock removed — try Build again.");
+          } catch (e2) { toast(e2.message); }
+        }
+      }
+    }
+    finally { actionBtn.disabled = false; }
+    return;
+  }
+  const draftSpec = event.target.closest("[data-draft-spec]");
+  if (draftSpec) {
+    try {
+      draftSpec.disabled = true;
+      const result = await awaitTask("/api/spec/draft",
+        {contribution: draftSpec.dataset.draftSpec}, "Draft spec", logFor(draftSpec));
+      toast("Drafted " + (result && result.id) + ". Review and approve it.");
+      await closeReader(true);
+      await load();
+    } catch (err) { toast(err.message); }
+    finally { draftSpec.disabled = false; }
+    return;
+  }
+  const exportTimeline = event.target.closest("[data-export-timeline]");
+  if (exportTimeline) {
+    try {
+      const qs = new URLSearchParams();
+      if (state.timelineKind) qs.set("kind", state.timelineKind);
+      if (state.timelineRepo) qs.set("repo", state.timelineRepo);
+      if (state.timelineSince) qs.set("since", state.timelineSince);
+      const rows = await api("/api/context/timeline?" + qs.toString());
+      const blob = new Blob([JSON.stringify(rows, null, 2)], {type: "application/json"});
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = "stead-timeline.json";
+      a.click();
+      URL.revokeObjectURL(a.href);
+    } catch (err) { toast(err.message); }
+    return;
+  }
+  const pubStead = event.target.closest("[data-publish-stead]");
+  if (pubStead) {
+    try {
+      pubStead.disabled = true;
+      const result = await api("/api/context/publish", {method: "POST", body: JSON.stringify({repo: pubStead.dataset.publishStead})});
+      toast(`Published .stead/ (${result.specs} specs, ${result.docs} docs)`);
+    } catch (err) { toast(err.message); }
+    finally { pubStead.disabled = false; }
+    return;
+  }
+  const fileIssueBtn = event.target.closest("[data-file-issue]");
+  if (fileIssueBtn) {
+    const cid = fileIssueBtn.dataset.fileIssue;
+    const title = fileIssueBtn.dataset.title || cid;
+    if (!(await confirmDialog({
+      title: "File issue upstream?",
+      message: `Create a public GitHub issue for "${title}" using gh? Requires allow_issue_file: true on the repo.`,
+      confirmLabel: "File issue",
+    }))) return;
+    try {
+      fileIssueBtn.disabled = true;
+      const lblInput = fileIssueBtn.parentElement && fileIssueBtn.parentElement.querySelector("[data-file-issue-labels]");
+      const labels = lblInput && lblInput.value.trim()
+        ? lblInput.value.split(",").map(s => s.trim()).filter(Boolean) : [];
+      const result = await api("/api/contribution/file", {
+        method: "POST",
+        body: JSON.stringify({contribution: cid, confirm: "file_issue", labels}),
+      });
+      toast(`Filed #${result.number}: ${result.url}`);
+      await load();
+    } catch (err) { toast(err.message); }
+    finally { fileIssueBtn.disabled = false; }
+    return;
+  }
+  const runAcc = event.target.closest("[data-run-acceptance]");
+  if (runAcc) {
+    try {
+      runAcc.disabled = true;
+      const box = runAcc.closest(".fields");
+      const pathInput = box && box.querySelector("[data-acceptance-path]");
+      const payload = {contribution: runAcc.dataset.runAcceptance};
+      if (pathInput && pathInput.value.trim()) payload.path = pathInput.value.trim();
+      const res = await api("/api/spec/acceptance", {method: "POST", body: JSON.stringify(payload)});
+      toast(res.ok ? "Acceptance passed (" + res.mode + ")" : "Acceptance failed: " + (res.output || "").slice(0, 120));
+    } catch (err) { toast(err.message); }
+    finally { runAcc.disabled = false; }
+    return;
+  }
+  const reviewBtn = event.target.closest("[data-review]");
+  if (reviewBtn) {
+    try {
+      reviewBtn.disabled = true;
+      const result = await awaitTask("/api/review",
+        {contribution: reviewBtn.dataset.review}, "Review", logFor(reviewBtn));
+      const crit = Array.isArray(result && result.criteria) ? result.criteria : [];
+      const metCount = crit.filter(c => c && c.status === "met").length;
+      const critSuffix = crit.length ? ` (${metCount}/${crit.length} criteria met)` : "";
+      const staticCount = Array.isArray(result && result.static_findings) ? result.static_findings.length : 0;
+      const staticSuffix = staticCount ? ` · ${staticCount} static finding(s)` : "";
+      toast((result && result.verdict ? result.verdict + critSuffix + staticSuffix + ": " : "") +
+            ((result && result.reason) || "Review finished"));
+    } catch (err) { toast(err.message); }
+    finally { reviewBtn.disabled = false; }
+    return;
+  }
+  const assembleBtn = event.target.closest("[data-assemble]");
+  if (assembleBtn) {
+    try {
+      assembleBtn.disabled = true;
+      const detail = assembleBtn.closest(".contrib-detail");
+      const reachEl = detail && detail.querySelector('[data-build-options] [name="reach"]');
+      const payload = {factory: "feature-builder", contribution: assembleBtn.dataset.assemble};
+      if (reachEl && reachEl.value) payload.reach = reachEl.value;
+      const result = await api("/api/factory/run", {method: "POST", body: JSON.stringify(payload)});
+      toast(result.generated ? "Draft " + result.output_path : "Shadow run " + result.run_id + " · " + result.run_dir);
+      await load();
+    } catch (err) { toast(err.message); }
+    finally { assembleBtn.disabled = false; }
+    return;
+  }
+  const factoryDelete = event.target.closest("[data-factory-delete]");
+  if (factoryDelete) {
+    const name = factoryDelete.dataset.factoryDelete;
+    if (!(await confirmDialog({
+      title: "Delete factory " + name + "?",
+      message: "This removes its definition, prompts, and evals.",
+      confirmLabel: "Delete factory",
+      danger: true,
+    }))) return;
+    try {
+      factoryDelete.disabled = true;
+      try {
+        await api("/api/factory/delete", {method: "POST", body: JSON.stringify({name})});
+      } catch (err) {
+        if (!(await confirmDialog({
+          title: "Force delete factory?",
+          message: err.message + "\n\nForce delete anyway?",
+          confirmLabel: "Force delete",
+          danger: true,
+        }))) throw err;
+        await api("/api/factory/delete", {method: "POST", body: JSON.stringify({name, force: true})});
+      }
+      toast("Deleted factory " + name);
+      await load();
+    } catch (err) { toast(err.message); }
+    finally { factoryDelete.disabled = false; }
+    return;
+  }
+  const publishBtn = event.target.closest("[data-publish]");
+  if (publishBtn) {
+    if (!(await confirmDialog({
+      title: "Publish pull request?",
+      message: "This pushes a branch and opens a PR on GitHub.",
+      confirmLabel: "Publish PR",
+    }))) return;
+    try {
+      const result = await api("/api/factory/publish", {method: "POST", body: JSON.stringify({
+        contribution: publishBtn.dataset.publish, confirm: true,
+      })});
+      toast("Published " + (result.url || ""));
+      await load();
+    } catch (err) { toast(err.message); }
+    return;
+  }
+  const mergeBtn = event.target.closest("[data-merge]");
+  if (mergeBtn) {
+    if (!(await confirmDialog({
+      title: "Merge pull request?",
+      message: "Merges only when the repo says reach: merge and the checks are green.",
+      confirmLabel: "Merge PR",
+      danger: true,
+    }))) return;
+    try {
+      const result = await api("/api/factory/merge", {method: "POST", body: JSON.stringify({
+        contribution: mergeBtn.dataset.merge, confirm: true,
+      })});
+      toast("Merged " + (result.url || ""));
+      await load();
+    } catch (err) { toast(err.message); }
+    return;
+  }
+  const commentBtn = event.target.closest("[data-comment]");
+  if (commentBtn) {
+    if (!(await confirmDialog({
+      title: "Post GitHub comment?",
+      message: "Post a comment on the issue linking the PR?",
+      confirmLabel: "Post comment",
+    }))) return;
+    try {
+      const result = await api("/api/factory/comment", {method: "POST", body: JSON.stringify({
+        contribution: commentBtn.dataset.comment, confirm: true,
+      })});
+      toast(result.skipped ? "Comment skipped: " + (result.reason || "no upstream issue") : "Comment " + (result.updated ? "updated" : "created"));
+      await load();
+    } catch (err) { toast(err.message); }
+    return;
+  }
+  const modelTest = event.target.closest("[data-model-test]");
+  if (modelTest) {
+    const out = document.getElementById("model-test-result");
+    if (out) out.textContent = "Testing…";
+    try {
+      const r = await api("/api/model/test", {method: "POST", body: "{}"});
+      if (out) out.textContent = "ok · " + r.name + " · " + r.ms + " ms · reply: " + r.reply;
+      toast("Model works");
+    } catch (err) { if (out) out.textContent = err.message; toast(err.message); }
+    return;
+  }
+  const modelList = event.target.closest("[data-model-list]");
+  if (modelList) {
+    const out = document.getElementById("model-test-result");
+    try {
+      const r = await api("/api/model/list", {method: "POST", body: "{}"});
+      if (out) out.textContent = r.models.length ? r.models.join(", ") : "(no models)";
+    } catch (err) { if (out) out.textContent = err.message; toast(err.message); }
+    return;
+  }
+  const modelEdit = event.target.closest("[data-model-edit]");
+  if (modelEdit) {
+    const name = modelEdit.dataset.modelEdit;
+    const p = ((state.snap.model_profiles || {}).profiles || {})[name];
+    const form = document.getElementById("add-model");
+    if (form && p) {
+      form.querySelector('[name="profile"]').value = name;
+      form.querySelector('[name="provider"]').value = p.provider || "";
+      form.querySelector('[name="name"]').value = p.name || "";
+      form.querySelector('[name="base_url"]').value = p.base_url || "";
+      form.querySelector('[name="api_key_env"]').value = p.key_env || "";
+      form.querySelector('[name="call_timeout"]').value = p.call_timeout || "";
+      form.querySelector('[name="context"]').value = p.context || "";
+      form.querySelector('[name="api_key"]').value = "";
+      form.querySelector('[name="name"]').focus();
+    }
+    return;
+  }
+  const modelRemove = event.target.closest("[data-model-remove]");
+  if (modelRemove) {
+    if (!(await confirmDialog({
+      title: "Remove model profile?",
+      message: "Remove the saved profile " + modelRemove.dataset.modelRemove + "?",
+      confirmLabel: "Remove",
+      danger: true,
+    }))) return;
+    try {
+      await api("/api/model/remove", {method: "POST", body: JSON.stringify({profile: modelRemove.dataset.modelRemove})});
+      toast("Profile removed");
+      await load();
+    } catch (err) { toast(err.message); }
+    return;
+  }
+  const evals = event.target.closest("[data-evals]");
+  if (evals) {
+    try {
+      const form = evals.closest("[data-promote]");
+      const version = form && form.querySelector("select") ? form.querySelector("select").value : "";
+      const result = await api("/api/eval/status", {method: "POST", body: JSON.stringify({
+        factory: evals.dataset.evals, version,
+      })});
+      state.evals[evals.dataset.evals] = result;
+      render();
+    } catch (err) { toast(err.message); }
+    return;
+  }
+  const evalReplay = event.target.closest("[data-eval-replay]");
+  if (evalReplay) {
+    try {
+      evalReplay.disabled = true;
+      const factory = evalReplay.dataset.evalReplay;
+      const result = await api("/api/eval/replay", {method: "POST", body: JSON.stringify({factory})});
+      if (state.evals[factory]) state.evals[factory].pipeline = result;
+      toast(`Pipeline evals: ${result.passed}/${result.total} passed`);
+      render();
+    } catch (err) { toast(err.message); }
+    finally { evalReplay.disabled = false; }
+    return;
+  }
+  const evalClose = event.target.closest("[data-eval-close]");
+  if (evalClose) {
+    delete state.evals[evalClose.dataset.evalClose];
+    render();
+    return;
+  }
+  if (event.target.closest("[data-watch]")) {
+    try {
+      const result = await api("/api/factory/watch", {method: "POST", body: "{}"});
+      toast("assembled " + result.ran.length + ", skipped " + result.skipped.length);
+      await load();
+    } catch (err) { toast(err.message); }
+    return;
+  }
+  const watchBuildBtn = event.target.closest("[data-watch-build]");
+  if (watchBuildBtn) {
+    if (state.watchBuildBusy) return;
+    if (!(await confirmDialog({
+      title: "Build all watched specs?",
+      message: "Each build stays within its repo's reach ceiling and commits locally. Publish and merge stay separate actions.",
+      confirmLabel: "Watch and build",
+    }))) return;
+    try {
+      state.watchBuildBusy = true;
+      state.globalActivity = "Running watched builds…";
+      render();
+      const result = await api("/api/factory/watch", {method: "POST", body: JSON.stringify({
+        build: true,
+      })});
+      toast("built " + result.ran.length + ", skipped " + result.skipped.length);
+      await load();
+    } catch (err) { toast(err.message); }
+    finally {
+      state.watchBuildBusy = false;
+      state.globalActivity = "";
+      render();
+    }
+    return;
+  }
+  if (event.target.closest("[data-init]")) {
+    try {
+      await api("/api/init", {method: "POST", body: "{}"});
+      toast("Index rebuilt");
+      await load();
+    } catch (err) { toast(err.message); }
+    return;
+  }
+  if (event.target.closest("[data-init-reset]")) {
+    if (!(await confirmDialog({
+      title: "Reset index and runs?",
+      message: "This drops all logged runs and resets prompt promotions to the highest version. Markdown notes in context/ are unchanged.",
+      confirmLabel: "Reset state.db",
+      danger: true,
+    }))) return;
+    try {
+      await api("/api/init", {method: "POST", body: JSON.stringify({reset: true})});
+      toast("Index and runs reset");
+      await load();
+    } catch (err) { toast(err.message); }
+    return;
+  }
+  if (event.target.closest("[data-stop]") || event.target.closest("[data-start]")) {
+    const stopping = !!event.target.closest("[data-stop]");
+    try {
+      const result = await api("/api/factory/" + (stopping ? "stop" : "start"),
+        {method: "POST", body: "{}"});
+      toast(result.stopped ? "Builds stopped" : "Builds resumed");
+      await load();
+    } catch (err) { toast(err.message); }
+    return;
+  }
+  if (event.target.closest("[data-doctor]")) {
+    const out = document.getElementById("doctor-result");
+    try {
+      const report = await api("/api/doctor");
+      const problems = (report.errors || []).concat(report.warnings || []);
+      if (out) out.textContent = problems.length
+        ? problems.slice(0, 6).map(e => e.message).join(" · ")
+        : "No problems found.";
+    } catch (err) { if (out) out.textContent = err.message; toast(err.message); }
+    return;
+  }
+  if (event.target.closest("[data-search-close]")) { clearSearch(); document.getElementById("q").focus(); return; }
+  if (event.target.closest("[data-metrics]")) {
+    await loadMetrics();
+    return;
+  }
+  const mark = event.target.closest("[data-mark]");
+  if (mark) {
+    try {
+      const incorrect = mark.dataset.correct !== "true";
+      let rule = "";
+      if (incorrect) {
+        const res = await promptDialog({
+          title: "Mark build incorrect",
+          message: "Optional: what deterministic check would have caught this? (proposed to inbox as an anti-slop rule)",
+          placeholder: "Leave blank to skip proposing a rule",
+          multiline: true,
+          confirmLabel: "Record verdict",
+        });
+        if (res === null) return;
+        rule = res;
+      }
+      await api("/api/metrics/mark", {method: "POST", body: JSON.stringify({
+        record: mark.dataset.mark, correct: mark.dataset.correct === "true",
+        rule,
+      })});
+      toast("Verdict recorded" + (rule ? " + rule proposed" : ""));
+    } catch (err) { toast(err.message); }
+    return;
+  }
+  const monitor = event.target.closest("[data-monitor]");
+  if (monitor) {
+    const interval = (document.getElementById("schedule-interval") || {}).value || "";
+    if (!interval) { toast("Pick an interval first"); return; }
+    const install = monitor.dataset.monitor === "install";
+    if (install && !(await confirmDialog({
+      title: "Install monitor task?",
+      message: "Install the " + interval + " monitor task? It syncs and builds + publishes watched specs on a schedule.",
+      confirmLabel: "Install",
+    }))) return;
+    try {
+      const result = await api("/api/schedule", {method: "POST", body: JSON.stringify({
+        interval, watch: true, install,
+      })});
+      if (install) { toast("Monitor task installed"); }
+      else { state.scheduleText = result.text; render(); }
+    } catch (err) { toast(err.message); }
+    return;
+  }
+  if (event.target.closest("[data-hook]")) {
+    try {
+      const result = await api("/api/hook", {method: "POST", body: JSON.stringify({create: true})});
+      state.hookToken = result.token;
+      toast("Copy the webhook token now");
+      await load();
+    } catch (err) { toast(err.message); }
+    return;
+  }
+  const sched = event.target.closest("[data-schedule]");
+  if (sched) {
+    const picker = document.getElementById("schedule-project");
+    const project = picker ? picker.value : "";
+    try {
+      if (sched.dataset.schedule === "install") {
+        await api("/api/schedule", {method: "POST", body: JSON.stringify({install: true, project})});
+        toast("Weekly task installed");
+      } else {
+        const result = await api("/api/schedule", {method: "POST", body: JSON.stringify({project})});
+        state.scheduleText = result.text;
+        state.scheduleProject = project;
+        render();
+      }
+    } catch (err) { toast(err.message); }
+    return;
+  }
+  const reset = event.target.closest("[data-account-reset]");
+  if (reset) {
+    try {
+      const result = await api("/api/account/reset", {method: "POST", body: JSON.stringify({name: reset.dataset.accountReset})});
+      state.accountPassword = result.password;
+      state.accountName = result.name;
+      toast("Password reset. Copy it now.");
+      await load();
+    } catch (err) { toast(err.message); }
+    return;
+  }
+  const nav = event.target.closest("[data-nav]");
+  if (nav) {
+    await go(nav.dataset.nav);
+    return;
+  }
+  const wikiOpen = event.target.closest("[data-wiki-open]");
+  if (wikiOpen) { await openWiki(wikiOpen.dataset.wikiOpen); return; }
+  if (event.target.closest("[data-wiki-picker]")) {
+    state.wikiRepo = "";
+    state.wiki = null;
+    state.wikiPath = "";
+    state.wikiPageData = null;
+    render();
+    return;
+  }
+  const wikiPageBtn = event.target.closest("[data-wiki-page]");
+  if (wikiPageBtn) { await openWikiPage(wikiPageBtn.dataset.wikiPage); return; }
+  if (event.target.closest("[data-wiki-home]")) {
+    state.wikiPath = "";
+    state.wikiPageData = null;
+    render();
+    return;
+  }
+  if (event.target.closest("[data-wiki-arrange]")) {
+    state.wikiArrange = !state.wikiArrange;
+    render();
+    return;
+  }
+  if (event.target.closest("[data-wiki-request-open]")) {
+    state.wikiRequestForm = true;
+    render();
+    return;
+  }
+  if (event.target.closest("[data-wiki-request-cancel]")) {
+    state.wikiRequestForm = false;
+    render();
+    return;
+  }
+  const wikiMove = event.target.closest("[data-wiki-move]");
+  if (wikiMove) {
+    try {
+      await api("/api/wiki/action", {method: "POST", body: JSON.stringify({
+        action: "move", repo: state.wikiRepo, path: wikiMove.dataset.wikiMove,
+        direction: wikiMove.dataset.dir,
+      })});
+      await openWiki(state.wikiRepo);
+    } catch (err) { toast(err.message); }
+    return;
+  }
+  const wikiPin = event.target.closest("[data-wiki-pin]");
+  if (wikiPin) {
+    try {
+      await api("/api/wiki/action", {method: "POST", body: JSON.stringify({
+        action: "pin", repo: state.wikiRepo, path: wikiPin.dataset.wikiPin,
+        pinned: wikiPin.dataset.pinned !== "1",
+      })});
+      await openWiki(state.wikiRepo);
+    } catch (err) { toast(err.message); }
+    return;
+  }
+  const wikiClose = event.target.closest("[data-wiki-close-request]");
+  if (wikiClose) {
+    if (!(await confirmDialog({
+      title: "Mark request done?",
+      message: "Closes this wiki change request.",
+      confirmLabel: "Mark done",
+    }))) return;
+    try {
+      await api("/api/wiki/action", {method: "POST", body: JSON.stringify({
+        action: "close_request", id: wikiClose.dataset.wikiCloseRequest,
+      })});
+      toast("Request closed");
+      await openWikiPage(state.wikiPath);
+    } catch (err) { toast(err.message); }
+    return;
+  }
+  if (event.target.id === "welcome-continue") { await load(); return; }
+  if (event.target.id === "close-reader") { closeReader(); return; }
+  const toggle = event.target.closest("[data-toggle-contrib]");
+  if (toggle) { toggleContrib(toggle.dataset.toggleContrib); return; }
+  const open = event.target.closest("[data-open]");
+  if (open && !event.target.closest("select")) openReader(open.dataset.type, open.dataset.id);
+});
+document.body.addEventListener("change", async (event) => {
+  if (event.target.id === "timeline-kind") {
+    state.timelineKind = event.target.value;
+    render();
+    return;
+  }
+  if (event.target.id === "timeline-repo") {
+    state.timelineRepo = event.target.value;
+    render();
+    return;
+  }
+  if (event.target.id === "timeline-since") {
+    state.timelineSince = event.target.value;
+    render();
+    return;
+  }
+  const roleSel = event.target.closest("[data-account-role]");
+  if (roleSel) {
+    try {
+      await api("/api/account/role", {method: "POST", body: JSON.stringify({name: roleSel.dataset.accountRole, role: roleSel.value})});
+      toast(`Role for ${roleSel.dataset.accountRole} set to ${roleSel.value}`);
+      await load();
+    } catch (err) { toast(err.message); }
+    return;
+  }
+  if (event.target.id === "task-project-filter") {
+    state.taskProject = event.target.value;
+    render();
+    return;
+  }
+  const promoteSelect = event.target.closest("[data-promote] select");
+  if (promoteSelect) {
+    const form = promoteSelect.closest("[data-promote]");
+    const factory = state.snap.factories.find(f => f.name === form.dataset.promote);
+    const prod = factory && (factory.prompts || []).find(p => p.status === "production");
+    const button = form.querySelector("[data-promote-button]");
+    if (button) button.disabled = !!(prod && promoteSelect.value === prod.version);
+    return;
+  }
+  const status = event.target.closest("[data-set-status]");
+  const contrib = event.target.closest("[data-set-contrib]");
+  try {
+    if (status) {
+      const id = status.dataset.id;
+      const next = status.value;
+      const prev = status.dataset.prev || "";
+      await api("/api/task/status", {method: "POST", body: JSON.stringify({id, status: next})});
+      await load();
+      const moved = document.querySelector(`[data-set-status][data-id="${CSS.escape(id)}"]`);
+      if (moved) moved.focus({ preventScroll: true });
+      toast("Status saved", prev && prev !== next ? {
+        undo: async () => {
+          await api("/api/task/status", {method: "POST", body: JSON.stringify({id, status: prev})});
+          await load();
+          toast("Restored to " + prev);
+        },
+      } : undefined);
+    } else if (event.target.closest("[data-set-repo]")) {
+      const repo = event.target.closest("[data-set-repo]");
+      const field = repo.dataset.field;
+      const value = field === "trust_checks" && repo.value === "off" ? "" : repo.value;
+      await api("/api/repo", {method: "POST", body: JSON.stringify({id: repo.dataset.id, [field]: value})});
+      toast("Repo updated");
+      if (field === "reach") {
+        const desc = document.querySelector("#reader [data-reach-desc]");
+        if (desc) desc.textContent = REACH_DESC[value] || "";
+      }
+      await load();
+    } else if (event.target.closest("[data-set-repo-text]")) {
+      const repo = event.target.closest("[data-set-repo-text]");
+      await api("/api/repo", {method: "POST", body: JSON.stringify({id: repo.dataset.id, [repo.dataset.field]: repo.value})});
+      const labels = {code_path: "Code path", default_branch: "Default branch", url: "Repo URL", notes: "Notes"};
+      toast((labels[repo.dataset.field] || "Repo") + " saved");
+      await load();
+    } else if (event.target.closest("[data-model-role]")) {
+      const sel = event.target.closest("[data-model-role]");
+      await api("/api/model/role", {method: "POST", body: JSON.stringify({role: sel.dataset.modelRole, profile: sel.value})});
+      toast("Role binding saved");
+      await load();
+    } else if (event.target.closest("[data-set-project]")) {
+      const project = event.target.closest("[data-set-project]");
+      const id = project.dataset.id;
+      const next = project.value;
+      const prev = project.dataset.prev || "";
+      await api("/api/project/status", {method: "POST", body: JSON.stringify({id, status: next})});
+      await load();
+      const restored = document.querySelector(`[data-set-project][data-id="${CSS.escape(id)}"]`);
+      if (restored) restored.focus({ preventScroll: true });
+      toast("Project updated", prev && prev !== next ? {
+        undo: async () => {
+          await api("/api/project/status", {method: "POST", body: JSON.stringify({id, status: prev})});
+          await load();
+          toast("Restored to " + prev);
+        },
+      } : undefined);
+    } else if (contrib) {
+      await api("/api/contribution", {method: "POST", body: JSON.stringify({id: contrib.dataset.id, [contrib.dataset.field]: contrib.value})});
+      toast("Contribution updated");
+      await load();
+    }
+  } catch (err) {
+    toast(err.message);
+    await load();
+  }
+});
+document.body.addEventListener("submit", async (event) => {
+  const form = event.target;
+  if (form.matches("[data-eval-judge]")) {
+    event.preventDefault();
+    const button = form.querySelector("button[type=submit]");
+    if (button.disabled) return;
+    const {evalFactory: factory, evalJudge: caseId, version} = form.dataset;
+    const runs = form.elements.runs.valueAsNumber;
+    button.disabled = true;
+    button.textContent = "Judging…";
+    try {
+      const result = await api(form.action, {method: "POST", body: JSON.stringify({
+        factory, case: caseId, version, runs,
+      })});
+      toast(result.verdict + ": " + result.reason);
+    } catch (err) { toast(err.message); }
+    try {
+      const status = await api("/api/eval/status", {method: "POST", body: JSON.stringify({factory, version})});
+      if (state.evals[factory]?.version === version) {
+        state.evals[factory] = status;
+        render();
+      }
+    } catch (err) { toast(err.message); }
+    finally { button.disabled = false; button.textContent = "Judge"; }
+    return;
+  }
+  const handled = form.id === "add-task" || form.id === "capture" || form.id === "add-project"
+    || form.id === "add-document" || form.id === "add-meeting" || form.id === "add-repo"
+    || form.id === "save-object" || form.id === "save-body" || form.id === "save-title" || form.id === "save-spec"
+    || form.id === "add-spec" || form.id === "onboard" || form.id === "welcome"
+    || form.id === "add-actor" || form.id === "use-actor" || form.id === "add-account" || form.id === "set-model" || form.id === "set-factory"
+    || form.id === "add-model"
+    || form.id === "new-factory" || form.id === "import-inbox" || form.dataset.promote
+    || form.id === "wiki-request"
+    || form.dataset.factory || form.dataset.triage;
+  if (!handled) return;
+  event.preventDefault();
+  const data = Object.fromEntries(new FormData(form).entries());
+  if (event.submitter && event.submitter.name) data[event.submitter.name] = event.submitter.value;
+  const submitter = event.submitter;
+  if (submitter) submitter.disabled = true;
+  try {
+    if (form.id === "add-task") {
+      await api("/api/task", {method: "POST", body: JSON.stringify(data)});
+      toast("Task added");
+    } else if (form.id === "welcome") {
+      const result = await api("/api/welcome", {method: "POST", body: JSON.stringify({
+        title: data.title, url: data.url, deployment: data.deployment || "single",
+      })});
+      if (result.access_token) {
+        document.getElementById("main").innerHTML = `<div class="welcome">
+          <h2>Shared server</h2>
+          <p>${esc(result.next || "")}</p>
+          <p><strong>${esc(result.access_token)}</strong></p>
+          <p class="meta">Copy it now. It will not be shown again. This window stays on this computer until you start Docker.</p>
+          <button type="button" class="primary" id="welcome-continue">Continue on this computer</button>
+        </div>`;
+        return;
+      }
+      toast("Project created");
+    } else if (form.id === "set-factory") {
+      const body = {trigger: data.trigger, reach: data.reach};
+      if (data.build_minutes) body.build_minutes = Number(data.build_minutes);
+      if (data.max_builds_per_day !== "") body.max_builds_per_day = Number(data.max_builds_per_day);
+      if (data.max_tokens_per_build !== "") body.max_tokens_per_build = Number(data.max_tokens_per_build);
+      if (data.max_cost_per_build_usd !== "") body.max_cost_per_build_usd = Number(data.max_cost_per_build_usd);
+      if (data.max_spend_per_day_usd !== "") body.max_spend_per_day_usd = Number(data.max_spend_per_day_usd);
+      if (data.max_spend_per_month_usd !== "") body.max_spend_per_month_usd = Number(data.max_spend_per_month_usd);
+      await api("/api/factory/defaults", {method: "POST", body: JSON.stringify(body)});
+      toast("Factory default saved");
+    } else if (form.id === "set-model") {
+      const body = {provider: data.provider, name: data.name, base_url: data.base_url || ""};
+      if (data.api_key) body.api_key = data.api_key;
+      if (data.api_key_env) body.api_key_env = data.api_key_env;
+      if (data.input_price !== "") body.input_price = Number(data.input_price);
+      if (data.output_price !== "") body.output_price = Number(data.output_price);
+      if (data.call_timeout) body.call_timeout = Number(data.call_timeout);
+      if (data.context) body.context = Number(data.context);
+      await api("/api/model", {method: "POST", body: JSON.stringify(body)});
+      toast("Model saved");
+    } else if (form.id === "add-model") {
+      const body = {profile: data.profile, provider: data.provider, name: data.name, base_url: data.base_url || ""};
+      if (data.api_key) body.api_key = data.api_key;
+      if (data.api_key_env) body.api_key_env = data.api_key_env;
+      if (data.input_price !== "") body.input_price = Number(data.input_price);
+      if (data.output_price !== "") body.output_price = Number(data.output_price);
+      if (data.call_timeout) body.call_timeout = Number(data.call_timeout);
+      if (data.context) body.context = Number(data.context);
+      await api("/api/model/add", {method: "POST", body: JSON.stringify(body)});
+      toast("Profile saved");
+    } else if (form.id === "use-actor") {
+      await api("/api/actor/use", {method: "POST", body: JSON.stringify({id: data.id})});
+      toast("Writing as " + data.id);
+    } else if (form.id === "add-account") {
+      const result = await api("/api/account", {method: "POST", body: JSON.stringify({name: data.name, actor: data.actor, role: data.role || "editor"})});
+      state.accountPassword = result.password || "";
+      state.accountName = result.name || data.name;
+      toast("Sign-in added. Copy the password.");
+      form.reset();
+    } else if (form.id === "add-actor") {
+      await api("/api/actor", {method: "POST", body: JSON.stringify(data)});
+      toast("Actor added");
+      form.reset();
+    } else if (form.id === "new-factory") {
+      const result = await api("/api/factory/new", {method: "POST", body: JSON.stringify({name: data.name, title: data.title})});
+      toast("Created " + result.name + ". Next: Check evals, then Assemble shadow.");
+      form.reset();
+      await load();
+    } else if (form.id === "import-inbox") {
+      const file = form.querySelector('input[type="file"]');
+      if (!file || !file.files.length) { toast("Choose a file first"); return; }
+      const body = new FormData();
+      body.append("file", file.files[0]);
+      const res = await fetch("/api/inbox/import", {
+        method: "POST", headers: {"X-Ctx-Token": TOKEN}, body,
+      });
+      const result = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(result.error || res.statusText);
+      toast("Imported " + result.imported.length + " note(s)");
+      form.reset();
+      await load();
+    } else if (form.dataset.promote) {
+      const result = await api("/api/prompt/promote", {method: "POST", body: JSON.stringify({
+        factory: form.dataset.promote, version: data.version,
+      })});
+      toast(result.version + " is production");
+      await load();
+    } else if (form.id === "wiki-request") {
+      const result = await api("/api/wiki/action", {method: "POST", body: JSON.stringify({
+        action: "request", repo: form.dataset.repo, page: form.dataset.page,
+        title: data.title, text: data.text,
+      })});
+      state.wikiRequestForm = false;
+      toast("Request filed: " + result.title);
+      state.wikiPageData = await api("/api/wiki?repo=" + encodeURIComponent(state.wikiRepo) +
+        (state.wikiPath ? "&page=" + encodeURIComponent(state.wikiPath) : ""));
+      state.wiki = await api("/api/wiki?repo=" + encodeURIComponent(state.wikiRepo));
+    } else if (form.id === "onboard") {
+      state.onboardResult = await api("/api/onboard", {method: "POST", body: JSON.stringify({
+        title: data.title, kind: data.kind, url: data.url, path: data.path,
+        method: data.method, integration: data.integration,
+      })});
+      toast("Onboarded " + state.onboardResult.project);
+      form.reset();
+    } else if (form.id === "add-project") {
+      await api("/api/object", {method: "POST", body: JSON.stringify({type: "project", title: data.title, status: data.status})});
+      toast("Project added");
+      form.reset();
+    } else if (form.id === "add-document" || form.id === "add-meeting") {
+      await api("/api/object", {method: "POST", body: JSON.stringify({
+        type: form.id === "add-document" ? "document" : "meeting",
+        title: data.title, project: data.project, body: data.body,
+      })});
+      toast("Saved");
+      form.reset();
+    } else if (form.id === "add-repo") {
+      await api("/api/object", {method: "POST", body: JSON.stringify({
+        type: "repo", title: data.title, url: data.url, kind: data.kind, status: data.status,
+      })});
+      toast("Repo added");
+      form.reset();
+    } else if (form.id === "add-spec") {
+      await api("/api/contribution/add", {method: "POST", body: JSON.stringify(data)});
+      toast("Added to the local cache");
+      form.reset();
+    } else if (form.id === "save-object") {
+      if (data.title && data.title !== form.dataset.origTitle) {
+        await api("/api/title", {method: "POST", body: JSON.stringify({
+          type: form.dataset.type, id: form.dataset.id, title: data.title,
+        })});
+      }
+      await api("/api/object/body", {method: "POST", body: JSON.stringify({
+        type: form.dataset.type, id: form.dataset.id, body: data.body,
+      })});
+      setReaderDirty(false);
+      toast("Saved");
+      await load();
+      await openReader(form.dataset.type, form.dataset.id);
+      return;
+    } else if (form.id === "save-title") {
+      await api("/api/title", {method: "POST", body: JSON.stringify({
+        type: form.dataset.type, id: form.dataset.id, title: data.title,
+      })});
+      toast("Renamed");
+      await load();
+      await openReader(form.dataset.type, form.dataset.id);
+      return;
+    } else if (form.id === "save-spec") {
+      await api("/api/contribution/body", {method: "POST", body: JSON.stringify({
+        id: form.dataset.id, body: data.body,
+      })});
+      setReaderDirty(false);
+      toast("Public spec saved");
+      const inDrawer = document.getElementById("reader").open;
+      await load();
+      if (inDrawer) await openReader("contribution", form.dataset.id);
+      return;
+    } else if (form.id === "save-body") {
+      await api("/api/object/body", {method: "POST", body: JSON.stringify({
+        type: form.dataset.type, id: form.dataset.id, body: data.body,
+      })});
+      toast("Note saved");
+      await load();
+      await openReader(form.dataset.type, form.dataset.id);
+      return;
+    } else if (form.dataset.triage) {
+      await api("/api/inbox/triage", {method: "POST", body: JSON.stringify({
+        name: form.dataset.triage, type: data.type, project: data.project, title: data.title,
+      })});
+      toast("Filed into context");
+    } else if (form.id === "capture") {
+      await api("/api/capture", {method: "POST", body: JSON.stringify(data)});
+      toast("Dropped in inbox");
+      form.reset();
+    } else {
+      const payload = {factory: form.dataset.factory};
+      if (form.dataset.needs === "project") payload.project = data.project;
+      if (form.dataset.needs === "contribution") {
+        payload.contribution = data.contribution;
+        if (data.reach) payload.reach = data.reach;
+      }
+      if (data.generate === "1") payload.generate = true;
+      const result = await api("/api/factory/run", {method: "POST", body: JSON.stringify(payload)});
+      toast(result.generated ? "Draft " + result.output_path : "Shadow run " + result.run_id + " · " + result.run_dir);
+    }
+    await load();
+  } catch (err) {
+    toast(err.message);
+  } finally {
+    if (submitter) submitter.disabled = false;
+  }
+});
+document.getElementById("q").addEventListener("keydown", (event) => {
+  if (event.key === "Enter") { event.preventDefault(); runSearch(event.target.value.trim()); }
+  if (event.key === "Escape" && event.target.value) {
+    event.stopPropagation();
+    event.target.value = ""; state.q = ""; clearSearch(); render();
+  }
+});
+document.getElementById("q").addEventListener("input", (event) => {
+  state.q = event.target.value.trim().toLowerCase();
+  render();
+});
+document.getElementById("palette").addEventListener("input", (event) => {
+  if (event.target.id === "palette-input") {
+    state.paletteQ = event.target.value;
+    state.paletteIdx = 0;
+    renderPaletteList();
+  }
+});
+document.getElementById("palette").addEventListener("keydown", async (event) => {
+  const items = state._paletteItems || [];
+  if (!items.length) return;
+  const focused = event.target.closest("[data-palette-idx]");
+  if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+    event.preventDefault();
+    const current = focused ? Number(focused.dataset.paletteIdx) : state.paletteIdx;
+    const step = event.key === "ArrowDown" ? 1 : -1;
+    state.paletteIdx = (current + step + items.length) % items.length;
+    renderPaletteList();
+    if (focused) event.currentTarget.querySelector(`[data-palette-idx="${state.paletteIdx}"]`).focus();
+  } else if (event.key === "Enter" && event.target.id === "palette-input" && !event.isComposing) {
+    event.preventDefault();
+    const chosen = items[state.paletteIdx];
+    document.getElementById("palette").close();
+    if (chosen && chosen.run) await chosen.run();
+  }
+});
+let _dragTask = null;
+document.body.addEventListener("dragstart", (event) => {
+  const card = event.target.closest && event.target.closest("[data-task-drag]");
+  if (!card) return;
+  _dragTask = { id: card.dataset.taskDrag, prev: card.dataset.taskStatus || "" };
+  card.classList.add("dragging");
+  if (event.dataTransfer) {
+    event.dataTransfer.effectAllowed = "move";
+    event.dataTransfer.setData("text/plain", _dragTask.id);
+  }
+});
+document.body.addEventListener("dragend", (event) => {
+  const card = event.target.closest && event.target.closest("[data-task-drag]");
+  if (card) card.classList.remove("dragging");
+  document.querySelectorAll(".col.drag-over").forEach(c => c.classList.remove("drag-over"));
+  _dragTask = null;
+});
+document.body.addEventListener("dragover", (event) => {
+  if (!_dragTask) return;
+  const col = event.target.closest && event.target.closest("[data-drop-status]");
+  if (!col) return;
+  event.preventDefault();
+  if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
+  document.querySelectorAll(".col.drag-over").forEach(c => { if (c !== col) c.classList.remove("drag-over"); });
+  col.classList.add("drag-over");
+});
+document.body.addEventListener("dragleave", (event) => {
+  const col = event.target.closest && event.target.closest("[data-drop-status]");
+  if (col && !col.contains(event.relatedTarget)) col.classList.remove("drag-over");
+});
+document.body.addEventListener("drop", async (event) => {
+  if (!_dragTask) return;
+  const col = event.target.closest && event.target.closest("[data-drop-status]");
+  if (!col) return;
+  event.preventDefault();
+  col.classList.remove("drag-over");
+  const { id, prev } = _dragTask;
+  const next = col.dataset.dropStatus;
+  _dragTask = null;
+  if (!id || !next || next === prev) return;
+  try {
+    await api("/api/task/status", {method: "POST", body: JSON.stringify({id, status: next})});
+    await load();
+    toast("Moved to " + next, {
+      undo: async () => {
+        await api("/api/task/status", {method: "POST", body: JSON.stringify({id, status: prev})});
+        await load();
+        toast("Restored to " + prev);
+      },
+    });
+  } catch (err) { toast(err.message); }
+});
+document.addEventListener("keydown", (event) => {
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
+    event.preventDefault();
+    const pal = document.getElementById("palette");
+    if (pal.open) pal.close();
+    else if (!document.body.classList.contains("first-run")) openPalette();
+    return;
+  }
+  if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
+    const form = event.target.closest && event.target.closest("#save-object, #save-spec");
+    if (form) {
+      event.preventDefault();
+      if (form.requestSubmit) form.requestSubmit();
+      else form.dispatchEvent(new Event("submit", { cancelable: true, bubbles: true }));
+      return;
+    }
+  }
+  const tab = event.target.closest && event.target.closest('.tablist [role="tab"]');
+  if (tab && ["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) {
+    const list = tab.closest(".tablist");
+    const tabs = Array.from(list.querySelectorAll('[role="tab"]'));
+    const idx = tabs.indexOf(tab);
+    let next = idx;
+    if (event.key === "ArrowRight") next = (idx + 1) % tabs.length;
+    else if (event.key === "ArrowLeft") next = (idx - 1 + tabs.length) % tabs.length;
+    else if (event.key === "Home") next = 0;
+    else if (event.key === "End") next = tabs.length - 1;
+    if (next !== idx) {
+      event.preventDefault();
+      tabs[next].click();
+    }
+    return;
+  }
+  const inField = ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName);
+  const modalOpen = document.getElementById("reader").open || document.getElementById("modal").open || document.getElementById("palette").open;
+  if (event.key === "?" && !inField && !modalOpen) {
+    event.preventDefault();
+    openShortcuts();
+    return;
+  }
+  if (event.key === "/" && document.activeElement.id !== "q" && !inField && !modalOpen) {
+    event.preventDefault();
+    document.getElementById("q").focus();
+  }
+});
+window.addEventListener("hashchange", () => {
+  const v = viewFromHash();
+  if (v && v !== state.view) go(v);
+});
+if (!location.hash) history.replaceState(null, "", "#home");
+load().catch(err => {
+  document.getElementById("main").innerHTML = `<div class="empty">${esc(err.message)}</div>`;
+});
