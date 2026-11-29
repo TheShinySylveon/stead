@@ -40,7 +40,8 @@ The same form is in the cockpit, under Settings (including optional `--input-pri
 
 ## Multiple profiles & role bindings
 
-Save named provider connections and bind them to individual jobs (`build`, `draft`, `review`, `address`):
+Save named provider connections and bind them to individual jobs (`build`,
+`draft`, `review`, `address`, `judge`):
 
 ```bash
 python -m stead model add local --provider ollama --name qwen3:30b --context 32768
@@ -48,12 +49,48 @@ python -m stead model add strong --provider openai --name gpt-4.1 --key-env OPEN
 python -m stead model role draft strong
 python -m stead model role review strong
 python -m stead model role build local
+python -m stead model role judge strong
 python -m stead model profiles
 python -m stead model role review -   # unbind (falls back to default model)
 python -m stead model remove local
 ```
 
-Settings → **Model profiles** exposes the same profile CRUD and role bindings.
+Settings → **Model profiles** exposes the same profile management and role
+bindings. The `judge` role is used only for factory evals. Clear the binding
+(or run `python -m stead model role judge -`) to use the active build model,
+including a bound build profile. Eval results record the model that judged
+the draft.
+
+### Qwen and DeepSeek pilot setup
+
+The model is optional. For the hosted factory pilot, use a disposable checkout
+with no private material: the provider receives prompts, including files and
+context Stead reads during a build. Read [what leaves the machine](trust.md#what-leaves-the-machine)
+before using either endpoint. Use your own credentials and keep a separate
+key environment variable for each provider, especially if you already have
+`STEAD_MODEL_API_KEY` set for something else.
+
+In **Settings → Model profiles**, add `Qwen` and `DeepSeek` with provider
+**Custom**, the model IDs and URLs below, and the named key environment
+variables. Bind **Build** and **Draft** to `Qwen`, and **Review** and **Address**
+to `DeepSeek`. If the profiles already exist, only change the role bindings.
+The same setup in the CLI, after setting the two key variables privately:
+
+```bash
+python -m stead model add Qwen --provider custom --name qwen3.8-flash --base-url https://us-east-1.maas.qwencloudapi.com/compatible-mode/v1 --key-env QWEN_API_KEY
+python -m stead model add DeepSeek --provider custom --name deepseek-v4-pro --base-url https://api.deepseek.com/v1 --key-env DEEPSEEK_API_KEY
+python -m stead model role build Qwen
+python -m stead model role draft Qwen
+python -m stead model role review DeepSeek
+python -m stead model role address DeepSeek
+python -m stead model profiles
+```
+
+The two endpoints passed connection checks. Qwen drafting has also been used
+in [dogfood](dogfood.md); the hosted build and review combination is still a
+pilot candidate, not a proven default. Review draft PRs yourself and don't
+run automatic review fixes for the pilot. Eval judging is outside the pilot;
+no Judge profile is needed for it.
 
 ## Verify it works
 

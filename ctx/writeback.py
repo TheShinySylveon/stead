@@ -120,6 +120,8 @@ def record_delivery(root: Path, contribution_ref: str, result: dict,
         meta["commit"] = result["commit"]
     if result.get("pr_url"):
         meta["pr_url"] = result["pr_url"]
+    if result.get("pr_checks_error"):
+        meta["pr_checks_error"] = str(result["pr_checks_error"]).splitlines()[0][:200]
     if result.get("comment") and isinstance(result["comment"], dict):
         meta["comment_url"] = result["comment"].get("url") or ""
         if result["comment"].get("skipped"):
@@ -149,8 +151,10 @@ def _record_body(contrib: dict, result: dict, outcome: str) -> str:
         lines.append(f"- pull request: {result['pr_url']}")
     if result.get("merged_url"):
         lines.append(f"- merged: {result['merged_url']}")
+    if result.get("pr_checks_error"):
+        lines.append("- PR checks did not go green during the wait. Check the pull request for current status.")
     if result.get("checks"):
-        lines.append(f"- checks: `{result['checks']}` ({result.get('checks_mode', 'host')})")
+        lines.append(f"- local checks: `{result['checks']}` ({result.get('checks_mode', 'host')})")
     if result.get("files"):
         lines.append("- files: " + ", ".join(f"`{p}`" for p in result["files"]))
     if result.get("deleted"):

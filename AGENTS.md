@@ -140,7 +140,7 @@ python -m stead model show                    # configured endpoint; never print
 python -m stead model set --provider openai|anthropic|grok|openrouter|ollama|custom --name NAME [--review] [--input-price X --output-price Y]
 python -m stead model add PROFILE --provider P --name NAME [--base-url U] [--key-env E] [--call-timeout S]  # save a named provider connection
 python -m stead model profiles                 # list saved profiles and role bindings
-python -m stead model role ROLE PROFILE        # bind build|draft|review|address to a profile (PROFILE "-" = unbind)
+python -m stead model role ROLE PROFILE        # bind build|draft|review|address|judge to a profile (PROFILE "-" = unbind)
 python -m stead model remove PROFILE
 python -m stead eval run [--factory F]        # structural check, no model
 python -m stead repo set ID --trigger on-demand|watch --reach ghost|shadow|draft-pr|pr|merge
@@ -361,8 +361,9 @@ large specs are flagged, never guessed; report CI honestly. Assembly alone
 does no LLM/network/subprocess/remote writes. `stead build` is a separate,
 explicit step.
 
-**PR review before merge (all repos and delivery modes).** Check the live PR,
-including inline threads, review summaries, and top-level comments, for human
+**PR review before merge (all repos and delivery modes).** Use the
+[review guide](docs/review.md). Check the live PR, including inline threads,
+review summaries, and top-level comments, for human
 and bot feedback (including Greptile). Address every actionable comment before
 merging or handing off as ready to merge: make and verify the fix on the current
 PR head, or record why no change is needed and get reviewer or maintainer

@@ -1493,11 +1493,11 @@ function renderSettings() {
     </div>
     <div class="section-title">Model profiles &amp; role bindings</div>
     <div class="panel" style="padding:14px 16px;margin-bottom:16px">
-      <p class="meta">Bind specific jobs to saved connections. A blank binding falls back to the default model above. <strong>build</strong> = implementation loop · <strong>draft</strong> = spec/plan · <strong>review</strong> = independent reviewer · <strong>address</strong> = review fixes.</p>
+      <p class="meta" id="model-role-help">Bind jobs to saved connections: <strong>build</strong> = implementation · <strong>draft</strong> = spec/plan · <strong>review</strong> = independent review · <strong>address</strong> = review fixes · <strong>judge</strong> = factory evals. Without a judge binding, evals use the build model.</p>
       <div class="settings-grid" style="margin:10px 0">
         ${Object.keys(pv.roles || {}).map(role =>
-          field(role, `<select data-model-role="${esc(role)}" aria-label="Role ${esc(role)}">
-            <option value="">default</option>
+          field(role, `<select id="model-role-${esc(role)}" data-model-role="${esc(role)}" ${role === "judge" ? 'aria-describedby="model-role-help"' : ""}>
+            <option value="">${role === "judge" ? "Use build model" : "default"}</option>
             ${Object.keys(pv.profiles || {}).map(p => `<option value="${esc(p)}" ${(pv.roles || {})[role] === p ? "selected" : ""}>${esc(p)}</option>`).join("")}
           </select>`)).join("")}
       </div>
