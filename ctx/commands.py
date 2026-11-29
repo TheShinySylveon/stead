@@ -299,12 +299,17 @@ def cmd_prompt_promote(root: Path, factory_name: str, version: str) -> int:
     prompt_path = root / "factories" / factory_name / "prompts" / f"{version}.md"
     if not prompt_path.exists():
         raise SystemExit(f"prompt file missing: {_rel(root, prompt_path)} — write it before promoting")
-    from ctx.models import promotion_blockers
-    blocked = promotion_blockers(root, factory_name, version)
-    if blocked:
+    from ctx.models import promotion_comparison, record_promotion_comparison
+    comparison = promotion_comparison(root, factory_name, version)
+    if comparison["blocked"]:
+        reasons = [
+            f"{c['id']} ({c['outcome'].replace('_', ' ')})"
+            for c in comparison["cases"] if c["blocked"]
+        ]
+        against = f" against {comparison['previous_version']}" if comparison["previous_version"] else ""
         raise SystemExit(
-            "refusing to promote. These evals have missing or failing verdicts for "
-            f"{version}: {', '.join(blocked)}")
+            f"refusing to promote {version}{against}. Blocking evals: {', '.join(reasons)}")
+    recorded = record_promotion_comparison(root, comparison)
     conn = db.connect(root)
     try:
         conn.execute(
@@ -318,7 +323,9 @@ def cmd_prompt_promote(root: Path, factory_name: str, version: str) -> int:
         conn.commit()
     finally:
         conn.close()
-    _info(f"{factory_name}: {version} is now production (previous production retired)")
+    prev = comparison["previous_version"]
+    suffix = f" (compared vs {prev}, recorded: {recorded})" if prev else f" (recorded: {recorded})"
+    _info(f"{factory_name}: {version} is now production{suffix}")
     return 0
 
 

@@ -1607,19 +1607,25 @@ function renderFactories() {
       `<div class="meta"><button type="button" class="linkish" data-run-open="${esc(r.id)}">${esc(when(r.created))} · ${esc(r.mode)} · ${esc(r.verdict)}</button></div>`
     ).join("");
     const report = state.evals[f.name];
+    const outcomeTone = o => ({ improved: "done", pass: "done", unchanged: "review", regression: "fail", fail: "fail", missing_evidence: "doing" }[o] || "");
     const evalsBox = report ? `<div class="panel" style="padding:12px 14px;margin-top:10px">
-      <strong>Evals${report.version ? " for " + esc(report.version) : ""}</strong>
+      <strong>Evals${report.version ? " for " + esc(report.version) : ""}${report.previous_version ? " vs " + esc(report.previous_version) : ""}</strong>
       ${report.spec_gates?.cases ? `<p class="meta">Spec gates: ${report.spec_gates.passed}/${report.spec_gates.cases} passed</p>` : ""}
       ${report.check_problems?.length ? `<ul>${report.check_problems.map(problem => `<li>${esc(problem)}</li>`).join("")}</ul>` : ""}
-      <div class="list" style="margin-top:8px">${report.cases.map(c => `<div class="row">
-        <span id="eval-case:${esc(f.name)}:${esc(c.id)}"><strong>${esc(c.title)}</strong><br><small>${esc(c.id)} · ${c.runs ? `${c.passes}/${c.runs} passed (${(c.pass_rate * 100).toFixed(1)}%)` : "No result"}</small></span>
+      <div class="list" style="margin-top:8px">${report.cases.map(c => {
+        const cur = c.runs ? `${c.passes}/${c.runs} passed (${(c.pass_rate * 100).toFixed(1)}%)` : "No result";
+        const prev = c.previous ? (c.previous.runs ? ` · vs ${esc(c.previous.version)}: ${c.previous.passes}/${c.previous.runs} (${(c.previous.pass_rate * 100).toFixed(1)}%)` : ` · vs ${esc(c.previous.version)}: no result`) : "";
+        const badge = c.outcome ? chip(c.outcome.replace("_", " "), outcomeTone(c.outcome)) : "";
+        return `<div class="row">
+        <span id="eval-case:${esc(f.name)}:${esc(c.id)}"><strong>${esc(c.title)}</strong> ${badge}<br><small>${esc(c.id)} · ${cur}${prev}</small></span>
         <form class="inline" action="/api/eval/judge" method="post" aria-labelledby="eval-case:${esc(f.name)}:${esc(c.id)}" data-eval-judge="${esc(c.id)}" data-eval-factory="${esc(f.name)}" data-version="${esc(report.version || "")}">
           <label for="eval-runs:${esc(f.name)}:${esc(c.id)}">Runs</label>
           <input id="eval-runs:${esc(f.name)}:${esc(c.id)}" name="runs" type="number" min="1" max="${report.max_judge_runs}" step="1" value="1" required style="width:5em">
           <button type="submit" class="quiet">Judge</button>
         </form>
-      </div>`).join("") || `<div class="empty">No eval cases.</div>`}</div>
-      <p class="meta">Promotion needs passing evidence and no recorded failures for every case at that version.</p>
+      </div>`;
+      }).join("") || `<div class="empty">No eval cases.</div>`}</div>
+      <p class="meta">${report.previous_version ? `Comparing against ${esc(report.previous_version)}: promotion requires no regressions and recorded evidence for every case.` : "Promotion needs passing evidence and no recorded failures for every case at that version."}</p>
       <button type="button" class="quiet" data-eval-close="${esc(f.name)}">Close evals</button>
     </div>` : "";
     return `<div class="panel" style="padding:14px 16px;margin-bottom:12px">
