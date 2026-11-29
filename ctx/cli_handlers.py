@@ -430,7 +430,13 @@ def _handle_address(args, root: Path) -> int:
 
 
 def _handle_build(args, root: Path) -> int:
-    from ctx.agent import BUILD_TIMEOUT_FALLBACK, BuildError, build as run_build
+    from ctx.agent import (
+        BUILD_TIMEOUT_FALLBACK,
+        BuildError,
+        BuildModelTimeout,
+        build as run_build,
+        failure_hint,
+    )
     from ctx.autonomy import repo_auto_publish
     from ctx.models import ModelError
     do_publish = bool(args.publish) or repo_auto_publish(root, args.contribution)
@@ -444,7 +450,15 @@ def _handle_build(args, root: Path) -> int:
                            max_minutes=max(1, args.max_minutes),
                            max_tokens=args.max_tokens, max_cost=args.max_cost,
                            progress=lambda line: print(line, file=sys.stderr, flush=True))
-    except (BuildError, ModelError) as exc:
+    except BuildError as exc:
+        reason = getattr(exc, "reason", "build") or "build"
+        msg = str(exc)
+        if not isinstance(exc, BuildModelTimeout) and reason != "precondition":
+            hint = failure_hint(reason, args.contribution)
+            if hint and hint not in msg:
+                msg = f"{msg}\nHint: {hint}"
+        raise SystemExit(msg) from exc
+    except ModelError as exc:
         raise SystemExit(str(exc)) from exc
     except TimeoutError:
         raise SystemExit(BUILD_TIMEOUT_FALLBACK) from None

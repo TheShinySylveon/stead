@@ -39,6 +39,105 @@ function renderNav() {
     const canFilter = FILTERABLE_VIEWS.has(state.view);
     qEl.placeholder = canFilter ? "Filter this view, or press Enter to search all" : "Press Enter to search all context";
   }
+  const roleBadge = document.getElementById("role-badge");
+  if (roleBadge) {
+    const role = (state.snap && state.snap.session_role) || "admin";
+    const isShared = !!(state.snap && state.snap.shared_server);
+    if (role === "viewer") {
+      roleBadge.hidden = false;
+      roleBadge.className = "chip review";
+      roleBadge.textContent = "Read-only (viewer)";
+      roleBadge.title = "Signed in as viewer — read-only access";
+    } else if (isShared && role === "editor") {
+      roleBadge.hidden = false;
+      roleBadge.className = "chip";
+      roleBadge.textContent = "Editor";
+      roleBadge.title = "Signed in as editor — admin role required for server settings";
+    } else {
+      roleBadge.hidden = true;
+      roleBadge.textContent = "";
+    }
+  }
+}
+
+const LOCAL_ONLY_ACTIONS = new Set(["build", "publish", "merge", "comment", "address"]);
+function cliCommandFor(action, actId) {
+  const id = String(actId || "");
+  if (action === "build") return `python -m stead build --contribution ${id}`;
+  if (action === "retry") return `python -m stead build --contribution ${id} --retry`;
+  if (action === "resume") return `python -m stead build --contribution ${id} --resume`;
+  if (action === "clear-lock") return `python -m stead lock --contribution ${id} --clear`;
+  if (action === "publish") return `python -m stead factory publish --contribution ${id}`;
+  if (action === "merge") return `python -m stead factory merge --contribution ${id}`;
+  if (action === "comment") return `python -m stead factory comment --contribution ${id}`;
+  if (action === "address") return `python -m stead address --contribution ${id}`;
+  return `python -m stead build --contribution ${id}`;
+}
+function renderActionButton(a, actId, title, { expanded = false, isCard = false } = {}) {
+  if (isCard && a.key === "approve") {
+    return `<button type="button" class="${expanded ? "quiet" : "primary"}" data-toggle-contrib="${esc(actId)}">${expanded ? "Hide spec" : "Review spec"}</button>`;
+  }
+  const shared = !!(state.snap && state.snap.shared_server);
+  const role = (state.snap && state.snap.session_role) || "admin";
+  if (shared && LOCAL_ONLY_ACTIONS.has(a.key)) {
+    const cmd = cliCommandFor(a.key, actId);
+    return `<span class="cli-hint-group" title="Runs locally — copy CLI command">` +
+      `<button type="button" class="quiet muted-disabled" disabled title="Runs locally — copy CLI command">${esc(a.label)}</button>` +
+      `<button type="button" class="quiet" data-copy-cli="${esc(cmd)}" data-copy-label="${esc(a.label)} CLI command" title="${esc(cmd)}">Copy CLI</button>` +
+      `</span>`;
+  }
+  if (role === "viewer") {
+    return `<button type="button" class="quiet muted-disabled" disabled title="Viewer role is read-only">${esc(a.label)}</button>`;
+  }
+  return `<button type="button" class="${a.tone}" data-action="${a.key}" data-id="${esc(actId)}" data-title="${esc(title)}">${esc(a.label)}</button>`;
+}
+function failureRecoveryBanner(failure, actId, repoId, title) {
+  if (!failure) return "";
+  const shared = !!(state.snap && state.snap.shared_server);
+  const role = (state.snap && state.snap.session_role) || "admin";
+  const actions = (failure.recovery_actions || []).map((key) => {
+    if (shared && (key === "retry" || key === "resume" || key === "clear-lock")) {
+      const label = key === "retry" ? "Retry build" : key === "resume" ? "Resume build" : "Clear lock";
+      const cmd = cliCommandFor(key, actId);
+      return `<span class="cli-hint-group" title="Runs locally — copy CLI command">` +
+        `<button type="button" class="quiet muted-disabled" disabled title="Runs locally — copy CLI command">${esc(label)}</button>` +
+        `<button type="button" class="quiet" data-copy-cli="${esc(cmd)}" data-copy-label="${esc(label)} CLI command" title="${esc(cmd)}">Copy CLI</button>` +
+        `</span>`;
+    }
+    if (role === "viewer" && (key === "retry" || key === "resume" || key === "clear-lock")) {
+      const label = key === "retry" ? "Retry build" : key === "resume" ? "Resume build" : "Clear lock";
+      return `<button type="button" class="quiet muted-disabled" disabled title="Viewer role is read-only">${esc(label)}</button>`;
+    }
+    if (key === "retry") {
+      return `<button type="button" class="primary" data-recovery-retry="${esc(actId)}" data-title="${esc(title)}">Retry build</button>`;
+    }
+    if (key === "resume") {
+      return `<button type="button" class="quiet" data-recovery-resume="${esc(actId)}" data-title="${esc(title)}">Resume build</button>`;
+    }
+    if (key === "clear-lock") {
+      return `<button type="button" class="quiet" data-recovery-clear-lock="${esc(actId)}">Clear lock</button>`;
+    }
+    if (key === "settings-model") {
+      return `<button type="button" class="quiet" data-recovery-settings="models">Open Settings</button>`;
+    }
+    if (key === "settings-factory") {
+      return `<button type="button" class="quiet" data-recovery-settings="factory">Open Settings</button>`;
+    }
+    if (key === "repo-settings") {
+      return repoId
+        ? `<button type="button" class="quiet" data-repo-settings="${esc(repoId)}">Repo safety settings</button>`
+        : `<button type="button" class="quiet" data-recovery-settings="factory">Open Settings</button>`;
+    }
+    return "";
+  }).filter(Boolean).join("");
+  const recordBtn = failure.record_id
+    ? `<button type="button" class="quiet" data-open data-type="document" data-id="${esc(failure.record_id)}">Build record</button>`
+    : "";
+  return `<div class="failure-recovery" data-failure-recovery="${esc(actId)}" data-failure-reason="${esc(failure.reason || "build")}" role="alert">` +
+    `<div class="failure-recovery-head">${chip("failed: " + (failure.reason || "build"), "fail")}<span>${esc(failure.guidance || "")}</span></div>` +
+    (failure.error ? `<div class="meta clip" style="margin-top:4px">${esc(failure.error)}</div>` : "") +
+    `<div class="failure-recovery-actions">${actions}${recordBtn}</div>` +
+    `</div>`;
 }
 
 function renderHome() {
@@ -319,9 +418,8 @@ function renderRepos() {
   const contribRow = (c) => {
     const expanded = state.detailId === c.act_id;
     // Approval is the human gate: read the spec first, approve inside it.
-    const buttons = (c.actions || []).map(a => a.key === "approve"
-      ? `<button type="button" class="${expanded ? "quiet" : "primary"}" data-toggle-contrib="${esc(c.act_id)}">${expanded ? "Hide spec" : "Review spec"}</button>`
-      : `<button type="button" class="${a.tone}" data-action="${a.key}" data-id="${esc(c.act_id)}" data-title="${esc(c.title)}">${esc(a.label)}</button>`).join("");
+    const buttons = (c.actions || []).map(a =>
+      renderActionButton(a, c.act_id, c.title, { expanded, isCard: true })).join("");
     const approveAndBuildBtn = c.stage === "drafted" && !state.snap.shared_server
       ? `<button type="button" class="quiet" data-approve-and-build="${esc(c.act_id)}" data-title="${esc(c.title)}">Approve &amp; Build</button>`
       : "";
@@ -341,6 +439,7 @@ function renderRepos() {
     const ciTone = c.ci === "pass" ? "pass" : c.ci === "fail" ? "fail" : "";
     const running = state.activity && state.activity.contribution === c.act_id;
     const actText = running ? "● " + (state.activity.line || "running…") : "";
+    const failureHtml = failureRecoveryBanner(c.last_failure, c.act_id, c.repo, c.title);
     return `
     <div class="card" style="display:block">
       <button type="button" class="linkish" data-toggle-contrib="${esc(c.act_id)}" aria-expanded="${expanded}" style="display:flex;justify-content:space-between;gap:8px;align-items:start;width:100%">
@@ -353,6 +452,7 @@ function renderRepos() {
       </button>
       ${flowTrack(c)}
       ${readinessHtml}
+      ${failureHtml}
       <div style="margin-top:8px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
         ${buttons}
         ${approveAndBuildBtn}
@@ -1081,7 +1181,7 @@ function contributionDetail(data, title, id) {
   const actId = flow.act_id || data.id || id;
   const stage = flow.stage || "";
   const primary = (flow.actions || []).map(a =>
-    `<button type="button" class="${a.tone}" data-action="${a.key}" data-id="${esc(actId)}" data-title="${esc(title)}">${esc(a.label)}</button>`).join("");
+    renderActionButton(a, actId, title)).join("");
   const approveAndBuild = stage === "drafted" && !state.snap.shared_server
     ? `<button type="button" class="primary" data-approve-and-build="${esc(actId)}" data-title="${esc(title)}">Approve &amp; Build</button>`
     : "";
@@ -1128,7 +1228,9 @@ function contributionDetail(data, title, id) {
   const fileUpstream = metaFields.kind === "issue" && !metaFields.url
     ? `<span class="inline" style="gap:4px;margin:0"><input type="text" data-file-issue-labels aria-label="GitHub labels (comma-separated)" placeholder="labels (optional)" style="width:130px"><button type="button" class="quiet" data-file-issue="${esc(targetId)}" data-title="${esc(title)}">File upstream</button></span>` : "";
   const pipe = (state.snap.pipeline || []).find(x => x.act_id === actId) || {};
-  const ceiling = repoCeiling(pipe.repo || flow.repo || "");
+  const repoId = pipe.repo || metaFields.repo || flow.repo || "";
+  const ceiling = repoCeiling(repoId);
+  const failureHtml = failureRecoveryBanner(flow.last_failure || data.last_failure, actId, repoId, title);
   const choices = state.snap.choices || {};
   const contribFields = `
     <details style="margin-top:10px">
@@ -1183,6 +1285,7 @@ function contributionDetail(data, title, id) {
           ${redraft}
           ${fileUpstream}
         </div>
+        ${failureHtml}
         ${resultNote}
         <div class="diff-viewer" data-diff-panel hidden></div>
         ${buildOptions}

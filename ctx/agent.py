@@ -79,6 +79,78 @@ BUILD_TIMEOUT_FALLBACK = (
 )
 
 
+_FAILURE_GUIDANCE: dict[str, tuple[str, list[str]]] = {
+    "timeout": (
+        "Model call timed out — raise call timeout in Settings or retry.",
+        ["settings-model", "retry"],
+    ),
+    "checks": (
+        "Repo checks failed — inspect output and resume or retry.",
+        ["resume", "retry"],
+    ),
+    "infrastructure": (
+        "Build interrupted or lock left behind — clear stale lock and retry.",
+        ["clear-lock", "retry"],
+    ),
+    "budget": (
+        "Token or spend budget reached — adjust limits in Settings or split the spec.",
+        ["settings-factory", "retry"],
+    ),
+    "gate": (
+        "Protected path or safety gate triggered — review spec and repo safety settings.",
+        ["repo-settings"],
+    ),
+    "tamper": (
+        "Protected path or safety gate triggered — review spec and repo safety settings.",
+        ["repo-settings"],
+    ),
+    "protocol": (
+        "Build failed — inspect build record and retry.",
+        ["retry"],
+    ),
+    "build": (
+        "Build failed — inspect build record and retry.",
+        ["retry"],
+    ),
+}
+
+
+def failure_recovery_info(reason: str) -> tuple[str, list[str]]:
+    """Return ``(guidance, recovery_actions)`` for a structured build failure reason."""
+    key = (reason or "build").strip().lower()
+    guidance, actions = _FAILURE_GUIDANCE.get(key, _FAILURE_GUIDANCE["build"])
+    return guidance, list(actions)
+
+
+def failure_hint(reason: str, contribution: str = "") -> str:
+    """Return a plain-English recovery next-step hint shared by CLI and cockpit."""
+    key = (reason or "build").strip().lower()
+    guidance, _actions = failure_recovery_info(key)
+    cid = (contribution or "").strip()
+    if not cid:
+        return guidance
+    if key == "timeout":
+        return f"{guidance} Next: `python -m stead build --contribution {cid} --retry`"
+    if key == "checks":
+        return (
+            f"{guidance} Next: `python -m stead build --contribution {cid} --resume` "
+            f"(or `--retry`)"
+        )
+    if key == "infrastructure":
+        return (
+            f"{guidance} Next: `python -m stead lock --contribution {cid} --clear` "
+            f"then `python -m stead build --contribution {cid} --retry`"
+        )
+    if key == "budget":
+        return (
+            f"{guidance} Next: `python -m stead factory defaults` or "
+            f"`python -m stead build --contribution {cid} --retry`"
+        )
+    if key in ("gate", "tamper"):
+        return f"{guidance} Next: review repo safety with `python -m stead repo set <repo-id> --set ...`"
+    return f"{guidance} Next: `python -m stead build --contribution {cid} --retry`"
+
+
 class BuildModelTimeout(BuildError):
     """A timeout from a Build model call with known connection settings."""
 
