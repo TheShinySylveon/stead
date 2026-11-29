@@ -15,8 +15,8 @@ for three things:
 1. A project title.
 2. An optional GitHub URL (`https://github.com/owner/name`).
 3. Who this copy is for:
-   - **Just me on this computer.** Loopback. No login.
-   - **Shared team server.** Several people, via Docker. You get an access token
+   - **Just me on this computer** — loopback, no login.
+   - **Shared team server** — several people, via Docker. You get an access token
      once. It only opens the door until the first person has an account.
      This window does not open the port.
 
