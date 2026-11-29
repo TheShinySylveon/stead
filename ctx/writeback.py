@@ -51,7 +51,7 @@ def spec_sha_of(root: Path, contribution_ref: str) -> str:
     if found is None:
         return ""
     from ctx import spec as spec_approval
-    return spec_approval.body_hash(found[2])
+    return spec_approval.body_hash(found[2], str(found[1].get("acceptance") or ""))
 
 
 def _max_step(result: dict, key: str) -> int:
@@ -242,6 +242,9 @@ def record_review(root: Path, contribution_ref: str, result: dict) -> dict:
     doc_id = f"document-{path.stem}"
     verdict = str(result.get("verdict") or "reject")
     title = f"Review: {contrib.get('title') or contribution_ref} ({verdict})"
+    criteria_items = result.get("criteria") or []
+    static_items = result.get("static_findings") or []
+    met_count = sum(1 for c in criteria_items if isinstance(c, dict) and c.get("status") == "met")
     meta = {
         "id": doc_id, "type": "document", "title": title[:200],
         "created": today, "updated": today, "status": "active",
@@ -251,6 +254,10 @@ def record_review(root: Path, contribution_ref: str, result: dict) -> dict:
         "reason": str(result.get("reason") or "")[:500],
         "reviewer_model": str(result.get("model") or ""),
         "reviewer_independent": "true" if result.get("independent") else "false",
+        "same_model": "true" if result.get("same_model") else "false",
+        "criteria_met": str(met_count),
+        "criteria_total": str(len(criteria_items)),
+        "static_findings": str(len(static_items)),
         "truncated": "true" if result.get("truncated") else "false",
     }
     if repo_meta.get("project"):
@@ -259,14 +266,32 @@ def record_review(root: Path, contribution_ref: str, result: dict) -> dict:
     actor_stamp(root, meta)
     note = ("A separate model invocation reviewed the approved spec against the\n"
             "branch diff. It is an independent pass, not a guarantee.\n")
-    if not result.get("independent"):
-        note = ("The review ran on the builder's model: no separate reviewer\n"
+    if result.get("model") == "static-check":
+        note = "Deterministic static diff checks rejected this change before calling a model.\n"
+    elif not result.get("independent") or result.get("same_model"):
+        note = ("The review ran on the builder's model: no distinct reviewer\n"
                 "endpoint is configured (`stead model set --review`). It is a\n"
                 "fresh context, not an independent model.\n")
-    body = (f"# Independent review: {contrib.get('title') or contrib.get('id')}\n\n"
-            f"Verdict: **{verdict}**.\n\n"
-            f"{str(result.get('reason') or '').strip()}\n\n"
-            + note)
+    sections = [
+        f"# Independent review: {contrib.get('title') or contrib.get('id')}\n",
+        f"Verdict: **{verdict}**.\n",
+        f"{str(result.get('reason') or '').strip()}\n",
+    ]
+    if static_items:
+        s_lines = [f"- [{f.get('severity', 'advisory')}] `{f.get('rule', '')}`: {f.get('detail', '')}"
+                   for f in static_items if isinstance(f, dict)]
+        if s_lines:
+            sections.append("## Static diff checks\n\n" + "\n".join(s_lines) + "\n")
+    if criteria_items:
+        c_lines = [
+            f"- [{'x' if c.get('status') == 'met' else ' '}] {c.get('criterion', '')}"
+            + (f" — {c.get('evidence')}" if c.get("evidence") else "")
+            for c in criteria_items if isinstance(c, dict)
+        ]
+        if c_lines:
+            sections.append("## Acceptance criteria check\n\n" + "\n".join(c_lines) + "\n")
+    sections.append(note)
+    body = "\n".join(sections)
     path.write_text(frontmatter.dumps(meta, body), encoding="utf-8")
     return {"id": doc_id, "path": path.relative_to(root).as_posix(),
             "verdict": verdict}
