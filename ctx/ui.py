@@ -1847,12 +1847,47 @@ def set_contribution(root: Path, payload: dict) -> dict:
     return {"ok": True}
 
 
+def _resolve_acceptance_checkout(root: Path, contribution: str,
+                                 requested: str) -> Path | None:
+    """Resolve an optional checkout override against known repo checkouts/worktrees."""
+    wanted = (requested or "").strip()
+    if not wanted:
+        return None
+    norm_wanted = os.path.normcase(os.path.normpath(os.path.expanduser(wanted)))
+    candidates: list[Path] = []
+    found = objects.find(root, "contribution", contribution)
+    if found is not None:
+        repo = objects.find(root, "repo", str(found[1].get("repo") or ""))
+        if repo is not None:
+            raw_code = str(repo[1].get("code_path") or "").strip()
+            if raw_code:
+                base = Path(raw_code).resolve()
+                candidates.append(base)
+                try:
+                    done = subprocess.run(
+                        ["git", "worktree", "list", "--porcelain"],
+                        cwd=base, capture_output=True, text=True,
+                        encoding="utf-8", errors="replace", timeout=10,
+                    )
+                    if done.returncode == 0:
+                        for line in done.stdout.splitlines():
+                            if line.startswith("worktree "):
+                                candidates.append(Path(line[9:].strip()).resolve())
+                except (OSError, subprocess.SubprocessError):
+                    pass  # fall back to repo code_path if git worktree listing is unavailable
+    for cand in candidates:
+        if os.path.normcase(os.path.normpath(str(cand))) == norm_wanted:
+            return cand
+    raise UiError(
+        "checkout override must match the repo's code_path or one of its registered git worktrees.")
+
+
 def run_spec_acceptance(root: Path, contribution: str, code_path: str = "") -> dict:
     if shared_server(root):
         raise UiError("on a shared server, running acceptance commands is disabled.")
     from ctx.spec import SpecError, run_acceptance
     try:
-        override = Path(code_path).expanduser() if (code_path or "").strip() else None
+        override = _resolve_acceptance_checkout(root, contribution, code_path)
         return run_acceptance(root, contribution, code_path=override)
     except SpecError as exc:
         raise UiError(str(exc)) from exc
