@@ -861,11 +861,14 @@ document.body.addEventListener("click", async (event) => {
     }))) return;
     syncCtx.disabled = true;
     const out = document.getElementById("context-sync-result");
+    const msgEl = document.getElementById("context-sync-message");
+    const message = msgEl ? msgEl.value.trim() : "";
     try {
       const res = await api("/api/sync/context", {
         method: "POST",
-        body: JSON.stringify({push, confirm: push}),
+        body: JSON.stringify({push, confirm: push, message}),
       });
+      if (res.committed && msgEl) msgEl.value = "";
       const parts = [];
       if (res.committed) {
         const n = (res.files || []).length;

@@ -251,21 +251,104 @@ class ContextSyncTest(unittest.TestCase):
             self.assertEqual(status, 400)
             self.assertIn("shared server", body.decode("utf-8"))
 
-        # Confirmed push on local machine succeeds.
+        # Confirmed push on local machine succeeds with custom commit message.
         status, body, _ct = ui.dispatch(
             laptop, "POST", "/api/sync/context", {},
-            {"push": True, "confirm": True}, token_ok=True,
+            {"push": True, "confirm": True, "message": "custom ui sync"}, token_ok=True,
         )
         self.assertEqual(status, 200, body)
         data = json.loads(body.decode("utf-8"))
         self.assertTrue(data["ok"])
         self.assertTrue(data["committed"])
         self.assertTrue(data["pushed"])
+        last_msg = _run_git(laptop, "log", "-1", "--pretty=%s").stdout.strip()
+        self.assertEqual(last_msg, "custom ui sync")
 
     def test_cockpit_html_exposes_sync_context_controls(self) -> None:
         html = ui.render_page()
         self.assertIn("data-sync-context", html)
+        self.assertIn('id="context-sync-message"', html)
         self.assertIn("/api/sync/context", html)
+
+    def test_refuses_preexisting_rebase_without_aborting_it(self) -> None:
+        _bare, laptop, _desktop = self._make_remote_and_clones()
+        rebase_dir = laptop / ".git" / "rebase-merge"
+        rebase_dir.mkdir(parents=True, exist_ok=True)
+        marker = rebase_dir / "head-name"
+        marker.write_text("refs/heads/main\n", encoding="utf-8")
+
+        with self.assertRaisesRegex(context_sync.ContextSyncError, "rebase is already in progress"):
+            context_sync.sync_context(laptop)
+        # Pre-existing manual rebase state must remain untouched.
+        self.assertTrue(marker.is_file())
+
+    def test_post_pull_autostash_conflict_on_zero_exit_raises_and_skips_push(self) -> None:
+        _bare, laptop, _desktop = self._make_remote_and_clones()
+        seen_cmds: list[list[str]] = []
+
+        def fake_runner(cmd: list[str], cwd: Path) -> subprocess.CompletedProcess[str]:
+            seen_cmds.append(cmd)
+            if "--diff-filter=U" in cmd:
+                return subprocess.CompletedProcess(
+                    cmd, 0, stdout="README.md\0notes/a.md\0", stderr=""
+                )
+            return context_sync._default_runner(cmd, cwd)
+
+        with self.assertRaisesRegex(
+            context_sync.ContextSyncError, r"unresolved conflict after pull.*README\.md"
+        ):
+            context_sync.sync_context(laptop, push=True, runner=fake_runner)
+
+        self.assertFalse(any("push" in cmd for cmd in seen_cmds))
+
+    def test_nested_root_and_special_filename_chars(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            _run_git(repo, "init", "-b", "main")
+            _config_git_user(repo)
+            (repo / "README.md").write_text("# Root\n", encoding="utf-8")
+            _run_git(repo, "add", "README.md")
+            _run_git(repo, "commit", "-m", "root init")
+
+            nested = repo / "workspace"
+            _init_store_dirs(nested)
+            special_name = "note with spaces & café.md"
+            (nested / "inbox" / special_name).write_text("# Special\n", encoding="utf-8")
+            _write_task(nested, "task-nested", "Nested Task", "nested-task")
+
+            res = context_sync.sync_context(nested, push=False)
+            self.assertTrue(res["ok"])
+            self.assertTrue(res["committed"])
+            self.assertEqual(
+                sorted(res["files"]),
+                ["context/tasks/nested-task.md", f"inbox/{special_name}"],
+            )
+
+    def test_local_only_sync_rebuilds_state_db(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            _run_git(repo, "init", "-b", "main")
+            _config_git_user(repo)
+            _init_store_dirs(repo)
+            db.init_db(repo)
+
+            # Write a new task directly to disk (not yet in state.db) with no remote.
+            _write_task(repo, "task-local-only", "Local Only Task", "local-only")
+            res = context_sync.sync_context(repo, push=False)
+            self.assertTrue(res["ok"])
+            self.assertFalse(res["remote"])
+            self.assertFalse(res["pulled"])
+            self.assertTrue(res["committed"])
+
+            conn = db.connect(repo)
+            try:
+                row = conn.execute(
+                    "SELECT id, title FROM tasks WHERE id = 'task-local-only'"
+                ).fetchone()
+                self.assertIsNotNone(row)
+                self.assertEqual(row["title"], "Local Only Task")
+            finally:
+                conn.close()
 
 
 if __name__ == "__main__":

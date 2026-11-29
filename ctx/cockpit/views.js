@@ -911,6 +911,7 @@ function renderSettings() {
       <strong>Multi-device context sync</strong>
       <p class="meta">Commits changes under <code>context/</code> and <code>inbox/</code> only (never <code>private/</code>, <code>state.db</code>, or <code>stead.json</code>), pulls with rebase, and rebuilds the SQLite index.</p>
       <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+        <input type="text" id="context-sync-message" placeholder="Commit message (optional)" aria-label="Context sync commit message" style="min-width:220px;max-width:340px;flex:1">
         <button type="button" class="quiet" data-sync-context="0">Sync context</button>
         <button type="button" class="quiet" data-sync-context="1">Sync &amp; push</button>
       </div>

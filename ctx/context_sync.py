@@ -41,11 +41,15 @@ def _default_runner(cmd: list[str], cwd: Path) -> subprocess.CompletedProcess[st
 
 
 def _git(args: list[str], root: Path, runner) -> subprocess.CompletedProcess[str]:
-    return runner(["git", "-c", "core.quotepath=false", *args], root)
+    return runner(["git", "-c", "core.quotePath=false", *args], root)
 
 
 def _err_text(res: subprocess.CompletedProcess[str]) -> str:
     return (res.stderr or res.stdout or "").strip()
+
+
+def _split_nul(text: str) -> list[str]:
+    return [part.replace("\\", "/") for part in text.split("\0") if part]
 
 
 def _is_allowed_path(rel: str) -> bool:
@@ -53,22 +57,41 @@ def _is_allowed_path(rel: str) -> bool:
     return any(norm == d or norm.startswith(f"{d}/") for d in SYNC_DIRS)
 
 
+def _in_progress_op(root: Path, runner) -> str | None:
+    res = _git(["rev-parse", "--git-dir"], root, runner)
+    if res.returncode != 0:
+        return None
+    raw = res.stdout.strip()
+    if not raw:
+        return None
+    git_dir = Path(raw)
+    if not git_dir.is_absolute():
+        git_dir = (root / git_dir).resolve()
+    if (git_dir / "rebase-merge").exists() or (git_dir / "rebase-apply").exists():
+        return "rebase"
+    if (git_dir / "MERGE_HEAD").exists():
+        return "merge"
+    if (git_dir / "CHERRY_PICK_HEAD").exists():
+        return "cherry-pick"
+    return None
+
+
 def _sync_targets(root: Path, runner) -> list[str]:
     targets = [d for d in SYNC_DIRS if (root / d).exists()]
-    tracked = _git(["ls-files", "--", *SYNC_DIRS], root, runner)
+    tracked = _git(["ls-files", "-z", "--", *SYNC_DIRS], root, runner)
     if tracked.returncode == 0:
-        for line in tracked.stdout.splitlines():
-            top = line.replace("\\", "/").split("/", 1)[0]
+        for rel in _split_nul(tracked.stdout):
+            top = rel.split("/", 1)[0]
             if top in SYNC_DIRS and top not in targets:
                 targets.append(top)
     return targets
 
 
 def _conflicted_files(root: Path, runner) -> list[str]:
-    res = _git(["diff", "--name-only", "--diff-filter=U"], root, runner)
+    res = _git(["diff", "--name-only", "-z", "--diff-filter=U"], root, runner)
     if res.returncode != 0:
         return []
-    return [line.strip() for line in res.stdout.splitlines() if line.strip()]
+    return _split_nul(res.stdout)
 
 
 def sync_context(
@@ -100,6 +123,13 @@ def sync_context(
             f"{root} is not a git repository. Initialize git before running `stead sync context`."
         )
 
+    in_progress = _in_progress_op(root, run)
+    if in_progress is not None:
+        raise ContextSyncError(
+            f"a git {in_progress} is already in progress; finish or abort it "
+            "before running `stead sync context`."
+        )
+
     targets = _sync_targets(root, run)
     staged_files: list[str] = []
     committed = False
@@ -110,15 +140,15 @@ def sync_context(
         if added.returncode != 0:
             raise ContextSyncError(f"git add failed: {_err_text(added)}")
 
-        staged = _git(["diff", "--cached", "--name-only", "--", *targets], root, run)
+        staged = _git(
+            ["diff", "--cached", "--name-only", "-z", "--relative", "--", *targets],
+            root,
+            run,
+        )
         if staged.returncode != 0:
             raise ContextSyncError(f"git diff --cached failed: {_err_text(staged)}")
 
-        staged_files = [
-            line.strip().replace("\\", "/")
-            for line in staged.stdout.splitlines()
-            if line.strip()
-        ]
+        staged_files = _split_nul(staged.stdout)
 
         # Enforce zero secret leakage before committing.
         for rel in staged_files:
@@ -138,7 +168,8 @@ def sync_context(
             commit_msg = (message or "").strip() or (
                 f"stead: sync context ({date.today().isoformat()})"
             )
-            res = _git(["commit", "-m", commit_msg, "--", *targets], root, run)
+            commit_targets = sorted({p.split("/", 1)[0] for p in staged_files})
+            res = _git(["commit", "-m", commit_msg, "--", *commit_targets], root, run)
             if res.returncode != 0:
                 raise ContextSyncError(f"git commit failed: {_err_text(res)}")
             committed = True
@@ -163,7 +194,8 @@ def sync_context(
         pull = _git(["pull", "--rebase", "--autostash"], root, run)
         if pull.returncode != 0:
             conflicts = _conflicted_files(root, run)
-            _git(["rebase", "--abort"], root, run)
+            if _in_progress_op(root, run) == "rebase":
+                _git(["rebase", "--abort"], root, run)
             if conflicts:
                 joined = ", ".join(conflicts)
                 raise ContextSyncError(
@@ -173,14 +205,24 @@ def sync_context(
             raise ContextSyncError(
                 f"git pull --rebase failed: {_err_text(pull)}"
             )
+        # Even when pull exits 0, autostash pop can leave unresolved conflicts.
+        post_conflicts = _conflicted_files(root, run)
+        if post_conflicts:
+            joined = ", ".join(post_conflicts)
+            raise ContextSyncError(
+                f"unresolved conflict after pull (autostash) in: {joined}. "
+                "Resolve the conflict manually and re-run `stead sync context`."
+            )
         pulled = True
-        db.init_db(root)
 
-        if push:
-            pushed_res = _git(["push"], root, run)
-            if pushed_res.returncode != 0:
-                raise ContextSyncError(f"git push failed: {_err_text(pushed_res)}")
-            pushed = True
+    # Always rebuild state.db so local-only and pulled markdown are indexed.
+    db.init_db(root)
+
+    if has_upstream and push:
+        pushed_res = _git(["push"], root, run)
+        if pushed_res.returncode != 0:
+            raise ContextSyncError(f"git push failed: {_err_text(pushed_res)}")
+        pushed = True
 
     return {
         "ok": True,
