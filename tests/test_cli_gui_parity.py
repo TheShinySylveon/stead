@@ -222,7 +222,7 @@ class CliGuiParityTest(unittest.TestCase):
                 ui.set_repo(self.root, "repo-app", {"checks_isolation": "host"})
 
     def test_cockpit_html_exposes_parity_controls(self) -> None:
-        html = ui.PAGE_PATH.read_text(encoding="utf-8")
+        html = ui.render_page()
         for needle in (
             "data-set-contrib",
             "data-init-reset",

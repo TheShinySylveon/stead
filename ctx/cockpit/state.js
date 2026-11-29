@@ -1,0 +1,427 @@
+const TOKEN = document.querySelector('meta[name="ctx-token"]').content;
+const NAV_GROUPS = [
+  { label: "Work", items: [["home", "Home"], ["inbox", "Inbox"], ["tasks", "Tasks"], ["projects", "Projects"]] },
+  { label: "Code & Docs", items: [["repos", "Pipeline & Repos"], ["wiki", "Wiki"], ["library", "Library"]] },
+  { label: "Automation", items: [["factories", "Factories"], ["improvements", "Improvements"], ["settings", "Settings"]] },
+];
+const VIEWS = NAV_GROUPS.flatMap(g => g.items);
+const TITLES = {
+  home: ["Home", "What needs you across projects, inbox, and factory runs."],
+  tasks: ["Tasks", "Track work by status. Every change updates the markdown file and index together."],
+  projects: ["Projects", "Onboard a project with its repo and constitution, or add a standalone project."],
+  library: ["Library", "Private notes and meetings. Stored locally in context/."],
+  repos: ["Pipeline & Repos", "Build pipeline for synced issues and PRs, plus repo autonomy settings. Sync is read-only."],
+  wiki: ["Wiki", "The readable record for one repo: start with the essentials, then drill in."],
+  inbox: ["Inbox", "Unsorted capture. File items into documents, meetings, or tasks, or delete them."],
+  improvements: ["Improvements", "Model-proposed changes to evals, prompts, or code. Review and accept, edit, or reject."],
+  factories: ["Factories", "Named pipelines that assemble context bundles and optionally draft locally."],
+  settings: ["Settings", "Models, factory budgets and schedules, build metrics, server access, and maintenance."],
+};
+const state = { snap: null, view: "home", q: "", onboardResult: null,
+  scheduleText: "", scheduleProject: "", hookToken: "",
+  showAllRuns: false, evals: {}, dirty: false,
+  logs: {}, results: {},
+  wikiRepo: "", wiki: null, wikiPath: "", wikiPageData: null,
+  wikiArrange: false, wikiRequestForm: false, detailId: null, detail: null,
+  activity: null,
+  settingsTab: "models", reposTab: "pipeline", taskProject: "", pipelineRepo: "",
+  readerMode: "read", readerEditTab: "write", readerObj: null, openDetails: new Set(),
+  wikiFocus: false, paletteQ: "", paletteIdx: 0,
+  globalActivity: "", draftAllBusy: false, watchBuildBusy: false };
+
+const VALID_VIEWS = new Set(VIEWS.map(([id]) => id));
+const FILTERABLE_VIEWS = new Set(["home", "tasks", "projects", "library", "repos", "wiki", "inbox", "improvements", "factories"]);
+function viewFromHash() {
+  const h = (location.hash || "").replace(/^#\/?/, "");
+  if (!h) return "home";
+  return VALID_VIEWS.has(h) ? h : "";
+}
+function setMobileNav(open) {
+  const sidebar = document.getElementById("sidebar");
+  const toggle = document.getElementById("nav-toggle");
+  if (sidebar) sidebar.classList.toggle("nav-open", open);
+  if (toggle) toggle.setAttribute("aria-expanded", String(open));
+}
+async function go(view, { reposTab } = {}) {
+  if (!VALID_VIEWS.has(view)) return false;
+  const changed = view !== state.view;
+  if (!(await closeReader(false))) {
+    if (location.hash !== "#" + state.view) history.replaceState(null, "", "#" + state.view);
+    return false;
+  }
+  if (view === "repos" && reposTab) state.reposTab = reposTab;
+  state.view = view;
+  state.settingsToken = "";
+  setMobileNav(false);
+  if (changed) clearSearch();
+  if (changed && location.hash !== "#" + view) location.hash = view;
+  if (view === "wiki" && state.wikiRepo) {
+    await openWiki(state.wikiRepo);
+  } else {
+    render();
+  }
+  // A new view is a new page: put focus on its heading so it is announced.
+  if (changed) document.getElementById("title").focus({ preventScroll: true });
+  return true;
+}
+
+function when(value) {
+  if (!value) return "";
+  const d = new Date(value);
+  return Number.isNaN(d.getTime()) ? String(value) : d.toLocaleString();
+}
+function ago(value) {
+  if (!value) return "";
+  const d = new Date(String(value).slice(0, 10) + "T00:00:00");
+  if (Number.isNaN(d.getTime())) return String(value);
+  const days = Math.round((Date.now() - d.getTime()) / 86400000);
+  if (days < 0) return "just now";
+  if (days === 0) return "today";
+  if (days < 7) return days + "d ago";
+  if (days < 30) return Math.floor(days / 7) + "w ago";
+  if (days < 365) return Math.floor(days / 30) + "mo ago";
+  return Math.floor(days / 365) + "y ago";
+}
+
+function esc(s) {
+  return String(s ?? "").replace(/[&<>"']/g, c => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+  }[c]));
+}
+function chip(text, tone) {
+  return `<span class="chip ${esc(tone || "")}">${esc(text)}</span>`;
+}
+function match(item) {
+  if (!state.q) return true;
+  const hay = [
+    item.title, item.id, item.name, item.status, item.state, item.kind,
+    item.project ? projectName(item.project) : "",
+    item.repo ? repoName(item.repo) : "",
+  ].filter(Boolean).join(" ").toLowerCase();
+  return hay.includes(state.q);
+}
+function options(values, selected) {
+  return values.map(v => `<option${v === selected ? " selected" : ""}>${esc(v)}</option>`).join("");
+}
+function disclose(summary, body, key) {
+  const k = key || summary;
+  const open = state.openDetails.has(k) ? " open" : "";
+  return `<details class="disclose" data-disclose-key="${esc(k)}"${open}><summary>${summary}</summary><div class="disclose-body">${body}</div></details>`;
+}
+function formatBytes(n) {
+  if (n == null || Number.isNaN(Number(n))) return "";
+  const v = Number(n);
+  if (v < 1024) return v + " B";
+  if (v < 1024 * 1024) return (v / 1024).toFixed(1) + " KB";
+  return (v / (1024 * 1024)).toFixed(1) + " MB";
+}
+const TYPE_LABEL = {
+  task: "Task", contribution: "Contribution", inbox: "Inbox", document: "Document",
+  meeting: "Meeting", project: "Project", repo: "Repo", actor: "Actor",
+};
+const REACH_TONE = { ghost: "done", shadow: "doing", "draft-pr": "review", pr: "review", merge: "fail" };
+const REACH_DESC = {
+  ghost: "Spec and plan only. No code changes, no checks, no remote writes.",
+  shadow: "Plans, edits locally, and runs checks. Never pushes to GitHub.",
+  "draft-pr": "May push an isolated branch and open a draft pull request. Human merges.",
+  pr: "May push an isolated branch and open a pull request. Human merges.",
+  merge: "May merge when checks pass and independent review approves. Never pushes default branch.",
+};
+const REPO_STATUS_TONE = { active: "", paused: "blocked", archived: "done" };
+function hideToast() {
+  const el = document.getElementById("toast");
+  if (!el) return;
+  clearTimeout(toast._t);
+  toast._undo = null;
+  const undoBtn = document.getElementById("toast-undo");
+  if (undoBtn) undoBtn.hidden = true;
+  try { if (el.matches && el.matches(":popover-open")) el.hidePopover(); } catch {}
+  el.hidden = true;
+}
+function toast(message, opts) {
+  const cfg = typeof opts === "number" ? { ms: opts } : (opts || {});
+  const el = document.getElementById("toast");
+  const textEl = document.getElementById("toast-text");
+  const undoBtn = document.getElementById("toast-undo");
+  const isError = /fail|error|refus|missing|wrong|cannot|too |invalid|not found/i.test(String(message));
+  el.hidden = false;
+  el.classList.toggle("toast-error", isError);
+  if (textEl) textEl.textContent = message;
+  else el.textContent = message;
+  toast._undo = typeof cfg.undo === "function" ? cfg.undo : null;
+  if (undoBtn) undoBtn.hidden = !toast._undo;
+  // Promote toast into the top layer so it stays visible above modal <dialog> elements.
+  if (typeof el.showPopover === "function") {
+    try {
+      if (el.matches(":popover-open")) el.hidePopover();
+      el.showPopover();
+    } catch {}
+  }
+  clearTimeout(toast._t);
+  const wait = cfg.ms || (toast._undo ? 6000 : isError ? 10000 : 3000);
+  toast._t = setTimeout(hideToast, wait);
+}
+function openShortcuts() {
+  const dlg = document.getElementById("modal");
+  if (dlg.open) return; // Never replace a pending confirmation or prompt.
+  dlg.setAttribute("aria-labelledby", "modal-title");
+  dlg.innerHTML = `
+    <h1 id="modal-title">Keyboard shortcuts</h1>
+    <table class="kbd-table">
+      <tr><td>Open command palette (jump / actions)</td><td><kbd>Ctrl</kbd> + <kbd>K</kbd></td></tr>
+      <tr><td>Focus filter / global search</td><td><kbd>/</kbd></td></tr>
+      <tr><td>Save note or spec while editing</td><td><kbd>Ctrl</kbd> + <kbd>Enter</kbd></td></tr>
+      <tr><td>Switch sub-tabs</td><td><kbd>←</kbd> / <kbd>→</kbd></td></tr>
+      <tr><td>Close drawer, modal, or clear filter</td><td><kbd>Esc</kbd></td></tr>
+      <tr><td>Show this shortcuts reference</td><td><kbd>?</kbd></td></tr>
+    </table>
+    <form method="dialog" class="modal-actions">
+      <button type="submit" value="close" class="primary" autofocus>Close</button>
+    </form>`;
+  dlg.showModal();
+}
+function paletteItems(query) {
+  const q = String(query || "").trim().toLowerCase();
+  const s = state.snap || {};
+  const out = [];
+  const add = (label, meta, kind, run) => {
+    const hay = (label + " " + meta + " " + kind).toLowerCase();
+    if (!q || hay.includes(q)) out.push({ label, meta, kind, run });
+  };
+  for (const [id, label] of VIEWS) add(label, "Go to section", "View", () => go(id));
+  add("Sync GitHub", "Refresh read-only PRs and issues", "Action", async () => {
+    if (!(await go("repos", { reposTab: "pipeline" }))) return;
+    const btn = document.querySelector('[data-sync="0"]');
+    if (btn) btn.click();
+  });
+  add("Capture thought to inbox", "Jump to quick capture", "Action", async () => {
+    await go("home");
+    const inp = document.querySelector('#capture input[name="title"]');
+    if (inp) inp.focus();
+  });
+  add("Add a new task", "Jump to Tasks quick-add", "Action", async () => {
+    await go("tasks");
+    const inp = document.querySelector('#add-task input[name="title"]');
+    if (inp) inp.focus();
+  });
+  add("Keyboard shortcuts", "Show shortcuts cheatsheet", "Action", () => openShortcuts());
+  const replaceReader = (run) => async () => {
+    if (await closeReader(false)) await run();
+  };
+  const read = (type, id) => replaceReader(() => openReader(type, id));
+  for (const r of (s.repos || [])) {
+    add("Configure " + r.title, r.url || r.kind || "Repo settings", "Action", replaceReader(() => openRepoSettings(r.id)));
+  }
+  for (const p of (s.projects || [])) add(p.title, p.status || "active", "Project", read("project", p.id));
+  for (const t of (s.tasks || [])) add(t.title, (t.status || "to-do") + " · " + projectName(t.project), "Task", read("task", t.id));
+  for (const d of (s.documents || [])) add(d.title, projectName(d.project), "Document", read("document", d.id));
+  for (const m of (s.meetings || [])) add(m.title, projectName(m.project), "Meeting", read("meeting", m.id));
+  for (const c of (s.pipeline || [])) add(c.title, repoName(c.repo) + " · #" + c.number, "Pipeline", read("contribution", c.act_id || c.id));
+  for (const i of (s.inbox || [])) add(i.title || i.name, i.updated || "Inbox", "Inbox", read("inbox", i.name));
+  return out.slice(0, 16);
+}
+function renderPaletteList() {
+  const dlg = document.getElementById("palette");
+  const list = dlg && dlg.querySelector(".palette-list");
+  if (!list) return;
+  const items = paletteItems(state.paletteQ);
+  state._paletteItems = items;
+  if (state.paletteIdx >= items.length) state.paletteIdx = 0;
+  list.innerHTML = items.length ? items.map((it, i) => `
+    <button type="button" class="palette-item" data-palette-idx="${i}" aria-selected="${i === state.paletteIdx}">
+      <span style="min-width:0"><strong class="clip" style="display:block">${esc(it.label)}</strong><span class="meta">${esc(it.meta)}</span></span>
+      ${chip(it.kind)}
+    </button>`).join("") : `<div class="empty" style="margin:8px">No matching views, actions, or objects.</div>`;
+}
+function openPalette() {
+  const dlg = document.getElementById("palette");
+  if (!dlg || document.getElementById("modal").open) return;
+  state.paletteQ = "";
+  state.paletteIdx = 0;
+  dlg.innerHTML = `
+    <input type="search" class="palette-input" id="palette-input" placeholder="Jump to a view, object, or action…" aria-label="Command palette">
+    <div class="palette-list" role="listbox" aria-label="Matches"></div>
+    <div class="palette-foot"><span><kbd>↑</kbd> <kbd>↓</kbd> navigate · <kbd>Enter</kbd> open</span><span><kbd>Esc</kbd> close</span></div>`;
+  renderPaletteList();
+  if (!dlg.open) dlg.showModal();
+  const inp = document.getElementById("palette-input");
+  if (inp) inp.focus();
+}
+async function loadMetrics() {
+  const out = document.getElementById("metrics-result");
+  if (!out) return;
+  out.innerHTML = `<p class="meta">Loading metrics…</p>`;
+  try {
+    const mRepo = ((document.getElementById("metrics-repo") || {}).value || "").trim();
+    const mSince = ((document.getElementById("metrics-since") || {}).value || "").trim();
+    const qs = new URLSearchParams();
+    if (mRepo) qs.set("repo", mRepo);
+    if (mSince) qs.set("since", mSince);
+    const url = "/api/metrics" + (qs.toString() ? "?" + qs.toString() : "");
+    const r = await api(url);
+    const rows = (r.recent || []).map(rec => `<div class="row">
+      <span><strong>${esc(rec.title)}</strong><br><small>${esc(rec.created)} · ${esc(rec.outcome)} · ${esc(repoName(rec.repo))}</small></span>
+      <span class="chips">${chip(rec.correct || "unverified", rec.correct === "true" ? "done" : rec.correct === "false" ? "fail" : "doing")}
+      <button type="button" class="quiet" data-mark="${esc(rec.id)}" data-correct="true">Correct</button>
+      <button type="button" class="danger" data-mark="${esc(rec.id)}" data-correct="false">Incorrect</button></span>
+    </div>`).join("");
+    out.innerHTML = `<p class="meta">${r.builds} builds · ${r.outcomes.merged} merged · ${r.correct} correct · ${r.incorrect} incorrect · failure rate ${Math.round((r.failure_rate || 0) * 100)}%</p>
+      <div class="list">${rows || '<div class="empty">No build records.</div>'}</div>`;
+  } catch (err) {
+    out.innerHTML = `<p class="meta">${esc(err.message)}</p>`;
+    toast(err.message);
+  }
+}
+function confirmDialog(opts) {
+  const cfg = typeof opts === "string" ? { title: "Confirm", message: opts } : opts;
+  const dlg = document.getElementById("modal");
+  const confirmClass = cfg.danger ? "danger solid" : "primary";
+  const confirmLabel = cfg.confirmLabel || (cfg.danger ? "Delete" : "Confirm");
+  dlg.setAttribute("aria-labelledby", "modal-title");
+  dlg.innerHTML = `
+    <h1 id="modal-title">${esc(cfg.title || "Confirm")}</h1>
+    <p class="modal-msg">${esc(cfg.message || "")}</p>
+    <form method="dialog" class="modal-actions">
+      <button type="submit" value="cancel" class="quiet" ${cfg.danger ? "autofocus" : ""}>Cancel</button>
+      <button type="submit" value="ok" class="${confirmClass}" ${cfg.danger ? "" : "autofocus"}>${esc(confirmLabel)}</button>
+    </form>`;
+  return new Promise(resolve => {
+    const onClose = () => {
+      const val = dlg.returnValue;
+      dlg.returnValue = "";
+      dlg.removeEventListener("close", onClose);
+      resolve(val === "ok");
+    };
+    dlg.addEventListener("close", onClose);
+    dlg.showModal();
+  });
+}
+function promptDialog(opts) {
+  const dlg = document.getElementById("modal");
+  dlg.setAttribute("aria-labelledby", "modal-title");
+  const input = opts.multiline
+    ? `<textarea id="modal-input" rows="8" placeholder="${esc(opts.placeholder || "")}" aria-label="${esc(opts.title || "Value")}">${esc(opts.value || "")}</textarea>`
+    : `<input id="modal-input" type="text" value="${esc(opts.value || "")}" placeholder="${esc(opts.placeholder || "")}" aria-label="${esc(opts.title || "Value")}" style="width:100%">`;
+  dlg.innerHTML = `
+    <h1 id="modal-title">${esc(opts.title || "Edit")}</h1>
+    ${opts.message ? `<p class="modal-msg">${esc(opts.message)}</p>` : ""}
+    <form method="dialog">
+      ${input}
+      <div class="modal-actions">
+        <button type="submit" value="cancel" class="quiet">Cancel</button>
+        <button type="submit" value="ok" class="primary">${esc(opts.confirmLabel || "Save")}</button>
+      </div>
+    </form>`;
+  return new Promise(resolve => {
+    const onClose = () => {
+      const val = dlg.returnValue;
+      const inp = dlg.querySelector("#modal-input");
+      const text = inp ? inp.value : "";
+      dlg.returnValue = "";
+      dlg.removeEventListener("close", onClose);
+      resolve(val === "ok" ? text : null);
+    };
+    dlg.addEventListener("close", onClose);
+    dlg.showModal();
+    const inp = dlg.querySelector("#modal-input");
+    if (inp) inp.focus();
+  });
+}
+async function copyText(text, label) {
+  try {
+    await navigator.clipboard.writeText(text);
+    toast((label || "Copied") + " to clipboard");
+  } catch {
+    toast("Could not copy automatically — select and copy manually.");
+  }
+}
+async function api(path, opts) {
+  const res = await fetch(path, {
+    ...opts,
+    headers: {
+      "Content-Type": "application/json",
+      "X-Ctx-Token": TOKEN,
+      ...(opts && opts.headers),
+    },
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || res.statusText);
+  return data;
+}
+function logFor(el) {
+  const detail = el && el.closest ? el.closest(".contrib-detail") : null;
+  return detail ? detail.querySelector("[data-log]") : null;
+}
+function liveLog(id) {
+  const slot = slotFor(id);
+  return slot ? slot.querySelector("[data-log]") : null;
+}
+function restoreLog(slot, id) {
+  const lines = state.logs[id];
+  const log = slot.querySelector("[data-log]");
+  if (log && lines && lines.length) { log.textContent = lines.join("\n") + "\n"; log.hidden = false; }
+}
+async function awaitTask(path, payload, verb, logEl) {
+  const contribution = payload.contribution || "";
+  if (contribution) { state.logs[contribution] = []; delete state.results[contribution]; }
+  const started = await api(path, {method: "POST", body: JSON.stringify(payload)});
+  const taskId = started.task;
+  if (!taskId) throw new Error(verb + " did not start");
+  const write = (text) => {
+    if (contribution) state.logs[contribution].push(text);
+    // The log the task started from (the reader or the card) while it is on screen,
+    // plus the card's current log: a redraw may have replaced the card's.
+    const targets = new Set();
+    if (logEl && logEl.isConnected) targets.add(logEl);
+    const card = contribution && liveLog(contribution);
+    if (card) targets.add(card);
+    for (const live of targets) { live.hidden = false; live.textContent += text + "\n"; live.scrollTop = live.scrollHeight; }
+    if (contribution) {
+      state.activity = { contribution, verb, line: text };
+      const lineEl = Array.from(document.querySelectorAll("[data-activity]"))
+        .find(el => el.dataset.activity === contribution);
+      if (lineEl) lineEl.textContent = text;
+    }
+  };
+  write(verb + " started…");
+  let seen = 0;
+  try {
+    while (true) {
+      await new Promise(r => setTimeout(r, 1200));
+      const snap = await api("/api/task?id=" + encodeURIComponent(taskId));
+      if (snap.status === "done") { write("✓ " + verb + " finished."); return snap.result; }
+      if (snap.status === "failed") { write("✗ " + (snap.error || (verb + " failed"))); throw new Error(snap.error || (verb + " failed")); }
+      const lines = snap.progress || [];
+      const total = snap.progress_total;
+      if (total != null) {
+        const fresh = total - seen;
+        if (fresh > 0) {
+          const start = Math.max(0, lines.length - fresh);
+          for (let j = start; j < lines.length; j++) write(lines[j]);
+          seen = total;
+        }
+      } else {
+        for (let j = seen; j < lines.length; j++) write(lines[j]);
+        seen = lines.length;
+      }
+    }
+  } finally {
+    if (contribution && state.activity && state.activity.contribution === contribution) {
+      state.activity = null;
+      const lineEl = Array.from(document.querySelectorAll("[data-activity]"))
+        .find(el => el.dataset.activity === contribution);
+      if (lineEl) lineEl.textContent = "";
+    }
+  }
+}
+async function load() {
+  const y = window.scrollY;
+  state.snap = await api("/api/snapshot");
+  const v = viewFromHash();
+  if (v) state.view = v;
+  render();
+  const version = document.getElementById("version");
+  if (version) version.textContent = "v" + state.snap.version;
+  window.scrollTo(0, y);
+  if (state.detailId) toggleContrib(state.detailId);
+}
