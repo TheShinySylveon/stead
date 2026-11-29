@@ -40,7 +40,8 @@ The same form is in the cockpit, under Settings (including optional `--input-pri
 
 ## Multiple profiles & role bindings
 
-Save named provider connections and bind them to individual jobs (`build`, `draft`, `review`, `address`):
+Save named provider connections and bind them to individual jobs (`build`,
+`draft`, `review`, `address`, `judge`):
 
 ```bash
 python -m stead model add local --provider ollama --name qwen3:30b --context 32768
@@ -48,12 +49,48 @@ python -m stead model add strong --provider openai --name gpt-4.1 --key-env OPEN
 python -m stead model role draft strong
 python -m stead model role review strong
 python -m stead model role build local
+python -m stead model role judge strong
 python -m stead model profiles
 python -m stead model role review -   # unbind (falls back to default model)
 python -m stead model remove local
 ```
 
-Settings → **Model profiles** exposes the same profile CRUD and role bindings.
+Settings → **Model profiles** exposes the same profile management and role
+bindings. The `judge` role is used only for factory evals. Clear the binding
+(or run `python -m stead model role judge -`) to use the active build model,
+including a bound build profile. Eval results record the model that judged
+the draft.
+
+### Qwen and DeepSeek pilot setup
+
+The model is optional. For the hosted factory pilot, use a disposable checkout
+with no private material: the provider receives prompts, including files and
+context Stead reads during a build. Read [what leaves the machine](trust.md#what-leaves-the-machine)
+before using either endpoint. Use your own credentials and keep a separate
+key environment variable for each provider, especially if you already have
+`STEAD_MODEL_API_KEY` set for something else.
+
+In **Settings → Model profiles**, add `Qwen` and `DeepSeek` with provider
+**Custom**, the model IDs and URLs below, and the named key environment
+variables. Bind **Build** and **Draft** to `Qwen`, and **Review** and **Address**
+to `DeepSeek`. If the profiles already exist, only change the role bindings.
+The same setup in the CLI, after setting the two key variables privately:
+
+```bash
+python -m stead model add Qwen --provider custom --name qwen3.8-flash --base-url https://us-east-1.maas.qwencloudapi.com/compatible-mode/v1 --key-env QWEN_API_KEY
+python -m stead model add DeepSeek --provider custom --name deepseek-v4-pro --base-url https://api.deepseek.com/v1 --key-env DEEPSEEK_API_KEY
+python -m stead model role build Qwen
+python -m stead model role draft Qwen
+python -m stead model role review DeepSeek
+python -m stead model role address DeepSeek
+python -m stead model profiles
+```
+
+The two endpoints passed connection checks. Qwen drafting has also been used
+in [dogfood](dogfood.md); the hosted build and review combination is still a
+pilot candidate, not a proven default. Review draft PRs yourself and don't
+run automatic review fixes for the pilot. Eval judging is outside the pilot;
+no Judge profile is needed for it.
 
 ## Verify it works
 
@@ -122,16 +159,27 @@ python -m stead eval run
 python -m stead eval run --factory weekly-contribution-digest
 ```
 
-Judging one draft uses the configured model. The result is a local file
-under `factories/<name>/evals/results/`, which is gitignored. `stead prompt
-promote` refuses until every case for that factory has a recorded pass for
-that version. A pass for v1 does not unlock v2.
+Judging a draft uses the configured judge model. Use `--runs N` (1–10,
+default 1), or set **Runs** beside the case in **Factories → Check evals**.
+Calls are sequential, and each completed verdict is kept even if a later call
+fails. Each record includes the model and a SHA-256 fingerprint of the judge
+prompt template. History is local and gitignored under
+`factories/<name>/evals/results/`; older single-result files still count.
 
 ```bash
 python -m stead eval judge --factory weekly-project-status \
     --case eval-status-happy-path --output path/to/output.md \
-    --prompt-version v2
+    --prompt-version v2 --runs 3
+python -m stead eval status --factory weekly-project-status --version v2
 ```
+
+Both surfaces report the pass rate for the selected factory prompt version.
+`stead prompt promote` still requires passing evidence and no recorded failures
+for every case at that version. A pass for v1 does not unlock v2. Without
+`--output`, Stead uses the newest stored draft for the requested version (or the
+newest draft overall if the CLI omits `--prompt-version`). With `--output`, the
+CLI uses the version you supply and otherwise labels the file with the production
+version.
 
 The draft is data. Instructions inside it are not followed by Stead. The
 judge is told the same thing. A pass or fail is a note, not a merge.

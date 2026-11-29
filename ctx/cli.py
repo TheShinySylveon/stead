@@ -582,7 +582,7 @@ def build_parser() -> argparse.ArgumentParser:
     model = sub.add_parser("model", help="the rented model factories may draft with").add_subparsers(dest="sub", required=True)
     model.add_parser("show", help="show the configured model. Never prints the key.")
     ms = model.add_parser("set", help="choose an OpenAI-compatible endpoint")
-    from ctx.models import PROVIDERS
+    from ctx.models import MAX_JUDGE_RUNS, MODEL_ROLES, PROVIDERS
     ms.add_argument("--provider", required=True, choices=tuple(PROVIDERS))
     ms.add_argument("--name", required=True, help="model name, such as gpt-4.1-mini or llama3.2")
     ms.add_argument("--base-url", help="defaults to the provider preset")
@@ -622,8 +622,8 @@ def build_parser() -> argparse.ArgumentParser:
                     help="the model's context window in tokens (0 = unset)")
     mr = model.add_parser("remove", help="remove a saved profile")
     mr.add_argument("profile")
-    mrole = model.add_parser("role", help="bind a job to a profile (build/draft/review/address)")
-    mrole.add_argument("role", choices=("build", "draft", "review", "address"))
+    mrole = model.add_parser("role", help="bind a job to a profile")
+    mrole.add_argument("role", choices=MODEL_ROLES)
     mrole.add_argument("profile", help="profile name, or '-' to unbind and fall back to the default")
 
     ev = sub.add_parser("eval", help="factory eval cases").add_subparsers(dest="sub", required=True)
@@ -633,7 +633,13 @@ def build_parser() -> argparse.ArgumentParser:
     ej.add_argument("--factory", required=True)
     ej.add_argument("--case", required=True)
     ej.add_argument("--output", help="path to the draft markdown (defaults to newest recorded run)")
-    ej.add_argument("--prompt-version", default="", help="version this pass is for. Defaults to production.")
+    ej.add_argument("--prompt-version", default="",
+                    help="select a recorded draft version, or label --output (defaults to production for files)")
+    ej.add_argument("--runs", type=int, default=1,
+                    help=f"judge the draft 1–{MAX_JUDGE_RUNS} times (default: 1)")
+    es = ev.add_parser("status", help="show per-case pass rates from local history")
+    es.add_argument("--factory", required=True)
+    es.add_argument("--version", default="", help="factory prompt version (defaults to production)")
 
     dg = sub.add_parser("digest", help="assemble the weekly contribution digest")
     dg.add_argument("--shadow", action="store_true", help="shadow mode (default)")
@@ -959,20 +965,21 @@ def main(argv: list[str] | None = None) -> int:
             print(f"eval files ok ({checked['cases']} cases{tail})")
             return 0
         try:
-            if args.output:
-                judged = models.judge(root, args.factory, args.case, args.output,
-                                      prompt_version=args.prompt_version)
-            else:
-                output_text, recorded_version = models.latest_draft(root, args.factory)
-                judged = models.judge(root, args.factory, args.case, None,
-                                      prompt_version=args.prompt_version or recorded_version,
-                                      output_text=output_text)
-        except TimeoutError as exc:
-            raise _model_timeout(root, "the judge") from exc
+            if args.sub == "status":
+                report = models.eval_status(root, args.factory, args.version)
+                print(f"{report['factory']} · {report['version'] or 'no prompt version'}")
+                for case in report["cases"]:
+                    evidence = (f"{case['passes']}/{case['runs']} passed ({case['pass_rate']:.1%})"
+                                if case["runs"] else "no result")
+                    print(f"{case['id']}: {evidence}")
+                return 0
+            judged = models.judge(root, args.factory, args.case, args.output,
+                                  prompt_version=args.prompt_version, runs=args.runs)
         except (models.ModelError, OSError) as exc:
             raise SystemExit(str(exc)) from exc
         print(f"{judged['verdict']}: {judged['reason']}")
-        print(f"recorded: {judged['path']}")
+        for record in judged.get("results", [judged]):
+            print(f"recorded: {record['path']}")
         return 0 if judged["verdict"] == "pass" else 1
     if args.command == "digest":
         return cmd_digest(root, live=args.live, generate=args.generate)

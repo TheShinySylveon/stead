@@ -8,14 +8,15 @@ and the per-repo reach decides how far. Each one lives in `factories/<name>/`:
 - `prompts/vN.md` — versioned instructions. The highest version is production
   after `stead init`. Switch with `stead prompt promote`.
 - `evals/*.json` — cases and pass criteria. `stead eval run` checks that the
-  files are well-formed. `stead eval judge` asks the configured model about
-  one draft and records a pass or fail. `stead prompt promote` refuses until
-  every case has a recorded pass for that version.
+  files are well-formed. `stead eval judge` can judge one draft repeatedly and
+  keeps each verdict locally. `stead eval status` shows pass rates by prompt
+  version. `stead prompt promote` requires passing evidence and no failures
+  for each case at that version.
 - `runs/` — one directory per assembly. Gitignored. Safe to delete.
 
-The eval gate is a guardrail, not a proof. `eval judge` is a single-run pass/fail
-from the configured model, which is noisy; a pinned separate judge, repeated
-runs, and comparison against the previous prompt version are planned.
+The eval gate is a guardrail, not a proof. A separate judge and repeated runs
+make the evidence easier to interpret, but verdicts can still vary. Comparison
+against the previous production prompt is planned.
 `feature-builder` does not yet have code-pipeline evals (replay past specs,
 score on checks passed, diff size, human acceptance). See
 [Vision](vision.md#open-items-from-review).
@@ -98,6 +99,18 @@ the inbox. Each build records its plan and summary under
 `factories/feature-builder/runs/`, and writes a versioned `build-record`
 document under `context/documents/`. On merge it marks the contribution merged
 and closes linked tasks; the next bundle reads the prior records.
+
+If CI hasn't registered checks on a new PR yet, **Wait for checks** (CLI:
+`--wait`) treats that as pending, not as a passing or failing check. If the
+wait times out or detects a failure after publishing, Stead keeps the PR and
+its build record. Follow the PR link and check the status on GitHub;
+don't rebuild or republish just to see whether CI has finished.
+
+**Stop** (`stead factory stop`) does not interrupt a model request or check
+already running. The builder checks the stop file when that operation returns
+and before publishing. If a push has already started, check GitHub for the
+existing branch or PR before retrying. Use `stead factory start` (or **Start**
+in the cockpit) to lift the stop for future builds.
 
 ### context-maintenance
 

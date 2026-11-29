@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import io
 import json
 import tempfile
 import unittest
 import urllib.error
+from contextlib import redirect_stdout
 from pathlib import Path
 from unittest import mock
 
@@ -388,6 +390,139 @@ class ModelTest(unittest.TestCase):
         recorded = (root / judged["path"]).read_text(encoding="utf-8")
         self.assertNotIn("api_key", recorded)
         self.assertIn("pass", recorded)
+
+    def test_eval_judge_uses_bound_judge_then_build_profile_then_legacy_model(self) -> None:
+        root = _root()
+        self.addCleanup(lambda: __import__("shutil").rmtree(root.parent, ignore_errors=True))
+        models.set_model(root, provider="ollama", name="legacy-model")
+        models.add_model(root, "builder", provider="ollama", name="build-model")
+        models.add_model(root, "grader", provider="ollama", name="judge-model")
+        models.set_role(root, "build", "builder")
+
+        for judge, build, expected in (("grader", "builder", "judge-model"),
+                                       ("", "builder", "build-model"),
+                                       ("", "", "legacy-model")):
+            with self.subTest(expected=expected):
+                models.set_role(root, "judge", judge)
+                models.set_role(root, "build", build)
+
+                def transport(body, settings):
+                    self.assertEqual(settings["name"], expected)
+                    self.assertEqual(body["model"], expected)
+                    return {"choices": [{"message": {"content": "verdict: pass\nreason: meets criteria"}}]}
+
+                result = models.judge(root, "weekly-project-status", "eval-ok", None,
+                                      output_text="The project is fine.", transport=transport)
+                self.assertEqual(result["model"], expected)
+                recorded = json.loads((root / result["path"]).read_text(encoding="utf-8"))
+                self.assertEqual(recorded["model"], expected)
+
+    def test_eval_timeout_uses_selected_profile_and_timeout(self) -> None:
+        root = _root()
+        models.set_model(root, provider="ollama", name="legacy", call_timeout=90)
+        models.add_model(root, "builder", provider="ollama", name="build-model", call_timeout=120)
+        models.add_model(root, "evaluator", provider="ollama", name="judge-model", call_timeout=180)
+        models.set_role(root, "build", "builder")
+        draft = root / "draft.md"
+        draft.write_text("A draft.", encoding="utf-8")
+        args = ["--root", str(root), "eval", "judge", "--factory", "weekly-project-status",
+                "--case", "eval-ok", "--output", str(draft)]
+        for binding, seconds, advice in (("evaluator", 180, "stead model add evaluator"),
+                                         ("", 120, "stead model add builder")):
+            models.set_role(root, "judge", binding)
+            with self.subTest(binding=binding), \
+                 mock.patch.object(models, "complete", side_effect=TimeoutError) as complete:
+                with self.assertRaises(SystemExit) as caught:
+                    cli.main(args)
+                self.assertIn(f"{seconds}s", str(caught.exception))
+                self.assertIn(advice, str(caught.exception))
+                self.assertEqual(complete.call_args.kwargs["timeout"], seconds)
+
+
+    def test_judge_history_aggregates_repeats_and_preserves_legacy_versions(self) -> None:
+        root = _root()
+        self.addCleanup(lambda: __import__("shutil").rmtree(root.parent, ignore_errors=True))
+        models.set_model(root, provider="ollama", name="judge-model")
+        legacy = root / "factories/weekly-project-status/evals/results/eval-ok.json"
+        legacy.parent.mkdir(parents=True)
+        old = '{"verdict": "pass", "prompt_version": "v1"}'
+        legacy.write_text(old, encoding="utf-8")
+        responses = iter(("pass", "fail", "pass", "pass"))
+
+        def transport(_body, _settings):
+            return {"choices": [{"message": {"content": f"verdict: {next(responses)}"}}]}
+
+        def judge(**options):
+            return models.judge(root, "weekly-project-status", "eval-ok", None,
+                                output_text="Draft", transport=transport, **options)
+
+        batch = judge(prompt_version="v2", runs=3)
+        single = judge(prompt_version="v2")
+        self.assertEqual(single["verdict"], "pass")
+        self.assertEqual(len(batch["results"]), 3)
+        records = [item for item in batch["results"]] + [single]
+        self.assertEqual(len({item["path"] for item in records}), 4)
+        for record in records:
+            stored = json.loads((root / record["path"]).read_text(encoding="utf-8"))
+            self.assertRegex(stored["judge_prompt_version"], r"^sha256:[a-f0-9]{64}$")
+            self.assertEqual(stored["prompt_version"], "v2")
+        self.assertEqual(legacy.read_text(encoding="utf-8"), old)
+        status = models.eval_status(root, "weekly-project-status", "v2")["cases"][0]
+        self.assertEqual((status["passes"], status["runs"], status["pass_rate"]), (3, 4, .75))
+        self.assertIn("eval-ok", models.promotion_blockers(root, "weekly-project-status", "v2"))
+        self.assertNotIn("eval-ok", models.promotion_blockers(root, "weekly-project-status", "v1"))
+        self.assertIsNone(models.eval_status(root, "weekly-project-status", "v3")["cases"][0]["pass_rate"])
+        for bad_runs in (0, 11, True, 1.5, "2"):
+            with self.subTest(runs=bad_runs), self.assertRaisesRegex(models.ModelError, "1 to 10"):
+                judge(runs=bad_runs)
+
+    def test_cli_eval_judge_and_status_report_mixed_results(self) -> None:
+        root = _root()
+        self.addCleanup(lambda: __import__("shutil").rmtree(root.parent, ignore_errors=True))
+        models.set_model(root, provider="ollama", name="judge-model")
+        draft = root / "draft.md"
+        draft.write_text("Draft", encoding="utf-8")
+        args = ["--root", str(root), "eval"]
+        with mock.patch.object(models, "complete", side_effect=["verdict: pass", "verdict: fail"]), \
+             redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(cli.main(args + ["judge", "--factory", "weekly-project-status",
+                                              "--case", "eval-ok", "--output", str(draft),
+                                              "--prompt-version", "v1", "--runs", "2"]), 1)
+            self.assertEqual(cli.main(args + ["status", "--factory", "weekly-project-status"]), 0)
+        self.assertEqual(output.getvalue().count("recorded: "), 2)
+        self.assertIn("eval-ok: 1/2 passed (50.0%)", output.getvalue())
+
+    def test_judge_rejects_a_history_directory_outside_factories(self) -> None:
+        root = _root()
+        self.addCleanup(lambda: __import__("shutil").rmtree(root.parent, ignore_errors=True))
+        models.set_model(root, provider="ollama", name="judge-model")
+        outside = root.resolve() / "factories-neighbor" / "history"
+        realpath = models.os.path.realpath
+
+        def canonical(path, *args, **kwargs):
+            if Path(path).name == "eval-ok" and Path(path).parent.name == "history":
+                return str(outside)
+            return realpath(path, *args, **kwargs)
+
+        transport = mock.Mock()
+        with mock.patch.object(models.os.path, "realpath", side_effect=canonical):
+            with self.assertRaisesRegex(models.ModelError, "history must stay inside"):
+                models.judge(root, "weekly-project-status", "eval-ok", None,
+                             output_text="Draft", transport=transport)
+        transport.assert_not_called()
+        self.assertFalse(outside.exists())
+
+    def test_judge_retains_completed_runs_if_a_later_call_fails(self) -> None:
+        root = _root()
+        self.addCleanup(lambda: __import__("shutil").rmtree(root.parent, ignore_errors=True))
+        models.set_model(root, provider="ollama", name="judge-model")
+        responses = [{"choices": [{"message": {"content": "verdict: pass"}}]},
+                     models.ModelError("unavailable")]
+        with self.assertRaisesRegex(models.ModelError, "unavailable"):
+            models.judge(root, "weekly-project-status", "eval-ok", None, runs=2,
+                         output_text="Draft", prompt_version="v2", transport=mock.Mock(side_effect=responses))
+        case = models.eval_status(root, "weekly-project-status", "v2")["cases"][0]
+        self.assertEqual((case["passes"], case["runs"]), (1, 1))
 
     def test_write_output_does_not_execute_the_draft(self) -> None:
         root = _root()
