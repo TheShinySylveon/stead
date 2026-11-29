@@ -736,6 +736,23 @@ document.body.addEventListener("click", async (event) => {
     } catch (err) { if (out) out.textContent = err.message; toast(err.message); }
     return;
   }
+  const modelBench = event.target.closest("[data-model-bench]");
+  if (modelBench) {
+    const out = document.getElementById("model-test-result");
+    if (out) out.textContent = "Benchmarking model readiness…";
+    try {
+      const r = await api("/api/model/bench", {method: "POST", body: "{}"});
+      if (out) {
+        const verdict = r.ready ? "READY" : "NOT READY";
+        const rows = (r.checks || []).map(c =>
+          `<div style="margin-top:2px"><strong>${c.passed ? "PASS" : "FAIL"}</strong> · ${esc(c.label || c.id)} (${c.ms} ms) — ${esc(c.detail || "")}</div>`
+        ).join("");
+        out.innerHTML = `<div><strong>${verdict}</strong> · ${esc(r.model || r.role)} (${r.passed}/${r.total} passed)</div>${rows}`;
+      }
+      toast(r.ready ? "Model is ready for builds" : "Model failed readiness checks");
+    } catch (err) { if (out) out.textContent = err.message; toast(err.message); }
+    return;
+  }
   const modelList = event.target.closest("[data-model-list]");
   if (modelList) {
     const out = document.getElementById("model-test-result");

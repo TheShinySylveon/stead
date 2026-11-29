@@ -751,6 +751,7 @@ function renderSettings() {
         <div class="inline" style="margin:4px 0 0">
           <button class="primary" type="submit">Save model</button>
           <button type="button" class="quiet" data-model-test>Test connection</button>
+          <button type="button" class="quiet" data-model-bench>Bench model</button>
           <button type="button" class="quiet" data-model-list>List models</button>
         </div>
       </form>

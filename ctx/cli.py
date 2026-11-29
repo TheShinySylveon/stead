@@ -633,6 +633,12 @@ def build_parser() -> argparse.ArgumentParser:
     mt = model.add_parser("test", help="one live call to prove the model works. Never prints the key.")
     mt.add_argument("--prompt", default="Reply with exactly one word: ok")
     mt.add_argument("--timeout", type=int, default=60)
+    mb = model.add_parser("bench", help="run readiness self-tests against the configured model")
+    mb.add_argument("--role", default="build", choices=MODEL_ROLES,
+                    help="model role to test (default: build)")
+    mb.add_argument("--timeout", type=int, default=None,
+                    help="per-check timeout in seconds")
+    mb.add_argument("--json", action="store_true", help="output JSON")
     model.add_parser("list", help="list model ids the endpoint offers")
     model.add_parser("profiles", help="list saved model profiles and role bindings")
     ma = model.add_parser("add", help="save a named provider connection (a profile)")
@@ -863,6 +869,21 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"latency: {result['ms']} ms")
                 print(f"reply: {result['reply']}")
                 return 0
+            if args.sub == "bench":
+                import json
+                from ctx import bench
+                result = bench.bench_model(root, role=args.role, timeout=args.timeout)
+                if args.json:
+                    print(json.dumps(result, indent=2))
+                else:
+                    target = f"{result['provider']} {result['model']}".strip() or "(configured)"
+                    print(f"model bench ({result['role']}: {target})")
+                    for chk in result["checks"]:
+                        mark = "PASS" if chk["passed"] else "FAIL"
+                        print(f"  [{mark}] {chk['id']} ({chk['ms']} ms) — {chk['detail']}")
+                    verdict = "READY" if result["ready"] else "NOT READY"
+                    print(f"verdict: {verdict} ({result['passed']}/{result['total']} passed)")
+                return 0 if result["ready"] else 1
             if args.sub == "list":
                 result = models.list_models(root)
                 print(f"{result['provider']} @ {result['base_url']}")
