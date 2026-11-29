@@ -40,6 +40,20 @@ class TestStrongerReviewer(unittest.TestCase):
         self.assertIn(("advisory", "test-skipped"), rules)
         self.assertIn(("advisory", "placeholder-marker"), rules)
 
+        # Pure rename of protected path + quoted UTF-8 secret path must also be caught.
+        tricky_diff = (
+            "diff --git a/.github/workflows/ci.yml b/ci-disabled.yml\n"
+            "similarity index 100%\n"
+            "rename from .github/workflows/ci.yml\n"
+            "rename to ci-disabled.yml\n"
+            'diff --git "a/config/\\303\\251/.env" "b/config/\\303\\251/.env"\n'
+            "new file mode 100644\n"
+        )
+        tricky_findings = review.static_findings(tricky_diff, {})
+        tricky_rules = {(f["severity"], f["rule"]) for f in tricky_findings}
+        self.assertIn(("hard", "protected-path"), tricky_rules)
+        self.assertIn(("hard", "secret-path"), tricky_rules)
+
     def test_contradictory_approve_with_unmet_criteria_fails_closed(self):
         reply = json.dumps({
             "verdict": "approve",
@@ -54,6 +68,19 @@ class TestStrongerReviewer(unittest.TestCase):
         parsed = review._parse_structured(reply)
         self.assertEqual(parsed["verdict"], "reject")
         self.assertEqual(parsed["unmet"], ["covers edge case"])
+
+        # Incomplete structured criteria or tests_verified=False must also fail closed.
+        incomplete = json.dumps({
+            "verdict": "approve",
+            "reason": "ok",
+            "tests_verified": False,
+            "criteria": [{"criterion": "one", "status": "met", "evidence": "a.py:1"}],
+            "unmet": [],
+        })
+        self.assertEqual(
+            review._parse_structured(incomplete, expected_criteria=["one", "two"])["verdict"],
+            "reject",
+        )
 
     def test_hard_static_violation_rejects_without_calling_model(self):
         with tempfile.TemporaryDirectory() as tmp:

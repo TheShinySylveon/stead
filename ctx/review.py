@@ -2,21 +2,22 @@
 
 The builder's conversation is never reused. Before calling any model, Stead
 runs deterministic, model-agnostic static diff checks (protected paths,
-secret-like paths, test-skip/weakening patterns, and placeholder markers).
+secret-like paths, test-skip/weakening patterns, and placeholder markers —
+including renames, mode-only changes, and quoted/non-ASCII git paths).
 Hard violations reject immediately without trusting a model.
 
 Then the reviewer reads only the approved spec, any advisory static findings,
 and the diff about to be merged, with an adversarial structured prompt:
 approve only if EVERY acceptance criterion is met with concrete evidence and
 the change does not weaken tests, CI, or the checks definition. Contradictory
-approvals (approve with unmet criteria) fail closed. The verdict is written as
-a versioned ``review-record`` document for the audit trail and the metrics.
+or incomplete approvals fail closed. The verdict is written as a versioned
+``review-record`` document for the audit trail and the metrics.
 
 This is a *separate invocation*, and optionally a separately configured model
 (``stead model set --review`` or ``stead model role review PROFILE``). Setting
 ``require_independent_reviewer: true`` on a repo (or passing
 ``--require-independent``) refuses to approve when the reviewer and builder
-resolve to the same model.
+resolve to the same provider/model pair.
 """
 
 from __future__ import annotations
@@ -30,13 +31,12 @@ from ctx.publish import PublishError, _run
 
 DIFF_MAX_CHARS = 60_000
 
-_DIFF_FILE_RE = re.compile(r"^diff --git a/(.+?) b/(.+?)$")
 _TEST_SKIP_RE = re.compile(
     r"^\+.*(?:@unittest\.skip|@pytest\.mark\.skip|skipTest\(|xit\(|xdescribe\(|test\.skip\()"
 )
 _PLACEHOLDER_RE = re.compile(
-    r"^\+.*(?:NotImplementedError|TODO\b|FIXME\b|placeholder|stubbed)"
-    , re.IGNORECASE,
+    r"^\+.*(?:NotImplementedError|TODO\b|FIXME\b|placeholder|stubbed)",
+    re.IGNORECASE,
 )
 
 
@@ -45,80 +45,152 @@ class ReviewError(Exception):
         super().__init__(message)
 
 
+def _unquote_git_path(raw: str) -> str:
+    """Decode a git C-quoted path (e.g. ``"config/\\303\\251/.env"``) to UTF-8."""
+    text = raw.strip()
+    if len(text) >= 2 and text[0] == '"' and text[-1] == '"':
+        inner = text[1:-1]
+        out = bytearray()
+        i = 0
+        while i < len(inner):
+            ch = inner[i]
+            if ch == "\\" and i + 1 < len(inner):
+                nxt = inner[i + 1]
+                if nxt in "01234567" and i + 3 < len(inner) and all(c in "01234567" for c in inner[i + 1:i + 4]):
+                    out.append(int(inner[i + 1:i + 4], 8))
+                    i += 4
+                    continue
+                esc = {"n": 10, "t": 9, "r": 13, "\\": 92, '"': 34}.get(nxt)
+                if esc is not None:
+                    out.append(esc)
+                    i += 2
+                    continue
+            out.extend(ch.encode("utf-8"))
+            i += 1
+        return out.decode("utf-8", errors="replace")
+    return text
+
+
+def _parse_diff_git_header(line: str) -> tuple[str, str] | None:
+    """Parse ``diff --git a/... b/...`` supporting both quoted and unquoted paths."""
+    if not line.startswith("diff --git "):
+        return None
+    rest = line[len("diff --git "):].strip()
+    tokens: list[str] = []
+    i = 0
+    while i < len(rest) and len(tokens) < 2:
+        while i < len(rest) and rest[i] == " ":
+            i += 1
+        if i >= len(rest):
+            break
+        if rest[i] == '"':
+            j = i + 1
+            while j < len(rest):
+                if rest[j] == "\\" and j + 1 < len(rest):
+                    j += 2
+                    continue
+                if rest[j] == '"':
+                    j += 1
+                    break
+                j += 1
+            tokens.append(_unquote_git_path(rest[i:j]))
+            i = j
+        else:
+            j = rest.find(" ", i)
+            if j < 0:
+                j = len(rest)
+            tokens.append(rest[i:j])
+            i = j
+    if len(tokens) != 2:
+        return None
+    old_p = tokens[0][2:] if tokens[0].startswith("a/") else tokens[0]
+    new_p = tokens[1][2:] if tokens[1].startswith("b/") else tokens[1]
+    return old_p, new_p
+
+
 def static_findings(diff: str, repo_meta: dict) -> list[dict]:
     """Deterministic, model-agnostic checks over a unified git diff.
 
-    Returns a list of ``{"severity": "hard"|"advisory", "rule": ..., "path": ...,
-    "detail": ...}`` dicts. Hard findings reject the diff before calling a model;
-    advisory findings are handed to the reviewer prompt for explicit verification.
+    Inspects both old and new paths (including renames, mode-only changes, and
+    quoted/non-ASCII git paths). Hard findings reject the diff before calling a
+    model; advisory findings are handed to the reviewer prompt.
     """
     findings: list[dict] = []
-    current_path = ""
+    seen_hard: set[tuple[str, str]] = set()
+    old_path = ""
+    new_path = ""
     is_new_file = False
     is_test_file = False
     removed_asserts = 0
     added_asserts = 0
 
-    def _flush_test_asserts() -> None:
+    def _add_hard(rule: str, path: str, detail: str) -> None:
+        key = (rule, path)
+        if key not in seen_hard:
+            seen_hard.add(key)
+            findings.append({
+                "severity": "hard", "rule": rule, "path": path, "detail": detail,
+            })
+
+    def _flush_file() -> None:
         nonlocal removed_asserts, added_asserts
+        for candidate in (old_path, new_path):
+            if not candidate:
+                continue
+            if safety.secret_by(candidate):
+                _add_hard("secret-path", candidate,
+                          f"diff touches secret-like path {candidate}")
+            protected = safety.protected_by(candidate, repo_meta)
+            if protected:
+                allowed_new_test = (
+                    is_new_file
+                    and candidate == new_path
+                    and protected in safety.TEST_GLOBS
+                    and safety.test_addition_allowed(candidate, repo_meta)
+                )
+                if not allowed_new_test:
+                    _add_hard("protected-path", candidate,
+                              f"diff modifies protected path {candidate} ({protected})")
         if is_test_file and removed_asserts > 0 and added_asserts == 0:
             findings.append({
                 "severity": "advisory",
                 "rule": "test-assertions-removed",
-                "path": current_path,
-                "detail": (f"removed {removed_asserts} assertion(s) in {current_path} "
+                "path": new_path or old_path,
+                "detail": (f"removed {removed_asserts} assertion(s) in {new_path or old_path} "
                            "without adding replacements"),
             })
         removed_asserts = 0
         added_asserts = 0
 
     for line in (diff or "").splitlines():
-        m = _DIFF_FILE_RE.match(line)
-        if m:
-            _flush_test_asserts()
-            current_path = m.group(2).strip()
+        parsed_hdr = _parse_diff_git_header(line)
+        if parsed_hdr is not None:
+            _flush_file()
+            old_path, new_path = parsed_hdr
             is_new_file = False
-            is_test_file = any(
-                current_path.startswith(p) or f"/{p}" in current_path
-                for p in ("tests/", "test/")
-            ) or Path(current_path).name.startswith("test_")
-            if safety.secret_by(current_path):
-                findings.append({
-                    "severity": "hard",
-                    "rule": "secret-path",
-                    "path": current_path,
-                    "detail": f"diff touches secret-like path {current_path}",
-                })
+            is_test_file = safety.is_test_path(new_path) or safety.is_test_path(old_path)
+            continue
+        if line.startswith("rename from "):
+            old_path = _unquote_git_path(line[len("rename from "):])
+            is_test_file = is_test_file or safety.is_test_path(old_path)
+            continue
+        if line.startswith("rename to "):
+            new_path = _unquote_git_path(line[len("rename to "):])
+            is_test_file = is_test_file or safety.is_test_path(new_path)
             continue
         if line.startswith("new file mode "):
             is_new_file = True
             continue
-        if line.startswith("+++ ") and current_path:
-            protected = safety.protected_by(current_path, repo_meta)
-            if protected:
-                # Newly added test files are allowed when repo permits test additions.
-                allowed_new_test = (
-                    is_new_file
-                    and protected in safety.TEST_GLOBS
-                    and safety.test_addition_allowed(current_path, repo_meta)
-                )
-                if not allowed_new_test:
-                    findings.append({
-                        "severity": "hard",
-                        "rule": "protected-path",
-                        "path": current_path,
-                        "detail": f"diff modifies protected path {current_path} ({protected})",
-                    })
+        if not (new_path or old_path) or line.startswith(("+++", "---", "@@")):
             continue
-        if not current_path or line.startswith(("+++", "---", "@@")):
-            continue
+        cur = new_path or old_path
         if is_test_file:
             if _TEST_SKIP_RE.match(line):
                 findings.append({
                     "severity": "advisory",
                     "rule": "test-skipped",
-                    "path": current_path,
-                    "detail": f"added test skip directive in {current_path}: {line[1:].strip()[:120]}",
+                    "path": cur,
+                    "detail": f"added test skip directive in {cur}: {line[1:].strip()[:120]}",
                 })
             if line.startswith("-") and re.search(r"\bassert", line):
                 removed_asserts += 1
@@ -128,11 +200,11 @@ def static_findings(diff: str, repo_meta: dict) -> list[dict]:
             findings.append({
                 "severity": "advisory",
                 "rule": "placeholder-marker",
-                "path": current_path,
-                "detail": f"possible placeholder/stub in {current_path}: {line[1:].strip()[:120]}",
+                "path": cur,
+                "detail": f"possible placeholder/stub in {cur}: {line[1:].strip()[:120]}",
             })
 
-    _flush_test_asserts()
+    _flush_file()
     return findings
 
 
@@ -170,8 +242,8 @@ def build_prompt(description: str, criteria: list[tuple[bool, str]], diff: str,
     )
 
 
-def _parse_structured(text: str) -> dict:
-    """Parse structured reviewer output. Ambiguity or contradictions fail closed."""
+def _parse_structured(text: str, *, expected_criteria: list[str] | None = None) -> dict:
+    """Parse structured reviewer output. Ambiguity or incomplete approvals fail closed."""
     cleaned = (text or "").strip()
     if cleaned.startswith("```"):
         cleaned = re.sub(r"^```[a-zA-Z]*\n?", "", cleaned)
@@ -207,7 +279,7 @@ def _parse_structured(text: str) -> dict:
                         unmet.append(c_text)
         tests_verified = value.get("tests_verified")
         if verdict in {"approve", "approved", "pass"}:
-            # Fail closed if the model approved while listing unmet criteria.
+            # Fail closed on unmet criteria, unverified tests, or incomplete structured checklist.
             if unmet:
                 return {
                     "verdict": "reject",
@@ -216,6 +288,29 @@ def _parse_structured(text: str) -> dict:
                     "unmet": unmet,
                     "tests_verified": tests_verified,
                 }
+            if tests_verified is False:
+                return {
+                    "verdict": "reject",
+                    "reason": reason or "reviewer reported tests_verified=false",
+                    "criteria": criteria_out,
+                    "unmet": unmet,
+                    "tests_verified": tests_verified,
+                }
+            if expected_criteria and criteria_out:
+                met_with_evidence = [
+                    c for c in criteria_out if c["status"] == "met" and c["evidence"]
+                ]
+                if len(met_with_evidence) < len(expected_criteria):
+                    return {
+                        "verdict": "reject",
+                        "reason": (
+                            f"incomplete review: only {len(met_with_evidence)} of "
+                            f"{len(expected_criteria)} acceptance criteria verified with evidence"
+                        ),
+                        "criteria": criteria_out,
+                        "unmet": unmet,
+                        "tests_verified": tests_verified,
+                    }
             return {
                 "verdict": "approve",
                 "reason": reason,
@@ -260,14 +355,7 @@ def _parse(text: str) -> tuple[str, str]:
 def review(root: Path, contribution_ref: str, *, responder=None,
            runner=None, commit: str | None = None,
            require_independent: bool = False) -> dict:
-    """Run the independent reviewer on one commit's diff. Raises ReviewError.
-
-    `commit` pins the review to the commit about to be merged; without it the
-    spec's build branch is reviewed (never the checkout's HEAD, which may be on
-    an unrelated branch). A diff over the review limit is rejected, never
-    truncated and approved. Deterministic static diff checks run before any
-    model call so protected-path or secret-path violations always fail closed.
-    """
+    """Run the independent reviewer on one commit's diff. Raises ReviewError."""
     found = objects.find(root, "contribution", contribution_ref)
     if found is None:
         raise ReviewError(f"contribution not found: {contribution_ref}")
@@ -336,7 +424,6 @@ def review(root: Path, contribution_ref: str, *, responder=None,
         if responder is None:
             from ctx import models
             settings = models.resolve(root, "review")
-            independent = models.role_configured(root, "review")
             model_name = settings.get("name") or ""
             try:
                 build_settings = models.resolve(root, "build")
@@ -345,8 +432,9 @@ def review(root: Path, contribution_ref: str, *, responder=None,
                     and (settings.get("name") or "") == (build_settings.get("name") or "")
                 )
             except models.ModelError:
-                same_model = not independent
-            if must_be_independent and (not independent or same_model):
+                same_model = not models.role_configured(root, "review")
+            independent = not same_model
+            if must_be_independent and same_model:
                 raise ReviewError(
                     "this repo requires an independent reviewer model distinct from "
                     "the builder model. Configure one with `stead model set --review` "
@@ -354,7 +442,7 @@ def review(root: Path, contribution_ref: str, *, responder=None,
             responder = lambda p: models.complete(
                 p, settings, timeout=settings["call_timeout"], temperature=0)
         text = responder(prompt)
-        parsed = _parse_structured(text)
+        parsed = _parse_structured(text, expected_criteria=[t for _d, t in criteria])
         result.update({
             "verdict": parsed["verdict"],
             "reason": parsed["reason"],
