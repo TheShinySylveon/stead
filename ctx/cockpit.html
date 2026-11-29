@@ -739,6 +739,7 @@ function toast(message, opts) {
 }
 function openShortcuts() {
   const dlg = document.getElementById("modal");
+  if (dlg.open) return; // Never replace a pending confirmation or prompt.
   dlg.setAttribute("aria-labelledby", "modal-title");
   dlg.innerHTML = `
     <h1 id="modal-title">Keyboard shortcuts</h1>
@@ -751,7 +752,7 @@ function openShortcuts() {
       <tr><td>Show this shortcuts reference</td><td><kbd>?</kbd></td></tr>
     </table>
     <form method="dialog" class="modal-actions">
-      <button type="submit" value="ok" class="primary" autofocus>Close</button>
+      <button type="submit" value="close" class="primary" autofocus>Close</button>
     </form>`;
   dlg.showModal();
 }
@@ -810,7 +811,7 @@ function renderPaletteList() {
 }
 function openPalette() {
   const dlg = document.getElementById("palette");
-  if (!dlg) return;
+  if (!dlg || document.getElementById("modal").open) return;
   state.paletteQ = "";
   state.paletteIdx = 0;
   dlg.innerHTML = `
