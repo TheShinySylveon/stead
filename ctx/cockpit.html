@@ -1246,12 +1246,16 @@ function repoSafetyFields(repo) {
     ${input("checks_image", "Checks Docker image")}
     ${input("protected_paths", "Protected paths (comma-separated)", Array.isArray(repo.protected_paths) ? repo.protected_paths.join(", ") : repo.protected_paths)}
     ${select("trust_checks", "Trust host checks for merge", ["off", "host"], repo.trust_checks || "off")}
+    ${select("executor", "Build executor", ["builtin", "cli"], repo.executor || "builtin")}
+    ${input("executor_command", "Executor CLI command (e.g. codex exec --prompt-file {prompt_file})")}
     ${toggle("allow_comment", "Allow issue comments")}
+    ${toggle("allow_issue_file", "Allow filing issues upstream")}
     ${toggle("allow_test_edits", "Allow test edits")}
     ${toggle("allow_ci_edits", "Allow CI edits")}
     ${toggle("allow_protected", "Allow protected-path edits")}
     ${toggle("merge_without_required_checks", "Allow merge without required checks")}
     ${toggle("merge_without_review", "Allow merge without independent review")}
+    ${toggle("require_independent_reviewer", "Require reviewer model distinct from builder")}
   </div>`;
 }
 
@@ -1607,20 +1611,36 @@ function renderFactories() {
       `<div class="meta"><button type="button" class="linkish" data-run-open="${esc(r.id)}">${esc(when(r.created))} · ${esc(r.mode)} · ${esc(r.verdict)}</button></div>`
     ).join("");
     const report = state.evals[f.name];
+    const outcomeTone = o => ({ improved: "done", pass: "done", unchanged: "review", regression: "fail", fail: "fail", missing_evidence: "doing" }[o] || "");
     const evalsBox = report ? `<div class="panel" style="padding:12px 14px;margin-top:10px">
-      <strong>Evals${report.version ? " for " + esc(report.version) : ""}</strong>
+      <strong>Evals${report.version ? " for " + esc(report.version) : ""}${report.previous_version ? " vs " + esc(report.previous_version) : ""}</strong>
       ${report.spec_gates?.cases ? `<p class="meta">Spec gates: ${report.spec_gates.passed}/${report.spec_gates.cases} passed</p>` : ""}
       ${report.check_problems?.length ? `<ul>${report.check_problems.map(problem => `<li>${esc(problem)}</li>`).join("")}</ul>` : ""}
-      <div class="list" style="margin-top:8px">${report.cases.map(c => `<div class="row">
-        <span id="eval-case:${esc(f.name)}:${esc(c.id)}"><strong>${esc(c.title)}</strong><br><small>${esc(c.id)} · ${c.runs ? `${c.passes}/${c.runs} passed (${(c.pass_rate * 100).toFixed(1)}%)` : "No result"}</small></span>
+      <div class="list" style="margin-top:8px">${report.cases.map(c => {
+        const cur = c.runs ? `${c.passes}/${c.runs} passed (${(c.pass_rate * 100).toFixed(1)}%)` : "No result";
+        const prev = c.previous ? (c.previous.runs ? ` · vs ${esc(c.previous.version)}: ${c.previous.passes}/${c.previous.runs} (${(c.previous.pass_rate * 100).toFixed(1)}%)` : ` · vs ${esc(c.previous.version)}: no result`) : "";
+        const badge = c.outcome ? chip(c.outcome.replace("_", " "), outcomeTone(c.outcome)) : "";
+        return `<div class="row">
+        <span id="eval-case:${esc(f.name)}:${esc(c.id)}"><strong>${esc(c.title)}</strong> ${badge}<br><small>${esc(c.id)} · ${cur}${prev}</small></span>
         <form class="inline" action="/api/eval/judge" method="post" aria-labelledby="eval-case:${esc(f.name)}:${esc(c.id)}" data-eval-judge="${esc(c.id)}" data-eval-factory="${esc(f.name)}" data-version="${esc(report.version || "")}">
           <label for="eval-runs:${esc(f.name)}:${esc(c.id)}">Runs</label>
           <input id="eval-runs:${esc(f.name)}:${esc(c.id)}" name="runs" type="number" min="1" max="${report.max_judge_runs}" step="1" value="1" required style="width:5em">
           <button type="submit" class="quiet">Judge</button>
         </form>
-      </div>`).join("") || `<div class="empty">No eval cases.</div>`}</div>
-      <p class="meta">Promotion needs passing evidence and no recorded failures for every case at that version.</p>
-      <button type="button" class="quiet" data-eval-close="${esc(f.name)}">Close evals</button>
+      </div>`;
+      }).join("") || `<div class="empty">No eval cases.</div>`}</div>
+      <p class="meta">${report.previous_version ? `Comparing against ${esc(report.previous_version)}: promotion requires no regressions and recorded evidence for every case.` : "Promotion needs passing evidence and no recorded failures for every case at that version."}</p>
+      ${report.pipeline ? `<div class="list" style="margin:8px 0">
+        <div class="meta"><strong>Code-pipeline replay:</strong> ${report.pipeline.passed}/${report.pipeline.total} passed</div>
+        ${(report.pipeline.cases || []).map(c => `<div class="row">
+          <span><strong>${esc(c.title)}</strong><br><small>${esc(c.id)} · checks ${c.checks_passed ? "pass" : "fail"} · diff ${c.diff_lines}/${c.max_diff_lines} lines · ${esc(c.human_acceptance)}</small></span>
+          ${chip(c.passed ? "pass" : "fail", c.passed ? "done" : "blocked")}
+        </div>`).join("")}
+      </div>` : ""}
+      <div class="inline" style="margin-top:8px">
+        ${f.name === "feature-builder" ? `<button type="button" class="quiet" data-eval-replay="${esc(f.name)}">Replay pipeline evals</button>` : ""}
+        <button type="button" class="quiet" data-eval-close="${esc(f.name)}">Close evals</button>
+      </div>
     </div>` : "";
     return `<div class="panel" style="padding:14px 16px;margin-bottom:12px">
       <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;flex-wrap:wrap">
@@ -1759,8 +1779,11 @@ function renderSettings() {
         ${field("Builds/day", `<input type="number" name="max_builds_per_day" min="0" max="100" placeholder="3" value="${esc((state.snap.factory || {}).max_builds_per_day ?? 3)}" style="width:5.5em">`)}
         ${field("Max tokens", `<input type="number" name="max_tokens_per_build" min="0" placeholder="10000000" value="${esc((state.snap.factory || {}).max_tokens_per_build ?? 10000000)}" style="width:7.5em">`)}
         ${field("Max USD", `<input type="number" name="max_cost_per_build_usd" min="0" step="0.01" placeholder="0" value="${esc((state.snap.factory || {}).max_cost_per_build_usd ?? 0)}" style="width:5.5em">`)}
+        ${field("Max USD/day", `<input type="number" name="max_spend_per_day_usd" min="0" step="0.01" placeholder="0" value="${esc((state.snap.factory || {}).max_spend_per_day_usd ?? 0)}" style="width:5.5em">`)}
+        ${field("Max USD/mo", `<input type="number" name="max_spend_per_month_usd" min="0" step="0.01" placeholder="0" value="${esc((state.snap.factory || {}).max_spend_per_month_usd ?? 0)}" style="width:5.5em">`)}
         <button class="primary" type="submit">Save factory default</button>
       </form>
+      ${state.snap.spend ? `<p class="meta">Cumulative spend: $${Number(state.snap.spend.day_usd || 0).toFixed(4)} today · $${Number(state.snap.spend.month_usd || 0).toFixed(4)} this month (${Number(state.snap.spend.month_tokens || 0).toLocaleString()} tokens).</p>` : ""}
       <div class="inline" style="margin-top:8px;margin-bottom:0">
         ${stopped
           ? `<button type="button" class="primary" data-start>Resume builds</button>`
@@ -2007,6 +2030,8 @@ function contributionDetail(data, title, id) {
     ? `<button type="button" class="quiet" data-review="${esc(actId)}">Review</button>` : "";
   const redraft = metaFields.kind === "issue" && stage && !done
     ? `<button type="button" class="quiet" data-action="redraft" data-id="${esc(sourceId)}" data-title="${esc(title)}">Redraft</button>` : "";
+  const fileUpstream = metaFields.kind === "issue" && !metaFields.url
+    ? `<span class="inline" style="gap:4px;margin:0"><input type="text" data-file-issue-labels aria-label="GitHub labels (comma-separated)" placeholder="labels (optional)" style="width:130px"><button type="button" class="quiet" data-file-issue="${esc(targetId)}" data-title="${esc(title)}">File upstream</button></span>` : "";
   const pipe = (state.snap.pipeline || []).find(x => x.act_id === actId) || {};
   const ceiling = repoCeiling(pipe.repo || flow.repo || "");
   const choices = state.snap.choices || {};
@@ -2020,6 +2045,11 @@ function contributionDetail(data, title, id) {
         <label class="meta">Role <select data-set-contrib data-id="${esc(targetId)}" data-field="role">${options(choices.contrib_role || ["author", "assignee", "reviewer"], metaFields.role || "author")}</select></label>
         <label class="meta">Method <select data-set-contrib data-id="${esc(targetId)}" data-field="method">${options(choices.method || ["spec-kit", "builtin"], metaFields.method || "spec-kit")}</select></label>
       </div>
+      ${state.snap.shared_server ? "" : `<div class="inline fields" style="margin-top:8px;margin-bottom:0">
+        ${field("Acceptance command <span class=\"meta\">optional</span>", `<input type="text" data-set-contrib data-id="${esc(targetId)}" data-field="acceptance" value="${esc(metaFields.acceptance || "")}" placeholder="e.g. python -m unittest tests.test_feature" style="min-width:260px">`)}
+        ${metaFields.acceptance ? field("Checkout path <span class=\"meta\">optional</span>", `<input type="text" data-acceptance-path value="" placeholder="repo code_path" style="min-width:160px">`) : ""}
+        ${metaFields.acceptance ? `<button type="button" class="quiet" data-run-acceptance="${esc(targetId)}">Run acceptance</button>` : ""}
+      </div>`}
     </details>`;
   const result = state.results[actId];
   const resultNote = result ? `<div class="result-note ${result.ok ? "ok" : "bad"}" role="status">${esc(result.text)}</div>` : "";
@@ -2053,6 +2083,7 @@ function contributionDetail(data, title, id) {
           ${primary}
           ${review}
           ${redraft}
+          ${fileUpstream}
         </div>
         ${resultNote}
         ${buildOptions}
@@ -2916,13 +2947,56 @@ document.body.addEventListener("click", async (event) => {
     finally { draftSpec.disabled = false; }
     return;
   }
+  const fileIssueBtn = event.target.closest("[data-file-issue]");
+  if (fileIssueBtn) {
+    const cid = fileIssueBtn.dataset.fileIssue;
+    const title = fileIssueBtn.dataset.title || cid;
+    if (!(await confirmDialog({
+      title: "File issue upstream?",
+      message: `Create a public GitHub issue for "${title}" using gh? Requires allow_issue_file: true on the repo.`,
+      confirmLabel: "File issue",
+    }))) return;
+    try {
+      fileIssueBtn.disabled = true;
+      const lblInput = fileIssueBtn.parentElement && fileIssueBtn.parentElement.querySelector("[data-file-issue-labels]");
+      const labels = lblInput && lblInput.value.trim()
+        ? lblInput.value.split(",").map(s => s.trim()).filter(Boolean) : [];
+      const result = await api("/api/contribution/file", {
+        method: "POST",
+        body: JSON.stringify({contribution: cid, confirm: "file_issue", labels}),
+      });
+      toast(`Filed #${result.number}: ${result.url}`);
+      await load();
+    } catch (err) { toast(err.message); }
+    finally { fileIssueBtn.disabled = false; }
+    return;
+  }
+  const runAcc = event.target.closest("[data-run-acceptance]");
+  if (runAcc) {
+    try {
+      runAcc.disabled = true;
+      const box = runAcc.closest(".fields");
+      const pathInput = box && box.querySelector("[data-acceptance-path]");
+      const payload = {contribution: runAcc.dataset.runAcceptance};
+      if (pathInput && pathInput.value.trim()) payload.path = pathInput.value.trim();
+      const res = await api("/api/spec/acceptance", {method: "POST", body: JSON.stringify(payload)});
+      toast(res.ok ? "Acceptance passed (" + res.mode + ")" : "Acceptance failed: " + (res.output || "").slice(0, 120));
+    } catch (err) { toast(err.message); }
+    finally { runAcc.disabled = false; }
+    return;
+  }
   const reviewBtn = event.target.closest("[data-review]");
   if (reviewBtn) {
     try {
       reviewBtn.disabled = true;
       const result = await awaitTask("/api/review",
         {contribution: reviewBtn.dataset.review}, "Review", logFor(reviewBtn));
-      toast((result && result.verdict ? result.verdict + ": " : "") +
+      const crit = Array.isArray(result && result.criteria) ? result.criteria : [];
+      const metCount = crit.filter(c => c && c.status === "met").length;
+      const critSuffix = crit.length ? ` (${metCount}/${crit.length} criteria met)` : "";
+      const staticCount = Array.isArray(result && result.static_findings) ? result.static_findings.length : 0;
+      const staticSuffix = staticCount ? ` · ${staticCount} static finding(s)` : "";
+      toast((result && result.verdict ? result.verdict + critSuffix + staticSuffix + ": " : "") +
             ((result && result.reason) || "Review finished"));
     } catch (err) { toast(err.message); }
     finally { reviewBtn.disabled = false; }
@@ -3084,6 +3158,19 @@ document.body.addEventListener("click", async (event) => {
       state.evals[evals.dataset.evals] = result;
       render();
     } catch (err) { toast(err.message); }
+    return;
+  }
+  const evalReplay = event.target.closest("[data-eval-replay]");
+  if (evalReplay) {
+    try {
+      evalReplay.disabled = true;
+      const factory = evalReplay.dataset.evalReplay;
+      const result = await api("/api/eval/replay", {method: "POST", body: JSON.stringify({factory})});
+      if (state.evals[factory]) state.evals[factory].pipeline = result;
+      toast(`Pipeline evals: ${result.passed}/${result.total} passed`);
+      render();
+    } catch (err) { toast(err.message); }
+    finally { evalReplay.disabled = false; }
     return;
   }
   const evalClose = event.target.closest("[data-eval-close]");
@@ -3492,6 +3579,8 @@ document.body.addEventListener("submit", async (event) => {
       if (data.max_builds_per_day !== "") body.max_builds_per_day = Number(data.max_builds_per_day);
       if (data.max_tokens_per_build !== "") body.max_tokens_per_build = Number(data.max_tokens_per_build);
       if (data.max_cost_per_build_usd !== "") body.max_cost_per_build_usd = Number(data.max_cost_per_build_usd);
+      if (data.max_spend_per_day_usd !== "") body.max_spend_per_day_usd = Number(data.max_spend_per_day_usd);
+      if (data.max_spend_per_month_usd !== "") body.max_spend_per_month_usd = Number(data.max_spend_per_month_usd);
       await api("/api/factory/defaults", {method: "POST", body: JSON.stringify(body)});
       toast("Factory default saved");
     } else if (form.id === "set-model") {

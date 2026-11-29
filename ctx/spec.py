@@ -28,8 +28,15 @@ class SpecError(Exception):
         super().__init__(message)
 
 
-def body_hash(body: str) -> str:
-    return hashlib.sha256(body.strip().encode("utf-8")).hexdigest()
+def body_hash(body: str, acceptance: str = "") -> str:
+    payload = body.strip()
+    cmd = (acceptance or "").strip()
+    if cmd:
+        # Unambiguous domain-separated, length-prefixed encoding so prose in
+        # body can never collide with an approved executable acceptance command.
+        raw = f"stead-spec-v2\0{len(payload.encode('utf-8'))}\0{payload}\0{cmd}"
+        return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
 def readiness_problems(body: str) -> list[str]:
@@ -88,7 +95,7 @@ def approve(root: Path, ref: str) -> dict:
     if problems:
         raise SpecError("not approved: a build would refuse this spec: "
                         + "; ".join(problems) + ". Edit it, then approve again.")
-    digest = body_hash(body)
+    digest = body_hash(body, str(meta.get("acceptance") or ""))
     today = date.today().isoformat()
     meta[APPROVAL_KEY] = digest
     meta[APPROVED_KEY] = today
@@ -113,15 +120,52 @@ def require_approval(meta: dict, body: str) -> None:
         raise SpecError(
             "this spec is not approved. A person must run "
             "`python -m stead spec approve --contribution ID` after reading it.")
-    if saved != body_hash(body):
+    if saved != body_hash(body, str(meta.get("acceptance") or "")):
         raise SpecError(
-            "the spec body changed since it was approved. Re-read it and run "
-            "`python -m stead spec approve --contribution ID` again.")
+            "the spec body or acceptance command changed since it was approved. "
+            "Re-read it and run `python -m stead spec approve --contribution ID` again.")
 
 
 def is_approved(meta: dict, body: str) -> bool:
     saved = str(meta.get(APPROVAL_KEY) or "")
-    return bool(saved) and saved == body_hash(body)
+    return bool(saved) and saved == body_hash(body, str(meta.get("acceptance") or ""))
+
+
+def run_acceptance(root: Path, ref: str, *, code_path: Path | None = None,
+                   timeout: float = 300) -> dict:
+    """Run a contribution's approved ``acceptance:`` command under repo isolation."""
+    from ctx import safety
+    found = objects.find(root, "contribution", ref)
+    if found is None:
+        raise SpecError(f"contribution not found: {ref}")
+    _path, meta, body = found
+    cmd = str(meta.get("acceptance") or "").strip()
+    if not cmd:
+        raise SpecError(f"contribution {meta.get('id') or ref} has no acceptance: command")
+    if not is_approved(meta, body):
+        raise SpecError(
+            "spec is not approved for its current body and acceptance: command. "
+            "Approve it with `stead spec approve --contribution ID` first.")
+    repo_id = str(meta.get("repo") or "")
+    repo_found = objects.find(root, "repo", repo_id) if repo_id else None
+    repo_meta = repo_found[1] if repo_found else {}
+    raw_code = code_path or (Path(str(repo_meta.get("code_path") or "")).expanduser()
+                             if repo_meta.get("code_path") else None)
+    if raw_code is None or not raw_code.is_dir():
+        raise SpecError(
+            f"repo {repo_id or '(none)'} has no valid code_path. "
+            "Pass --path DIR or set code_path on the repo.")
+    try:
+        ok, output, mode = safety.run_checks(raw_code, cmd, repo_meta, timeout=timeout)
+    except safety.SafetyError as exc:
+        raise SpecError(str(exc)) from exc
+    return {
+        "ok": ok,
+        "contribution": str(meta.get("id") or ref),
+        "command": cmd,
+        "mode": mode,
+        "output": output,
+    }
 
 
 def approval_note(meta: dict, body: str) -> str:

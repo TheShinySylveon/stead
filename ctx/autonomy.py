@@ -55,6 +55,14 @@ def factory_defaults(root: Path) -> dict:
         cost = float(raw.get("max_cost_per_build_usd", 0))
     except (TypeError, ValueError):
         cost = 0.0
+    try:
+        day_spend = float(raw.get("max_spend_per_day_usd", 0))
+    except (TypeError, ValueError):
+        day_spend = 0.0
+    try:
+        month_spend = float(raw.get("max_spend_per_month_usd", 0))
+    except (TypeError, ValueError):
+        month_spend = 0.0
     return {
         "trigger": trigger,
         "reach": reach,
@@ -62,6 +70,8 @@ def factory_defaults(root: Path) -> dict:
         "build_minutes": max(1, min(minutes, 1440)),
         "max_tokens_per_build": max(0, tokens),
         "max_cost_per_build_usd": max(0.0, cost),
+        "max_spend_per_day_usd": max(0.0, day_spend),
+        "max_spend_per_month_usd": max(0.0, month_spend),
     }
 
 
@@ -69,7 +79,9 @@ def set_defaults(root: Path, *, trigger: str | None = None, reach: str | None = 
                  max_builds_per_day: int | None = None,
                  build_minutes: int | None = None,
                  max_tokens_per_build: int | None = None,
-                 max_cost_per_build_usd: float | None = None) -> dict:
+                 max_cost_per_build_usd: float | None = None,
+                 max_spend_per_day_usd: float | None = None,
+                 max_spend_per_month_usd: float | None = None) -> dict:
     current = factory_defaults(root)
     if trigger is not None:
         if trigger not in TRIGGERS:
@@ -98,6 +110,14 @@ def set_defaults(root: Path, *, trigger: str | None = None, reach: str | None = 
         if max_cost_per_build_usd < 0:
             raise AutonomyError("max_cost_per_build_usd cannot be negative (0 = off)")
         current["max_cost_per_build_usd"] = max_cost_per_build_usd
+    if max_spend_per_day_usd is not None:
+        if max_spend_per_day_usd < 0:
+            raise AutonomyError("max_spend_per_day_usd cannot be negative (0 = off)")
+        current["max_spend_per_day_usd"] = max_spend_per_day_usd
+    if max_spend_per_month_usd is not None:
+        if max_spend_per_month_usd < 0:
+            raise AutonomyError("max_spend_per_month_usd cannot be negative (0 = off)")
+        current["max_spend_per_month_usd"] = max_spend_per_month_usd
     config.save_factory(root, current)
     return current
 
