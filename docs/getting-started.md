@@ -38,6 +38,7 @@ Set-Location $HOME
 git clone https://github.com/TheShinySylveon/stead.git stead
 New-Item -ItemType Directory -Path "$HOME\Stead Workspace"
 Set-Location "$HOME\stead"
+py -3 -m stead --root "$HOME\Stead Workspace" init
 py -3 -m stead --root "$HOME\Stead Workspace" ui
 ```
 
@@ -48,10 +49,12 @@ cd "$HOME"
 git clone https://github.com/TheShinySylveon/stead.git stead
 mkdir "$HOME/Stead Workspace"
 cd "$HOME/stead"
+python3 -m stead --root "$HOME/Stead Workspace" init
 python3 -m stead --root "$HOME/Stead Workspace" ui
 ```
 
-Run the launch command from the app checkout. Put `--root` **before** `ui`
+Run `init` once for a new workspace to create the index and copy the built-in
+factories. Run the launch command from the app checkout. Put `--root` **before** `ui`
 or any other subcommand. Always pass the same absolute data path; leaving
 out `--root` uses the current directory instead. If your launcher, app path,
 or workspace name differs, keep using the values that worked for you.
@@ -70,11 +73,10 @@ click **Add task**. Open the new `.md` file under `context/tasks/` inside
 command and check that the task is still there. You don't need a GitHub login,
 a model, Docker, or a network connection after cloning for this walkthrough.
 
-For a terminal-only walkthrough on a fresh workspace, use these subcommands
-with the same `--root` (Linux example):
+For a terminal-only walkthrough, run `init` as shown above, skip `ui`, and
+use these subcommands with the same `--root` (Linux example):
 
 ```bash
-python3 -m stead --root "$HOME/Stead Workspace" init
 python3 -m stead --root "$HOME/Stead Workspace" welcome --title "My Project"
 python3 -m stead --root "$HOME/Stead Workspace" task add --title "Try Stead" --project project-my-project
 python3 -m stead --root "$HOME/Stead Workspace" task list --project project-my-project

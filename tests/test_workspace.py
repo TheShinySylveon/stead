@@ -74,12 +74,19 @@ class WorkspaceTest(unittest.TestCase):
                     shutil.copytree(SOURCE / folder, checkout / folder,
                                     ignore=shutil.ignore_patterns("__pycache__", "runs", "results"))
 
+            self.run_stead(app, "--root", str(workspace), "init")
             with self.cockpit(app, workspace) as url:
                 snapshot = json.loads(self.fetch(url, "api/snapshot"))
                 self.assertTrue(snapshot["first_run"])
                 token = re.search(r'<meta name="ctx-token" content="([^"]+)">', self.fetch(url))[1]
                 welcome = json.loads(self.fetch(url, "api/welcome", {"title": "My Project"}, token))
                 self.fetch(url, "api/task", {"title": "Check saved task", "project": welcome["project"]}, token)
+                snapshot = json.loads(self.fetch(url, "api/snapshot"))
+                shipped = {"context-maintenance", "feature-builder", "weekly-contribution-digest",
+                           "weekly-project-status"}
+                self.assertEqual({item["name"] for item in snapshot["factories"]}, shipped)
+                for name in shipped:
+                    self.assertTrue((workspace / "factories" / name / "FACTORY.md").is_file())
             markdown = workspace / "context/tasks/check-saved-task.md"
             self.assertIn("# Check saved task", markdown.read_text(encoding="utf-8"))
             self.assertFalse((app / "state.db").exists())

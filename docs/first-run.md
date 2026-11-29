@@ -66,7 +66,9 @@ If `py` is missing or selects an older version, try `python --version`.
 If it opens Microsoft Store instead of printing a version, install a supported
 Python first. Stead itself needs no package install.
 
-Use one of these launch commands, according to which version check worked:
+For a new workspace, run `init` once as shown in [Install](getting-started.md#install)
+before opening the cockpit. Use one of these launch commands, according to
+which version check worked:
 
 ```powershell
 py -3 -m stead --root "$HOME\Stead Workspace" ui
