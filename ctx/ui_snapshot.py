@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 from datetime import date
 from pathlib import Path
@@ -116,18 +117,52 @@ def _flow(stage: str, label: str, act_id: str, keys: list[str]) -> dict:
                          "tone": _FLOW_ACTIONS[k][1]} for k in keys]}
 
 
+def _extract_record_error(body: str) -> str:
+    """Pull a concise error snippet from a failed build record body."""
+    match = re.search(r"```[^\n]*\n(.*?)```", body or "", flags=re.DOTALL)
+    if not match:
+        return ""
+    snippet = " ".join(line.strip() for line in match.group(1).splitlines() if line.strip())
+    return snippet[:240]
+
+
+def _failure_recovery(record: dict | None, cid: str) -> dict | None:
+    """Map a failed build record to plain-English guidance and recovery actions."""
+    if not record or str(record.get("outcome") or "").lower() != "failed":
+        return None
+    from ctx.agent import failure_hint, failure_recovery_info
+    reason = str(record.get("reason") or "build").strip().lower() or "build"
+    guidance, actions = failure_recovery_info(reason)
+    error = str(record.get("error") or record.get("error_class") or "").strip()[:240]
+    return {
+        "reason": reason,
+        "error": error,
+        "guidance": guidance,
+        "cli_hint": failure_hint(reason, cid),
+        "recovery_actions": actions,
+        "record_id": str(record.get("id") or ""),
+    }
+
+
 def _build_records(root: Path) -> dict[str, dict]:
     """The newest build record per contribution id."""
     records: dict[str, dict] = {}
-    for _path, meta, _body in objects.iter_objects(root, "document"):
+    for _path, meta, body in objects.iter_objects(root, "document"):
         if "build-record" not in {str(t).lower() for t in _tags(meta)}:
             continue
         cid = str(meta.get("contribution") or "")
         if not cid:
             continue
         prev = records.get(cid)
-        if prev is None or str(meta.get("updated") or "") >= str(prev.get("updated") or ""):
-            records[cid] = meta
+        cur_key = (str(meta.get("updated") or ""), str(meta.get("id") or ""))
+        prev_key = (str(prev.get("updated") or ""), str(prev.get("id") or "")) if prev else ("", "")
+        if prev is None or cur_key >= prev_key:
+            entry = dict(meta)
+            if str(entry.get("outcome") or "").lower() == "failed" and not entry.get("error"):
+                extracted = _extract_record_error(body)
+                if extracted:
+                    entry["error"] = extracted
+            records[cid] = entry
     return records
 
 
@@ -142,6 +177,110 @@ def _prs_by_url(objs: list) -> dict[str, dict]:
     return prs
 
 
+def _model_configured(root: Path, role: str = "build") -> bool:
+    from ctx.models import ModelError, resolve
+    try:
+        resolve(root, role)
+        return True
+    except (ModelError, ValueError):
+        return False
+
+
+def _readiness(root: Path, stage: str, meta: dict, body: str, *,
+               shared: bool | None = None,
+               model_cache: dict[str, bool] | None = None) -> dict:
+    """Lightweight pre-flight check for the next pipeline action on one card."""
+    if stage in ("merged", "closed", "pr", "published"):
+        return {"ready": True, "missing": [], "hint": "", "fix_action": ""}
+    is_shared = _ui().shared_server(root) if shared is None else shared
+
+    def _has_model(role: str) -> bool:
+        if model_cache is not None and role in model_cache:
+            return model_cache[role]
+        ok = _model_configured(root, role)
+        if model_cache is not None:
+            model_cache[role] = ok
+        return ok
+
+    missing: list[str] = []
+    hints: list[str] = []
+    fix_action = ""
+    repo_meta = _repo_for(root, meta) if stage in ("approved", "built") else None
+
+    if stage == "drafted":
+        from ctx import spec as specmod
+        if meta.get("spec_sha") and not specmod.is_approved(meta, body):
+            missing.append("stale_approval")
+            hints.append("Spec edited since approval — re-approve to build")
+            fix_action = "approve"
+
+    if stage in ("approved", "built"):
+        raw_code = str((repo_meta or {}).get("code_path") or "").strip()
+        if not raw_code:
+            missing.append("code_path")
+            hints.append(
+                "Set repo code_path before building"
+                if stage == "approved" else "Set repo code_path before publishing"
+            )
+            if not fix_action:
+                fix_action = "repo-settings"
+        elif not Path(raw_code).expanduser().is_dir():
+            missing.append("code_path")
+            hints.append("Repo code_path directory not found")
+            if not fix_action:
+                fix_action = "repo-settings"
+
+    uses_cli_executor = (
+        stage == "approved"
+        and str((repo_meta or {}).get("executor") or "").strip().lower() == "cli"
+    )
+    if stage in ("draft", "approved") and not is_shared and not uses_cli_executor:
+        role = "draft" if stage == "draft" else "build"
+        if not _has_model(role):
+            missing.append("model")
+            hints.append(
+                "Configure a model to draft specs"
+                if stage == "draft" else "Configure a model before building"
+            )
+            if not fix_action:
+                fix_action = "settings-model"
+
+    return {
+        "ready": not missing,
+        "missing": missing,
+        "hint": " · ".join(hints),
+        "fix_action": fix_action,
+    }
+
+
+def _spec_summary(root: Path, meta: dict, body: str) -> dict | None:
+    """Compact spec approval & gate summary for the reader drawer."""
+    if str(meta.get("kind") or "") != "issue":
+        return None
+    if not (meta.get("drafted_from") or _is_authored_spec(meta) or meta.get("spec_sha")):
+        return None
+    from ctx import factory, spec as specmod
+    description, criteria = factory.split_spec(body)
+    plan = factory.spec_plan(body)
+    warnings = list(factory.spec_flags(description, criteria, plan=plan))
+    if plan and specmod._PLAN_FLAG.search(plan):
+        repo_meta = _repo_for(root, meta)
+        raw_code = str((repo_meta or {}).get("code_path") or "").strip()
+        if raw_code:
+            code = Path(raw_code).expanduser()
+            if code.is_dir():
+                warnings.extend(specmod.plan_flag_warnings(plan, code))
+    approved = specmod.is_approved(meta, body)
+    stale = bool(meta.get("spec_sha")) and not approved
+    return {
+        "criteria_count": len(criteria),
+        "gate_warnings": warnings,
+        "approved": approved,
+        "stale_approval": stale,
+        "approved_date": str(meta.get("spec_approved") or "") if approved else "",
+    }
+
+
 def _pipeline_contribs(root: Path) -> list[dict]:
     """One flow card per build target (a source issue, an authored spec, or a
     PR), with the drafted spec collapsed into its source issue and a Stead PR
@@ -151,6 +290,8 @@ def _pipeline_contribs(root: Path) -> list[dict]:
     drafts = {str(meta["drafted_from"]): (meta, body)
               for _path, meta, body in objs if meta.get("drafted_from")}
     prs_by_url = _prs_by_url(objs)
+    shared = _ui().shared_server(root)
+    model_cache: dict[str, bool] = {}
     out = []
     for path, meta, body in objs:
         if meta.get("drafted_from"):
@@ -160,7 +301,8 @@ def _pipeline_contribs(root: Path) -> list[dict]:
         if str(meta.get("kind") or "") == "pr" and _spec_for_pr(meta, records):
             continue
         summary = _summary(root, "contribution", path, meta)
-        summary.update(_flow_for(root, meta, body, drafts, records, prs_by_url))
+        summary.update(_flow_for(root, meta, body, drafts, records, prs_by_url,
+                                 shared=shared, model_cache=model_cache))
         out.append(summary)
     return out
 
@@ -178,43 +320,53 @@ def _contribution_flow(root: Path, cid: str) -> dict:
 
 
 def _flow_for(root: Path, meta: dict, body: str, drafts: dict,
-              records: dict, prs_by_url: dict | None = None) -> dict:
+              records: dict, prs_by_url: dict | None = None, *,
+              shared: bool | None = None,
+              model_cache: dict[str, bool] | None = None) -> dict:
     """The flow for one contribution, collapsing a source issue onto its draft
     and a Stead PR onto its build spec."""
     kind = str(meta.get("kind") or "")
     state = str(meta.get("state") or "").lower()
     cid = str(meta.get("id") or "")
 
+    def _with_readiness(flow: dict, target_meta: dict, target_body: str) -> dict:
+        flow["readiness"] = _readiness(
+            root, flow["stage"], target_meta, target_body,
+            shared=shared, model_cache=model_cache,
+        )
+        return flow
+
     if meta.get("drafted_from"):
-        return _active_flow(root, meta, body, records, prs_by_url)
+        return _with_readiness(_active_flow(root, meta, body, records, prs_by_url), meta, body)
 
     if kind == "pr":
         spec_id = _spec_for_pr(meta, records)
         if spec_id:
             found = objects.find(root, "contribution", spec_id)
             if found is not None:
-                return _active_flow(root, found[1], found[2], records, prs_by_url)
+                return _with_readiness(
+                    _active_flow(root, found[1], found[2], records, prs_by_url), found[1], found[2])
         if state == "merged":
-            return _flow("merged", "Merged", cid, [])
+            return _with_readiness(_flow("merged", "Merged", cid, []), meta, body)
         if state == "closed":
-            return _flow("closed", "Closed", cid, [])
-        return _flow("pr", "PR open", cid, [])
+            return _with_readiness(_flow("closed", "Closed", cid, []), meta, body)
+        return _with_readiness(_flow("pr", "PR open", cid, []), meta, body)
 
     # A draft's terminal state (merged/closed) wins, but otherwise the source
     # issue's own terminal state wins: a source closed by hand must not keep
     # offering Build through its still-open draft.
     draft = drafts.get(cid)
     if draft is not None and str(draft[0].get("state") or "").lower() in ("merged", "closed"):
-        return _active_flow(root, draft[0], draft[1], records, prs_by_url)
+        return _with_readiness(_active_flow(root, draft[0], draft[1], records, prs_by_url), draft[0], draft[1])
     if state == "merged":
-        return _flow("merged", "Merged", cid, [])
+        return _with_readiness(_flow("merged", "Merged", cid, []), meta, body)
     if state == "closed":
-        return _flow("closed", "Closed", cid, [])
+        return _with_readiness(_flow("closed", "Closed", cid, []), meta, body)
     if draft is not None:
-        return _active_flow(root, draft[0], draft[1], records, prs_by_url)
+        return _with_readiness(_active_flow(root, draft[0], draft[1], records, prs_by_url), draft[0], draft[1])
     if _is_authored_spec(meta):
-        return _active_flow(root, meta, body, records, prs_by_url)
-    return _flow("draft", "Ready to draft", cid, ["draft"])
+        return _with_readiness(_active_flow(root, meta, body, records, prs_by_url), meta, body)
+    return _with_readiness(_flow("draft", "Ready to draft", cid, ["draft"]), meta, body)
 
 
 def _active_flow(root: Path, meta: dict, body: str, records: dict,
@@ -227,15 +379,23 @@ def _active_flow(root: Path, meta: dict, body: str, records: dict,
         return _flow("merged", "Merged", cid, [])
     if state == "closed":
         return _flow("closed", "Closed", cid, [])
-    if not specmod.is_approved(meta, body):
-        return _flow("drafted", "Drafted", cid, ["approve"])
     record = records.get(cid)
+    if not specmod.is_approved(meta, body):
+        flow = _flow("drafted", "Drafted", cid, ["approve"])
+        failure = _failure_recovery(record, cid)
+        if failure:
+            flow["last_failure"] = failure
+        return flow
     if _valid_build(record, meta):
         if record.get("pr_url"):
             return _published_flow(root, meta, record, prs_by_url)
         if record.get("branch"):
             return _flow("built", "Built", cid, ["publish"])
-    return _flow("approved", "Approved", cid, ["build"])
+    flow = _flow("approved", "Approved", cid, ["build"])
+    failure = _failure_recovery(record, cid)
+    if failure:
+        flow["last_failure"] = failure
+    return flow
 
 
 def _published_flow(root: Path, meta: dict, record: dict,
@@ -579,9 +739,11 @@ def _version() -> str:
 
 
 def snapshot(root: Path, port: int | None = None, session_actor: str = "", *,
-             tls_enabled: bool = False) -> dict:
+             session_role: str = "admin", tls_enabled: bool = False) -> dict:
     """Everything the page needs, except object bodies (loaded on open)."""
     ui = _ui()
+    shared = ui.shared_server(root)
+    role = (session_role or "admin").strip().lower() if shared else "admin"
     tasks = _list(root, "task")
     contribs = _list(root, "contribution")
     pipeline = _pipeline_contribs(root)
@@ -612,7 +774,8 @@ def snapshot(root: Path, port: int | None = None, session_actor: str = "", *,
         "version": _version(),
         "first_run": _needs_welcome(root),
         "deployment": _deployment_view(root, port),
-        "shared_server": ui.shared_server(root),
+        "shared_server": shared,
+        "session_role": role,
         "model": _model_view(root),
         "model_profiles": _profiles_view(root),
         "factory": _factory_defaults(root),
@@ -690,7 +853,13 @@ def object_detail(root: Path, otype: str, ref: str) -> dict:
     if otype == "project":
         detail["rollup"] = _project_rollup(root, meta.get("id", path.stem))
     if otype == "contribution":
-        detail["flow"] = _contribution_flow(root, detail["id"])
+        flow = _contribution_flow(root, detail["id"])
+        detail["flow"] = flow
+        if flow.get("last_failure"):
+            detail["last_failure"] = flow["last_failure"]
+        spec_summary = _spec_summary(root, meta, body)
+        if spec_summary is not None:
+            detail["spec_summary"] = spec_summary
     return detail
 
 

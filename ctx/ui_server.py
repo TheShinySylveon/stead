@@ -364,6 +364,7 @@ class CockpitHandler(BaseHTTPRequestHandler):
                 token_ok=token_ok,
                 port=self.server.server_address[1],
                 session_actor=self._session_actor(),
+                session_role=self._session_role(),
                 tasks=getattr(self.server, "tasks", None),
                 tls_enabled=bool(getattr(self.server, "tls", False)))
             if status == 200 and method == "POST":

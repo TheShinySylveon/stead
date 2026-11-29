@@ -592,6 +592,8 @@ def build_parser() -> argparse.ArgumentParser:
     sp = sub.add_parser("spec", help="approve a feature spec by its body hash").add_subparsers(dest="sub", required=True)
     spa = sp.add_parser("approve", help="approve the current body of a contribution as a build spec")
     spa.add_argument("--contribution", required=True)
+    spa.add_argument("--build", action="store_true",
+                     help="immediately start a build after approving the spec")
     spd = sp.add_parser("draft", help="draft a feature spec from a raw issue in one model call")
     spd.add_argument("--contribution",
                      help="the source issue id (mutually exclusive with --all)")
