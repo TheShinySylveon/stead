@@ -751,6 +751,11 @@ function renderSettings() {
         <div class="inline" style="margin:4px 0 0">
           <button class="primary" type="submit">Save model</button>
           <button type="button" class="quiet" data-model-test>Test connection</button>
+          <button type="button" class="quiet" data-model-bench>Bench model</button>
+          <select id="model-bench-role" aria-label="Bench role" style="width:auto">
+            ${(Object.keys(pv.roles || {}).length ? Object.keys(pv.roles) : ["build", "draft", "review", "address", "judge"]).map(r => `<option value="${esc(r)}">${esc(r)}</option>`).join("")}
+          </select>
+          <input type="number" id="model-bench-timeout" min="1" placeholder="timeout s" aria-label="Bench timeout seconds" style="width:96px">
           <button type="button" class="quiet" data-model-list>List models</button>
         </div>
       </form>
@@ -1053,6 +1058,8 @@ function contributionDetail(data, title, id) {
   const sourceId = metaFields.drafted_from || targetId;
   const review = ["built", "published"].includes(stage)
     ? `<button type="button" class="quiet" data-review="${esc(actId)}">Review</button>` : "";
+  const viewDiff = ["built", "published"].includes(stage) && !state.snap.shared_server
+    ? `<button type="button" class="quiet" data-build-diff="${esc(actId)}">View diff</button>` : "";
   const redraft = metaFields.kind === "issue" && stage && !done
     ? `<button type="button" class="quiet" data-action="redraft" data-id="${esc(sourceId)}" data-title="${esc(title)}">Redraft</button>` : "";
   const fileUpstream = metaFields.kind === "issue" && !metaFields.url
@@ -1106,11 +1113,13 @@ function contributionDetail(data, title, id) {
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
           ${chip(flow.stage_label || "Ready to draft", done ? "done" : "doing")}
           ${primary}
+          ${viewDiff}
           ${review}
           ${redraft}
           ${fileUpstream}
         </div>
         ${resultNote}
+        <div class="diff-viewer" data-diff-panel hidden></div>
         ${buildOptions}
         ${contribFields}
         <details style="margin-top:10px">
@@ -1377,6 +1386,37 @@ function renderBuildLock(el, cid, info) {
   el.innerHTML = `
     <span class="meta" style="color:var(--color-bad)">Build lock held${esc(who)} — ${live ? "a build may be running" : "looks stale"}.</span>
     <button type="button" class="danger" data-lock-remove="${esc(cid)}" data-live="${live ? "1" : "0"}">Remove lock</button>`;
+}
+function renderDiffPanel(el, data) {
+  const raw = String(data.diff || "");
+  const lines = raw ? raw.replace(/\r?\n$/, "").split(/\r?\n/) : [];
+  const diffHtml = lines.map(line => {
+    let cls = "diff-ctx";
+    if (line.startsWith("diff --git ") || line.startsWith("index ") || line.startsWith("--- ") || line.startsWith("+++ ")) {
+      cls = "diff-file";
+    } else if (line.startsWith("@@")) {
+      cls = "diff-hunk";
+    } else if (line.startsWith("+")) {
+      cls = "diff-add";
+    } else if (line.startsWith("-")) {
+      cls = "diff-del";
+    }
+    return `<span class="diff-line ${cls}">${esc(line)}</span>`;
+  }).join("");
+  const trunc = data.truncated ? chip("Truncated", "doing") : "";
+  const statHtml = data.stat
+    ? `<pre class="diff-stat"><code>${esc(data.stat)}</code></pre>`
+    : `<div class="diff-stat"><span class="meta">No committed changes ahead of ${esc(data.base || "main")}.</span></div>`;
+  const codeHtml = diffHtml
+    ? `<pre class="diff-code"><code>${diffHtml}</code></pre>`
+    : "";
+  el.innerHTML = `
+    <div class="diff-head">
+      <span><code>${esc(data.branch || "")}</code> &larr; <code>${esc(data.base || "")}</code></span>
+      <span class="chips">${trunc}</span>
+    </div>
+    ${statHtml}
+    ${codeHtml}`;
 }
 async function openRun(id) {
   const panel = showReaderPanel("Factory run " + id);

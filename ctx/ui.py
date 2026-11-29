@@ -899,6 +899,18 @@ def build_lock(root: Path, contribution: str) -> dict:
     return {"ok": True, **lock_info(_contribution_checkout(root, contribution))}
 
 
+def build_diff(root: Path, contribution: str) -> dict:
+    if shared_server(root):
+        raise UiError(
+            "on a shared server, local checkout diffs are unavailable. "
+            "Inspect diffs on the machine that runs builds.")
+    from ctx.agent import BuildError, build_diff as _build_diff
+    try:
+        return _build_diff(root, contribution)
+    except BuildError as exc:
+        raise UiError(str(exc)) from exc
+
+
 def clear_build_lock(root: Path, contribution: str, force: bool = False) -> dict:
     from ctx.agent import BuildError, recover_checkout
     try:
@@ -1367,6 +1379,9 @@ def dispatch(root: Path, method: str, path: str, query: dict,
         if method == "GET" and path == "/api/build/lock":
             return 200, _json(build_lock(root, query.get("contribution", ""))), \
                 "application/json; charset=utf-8"
+        if method == "GET" and path == "/api/build/diff":
+            return 200, _json(build_diff(root, query.get("contribution", ""))), \
+                "application/json; charset=utf-8"
         if method == "GET" and path == "/favicon.ico":
             return 204, b"", "image/x-icon"
         if method != "POST":
@@ -1536,6 +1551,15 @@ def dispatch(root: Path, method: str, path: str, query: dict,
             from ctx.models import ModelError, test_model
             try:
                 result = test_model(root, timeout=60)
+            except ModelError as exc:
+                raise UiError(str(exc)) from exc
+        elif path == "/api/model/bench":
+            from ctx.bench import bench_model
+            from ctx.models import ModelError
+            role = str(payload.get("role") or "build").strip() or "build"
+            timeout = _opt_int(payload, "timeout")
+            try:
+                result = bench_model(root, role=role, timeout=timeout)
             except ModelError as exc:
                 raise UiError(str(exc)) from exc
         elif path == "/api/model/list":

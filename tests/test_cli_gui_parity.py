@@ -238,6 +238,8 @@ class CliGuiParityTest(unittest.TestCase):
             '"/api/spec/draft-all"',
             'select("checks_isolation",',
             'input("protected_paths",',
+            "data-build-diff",
+            "/api/build/diff",
         ):
             self.assertIn(needle, html, needle)
 

@@ -1698,6 +1698,7 @@ from ctx.agent_git import (  # noqa: E402, F401
     _unlock,
     _write_started,
     branch_for,
+    build_diff,
     clear_lock,
     lock_info,
     lock_path,
