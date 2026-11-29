@@ -906,6 +906,16 @@ function renderSettings() {
       </div>
       <div class="meta" id="doctor-result" style="margin-top:8px"></div>
     </div>
+    <div class="section-title">Context git sync</div>
+    <div class="panel" style="padding:14px 16px;margin-bottom:16px">
+      <strong>Multi-device context sync</strong>
+      <p class="meta">Commits changes under <code>context/</code> and <code>inbox/</code> only (never <code>private/</code>, <code>state.db</code>, or <code>stead.json</code>), pulls with rebase, and rebuilds the SQLite index.</p>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+        <button type="button" class="quiet" data-sync-context="0">Sync context</button>
+        <button type="button" class="quiet" data-sync-context="1">Sync &amp; push</button>
+      </div>
+      <div class="meta" id="context-sync-result" style="margin-top:8px"></div>
+    </div>
     <div class="panel danger-zone" style="padding:14px 16px;margin-bottom:16px">
       <strong>Danger zone</strong>
       <p class="meta">Resetting drops and recreates state.db tables, clearing logged factory runs and resetting prompt promotions. Markdown files in context/ are untouched.</p>

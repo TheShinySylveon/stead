@@ -591,7 +591,7 @@ def build_parser() -> argparse.ArgumentParser:
     spx.add_argument("--contribution", required=True)
     spx.add_argument("--path", help="override repo checkout path (useful in CI)")
 
-    sy = sub.add_parser("sync", help="sync external context (read-only)").add_subparsers(dest="sub", required=True)
+    sy = sub.add_parser("sync", help="sync external context or git-sync local context").add_subparsers(dest="sub", required=True)
     sg = sy.add_parser("github", help="cache your GitHub PRs/reviews/issues via gh (READ-ONLY)")
     sg.add_argument("--author", default="@me")
     sg.add_argument("--limit", type=int, default=30)
@@ -605,6 +605,13 @@ def build_parser() -> argparse.ArgumentParser:
                     help="ignore the saved scope for this run")
     sg.add_argument("--remember", action="store_true",
                     help="save --repo as this store's default scope (or clear it with --all-repos)")
+    sc = sy.add_parser("context", help="commit local context/ + inbox/ changes, pull --rebase, and optionally push")
+    sc.add_argument("--push", action="store_true",
+                    help="push committed context changes to the configured remote tracking branch")
+    sc.add_argument("--message", default="",
+                    help="custom commit message (default: stead: sync context (YYYY-MM-DD))")
+    sc.add_argument("--json", action="store_true",
+                    help="emit machine-readable JSON")
 
     model = sub.add_parser("model", help="the rented model factories may draft with").add_subparsers(dest="sub", required=True)
     model.add_parser("show", help="show the configured model. Never prints the key.")
@@ -837,6 +844,9 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_sync_github(root, args.author, args.limit, args.offline, digest=args.digest,
                                repos=args.repo, all_repos=args.all_repos,
                                remember=args.remember)
+    if args.command == "sync" and args.sub == "context":
+        from ctx import cli_handlers as handlers
+        return handlers._handle_sync_context(args, root)
     if args.command == "digest":
         return cmd_digest(root, live=args.live, generate=args.generate)
     if args.command == "status":

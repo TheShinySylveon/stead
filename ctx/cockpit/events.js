@@ -851,6 +851,46 @@ document.body.addEventListener("click", async (event) => {
     } catch (err) { toast(err.message); }
     return;
   }
+  const syncCtx = event.target.closest("[data-sync-context]");
+  if (syncCtx) {
+    const push = syncCtx.dataset.syncContext === "1";
+    if (push && !(await confirmDialog({
+      title: "Sync and push context?",
+      message: "Commits changes under context/ and inbox/ only, pulls with rebase, and pushes to the git remote.",
+      confirmLabel: "Sync & push",
+    }))) return;
+    syncCtx.disabled = true;
+    const out = document.getElementById("context-sync-result");
+    try {
+      const res = await api("/api/sync/context", {
+        method: "POST",
+        body: JSON.stringify({push, confirm: push}),
+      });
+      const parts = [];
+      if (res.committed) {
+        const n = (res.files || []).length;
+        parts.push("committed " + n + " file" + (n === 1 ? "" : "s") + (res.commit ? " (" + res.commit + ")" : ""));
+      } else {
+        parts.push("no local context changes");
+      }
+      if (res.remote) {
+        if (res.pulled) parts.push("pulled");
+        if (res.pushed) parts.push("pushed");
+      } else {
+        parts.push("local only (no remote)");
+      }
+      const summary = "Context sync: " + parts.join(", ");
+      if (out) out.textContent = summary;
+      toast(summary);
+      await load();
+    } catch (err) {
+      if (out) out.textContent = err.message;
+      toast(err.message);
+    } finally {
+      syncCtx.disabled = false;
+    }
+    return;
+  }
   if (event.target.closest("[data-init-reset]")) {
     if (!(await confirmDialog({
       title: "Reset index and runs?",

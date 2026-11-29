@@ -810,8 +810,11 @@ def _require_confirm(payload: dict, what: str) -> None:
         raise UiError(f"{what} writes to GitHub. Confirm before it runs.")
 
 
-def _refuse_shared_remote(root: Path) -> None:
+def _refuse_shared_remote(root: Path, what: str = "") -> None:
     if shared_server(root):
+        if what:
+            raise UiError(f"{what} is not available on a shared server. "
+                          "Run it from the machine that owns the checkout.")
         raise UiError("publish, merge, and comment are not available on a "
                       "shared server. Run them from the machine that owns "
                       "the checkout.")
@@ -1479,6 +1482,20 @@ def dispatch(root: Path, method: str, path: str, query: dict,
                                  digest=bool(payload.get("digest")),
                                  all_repos=bool(payload.get("all_repos")),
                                  remember=bool(payload.get("remember")))
+        elif path == "/api/sync/context":
+            push = bool(payload.get("push"))
+            if push:
+                _refuse_shared_remote(root, "sync context push")
+                _require_confirm(payload, "sync context push")
+            from ctx.context_sync import ContextSyncError, sync_context
+            try:
+                result = sync_context(
+                    root,
+                    push=push,
+                    message=str(payload.get("message") or ""),
+                )
+            except ContextSyncError as exc:
+                raise UiError(str(exc)) from exc
         elif path == "/api/factory/defaults":
             if shared_server(root):
                 raise UiError(

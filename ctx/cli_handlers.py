@@ -747,6 +747,31 @@ def _handle_welcome(args, root: Path) -> int:
     return 0
 
 
+def _handle_sync_context(args, root: Path) -> int:
+    from ctx.context_sync import ContextSyncError, sync_context
+    try:
+        res = sync_context(root, push=bool(args.push), message=args.message or "")
+    except ContextSyncError as exc:
+        raise SystemExit(str(exc)) from exc
+    if args.json:
+        print(json.dumps(res, indent=2))
+        return 0
+    parts = []
+    if res["committed"]:
+        n = len(res["files"])
+        parts.append(f"committed {n} file{'s' if n != 1 else ''} ({res['commit']})")
+    else:
+        parts.append("no local context/inbox changes")
+    if res["remote"]:
+        parts.append("pulled" if res["pulled"] else "not pulled")
+        if res["pushed"]:
+            parts.append("pushed")
+    else:
+        parts.append("no remote tracking branch")
+    print("context sync: " + ", ".join(parts))
+    return 0
+
+
 def _handle_onboard(args, root: Path) -> int:
     from ctx.onboard import OnboardError, onboard
     try:
