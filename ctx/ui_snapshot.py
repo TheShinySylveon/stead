@@ -1,0 +1,683 @@
+"""Read-only view builders and snapshot serialization for the cockpit.
+
+Separated from ``ctx/ui.py`` so read-only projections (snapshot, pipeline flow,
+attention, inbox preview, wiki, metrics, doctor, search) live independently
+from mutation handlers and HTTP transport.
+"""
+
+from __future__ import annotations
+
+import os
+import sys
+from datetime import date
+from pathlib import Path
+
+from ctx import autonomy, commands, db, objects
+
+
+def _ui():
+    from ctx import ui
+    return ui
+
+
+def _tags(meta: dict) -> list[str]:
+    tags = meta.get("tags") or []
+    return tags if isinstance(tags, list) else [str(tags)]
+
+
+def _summary(root: Path, otype: str, path: Path, meta: dict) -> dict:
+    ui = _ui()
+    item = {
+        "type": otype,
+        "id": meta.get("id", path.stem),
+        "title": meta.get("title", path.stem),
+        "updated": meta.get("updated", ""),
+        "path": ui._rel(root, path),
+    }
+    for key in ("status", "project", "repo", "kind", "url", "role", "state",
+                "ci", "review", "method", "number", "trigger", "reach",
+                "code_path", "default_branch", "drafted_from", "spec_sha",
+                "auto_publish", "require_tests", "slop_gate"):
+        if meta.get(key) not in (None, ""):
+            item[key] = meta[key]
+    if otype == "repo":
+        if not ui.shared_server(root):
+            from ctx.safety import truthy
+            item.update({key: meta[key] for key in ui.REPO_SAFETY_FIELDS if key in meta})
+            item.update({key: truthy(meta.get(key)) for key in ui.REPO_SAFETY_BOOLEANS})
+        from ctx.autonomy import effective
+        policy = effective(root, meta)
+        item["factory_trigger"] = policy["trigger"]
+        item["factory_reach"] = policy["ceiling"]
+        item["merge_explicit"] = policy["merge_explicit"]
+    tags = _tags(meta)
+    if tags:
+        item["tags"] = tags
+    return item
+
+
+def _list(root: Path, otype: str) -> list[dict]:
+    return [_summary(root, otype, path, meta)
+            for path, meta, _body in objects.iter_objects(root, otype)]
+
+
+_FLOW_ACTIONS = {
+    "draft": ("Draft spec", "primary"),
+    "approve": ("Approve spec", "primary"),
+    "build": ("Build", "primary"),
+    "publish": ("Publish PR", "primary"),
+    "comment": ("Comment on issue", "quiet"),
+    "address": ("Address review", "quiet"),
+    "merge": ("Merge", "quiet"),
+}
+
+
+def _flow(stage: str, label: str, act_id: str, keys: list[str]) -> dict:
+    """A pipeline stage plus the actions reachable from it (usually one)."""
+    return {"stage": stage, "stage_label": label, "act_id": act_id,
+            "actions": [{"key": k, "label": _FLOW_ACTIONS[k][0],
+                         "tone": _FLOW_ACTIONS[k][1]} for k in keys]}
+
+
+def _build_records(root: Path) -> dict[str, dict]:
+    """The newest build record per contribution id."""
+    records: dict[str, dict] = {}
+    for _path, meta, _body in objects.iter_objects(root, "document"):
+        if "build-record" not in {str(t).lower() for t in _tags(meta)}:
+            continue
+        cid = str(meta.get("contribution") or "")
+        if not cid:
+            continue
+        prev = records.get(cid)
+        if prev is None or str(meta.get("updated") or "") >= str(prev.get("updated") or ""):
+            records[cid] = meta
+    return records
+
+
+def _pipeline_contribs(root: Path) -> list[dict]:
+    """One flow card per build target (a source issue, an authored spec, or a
+    PR), with the drafted spec collapsed into its source issue and a Stead PR
+    collapsed onto the spec it delivered."""
+    records = _build_records(root)
+    objs = list(objects.iter_objects(root, "contribution"))
+    drafts = {str(meta["drafted_from"]): (meta, body)
+              for _path, meta, body in objs if meta.get("drafted_from")}
+    out = []
+    for path, meta, body in objs:
+        if meta.get("drafted_from"):
+            continue
+        # A PR that collapses onto a spec (via its build record's pr_url) is
+        # already represented by that spec's card; don't show it twice.
+        if str(meta.get("kind") or "") == "pr" and _spec_for_pr(meta, records):
+            continue
+        summary = _summary(root, "contribution", path, meta)
+        summary.update(_flow_for(root, meta, body, drafts, records))
+        out.append(summary)
+    return out
+
+
+def _contribution_flow(root: Path, cid: str) -> dict:
+    records = _build_records(root)
+    objs = list(objects.iter_objects(root, "contribution"))
+    drafts = {str(meta["drafted_from"]): (meta, body)
+              for _path, meta, body in objs if meta.get("drafted_from")}
+    for _path, meta, body in objs:
+        if str(meta.get("id") or "") == cid:
+            return _flow_for(root, meta, body, drafts, records)
+    return {}
+
+
+def _flow_for(root: Path, meta: dict, body: str, drafts: dict,
+              records: dict) -> dict:
+    """The flow for one contribution, collapsing a source issue onto its draft
+    and a Stead PR onto its build spec."""
+    kind = str(meta.get("kind") or "")
+    state = str(meta.get("state") or "").lower()
+    cid = str(meta.get("id") or "")
+
+    if meta.get("drafted_from"):
+        return _active_flow(root, meta, body, records)
+
+    if kind == "pr":
+        spec_id = _spec_for_pr(meta, records)
+        if spec_id:
+            found = objects.find(root, "contribution", spec_id)
+            if found is not None:
+                return _active_flow(root, found[1], found[2], records)
+        if state == "merged":
+            return _flow("merged", "Merged", cid, [])
+        if state == "closed":
+            return _flow("closed", "Closed", cid, [])
+        return _flow("pr", "PR open", cid, [])
+
+    # A draft's terminal state (merged/closed) wins, but otherwise the source
+    # issue's own terminal state wins: a source closed by hand must not keep
+    # offering Build through its still-open draft.
+    draft = drafts.get(cid)
+    if draft is not None and str(draft[0].get("state") or "").lower() in ("merged", "closed"):
+        return _active_flow(root, draft[0], draft[1], records)
+    if state == "merged":
+        return _flow("merged", "Merged", cid, [])
+    if state == "closed":
+        return _flow("closed", "Closed", cid, [])
+    if draft is not None:
+        return _active_flow(root, draft[0], draft[1], records)
+    if _is_authored_spec(meta):
+        return _active_flow(root, meta, body, records)
+    return _flow("draft", "Ready to draft", cid, ["draft"])
+
+
+def _active_flow(root: Path, meta: dict, body: str, records: dict) -> dict:
+    """The flow for an active spec (a draft or an authored spec)."""
+    from ctx import spec as specmod
+    cid = str(meta.get("id") or "")
+    state = str(meta.get("state") or "").lower()
+    if state == "merged":
+        return _flow("merged", "Merged", cid, [])
+    if state == "closed":
+        return _flow("closed", "Closed", cid, [])
+    if not specmod.is_approved(meta, body):
+        return _flow("drafted", "Drafted", cid, ["approve"])
+    record = records.get(cid)
+    if _valid_build(record, meta):
+        if record.get("pr_url"):
+            return _published_flow(root, meta, record)
+        if record.get("branch"):
+            return _flow("built", "Built", cid, ["publish"])
+    return _flow("approved", "Approved", cid, ["build"])
+
+
+def _published_flow(root: Path, meta: dict, record: dict) -> dict:
+    cid = str(meta.get("id") or "")
+    outcome = str(record.get("outcome") or "") if record else ""
+    if outcome == "merged":
+        return _flow("merged", "Merged", cid, [])
+    if outcome == "closed":
+        return _flow("closed", "Closed", cid, [])
+    actions = []
+    if _merge_eligible(root, meta):
+        actions.append("merge")
+    if _comment_eligible(root, meta) and not _is_commented(record):
+        actions.append("comment")
+    actions.append("address")
+    return _flow("published", "PR opened", cid, actions)
+
+
+def _is_commented(record: dict | None) -> bool:
+    return bool(record) and str(record.get("commented") or "").lower() == "true"
+
+
+def _is_authored_spec(meta: dict) -> bool:
+    return "feature-spec" in {str(t).lower() for t in _tags(meta)}
+
+
+def _valid_build(record: dict | None, meta: dict) -> bool:
+    """A build only advances the stage when it is a successful record for the
+    currently approved text (a failed build, or one for an older hash, does
+    not count as built)."""
+    if not record:
+        return False
+    if str(record.get("outcome") or "") == "failed":
+        return False
+    return str(record.get("spec_sha") or "") == str(meta.get("spec_sha") or "")
+
+
+def _spec_for_pr(meta: dict, records: dict) -> str | None:
+    pr_url = str(meta.get("url") or "")
+    if not pr_url:
+        return None
+    for cid, record in records.items():
+        if str(record.get("pr_url") or "") == pr_url:
+            return cid
+    return None
+
+
+def _repo_for(root: Path, meta: dict) -> dict | None:
+    found = objects.find(root, "repo", str(meta.get("repo") or ""))
+    return found[1] if found else None
+
+
+def _merge_eligible(root: Path, meta: dict) -> bool:
+    repo_meta = _repo_for(root, meta)
+    if repo_meta is None:
+        return False
+    return bool(autonomy.effective(root, repo_meta).get("merge_explicit"))
+
+
+def _comment_eligible(root: Path, meta: dict) -> bool:
+    repo_meta = _repo_for(root, meta)
+    if repo_meta is None:
+        return False
+    if str(repo_meta.get("kind") or "") != "own":
+        return False
+    from ctx import safety
+    if not safety.truthy(repo_meta.get("allow_comment")):
+        return False
+    # The comment posts on the spec's source issue number; without one it fails.
+    return bool(meta.get("number"))
+
+
+def _inbox_preview(path: Path, title: str) -> str:
+    try:
+        with path.open("r", encoding="utf-8", errors="replace") as fh:
+            raw = fh.read(1024)
+    except OSError:
+        return ""
+    lines = [line.strip() for line in raw.splitlines() if line.strip()]
+    if lines and lines[0].startswith("#"):
+        heading = lines[0].lstrip("#").strip()
+        if heading.lower() == title.strip().lower():
+            lines = lines[1:]
+    text = " ".join(lines)
+    if len(text) > 160:
+        return text[:157].rstrip() + "…"
+    return text
+
+
+def list_inbox(root: Path) -> list[dict]:
+    ui = _ui()
+    from ctx.inbox_import import list_notes
+    status, rows = list_notes(root)
+    if status != "ok":
+        return []
+    items = []
+    for row in rows:
+        path = root / "inbox" / row["name"]
+        try:
+            stat = path.stat()
+        except OSError:
+            continue
+        items.append({
+            "name": row["name"],
+            "kind": row["kind"],
+            "title": row["title"],
+            "preview": _inbox_preview(path, row["title"]),
+            "path": ui._rel(root, path),
+            "updated": date.fromtimestamp(stat.st_mtime).isoformat(),
+            "bytes": stat.st_size,
+        })
+    return items
+
+
+def _attention(tasks: list[dict], contribs: list[dict], inbox: list[dict]) -> list[dict]:
+    """One row per object. Several reasons become several labels."""
+    rows: dict[tuple[str, str], dict] = {}
+    order: list[tuple[str, str]] = []
+
+    def add(otype: str, item: dict, tone: str, label: str) -> None:
+        key = (otype, item.get("id") or item.get("name") or "")
+        if key not in rows:
+            rows[key] = {
+                "tone": tone, "label": label,
+                "title": item.get("title") or item.get("name") or "",
+                "type": otype, "id": key[1], "labels": [(label, tone)],
+            }
+            order.append(key)
+            return
+        rows[key]["labels"].append((label, tone))
+        if rows[key]["tone"] != "fail":
+            rows[key]["tone"] = tone
+            rows[key]["label"] = label
+
+    for task in tasks:
+        if task.get("status") == "doing":
+            add("task", task, "doing", "In progress")
+        elif task.get("status") == "blocked":
+            add("task", task, "blocked", "Blocked")
+    for contrib in contribs:
+        if contrib.get("review") == "requested":
+            add("contribution", contrib, "review", "Review requested")
+        if contrib.get("ci") == "fail":
+            add("contribution", contrib, "fail", "CI failing")
+    for item in inbox:
+        add("inbox", item, "inbox", "Needs triage")
+    return [rows[key] for key in order]
+
+
+def _factories(root: Path, runs: list[dict]) -> list[dict]:
+    ui = _ui()
+    from ctx.scaffold import INPUTS, _shipped_factories, factory_meta
+    folder = root / "factories"
+    if not folder.is_dir():
+        return []
+    shipped = _shipped_factories()
+    out = []
+    for fdir in sorted(p for p in folder.iterdir() if p.is_dir()):
+        prompts = []
+        pdir = fdir / "prompts"
+        if pdir.is_dir():
+            for path in sorted(pdir.glob("v*.md")):
+                prompts.append({"version": path.stem, "path": ui._rel(root, path)})
+        evals = len(list((fdir / "evals").glob("*.json"))) if (fdir / "evals").is_dir() else 0
+        recent = [r for r in runs if r["factory"] == fdir.name][:5]
+        meta = factory_meta(root, fdir.name)
+        declared = str(meta.get("input") or "")
+        out.append({
+            "name": fdir.name,
+            "needs": declared if declared in INPUTS else ui.FACTORY_NEEDS.get(fdir.name, "project"),
+            "blurb": str(meta.get("title") or ""),
+            "shipped": fdir.name in shipped,
+            "prompts": prompts,
+            "evals": evals,
+            "recent_runs": recent,
+        })
+    return out
+
+
+def _prompt_status(root: Path) -> dict[tuple[str, str], str]:
+    if not db.db_path(root).exists():
+        return {}
+    conn = db.connect(root)
+    try:
+        rows = conn.execute("SELECT factory, version, status FROM prompt_versions").fetchall()
+    except Exception:
+        return {}
+    finally:
+        conn.close()
+    return {(r["factory"], r["version"]): r["status"] for r in rows}
+
+
+def _runs(root: Path) -> list[dict]:
+    if not db.db_path(root).exists():
+        return []
+    conn = db.connect(root)
+    try:
+        _ensure_note_column(conn)
+        rows = conn.execute(
+            "SELECT id, factory, task_ref, project, prompt_version, mode, verdict, "
+            "created, bundle_path, note FROM runs ORDER BY id DESC LIMIT 200"
+        ).fetchall()
+    except Exception:
+        return []
+    finally:
+        conn.close()
+    return [{
+        "id": r["id"],
+        "factory": r["factory"],
+        "task_ref": r["task_ref"],
+        "project": r["project"],
+        "prompt_version": r["prompt_version"],
+        "mode": r["mode"],
+        "verdict": r["verdict"],
+        "created": r["created"],
+        "bundle_path": r["bundle_path"],
+        "note": r["note"] or "",
+    } for r in rows]
+
+
+def _ensure_note_column(conn) -> None:
+    """Older state.db files lack runs.note. Add it instead of demanding init."""
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(runs)")}
+    if "note" not in columns:
+        conn.execute("ALTER TABLE runs ADD COLUMN note TEXT")
+        conn.commit()
+
+
+def run_detail(root: Path, run_id: object) -> dict:
+    """One run, with the draft and the local bundle text the page may show."""
+    ui = _ui()
+    if not db.db_path(root).exists():
+        raise ui.UiError("state.db not found — run stead init first", 404)
+    try:
+        rid = int(run_id)
+    except (TypeError, ValueError) as exc:
+        raise ui.UiError("run id must be a number") from exc
+    conn = db.connect(root)
+    try:
+        _ensure_note_column(conn)
+        row = conn.execute(
+            "SELECT id, factory, task_ref, project, prompt_version, mode, verdict, "
+            "created, bundle_path, output, note FROM runs WHERE id = ?", (rid,)).fetchone()
+    finally:
+        conn.close()
+    if row is None:
+        raise ui.UiError(f"run not found: {rid}", 404)
+    detail = {key: row[key] for key in row.keys()}
+    folder = root / (row["bundle_path"] or "")
+    for label, name in (("bundle", "bundle.md"), ("prompt", "prompt.md"),
+                        ("draft", "output.md")):
+        path = folder / name
+        try:
+            detail[label] = path.read_text(encoding="utf-8")[:ui.MAX_NOTE] if path.is_file() else ""
+        except OSError:
+            detail[label] = ""
+    if not detail.get("draft"):
+        detail["draft"] = row["output"] or ""
+    return detail
+
+
+def _needs_welcome(root: Path) -> bool:
+    from ctx.onboard import needs_welcome
+    return needs_welcome(root)
+
+
+def _model_providers() -> list[dict]:
+    from ctx.models import PROVIDER_LABELS, PROVIDERS
+    return [{"id": key, "label": PROVIDER_LABELS[key]} for key in PROVIDERS]
+
+
+def _hook_set(root: Path) -> bool:
+    from ctx.config import hook_token
+    return bool(hook_token(root))
+
+
+def _accounts(root: Path) -> list[dict]:
+    from ctx.accounts import AccountError, public_list
+    try:
+        return public_list(root)
+    except AccountError:
+        return []
+
+
+def _current_actor(root: Path) -> str:
+    from ctx.actors import current
+    return current(root)
+
+
+def _factory_defaults(root: Path) -> dict:
+    from ctx.autonomy import factory_defaults
+    return factory_defaults(root)
+
+
+def _model_view(root: Path) -> dict:
+    from ctx.models import public_model
+    try:
+        return public_model(root)
+    except Exception:
+        return {"configured": False, "provider": "", "name": "", "base_url": "",
+                "key_set": False, "key_from": "", "key_env": "STEAD_MODEL_API_KEY"}
+
+
+def _profiles_view(root: Path) -> dict:
+    from ctx.models import MODEL_ROLES, profiles_view
+    try:
+        return profiles_view(root)
+    except Exception:
+        return {"profiles": {}, "roles": {r: "" for r in MODEL_ROLES},
+                "legacy_build": False, "legacy_reviewer": False}
+
+
+def _deployment_view(root: Path, port: int | None = None) -> dict:
+    from ctx.config import ConfigError, public_view
+    try:
+        view = public_view(root)
+    except ConfigError:
+        view = {"deployment": "single", "bind": "127.0.0.1", "port": 8765, "token_set": False}
+    if port:
+        view["port"] = port
+    return view
+
+
+def _version() -> str:
+    from ctx import __version__
+    return __version__
+
+
+def snapshot(root: Path, port: int | None = None, session_actor: str = "", *,
+             tls_enabled: bool = False) -> dict:
+    """Everything the page needs, except object bodies (loaded on open)."""
+    ui = _ui()
+    tasks = _list(root, "task")
+    contribs = _list(root, "contribution")
+    pipeline = _pipeline_contribs(root)
+    inbox = list_inbox(root)
+    from ctx import safety, writeback
+    improvements = writeback.list_improvements(root)
+    runs = _runs(root)
+    projects = _list(root, "project")
+    by_project: dict[str, dict[str, int]] = {}
+    for task in tasks:
+        bucket = by_project.setdefault(task.get("project") or "", {s: 0 for s in commands.TASK_STATUSES})
+        status = task.get("status", "to-do")
+        bucket[status] = bucket.get(status, 0) + 1
+    for project in projects:
+        project["counts"] = by_project.get(project["id"], {s: 0 for s in commands.TASK_STATUSES})
+
+    statuses = _prompt_status(root)
+    factories = _factories(root, runs)
+    for item in factories:
+        for prompt in item["prompts"]:
+            prompt["status"] = statuses.get((item["name"], prompt["version"]), "unindexed")
+
+    attention = _attention(tasks, contribs, inbox)
+    open_tasks = sum(1 for t in tasks if t.get("status") != "done")
+    pending = sum(1 for r in runs if r["verdict"] == "pending")
+    return {
+        "today": date.today().isoformat(),
+        "version": _version(),
+        "first_run": _needs_welcome(root),
+        "deployment": _deployment_view(root, port),
+        "shared_server": ui.shared_server(root),
+        "model": _model_view(root),
+        "model_profiles": _profiles_view(root),
+        "factory": _factory_defaults(root),
+        "spend": __import__("ctx.spend", fromlist=["summarize_spend"]).summarize_spend(root),
+        "factory_stopped": safety.stopped(root),
+        "tls_configured": bool(
+            tls_enabled
+            or ((os.environ.get("STEAD_TLS_CERT") or "").strip()
+                and (os.environ.get("STEAD_TLS_KEY") or "").strip())
+        ),
+        "trusted_proxies": [
+            p.strip() for p in (os.environ.get("STEAD_TRUSTED_PROXIES") or "").split(",") if p.strip()
+        ],
+        "timeline": __import__("ctx.stead_publish", fromlist=["timeline"]).timeline(root, limit=30),
+        "actor": _current_actor(root),
+        "signed_in": session_actor,
+        "actors": _list(root, "actor"),
+        "accounts": _accounts(root),
+        "hook": {"set": _hook_set(root)},
+        "schedule": {"project": "", "platform": "windows" if sys.platform == "win32" else sys.platform},
+        "counts": {
+            "open_tasks": open_tasks,
+            "attention": len(attention),
+            "inbox": len(inbox),
+            "improvements": len(improvements),
+            "pending_runs": pending,
+        },
+        "attention": attention,
+        "projects": projects,
+        "tasks": tasks,
+        "documents": _list(root, "document"),
+        "meetings": _list(root, "meeting"),
+        "repos": _list(root, "repo"),
+        "contributions": contribs,
+        "pipeline": pipeline,
+        "inbox": inbox,
+        "improvements": improvements,
+        "factories": factories,
+        "runs": runs,
+        "choices": {
+            "task_status": list(commands.TASK_STATUSES),
+            "contrib_state": list(commands.CONTRIB_STATES),
+            "contrib_ci": list(commands.CONTRIB_CI),
+            "contrib_review": list(commands.CONTRIB_REVIEW),
+            "contrib_role": list(commands.CONTRIB_ROLES),
+            "method": list(commands.CONTRIB_METHODS),
+            "contrib_kind": list(commands.CONTRIB_KINDS),
+            "project_status": list(ui.PROJECT_STATUSES),
+            "repo_kind": list(commands.REPO_KINDS),
+            "repo_status": list(commands.REPO_STATUSES),
+            "factory_trigger": ["on-demand", "watch"],
+            "factory_reach": list(autonomy.REACHES),
+            "factory_reach_install": list(autonomy.INSTALL_REACHES),
+            "model_provider": _model_providers(),
+        },
+    }
+
+
+def object_detail(root: Path, otype: str, ref: str) -> dict:
+    ui = _ui()
+    if otype not in objects.TYPE_DIRS:
+        raise ui.UiError("unknown object type", 404)
+    found = objects.find(root, otype, ref)
+    if found is None:
+        raise ui.UiError(f"{otype} not found: {ref}", 404)
+    path, meta, body = found
+    detail = {
+        "type": otype,
+        "id": meta.get("id", path.stem),
+        "title": meta.get("title", path.stem),
+        "path": ui._rel(root, path),
+        "meta": {k: v for k, v in meta.items() if k != "title"},
+        "body": body,
+    }
+    if otype == "project":
+        detail["rollup"] = _project_rollup(root, meta.get("id", path.stem))
+    if otype == "contribution":
+        detail["flow"] = _contribution_flow(root, detail["id"])
+    return detail
+
+
+def _project_rollup(root: Path, project_id: str) -> dict:
+    counts = {status: 0 for status in commands.TASK_STATUSES}
+    for _path, meta, _body in objects.iter_objects(root, "task"):
+        if meta.get("project") == project_id:
+            status = meta.get("status", "to-do")
+            counts[status] = counts.get(status, 0) + 1
+    docs = sum(1 for _p, m, _b in objects.iter_objects(root, "document")
+               if m.get("project") == project_id)
+    meetings = sum(1 for _p, m, _b in objects.iter_objects(root, "meeting")
+                   if m.get("project") == project_id)
+    runs = []
+    if db.db_path(root).exists():
+        conn = db.connect(root)
+        try:
+            runs = [dict(row) for row in conn.execute(
+                "SELECT id, factory, prompt_version, mode, verdict, created FROM runs "
+                "WHERE project = ? ORDER BY id DESC LIMIT 5", (project_id,)).fetchall()]
+        finally:
+            conn.close()
+    return {"counts": counts, "documents": docs, "meetings": meetings, "runs": runs}
+
+
+def wiki_view(root: Path, repo: str, page: str = "") -> dict:
+    ui = _ui()
+    from ctx.wiki import WikiError, index, page as wiki_page
+    try:
+        return wiki_page(root, repo, page) if page else index(root, repo)
+    except WikiError as exc:
+        raise ui.UiError(str(exc)) from exc
+
+
+def metrics_report(root: Path, repo: str = "", since: str = "") -> dict:
+    ui = _ui()
+    from ctx import metrics
+    try:
+        return metrics.collect(root, repo=repo or None, since=since or None)
+    except ValueError as exc:
+        raise ui.UiError(str(exc)) from exc
+
+
+def doctor_report(root: Path) -> dict:
+    from ctx import doctor
+    return doctor.run(root)
+
+
+def search_objects(root: Path, query: str, repo: str = "") -> list[dict]:
+    ui = _ui()
+    from ctx import search
+    try:
+        return search.search(root, query, repo=repo or None)
+    except ValueError as exc:
+        raise ui.UiError(str(exc)) from exc
