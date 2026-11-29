@@ -21,6 +21,7 @@ from ctx import factory, objects, safety
 
 STALE_LOCK_SECONDS = 6 * 3600
 LOCK_NAME = ".stead-build.lock"
+DIFF_MAX_BYTES = 200 * 1024
 
 
 def _agent():
@@ -486,6 +487,58 @@ def branch_for(spec: dict) -> str:
     """The isolated branch a build for this spec uses (shared with
     publish/merge/review, which resolve it without a checkout)."""
     return factory.branch_for(spec)
+
+
+def build_diff(root: Path, contribution_ref: str, *,
+               max_bytes: int = DIFF_MAX_BYTES, runner=None) -> dict:
+    """Return the committed local git diff for a contribution's build branch.
+
+    Read-only: runs ``git diff --stat`` and ``git diff`` against the repo's
+    default branch with checkout hooks disabled. Caps the diff output at
+    ``max_bytes`` (UTF-8 bytes) and sets ``truncated`` when capped.
+    """
+    BuildError = _agent().BuildError
+    found = objects.find(root, "contribution", contribution_ref)
+    if found is None:
+        raise BuildError(f"contribution not found: {contribution_ref}",
+                         reason="precondition")
+    _path, spec, _body = found
+    repo = objects.find(root, "repo", spec.get("repo") or "")
+    if repo is None:
+        raise BuildError(f"repo not found: {spec.get('repo')!r}",
+                         reason="precondition")
+    _repo_path, repo_meta, _repo_body = repo
+    code = Path(repo_meta.get("code_path") or "")
+    if not repo_meta.get("code_path") or not code.is_dir():
+        raise BuildError("set the repo code_path to a local checkout first",
+                         reason="precondition")
+    anchor = code.resolve()
+    default = (repo_meta.get("default_branch") or "main").strip() or "main"
+    branch = branch_for(spec)
+    run = safety.safe_runner(runner or _git_run)
+    if not _git(run, anchor, ["branch", "--list", branch]).strip():
+        raise BuildError(
+            f"build branch {branch} does not exist locally. Run `stead build` first.",
+            reason="precondition")
+    stat = _git(run, anchor, ["diff", "--stat", f"{default}..{branch}"]).rstrip()
+    raw_diff = _git(run, anchor, ["diff", f"{default}..{branch}"])
+    limit = max(0, int(max_bytes))
+    encoded = raw_diff.encode("utf-8")
+    truncated = len(encoded) > limit
+    if truncated:
+        diff = encoded[:limit].decode("utf-8", errors="ignore")
+        if "\n" in diff:
+            diff = diff.rsplit("\n", 1)[0] + "\n"
+    else:
+        diff = raw_diff
+    return {
+        "ok": True,
+        "branch": branch,
+        "base": default,
+        "stat": stat,
+        "diff": diff,
+        "truncated": truncated,
+    }
 
 
 def _git(run, code: Path, args: list[str]) -> str:

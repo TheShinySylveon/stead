@@ -568,6 +568,12 @@ def build_parser() -> argparse.ArgumentParser:
     bld.add_argument("--max-cost", type=float,
                      help="USD budget for this build (needs model prices). "
                           "Defaults to the install default.")
+    df = sub.add_parser("diff", help="inspect the committed local git diff on a contribution's build branch")
+    df.add_argument("--contribution", required=True)
+    df.add_argument("--stat", action="store_true",
+                    help="show only the diffstat summary")
+    df.add_argument("--json", action="store_true",
+                    help="emit machine-readable JSON")
     rev = sub.add_parser("review", help="independent reviewer pass on a build branch. Approve or reject.")
     rev.add_argument("--contribution", required=True)
     rev.add_argument("--require-independent", action="store_true",
@@ -941,6 +947,7 @@ def main(argv: list[str] | None = None) -> int:
         "review": handlers._handle_review,
         "address": handlers._handle_address,
         "build": handlers._handle_build,
+        "diff": handlers._handle_diff,
         "schedule": handlers._handle_schedule,
         "factory": handlers._handle_factory,
         "account": handlers._handle_account,

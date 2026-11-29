@@ -456,6 +456,52 @@
     word-break: break-word;
   }
   .build-log[hidden] { display: none; }
+  .diff-viewer {
+    margin-top: var(--space-sm);
+    border: var(--rule-hair) solid var(--color-rule);
+    border-radius: var(--radius-control);
+    background: var(--color-paper-3);
+    overflow: hidden;
+  }
+  .diff-viewer[hidden] { display: none; }
+  .diff-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: var(--space-xs);
+    padding: var(--space-xs) var(--space-sm);
+    border-bottom: var(--rule-hair) solid var(--color-rule);
+    font-size: var(--text-xs);
+    color: var(--color-muted);
+  }
+  .diff-stat {
+    margin: 0;
+    padding: var(--space-xs) var(--space-sm);
+    border-bottom: var(--rule-hair) solid var(--color-rule);
+    font: var(--text-xs)/1.45 var(--font-display);
+    color: var(--color-ink-2);
+    overflow-x: auto;
+    white-space: pre;
+  }
+  .diff-code {
+    margin: 0;
+    padding: var(--space-xs) 0;
+    max-height: 420px;
+    overflow: auto;
+    font: var(--text-xs)/1.45 var(--font-display);
+    tab-size: 4;
+  }
+  .diff-line {
+    display: block;
+    padding: 0 var(--space-sm);
+    min-width: 100%;
+    width: max-content;
+    white-space: pre;
+  }
+  .diff-add { background: var(--color-ok-soft); color: var(--color-ok); }
+  .diff-del { background: var(--color-bad-soft); color: var(--color-bad); }
+  .diff-hunk { background: var(--color-cool-soft); color: var(--color-cool); }
+  .diff-file { color: var(--color-ink); font-weight: 600; padding-top: var(--space-2xs); }
   /* Everyday content first, manual "add/manage" forms collapsed behind a toggle. */
   details.disclose { margin-top: var(--space-lg); border-top: var(--rule-hair) solid var(--color-rule); padding-top: var(--space-sm); }
   details.disclose > summary {

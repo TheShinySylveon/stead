@@ -189,6 +189,34 @@ document.body.addEventListener("click", async (event) => {
     }
     return;
   }
+  const diffBtn = event.target.closest("[data-build-diff]");
+  if (diffBtn) {
+    const cid = diffBtn.dataset.buildDiff;
+    const detail = diffBtn.closest(".contrib-detail");
+    const panel = detail && detail.querySelector("[data-diff-panel]");
+    if (!panel) return;
+    if (!panel.hidden && panel.dataset.loaded === "1") {
+      panel.hidden = true;
+      diffBtn.textContent = "View diff";
+      return;
+    }
+    try {
+      diffBtn.disabled = true;
+      panel.hidden = false;
+      panel.innerHTML = `<p class="meta" style="padding:8px 12px;margin:0">Loading diff…</p>`;
+      const info = await api("/api/build/diff?contribution=" + encodeURIComponent(cid));
+      renderDiffPanel(panel, info);
+      panel.dataset.loaded = "1";
+      diffBtn.textContent = "Hide diff";
+    } catch (err) {
+      panel.dataset.loaded = "";
+      panel.innerHTML = `<div class="result-note bad" style="margin:8px">${esc(err.message)}</div>`;
+      toast(err.message);
+    } finally {
+      diffBtn.disabled = false;
+    }
+    return;
+  }
   const lockRemove = event.target.closest("[data-lock-remove]");
   if (lockRemove) {
     const cid = lockRemove.dataset.lockRemove;
