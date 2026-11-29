@@ -2346,6 +2346,16 @@ def dispatch(root: Path, method: str, path: str, query: dict,
         elif path == "/api/eval/judge":
             result = judge_eval(root, payload.get("factory") or "", payload.get("case") or "",
                                 payload.get("version") or "", payload.get("runs", 1))
+        elif path == "/api/eval/replay":
+            require_local_execution(root)
+            from ctx.pipeline_eval import PipelineEvalError, run_pipeline_evals
+            try:
+                result = run_pipeline_evals(
+                    root, payload.get("factory") or "feature-builder",
+                    case_id=payload.get("case") or "",
+                )
+            except PipelineEvalError as exc:
+                raise UiError(str(exc)) from exc
         elif path == "/api/object/delete":
             result = delete_object(root, payload.get("type") or "",
                                    payload.get("id") or "", bool(payload.get("force")),

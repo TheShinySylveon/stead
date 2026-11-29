@@ -1,0 +1,15 @@
+{
+  "id": "pipeline-broken-check-detected",
+  "title": "Failing check is caught during code-pipeline replay",
+  "checks": "python -m unittest test_math.py",
+  "max_diff_lines": 30,
+  "expected_checks": false,
+  "human_accepted": null,
+  "files": {
+    "calc.py": "def add(a, b):\n    return a + b\n",
+    "test_math.py": "import unittest\nfrom calc import add\n\nclass T(unittest.TestCase):\n    def test_add(self):\n        self.assertEqual(add(2, 3), 5)\n"
+  },
+  "candidate_files": {
+    "calc.py": "def add(a, b):\n    return a - b\n"
+  }
+}
