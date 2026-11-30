@@ -475,8 +475,8 @@ async function awaitTask(path, payload, verb, logEl) {
   let lastEventId = 0;
   const streamOnce = () => new Promise((resolve, reject) => {
     if (typeof EventSource === "undefined") { reject(new Error("no-sse")); return; }
-    const qs = "id=" + encodeURIComponent(taskId) + (lastEventId ? "&last_event_id=" + encodeURIComponent(String(lastEventId)) : "");
-    const es = new EventSource("/api/task/stream?" + qs);
+    const suffix = lastEventId ? "&last_event_id=" + encodeURIComponent(String(lastEventId)) : "";
+    const es = new EventSource("/api/task/stream?id=" + encodeURIComponent(taskId) + suffix);
     let settled = false;
     const finish = (fn, val) => {
       if (settled) return;
