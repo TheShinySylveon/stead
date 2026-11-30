@@ -97,3 +97,25 @@ test("visibleNavGroups filters to core views in simplified mode and exposes all 
   assert.ok(adv.includes("projects"));
   assert.ok(adv.includes("home"));
 });
+
+test("parseHash parses wiki repo/page routes and wikiToc uses non-hash buttons", () => {
+  const ctx = loadCockpit();
+  assert.deepEqual(ctx.parseHash("#wiki/repo-demo/specs/feat-1"), {
+    view: "wiki", wikiRepo: "repo-demo", wikiPath: "specs/feat-1",
+  });
+  assert.deepEqual(ctx.parseHash("#repos"), {
+    view: "repos", wikiRepo: "", wikiPath: "",
+  });
+  const toc = ctx.wikiToc("## Overview\n\n### Details\n");
+  assert.match(toc, /data-wiki-heading="/);
+  assert.doesNotMatch(toc, /<a href="#/);
+});
+
+test("paletteItems hides non-core views in simplified mode", () => {
+  const ctx = loadCockpit();
+  ctx.state.snap = { ui_mode: "simplified", repos: [], projects: [], tasks: [], documents: [], meetings: [], pipeline: [], inbox: [] };
+  const labels = ctx.paletteItems("").map(it => it.label);
+  assert.ok(labels.includes("Pipeline & Repos"));
+  assert.ok(!labels.includes("Tasks"));
+  assert.ok(!labels.includes("Add a new task"));
+});

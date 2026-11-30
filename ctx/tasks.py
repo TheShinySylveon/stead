@@ -76,6 +76,11 @@ def _persist_task(root: Path | None, snap: dict) -> None:
         conn = sqlite3.connect(str(db_path), timeout=2.0)
         try:
             conn.execute(_ENSURE_TABLE_SQL)
+            stored_metrics = dict(snap.get("metrics") or {})
+            prog = list(snap.get("progress") or [])[-40:]
+            if prog:
+                stored_metrics["_progress"] = prog
+                stored_metrics["_progress_total"] = int(snap.get("progress_total") or len(prog))
             conn.execute(
                 "INSERT INTO background_tasks "
                 "(id, kind, target, status, started, finished, error, metrics, result) "
@@ -88,7 +93,7 @@ def _persist_task(root: Path | None, snap: dict) -> None:
                     float(snap["started"]),
                     float(snap["started"]) + float(snap.get("elapsed") or 0.0),
                     str(snap.get("error") or ""),
-                    json.dumps(snap.get("metrics") or {}),
+                    json.dumps(stored_metrics),
                     json.dumps(snap["result"]) if snap.get("result") is not None else None,
                 ),
             )
@@ -144,6 +149,8 @@ def _load_persisted(root: Path | None, task_id: str | None = None,
             metrics = json.loads(row["metrics"] or "{}")
         except (ValueError, TypeError):
             metrics = {}
+        saved_progress = metrics.pop("_progress", []) if isinstance(metrics, dict) else []
+        saved_total = metrics.pop("_progress_total", len(saved_progress)) if isinstance(metrics, dict) else 0
         try:
             result = json.loads(row["result"]) if row["result"] else None
         except (ValueError, TypeError):
@@ -153,7 +160,9 @@ def _load_persisted(root: Path | None, task_id: str | None = None,
             "status": status, "started": started,
             "elapsed": round(max(0.0, end - started), 1),
             "error": str(row["error"] or ""), "result": result,
-            "metrics": metrics, "progress": [], "progress_total": 0,
+            "metrics": metrics,
+            "progress": saved_progress if isinstance(saved_progress, list) else [],
+            "progress_total": int(saved_total or 0),
         })
     return out
 
@@ -221,33 +230,58 @@ class TaskRunner:
             try:
                 res = fn(progress)
                 with self._cond:
+                    if task.status != "running":
+                        return
                     task.result = res
                     task.finished = time.time()
                     preview = task.snapshot()
                     preview["status"] = "done"
                 _persist_task(self._root, preview)
                 with self._cond:
-                    task.status = "done"
-                    task.version += 1
-                    self._cond.notify_all()
+                    if task.status == "running":
+                        task.status = "done"
+                        task.version += 1
+                        self._cond.notify_all()
             except Exception as exc:  # noqa: BLE001 — surfaced to the poller/stream
                 msg = (str(exc).splitlines()[0][:400]
                        if str(exc) else type(exc).__name__)
                 with self._cond:
+                    if task.status != "running":
+                        return
                     task.error = msg
                     task.finished = time.time()
                     preview = task.snapshot()
                     preview["status"] = "failed"
                 _persist_task(self._root, preview)
                 with self._cond:
-                    task.status = "failed"
-                    task.version += 1
-                    self._cond.notify_all()
+                    if task.status == "running":
+                        task.status = "failed"
+                        task.version += 1
+                        self._cond.notify_all()
 
         ctx = contextvars.copy_context()
         threading.Thread(target=ctx.run, args=(run,), daemon=True,
                          name=f"stead-task-{task_id}").start()
         return task_id
+
+    def cancel(self, task_id: str) -> dict | None:
+        """Mark a running task as cancelled and notify SSE subscribers."""
+        with self._cond:
+            task = self._tasks.get(task_id)
+            if task is None:
+                return None
+            if task.status != "running":
+                return task.snapshot()
+            task.status = "cancelled"
+            task.error = "cancelled by user"
+            task.finished = time.time()
+            task.lines.append("cancelled by user")
+            task.line_count += 1
+            task.version += 1
+            snap = task.snapshot()
+            self._cond.notify_all()
+        _persist_task(self._root, snap)
+        return snap
 
     def get(self, task_id: str) -> dict | None:
         with self._lock:

@@ -1405,6 +1405,22 @@ document.body.addEventListener("click", async (event) => {
     return;
   }
   const wikiOpen = event.target.closest("[data-wiki-open]");
+  const wikiHeading = event.target.closest("[data-wiki-heading]");
+  if (wikiHeading) {
+    const targetEl = document.getElementById(wikiHeading.dataset.wikiHeading);
+    if (targetEl && targetEl.scrollIntoView) targetEl.scrollIntoView({ behavior: "smooth", block: "start" });
+    return;
+  }
+  const cancelTaskBtn = event.target.closest("[data-cancel-task]");
+  if (cancelTaskBtn) {
+    try {
+      await api("/api/task/cancel", { method: "POST", body: JSON.stringify({ id: cancelTaskBtn.dataset.cancelTask }) });
+      toast("Task cancelled");
+      await loadTasks();
+      render();
+    } catch (err) { toast(err.message); }
+    return;
+  }
   if (wikiOpen) { await openWiki(wikiOpen.dataset.wikiOpen); return; }
   if (event.target.closest("[data-wiki-picker]")) {
     state.wikiRepo = "";

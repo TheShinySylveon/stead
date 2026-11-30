@@ -756,6 +756,8 @@ def build_parser() -> argparse.ArgumentParser:
     rt = run.add_parser("tasks", help="list recent persisted background tasks and metrics")
     rt.add_argument("--limit", type=int, default=20, help="max tasks to display (default 20)")
     rt.add_argument("--json", action="store_true", help="emit JSON")
+    rc = run.add_parser("cancel", help="mark a persisted background task as cancelled")
+    rc.add_argument("--id", required=True, help="background task id")
     pr = sub.add_parser("prompt", help="versioned prompts").add_subparsers(dest="sub", required=True)
     pl = pr.add_parser("list", help="list prompt versions")
     pl.add_argument("--factory", required=True)
