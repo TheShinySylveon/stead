@@ -623,6 +623,22 @@ def build_parser() -> argparse.ArgumentParser:
     spa.add_argument("--contribution", required=True)
     spa.add_argument("--build", action="store_true",
                      help="immediately start a build after approving the spec")
+    spa.add_argument("--publish", action="store_true",
+                     help="with --build, open a PR after a successful build")
+    spa.add_argument("--merge", action="store_true",
+                     help="with --build --publish, merge when checks are green and reach allows")
+    spa.add_argument("--resume", action="store_true",
+                     help="with --build, continue on an existing build branch")
+    spa.add_argument("--retry", action="store_true",
+                     help="with --build, retry on a clean branch")
+    spa.add_argument("--wait", action="store_true",
+                     help="with --build --publish, wait for PR checks")
+    spa.add_argument("--wait-minutes", type=int, default=30)
+    spa.add_argument("--repair-rounds", type=int, default=2)
+    spa.add_argument("--steps", type=int, default=300)
+    spa.add_argument("--max-minutes", type=int, default=240)
+    spa.add_argument("--max-tokens", type=int, default=None)
+    spa.add_argument("--max-cost", type=float, default=None)
     spd = sp.add_parser("draft", help="draft a feature spec from a raw issue in one model call")
     spd.add_argument("--contribution",
                      help="the source issue id (mutually exclusive with --all)")

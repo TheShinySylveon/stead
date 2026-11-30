@@ -6,6 +6,7 @@ state.db-shm
 # Rebuildable factory run artifacts (deterministic assembly output)
 factories/*/runs/
 factories/*/evals/results/
+factories/*/evals/pipeline-runs/
 
 # Local checkouts, Python environments, and build output
 /.worktrees/

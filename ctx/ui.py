@@ -1732,12 +1732,25 @@ def dispatch(root: Path, method: str, path: str, query: dict,
             result = delete_factory(root, payload.get("name") or "",
                                     force=bool(payload.get("force")))
         elif path == "/api/factory/watch":
-            if payload.get("publish") or payload.get("merge"):
+            want_build = bool(payload.get("build"))
+            want_publish = bool(payload.get("publish"))
+            want_merge = bool(payload.get("merge"))
+            workers = max(1, min(int(_opt_int(payload, "workers") or 1), 8))
+            if want_publish or want_merge:
                 _require_confirm(payload, "watch publish")
-            result = watch_now(root, bool(payload.get("build")),
-                               publish=bool(payload.get("publish")),
-                               merge=bool(payload.get("merge")),
-                               workers=_opt_int(payload, "workers") or 1)
+                _refuse_shared_remote(root)
+            if want_build and bool(payload.get("async")):
+                require_local_execution(root)
+                task_id = tasks.start(
+                    "watch",
+                    f"workers={workers}",
+                    lambda _progress=None: watch_now(root, True, publish=want_publish,
+                                                     merge=want_merge, workers=workers),
+                )
+                result = {"ok": True, "task": task_id, "task_id": task_id, "async": True}
+            else:
+                result = watch_now(root, want_build, publish=want_publish,
+                                   merge=want_merge, workers=workers)
         elif path == "/api/context/compact":
             require_local_execution(root)
             from ctx.events import EventError, compact_quarter
