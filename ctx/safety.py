@@ -231,8 +231,8 @@ def runner_warnings(code: Path, repo_meta: dict) -> list[str]:
 
 
 def checks_trusted(repo_meta: dict) -> bool:
-    """True when the checks run is isolated, or the repo says trust the host."""
-    return (str(repo_meta.get("checks_isolation") or "").strip().lower() == "docker"
+    """True when the checks run is isolated (docker/vm), or the repo says trust the host."""
+    return (str(repo_meta.get("checks_isolation") or "").strip().lower() in {"docker", "vm"}
             or str(repo_meta.get("trust_checks") or "").strip().lower() == "host")
 
 
@@ -462,19 +462,20 @@ def run_checks(code: Path, command: str, repo_meta: dict, *,
                timeout: int = DOCKER_TIMEOUT) -> tuple[bool, str, str]:
     """Run the repo check command. Returns (ok, output, mode)."""
     isolation = str(repo_meta.get("checks_isolation") or "host").strip().lower()
-    if isolation not in {"host", "docker"}:
+    if isolation not in {"host", "docker", "vm"}:
         raise SafetyError(f"invalid checks_isolation {isolation!r}")
     name = ""
     env = environment(repo_meta)
-    if isolation == "docker":
+    if isolation in {"docker", "vm"}:
         image = str(repo_meta.get("checks_image") or "").strip()
         if not image:
             raise SafetyError(
-                "checks_isolation is docker but checks_image is empty. "
+                f"checks_isolation is {isolation} but checks_image is empty. "
                 "Set checks_image on the repo, for example python:3.12-slim.")
         name = f"stead-checks-{uuid.uuid4().hex[:12]}"
-        argv = _docker_command(code, command, image, repo_meta, name)
-        mode = "docker"
+        runtime = str(repo_meta.get("checks_runtime") or ("runsc" if isolation == "vm" else "")).strip()
+        argv = _docker_command(code, command, image, repo_meta, name, runtime=runtime)
+        mode = isolation
         # Preserve Docker client connection vars for the host `docker` CLI;
         # the container itself only receives explicit `checks_env` via `-e`.
         for key in _DOCKER_CLI_ENV:
@@ -510,12 +511,14 @@ def _is_posix() -> bool:
 
 
 def _docker_command(code: Path, command: str, image: str, repo_meta: dict,
-                    name: str) -> list[str]:
+                    name: str, *, runtime: str = "") -> list[str]:
     argv = [
         "docker", "run", "--rm", "--name", name, "--network", "none",
         "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
         "--pids-limit", "256", "--memory", "2g", "--cpus", "2",
     ]
+    if runtime:
+        argv += ["--runtime", runtime]
     if _is_posix():
         argv += ["--user", f"{os.getuid()}:{os.getgid()}"]
     for key, value in _env_pairs(repo_meta.get("checks_env")).items():

@@ -882,10 +882,43 @@ def _block(root: Path, name: str = "model") -> dict:
     return raw if isinstance(raw, dict) else {}
 
 
+_METADATA_HOSTS = frozenset({
+    "169.254.169.254",
+    "metadata.google.internal",
+    "metadata.goog",
+    "100.100.100.200",
+})
+
+
+def _is_shared_server_process() -> bool:
+    if os.environ.get("STEAD_DEPLOYMENT", "").strip() == "multi":
+        return True
+    try:
+        from ctx import ui
+        return ui._SERVER_DEPLOYMENT.get() == "multi"
+    except Exception:
+        return False
+
+
+def _is_metadata_ip(addr_str: str) -> bool:
+    import ipaddress
+    try:
+        ip = ipaddress.ip_address(addr_str)
+    except ValueError:
+        return False
+    return ip.is_link_local or str(ip) in _METADATA_HOSTS
+
+
 def _check_url(url: str) -> str:
     parsed = urlparse(url)
     if parsed.scheme not in ("http", "https") or not parsed.netloc:
         raise ModelError("model base URL must be http or https")
+    if _is_shared_server_process():
+        host = (parsed.hostname or "").strip("[]").rstrip(".").lower()
+        if host in _METADATA_HOSTS or host.startswith("169.254.") or _is_metadata_ip(host):
+            raise ModelError(
+                f"refusing model base URL targeting cloud metadata host {host!r} on a shared server"
+            )
     return url.rstrip("/")
 
 
@@ -945,6 +978,7 @@ class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
     """Strip credentials whenever a redirect crosses scheme/host/port."""
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
+        _check_url(newurl)
         redirected = super().redirect_request(req, fp, code, msg, headers, newurl)
         if redirected is not None and _endpoint(req.full_url) != _endpoint(newurl):
             for key in list(redirected.headers):
