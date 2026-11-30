@@ -317,8 +317,16 @@ residual risks of the design, not the project status.
   for defense in depth.
 - Shared-server permissions are role-based (`viewer`/`editor`/`admin`), not
   per-object; use a reverse proxy with SSO if exposing beyond a trusted team.
-- Container isolation is per repo and opt-in, not enforced globally. Host
-  checks (and host-trusted CLI executors) can still read any file your user can
-  read.
+  In `--deploy` shared-server mode, model endpoints also enforce an SSRF guard
+  blocking loopback, private, link-local/cloud-metadata IPs, and unsafe HTTP
+  redirects (`ctx/models.py`).
+- Container isolation (`checks_isolation: docker` or `checks_isolation: vm`
+  with `--runtime runsc` / `checks_runtime`) is per repo and opt-in, not
+  enforced globally. Host checks (and host-trusted CLI executors) can still
+  read any file your user can read.
+- Forge operations (`publish`, `merge`) route through `ctx/forge.py`
+  (`GitHubCliAdapter`, `GitLabCliAdapter`, `LocalGitAdapter`) with explicit
+  host/forge selection (`forge:` on the repo object) and the docs-only `spec`
+  rung enforced before push.
 - A model can still write a test-shaped file outside the protected globs if the
   repo's layout is unusual. Add it to `protected_paths:`.

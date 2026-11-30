@@ -4,8 +4,10 @@
 > `admin`; the first account defaults to `admin`). Sliding-window rate limiting
 > protects `/api/session` and shared-server writes (set `STEAD_TRUSTED_PROXIES`
 > when behind a reverse proxy). Native TLS is available via `--tls-cert` /
-> `--tls-key` (or `STEAD_TLS_CERT` / `STEAD_TLS_KEY`). There are no per-object
-> permissions, and the cockpit refuses builds and remote GitHub writes here;
+> `--tls-key` (or `STEAD_TLS_CERT` / `STEAD_TLS_KEY`). Outbound model requests
+> in `--deploy` mode enforce an SSRF guard blocking loopback, private, and
+> cloud-metadata targets (including redirects). There are no per-object
+> permissions, and the cockpit refuses builds and remote forge writes here;
 > put it behind a reverse proxy with SSO if exposing it to the public internet.
 > Read [Trust](trust.md).
 
