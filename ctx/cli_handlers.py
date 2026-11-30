@@ -229,6 +229,27 @@ def _handle_run(args, root: Path) -> int:
         print(f"filed {filed['id']} -> {_rel(root, filed['path'])}")
         print("local document only. Nothing was posted, pushed, or merged.")
         return 0
+    if args.sub == "tasks":
+        from ctx.tasks import TaskRunner
+        items = TaskRunner(root).list()[:max(1, int(getattr(args, "limit", 20)))]
+        if getattr(args, "json", False):
+            print(json.dumps({"tasks": items}, indent=2))
+            return 0
+        if not items:
+            print("no background tasks recorded")
+            return 0
+        for item in items:
+            m = item.get("metrics") or {}
+            extra = []
+            if m.get("step") is not None:
+                extra.append(f"step={m['step']}/{m.get('max_steps', '?')}")
+            if m.get("tokens"):
+                extra.append(f"tokens={m['tokens']}")
+            if m.get("cost_usd"):
+                extra.append(f"cost=${m['cost_usd']:.4f}")
+            tail = f" ({', '.join(extra)})" if extra else ""
+            print(f"{item['id']}  {item['kind']}  {item['target']}  {item['status']}  {item['elapsed']}s{tail}")
+        return 0
     if args.sub == "verdict":
         from ctx.ui import UiError, set_run_verdict
         try:

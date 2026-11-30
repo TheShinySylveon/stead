@@ -361,48 +361,124 @@ function restoreLog(slot, id) {
   const log = slot.querySelector("[data-log]");
   if (log && lines && lines.length) { log.textContent = lines.join("\n") + "\n"; log.hidden = false; }
 }
+function formatTaskMetrics(snap) {
+  const m = (snap && snap.metrics) || {};
+  const parts = [];
+  if (m.step != null) {
+    parts.push(m.max_steps ? `step ${m.step}/${m.max_steps}` : `step ${m.step}`);
+  }
+  if (m.tokens != null && m.tokens > 0) {
+    const tokStr = m.tokens >= 1000 ? `${(m.tokens / 1000).toFixed(1)}k` : String(m.tokens);
+    if (m.max_tokens) {
+      const capStr = m.max_tokens >= 1000000 ? `${(m.max_tokens / 1000000).toFixed(1)}M`
+        : m.max_tokens >= 1000 ? `${Math.round(m.max_tokens / 1000)}k` : String(m.max_tokens);
+      parts.push(`${tokStr}/${capStr} tok`);
+    } else {
+      parts.push(`${tokStr} tok`);
+    }
+  }
+  if (m.cost_usd != null && m.cost_usd > 0) {
+    parts.push(m.max_cost ? `$${Number(m.cost_usd).toFixed(2)}/$${Number(m.max_cost).toFixed(2)}`
+      : `$${Number(m.cost_usd).toFixed(2)}`);
+  }
+  if (snap && snap.elapsed != null) {
+    parts.push(`${Number(snap.elapsed).toFixed(0)}s`);
+  }
+  return parts.join(" · ");
+}
 async function awaitTask(path, payload, verb, logEl) {
   const contribution = payload.contribution || "";
   if (contribution) { state.logs[contribution] = []; delete state.results[contribution]; }
   const started = await api(path, {method: "POST", body: JSON.stringify(payload)});
   const taskId = started.task;
   if (!taskId) throw new Error(verb + " did not start");
-  const write = (text) => {
+  const setActivityLine = (text) => {
+    if (!contribution) return;
+    state.activity = { contribution, verb, line: text };
+    const lineEl = Array.from(document.querySelectorAll("[data-activity]"))
+      .find(el => el.dataset.activity === contribution);
+    if (lineEl) lineEl.textContent = text;
+  };
+  const write = (text, metricsText) => {
     if (contribution) state.logs[contribution].push(text);
-    // The log the task started from (the reader or the card) while it is on screen,
-    // plus the card's current log: a redraw may have replaced the card's.
     const targets = new Set();
     if (logEl && logEl.isConnected) targets.add(logEl);
     const card = contribution && liveLog(contribution);
     if (card) targets.add(card);
     for (const live of targets) { live.hidden = false; live.textContent += text + "\n"; live.scrollTop = live.scrollHeight; }
-    if (contribution) {
-      state.activity = { contribution, verb, line: text };
-      const lineEl = Array.from(document.querySelectorAll("[data-activity]"))
-        .find(el => el.dataset.activity === contribution);
-      if (lineEl) lineEl.textContent = text;
-    }
+    setActivityLine(metricsText ? `${metricsText} — ${text}` : text);
   };
   write(verb + " started…");
   let seen = 0;
+  const consumeSnap = (snap) => {
+    const metricsText = formatTaskMetrics(snap);
+    const lines = snap.progress || [];
+    const total = snap.progress_total;
+    if (total != null) {
+      const fresh = total - seen;
+      if (fresh > 0) {
+        const start = Math.max(0, lines.length - fresh);
+        for (let j = start; j < lines.length; j++) write(lines[j], metricsText);
+        seen = total;
+      } else if (metricsText) {
+        setActivityLine(metricsText);
+      }
+    } else {
+      for (let j = seen; j < lines.length; j++) write(lines[j], metricsText);
+      seen = lines.length;
+    }
+    if (snap.status === "done") {
+      write("✓ " + verb + " finished.", metricsText);
+      return { done: true, result: snap.result };
+    }
+    if (snap.status === "failed" || snap.status === "interrupted") {
+      const msg = snap.error || (verb + " " + snap.status);
+      write("✗ " + msg, metricsText);
+      return { done: true, error: new Error(msg) };
+    }
+    return { done: false };
+  };
+  const streamViaSSE = () => new Promise((resolve, reject) => {
+    if (typeof EventSource === "undefined") { reject(new Error("no-sse")); return; }
+    const es = new EventSource("/api/task/stream?id=" + encodeURIComponent(taskId));
+    let settled = false;
+    const finish = (fn, val) => {
+      if (settled) return;
+      settled = true;
+      es.close();
+      fn(val);
+    };
+    const handle = (ev) => {
+      try {
+        const snap = JSON.parse(ev.data);
+        const out = consumeSnap(snap);
+        if (out.done) {
+          if (out.error) finish(reject, out.error);
+          else finish(resolve, out.result);
+        }
+      } catch (err) {
+        finish(reject, err);
+      }
+    };
+    es.addEventListener("progress", handle);
+    es.addEventListener("done", handle);
+    es.addEventListener("failed", handle);
+    es.addEventListener("interrupted", handle);
+    es.onerror = () => { finish(reject, new Error("sse-fallback")); };
+  });
   try {
+    try {
+      return await streamViaSSE();
+    } catch (err) {
+      if (err && err.message !== "no-sse" && err.message !== "sse-fallback") throw err;
+    }
     while (true) {
       await new Promise(r => setTimeout(r, 1200));
       const snap = await api("/api/task?id=" + encodeURIComponent(taskId));
-      if (snap.status === "done") { write("✓ " + verb + " finished."); return snap.result; }
-      if (snap.status === "failed") { write("✗ " + (snap.error || (verb + " failed"))); throw new Error(snap.error || (verb + " failed")); }
-      const lines = snap.progress || [];
-      const total = snap.progress_total;
-      if (total != null) {
-        const fresh = total - seen;
-        if (fresh > 0) {
-          const start = Math.max(0, lines.length - fresh);
-          for (let j = start; j < lines.length; j++) write(lines[j]);
-          seen = total;
-        }
-      } else {
-        for (let j = seen; j < lines.length; j++) write(lines[j]);
-        seen = lines.length;
+      const out = consumeSnap(snap);
+      if (out.done) {
+        if (out.error) throw out.error;
+        return out.result;
       }
     }
   } finally {
