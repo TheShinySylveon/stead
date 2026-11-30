@@ -55,7 +55,7 @@ REPO_SAFETY_BOOLEANS = (
     "require_independent_reviewer",
 )
 REPO_SAFETY_TEXT = (
-    "checks", "checks_isolation", "checks_image", "trust_checks",
+    "checks", "checks_isolation", "checks_image", "trust_checks", "forge",
     "executor", "executor_command",
 )
 REPO_SAFETY_FIELDS = (*REPO_SAFETY_BOOLEANS, *REPO_SAFETY_TEXT, "protected_paths")
@@ -531,6 +531,11 @@ def set_repo(root: Path, repo_id: str, payload: dict) -> dict:
             val = (payload.get(text_field) or "").strip()
             if text_field == "checks_isolation" and val and val not in ("host", "docker"):
                 raise UiError(f"invalid checks_isolation {val!r}")
+            if text_field == "forge" and val:
+                from ctx.forge import FORGES
+                val = val.lower()
+                if val not in FORGES:
+                    raise UiError(f"invalid forge {val!r} (expected one of {', '.join(FORGES)})")
             if text_field == "trust_checks" and val and val != "host":
                 raise UiError("trust_checks must be 'host' or empty")
             if val:

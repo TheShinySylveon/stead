@@ -72,14 +72,27 @@ def merge(root: Path, contribution_ref: str, *, runner=None,
     if not _git(run, code, ["branch", "--list", branch]).strip():
         raise MergeError(
             f"build branch {branch} does not exist. Run `stead build` first.")
-    raw = run([
-        "gh", "pr", "view", branch, "--json",
-        "number,url,state,isDraft,baseRefName,headRefName,headRefOid,statusCheckRollup",
-    ], code)
+    from ctx.forge import ForgeError, adapter_for_repo
     try:
-        view = json.loads(raw)
-    except json.JSONDecodeError as exc:
-        raise MergeError("could not read the pull request") from exc
+        adapter = adapter_for_repo(repo_meta)
+    except ForgeError as exc:
+        raise MergeError(str(exc)) from exc
+    if adapter.kind == "local":
+        raise MergeError("repo uses forge: local — remote merge is disabled")
+    if adapter.kind == "github":
+        raw = run([
+            "gh", "pr", "view", branch, "--json",
+            "number,url,state,isDraft,baseRefName,headRefName,headRefOid,statusCheckRollup",
+        ], code)
+        try:
+            view = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            raise MergeError("could not read the pull request") from exc
+    else:
+        try:
+            view = adapter.view_pr(code, branch=branch, runner=run)
+        except ForgeError as exc:
+            raise MergeError(str(exc)) from exc
     if not isinstance(view, dict):
         raise MergeError("could not read the pull request")
     head = (view.get("headRefName") or "").strip()
@@ -132,9 +145,16 @@ def merge(root: Path, contribution_ref: str, *, runner=None,
                 "the independent reviewer rejected this change: "
                 + (verdict.get("reason") or "no reason given"))
     argv = ["gh", "pr", "merge", str(number), "--merge"]
-    if expected:
-        argv += ["--match-head-commit", expected]
-    run(argv, code)
+    if adapter.kind == "github":
+        if expected:
+            argv += ["--match-head-commit", expected]
+        run(argv, code)
+    else:
+        try:
+            adapter.merge_pr(code, number=number, method="merge",
+                             expected_sha=expected, runner=run)
+        except ForgeError as exc:
+            raise MergeError(str(exc)) from exc
     try:
         writeback.mark_merged(root, contribution_ref,
                               url=(view.get("url") or "").strip(),

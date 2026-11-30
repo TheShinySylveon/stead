@@ -1048,12 +1048,12 @@ document.body.addEventListener("click", async (event) => {
       message: "Each build stays within its repo's reach ceiling and commits locally. Publish and merge stay separate actions.",
       confirmLabel: "Watch and build",
     }))) return;
+    const rawWorkers = (document.getElementById("watch-workers")?.value ?? "1").trim();
+    const workers = Math.max(1, Math.min(8, Number(rawWorkers) || 1));
     try {
       state.watchBuildBusy = true;
       state.globalActivity = "Running watched builds…";
       render();
-      const rawWorkers = (document.getElementById("watch-workers")?.value ?? "1").trim();
-      const workers = Math.max(1, Math.min(8, Number(rawWorkers) || 1));
       const result = await api("/api/factory/watch", {method: "POST", body: JSON.stringify({
         build: true, workers,
       })});

@@ -69,7 +69,7 @@ def _summary(root: Path, otype: str, path: Path, meta: dict) -> dict:
     }
     for key in ("status", "project", "repo", "kind", "url", "role", "state",
                 "ci", "review", "method", "number", "trigger", "reach",
-                "code_path", "default_branch", "drafted_from", "spec_sha",
+                "code_path", "default_branch", "drafted_from", "spec_sha", "forge",
                 "auto_publish", "require_tests", "slop_gate"):
         if meta.get(key) not in (None, ""):
             item[key] = meta[key]
