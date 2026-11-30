@@ -162,7 +162,7 @@ def _system_prompt(spec: dict, criteria: list[str], tree: str, has_checks: bool,
     else:
         check_line = ("You may call check at any time to run the repo checks. "
                       if has_checks else "This repo has no checks command. ")
-        if str(repo_meta.get("checks_isolation") or "").strip().lower() == "docker":
+        if str(repo_meta.get("checks_isolation") or "").strip().lower() in {"docker", "vm"}:
             check_line += "Checks run in a container with no network. "
         else:
             check_line += "Checks run on the host with a scrubbed environment. "

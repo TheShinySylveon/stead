@@ -55,7 +55,7 @@ REPO_SAFETY_BOOLEANS = (
     "require_independent_reviewer",
 )
 REPO_SAFETY_TEXT = (
-    "checks", "checks_isolation", "checks_image", "trust_checks",
+    "checks", "checks_isolation", "checks_image", "checks_runtime", "trust_checks",
     "executor", "executor_command",
 )
 REPO_SAFETY_FIELDS = (*REPO_SAFETY_BOOLEANS, *REPO_SAFETY_TEXT, "protected_paths")
@@ -529,7 +529,7 @@ def set_repo(root: Path, repo_id: str, payload: dict) -> dict:
     for text_field in REPO_SAFETY_TEXT:
         if text_field in payload:
             val = (payload.get(text_field) or "").strip()
-            if text_field == "checks_isolation" and val and val not in ("host", "docker"):
+            if text_field == "checks_isolation" and val and val not in ("host", "docker", "vm"):
                 raise UiError(f"invalid checks_isolation {val!r}")
             if text_field == "trust_checks" and val and val != "host":
                 raise UiError("trust_checks must be 'host' or empty")

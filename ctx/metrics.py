@@ -73,7 +73,7 @@ def collect(root: Path, repo: str | None = None, since: str | None = None) -> di
     correct = incorrect = unverified = 0
     build_failures = 0
     infra_failures = 0
-    modes = {"docker": 0, "host": 0, "none": 0}
+    modes = {"docker": 0, "vm": 0, "host": 0, "none": 0}
     elapsed = 0.0
     repairs = 0
     files = tests_touched = tests_deleted = 0
@@ -187,6 +187,7 @@ def render(report: dict) -> str:
         f"failure rate (build-class): {report['failure_rate']:.0%}",
         f"merged after a human edit: {report['human_edits']}",
         f"checks: docker {report['checks_modes'].get('docker', 0)}  "
+        f"vm {report['checks_modes'].get('vm', 0)}  "
         f"host {report['checks_modes'].get('host', 0)}  "
         f"none {report['checks_modes'].get('none', 0)}",
         f"avg build time: {report['avg_elapsed_seconds']}s",

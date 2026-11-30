@@ -123,8 +123,15 @@ class SharedServerHttpIntegrationTests(unittest.TestCase):
             with self.assertRaises(models.ModelError):
                 models._check_url("http://169.254.169.254/latest/meta-data")
             with self.assertRaises(models.ModelError):
-                models._check_url("http://metadata.google.internal/computeMetadata/v1")
+                models._check_url("http://metadata.google.internal./computeMetadata/v1")
             self.assertEqual(models._check_url("https://api.openai.com/v1"), "https://api.openai.com/v1")
+        # Also enforced via _SERVER_DEPLOYMENT contextvar (--deploy without env var)
+        tok = ui._SERVER_DEPLOYMENT.set("multi")
+        try:
+            with self.assertRaises(models.ModelError):
+                models._check_url("http://169.254.169.254/latest/meta-data")
+        finally:
+            ui._SERVER_DEPLOYMENT.reset(tok)
 
     def test_vm_isolation_uses_runsc_runtime_and_is_trusted(self) -> None:
         self.assertTrue(safety.checks_trusted({"checks_isolation": "vm"}))
@@ -132,6 +139,19 @@ class SharedServerHttpIntegrationTests(unittest.TestCase):
             argv = safety._docker_command(Path(tmp), "cargo test", "rust:1.80", {}, "vm-ctr", runtime="runsc")
         self.assertIn("--runtime", argv)
         self.assertIn("runsc", argv)
+        html = ui.render_page()
+        self.assertIn("checks_runtime", html)
+        from ctx import metrics
+        rendered = metrics.render({
+            "builds": 1, "outcomes": {"merged": 0, "published": 0, "committed": 1, "failed": 0, "closed": 0},
+            "correct": 0, "incorrect": 0, "unverified": 1, "build_failures": 0, "infra_failures": 0,
+            "merged_share": 0.0, "failure_rate": 0.0, "human_edits": 0,
+            "checks_modes": {"docker": 0, "vm": 1, "host": 0, "none": 0},
+            "avg_elapsed_seconds": 5.0, "repair_rounds": 0, "files_touched": 1, "tests_touched": 1,
+            "tests_deleted": 0, "tokens_in": 10, "tokens_out": 5, "cost_usd": 0.0,
+            "reviews": {"approve": 0, "reject": 0}, "chars_sent": 100, "by_repo": {}, "recent": [],
+        })
+        self.assertIn("vm 1", rendered)
 
 
 if __name__ == "__main__":

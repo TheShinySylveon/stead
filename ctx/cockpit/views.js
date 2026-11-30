@@ -370,7 +370,8 @@ function repoSafetyFields(repo) {
   const toggle = (key, label) => select(key, label, ["off", "on"], repo[key] ? "on" : "off");
   return `<div class="settings-grid">
     ${input("checks", "Checks command")}
-    ${select("checks_isolation", "Checks isolation", ["host", "docker"], repo.checks_isolation || "host")}
+    ${select("checks_isolation", "Checks isolation", ["host", "docker", "vm"], repo.checks_isolation || "host")}
+    ${text("checks_runtime", "VM runtime", repo.checks_runtime || "", "runsc (for vm)")}
     ${input("checks_image", "Checks Docker image")}
     ${input("protected_paths", "Protected paths (comma-separated)", Array.isArray(repo.protected_paths) ? repo.protected_paths.join(", ") : repo.protected_paths)}
     ${select("trust_checks", "Trust host checks for merge", ["off", "host"], repo.trust_checks || "off")}
