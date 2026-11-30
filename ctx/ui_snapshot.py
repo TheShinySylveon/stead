@@ -815,6 +815,7 @@ def snapshot(root: Path, port: int | None = None, session_actor: str = "", *,
         "improvements": improvements,
         "factories": factories,
         "runs": runs,
+        "schedule_health": _schedule_health(root),
         "choices": {
             "task_status": list(commands.TASK_STATUSES),
             "contrib_state": list(commands.CONTRIB_STATES),
@@ -832,6 +833,11 @@ def snapshot(root: Path, port: int | None = None, session_actor: str = "", *,
             "model_provider": _model_providers(),
         },
     }
+
+
+def _schedule_health(root: Path) -> dict:
+    from ctx.schedule import job_status
+    return job_status(root, limit=10)
 
 
 def object_detail(root: Path, otype: str, ref: str) -> dict:
