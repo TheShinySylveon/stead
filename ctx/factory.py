@@ -70,7 +70,7 @@ def seed_builtin_factories(root: Path) -> int:
         if (dest / fdir.name).exists():
             continue
         shutil.copytree(fdir, dest / fdir.name,
-                        ignore=shutil.ignore_patterns("runs", "results"))
+                        ignore=shutil.ignore_patterns("runs", "results", "pipeline-runs"))
         seeded += 1
     return seeded
 

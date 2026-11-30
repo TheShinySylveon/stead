@@ -54,4 +54,6 @@ ctx = ["cockpit.html", "cockpit/*", "schema.sql"]
 "ctx._bundled_factories" = [
     "*/runs/*",
     "*/results/*",
+    "*/evals/results/*",
+    "*/evals/pipeline-runs/*",
 ]
