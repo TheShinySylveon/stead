@@ -569,9 +569,37 @@ def _handle_schedule(args, root: Path) -> int:
         ScheduleError,
         install,
         install_monitor,
+        job_status,
         monitor_show,
+        record_job_run,
         show,
     )
+    if args.sub == "record":
+        ok = bool(getattr(args, "ok", False)) and not bool(getattr(args, "failed", False))
+        try:
+            record_job_run(
+                root, args.job, ok=ok,
+                summary=str(getattr(args, "summary", "") or ""),
+                error=str(getattr(args, "error", "") or ""),
+            )
+        except ScheduleError as exc:
+            raise SystemExit(str(exc)) from exc
+        return 0
+    if args.sub == "status":
+        status = job_status(root, limit=getattr(args, "limit", 20))
+        if getattr(args, "json", False):
+            print(json.dumps(status, indent=2))
+            return 0
+        state_word = "healthy" if status["healthy"] else "unhealthy"
+        print(f"scheduled jobs: {state_word}")
+        for name, info in status["jobs"].items():
+            if not info["total_runs"]:
+                print(f"  {name}: no runs recorded yet")
+            else:
+                outcome = "ok" if info["last_ok"] else f"FAILED (consecutive={info['consecutive_failures']})"
+                extra = f" — {info['last_error']}" if info["last_error"] and not info["last_ok"] else ""
+                print(f"  {name}: {outcome} · last={info['last_run']} · runs={info['total_runs']}{extra}")
+        return 0
     interval = getattr(args, "interval", None)
     # The monitor cadence is sync + watch by definition; --watch only adds
     # the build to the weekly job.
@@ -598,6 +626,32 @@ def _handle_schedule(args, root: Path) -> int:
               "unless the repo says reach: merge.")
     else:
         print("Friday 16:00. Read-only sync, local drafts. Nothing is posted.")
+    return 0
+
+
+def _handle_gc(args, root: Path) -> int:
+    from ctx.gc import GcError, collect_runs
+    dry_run = not bool(getattr(args, "apply", False))
+    try:
+        result = collect_runs(
+            root,
+            older_than_days=int(getattr(args, "older_than", 30)),
+            keep_last=int(getattr(args, "keep_last", 20)),
+            factory=str(getattr(args, "factory", "") or ""),
+            dry_run=dry_run,
+        )
+    except GcError as exc:
+        raise SystemExit(str(exc)) from exc
+    if getattr(args, "json", False):
+        print(json.dumps(result, indent=2))
+        return 0
+    verb = "would prune" if dry_run else "pruned"
+    kb = result["bytes_reclaimed"] / 1024.0
+    print(f"{verb} {result['pruned_count']} run artifact(s) ({kb:.1f} KiB); "
+          f"kept {result['kept_count']} (older_than={result['older_than_days']}d, "
+          f"keep_last={result['keep_last']})")
+    if dry_run and result["pruned_count"]:
+        print("Run again with --apply to delete.")
     return 0
 
 

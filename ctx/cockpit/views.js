@@ -164,10 +164,16 @@ function renderHome() {
         ${r.verdict === "approved" && ["weekly-contribution-digest", "weekly-project-status"].includes(r.factory) ? `<button type="button" class="quiet" data-file-run="${esc(r.id)}">File as document</button>` : ""}
       </div>
     </div>`).join("");
+  const schedHealth = state.snap.schedule_health || {jobs: {}, healthy: true};
+  const schedFailures = Object.values(schedHealth.jobs || {}).filter(j => j.total_runs && !j.last_ok);
+  const schedBanner = schedFailures.length
+    ? `<div class="banner" role="alert" style="margin-bottom:12px"><span>Scheduled job attention: ${schedFailures.map(j => `${esc(j.job)} failed (${j.consecutive_failures}x${j.last_error ? ": " + esc(j.last_error) : ""})`).join(" · ")}</span><button type="button" class="quiet" data-nav="settings">View schedules</button></div>`
+    : "";
   return `
     <div class="tools">
       <form id="capture"><input type="text" name="title" placeholder="Capture a thought for the inbox" required maxlength="200" aria-label="Quick capture"><button class="quiet" type="submit">Capture</button></form>
     </div>
+    ${schedBanner}
     <div class="home-split">
       <section>
         <div class="panel-head"><span class="section-title" style="margin:0">Needs you</span><span class="meta">${attention.length + pendingRuns.length}</span></div>
@@ -1005,6 +1011,22 @@ function renderSettings() {
       </div>
     </div>
     <div class="panel" style="padding:14px 16px;margin-bottom:16px">
+      <strong>Scheduled job health</strong>
+      <p class="meta">Local last-run status for weekly and monitor jobs (offline metadata in <code>private/schedule-health.jsonl</code>).</p>
+      ${(() => {
+        const sh = state.snap.schedule_health || {jobs: {}, healthy: true};
+        const rows = Object.values(sh.jobs || {}).map(j => {
+          const badge = !j.total_runs ? chip("no runs")
+            : j.last_ok ? chip("ok", "done")
+            : chip(`failed (${j.consecutive_failures})`, "blocked");
+          const detail = !j.total_runs ? "No runs recorded yet."
+            : `Last run: ${esc(when(j.last_run))} · ${j.total_runs} run(s)${j.last_error && !j.last_ok ? " · " + esc(j.last_error) : ""}`;
+          return `<div class="row"><span><strong>${esc(j.job)}</strong><br><small>${detail}</small></span>${badge}</div>`;
+        }).join("");
+        return `<div class="list">${rows || '<div class="empty">No scheduled jobs recorded.</div>'}</div>`;
+      })()}
+    </div>
+    <div class="panel" style="padding:14px 16px;margin-bottom:16px">
       <strong>Capture webhook</strong>
       <p class="meta">${(state.snap.hook || {}).set ? "A webhook token is set. POST /hook with X-Stead-Hook writes one inbox note." : "No webhook token. Enable it to let a scheduler drop notes into inbox/."} It never runs a factory.</p>
       <button type="button" class="quiet" data-hook>${(state.snap.hook || {}).set ? "Rotate webhook token" : "Enable webhook"}</button>
@@ -1084,6 +1106,19 @@ function renderSettings() {
         <button type="button" class="quiet" data-sync-context="1">Sync &amp; push</button>
       </div>
       <div class="meta" id="context-sync-result" style="margin-top:8px"></div>
+    </div>
+    <div class="section-title">Run-log retention (GC)</div>
+    <div class="panel" style="padding:14px 16px;margin-bottom:16px">
+      <strong>Prune old factory run folders</strong>
+      <p class="meta">Removes old artifacts under <code>factories/*/runs/</code> while keeping <code>context/</code>, <code>build-record</code> documents, evals, and <code>stead metrics</code> untouched. Preview is dry-run.</p>
+      <div class="inline fields" style="margin:0">
+        ${field("Factory", `<select id="gc-factory"><option value="">All factories</option>${(state.snap.factories || []).map(f => `<option value="${esc(f.name)}">${esc(f.name)}</option>`).join("")}</select>`)}
+        ${field("Older than (days)", `<input type="number" id="gc-days" min="0" value="30" style="width:5.5em">`)}
+        ${field("Keep newest", `<input type="number" id="gc-keep" min="0" value="20" style="width:5.5em">`)}
+        <button type="button" class="quiet" data-gc-preview>Preview cleanup</button>
+        <button type="button" class="danger" data-gc-apply>Prune old runs</button>
+      </div>
+      <div class="meta" id="gc-result" style="margin-top:8px"></div>
     </div>
     <div class="panel danger-zone" style="padding:14px 16px;margin-bottom:16px">
       <strong>Danger zone</strong>

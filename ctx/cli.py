@@ -535,6 +535,24 @@ def build_parser() -> argparse.ArgumentParser:
     sinst.add_argument("--interval", choices=("hourly", "daily"),
                        help="install the shorter monitor cadence (sync + watch) "
                             "instead of the weekly digest job")
+    sstat = sched.add_parser("status", help="show last-run health and recent errors for scheduled jobs")
+    sstat.add_argument("--json", action="store_true", help="emit JSON")
+    sstat.add_argument("--limit", type=int, default=20, help="recent runs to include (default 20)")
+    srec = sched.add_parser("record", help="record a scheduled job outcome in local health log")
+    srec.add_argument("--job", required=True, choices=("weekly", "monitor"))
+    srec.add_argument("--ok", action="store_true", help="mark run as succeeded")
+    srec.add_argument("--failed", action="store_true", help="mark run as failed")
+    srec.add_argument("--summary", default="", help="short run summary")
+    srec.add_argument("--error", default="", help="error message on failure")
+    gc_p = sub.add_parser("gc", help="preview or prune old factory run-log folders (dry-run by default)")
+    gc_p.add_argument("--older-than", type=int, default=30, dest="older_than",
+                      help="prune runs older than N days (default 30)")
+    gc_p.add_argument("--keep-last", type=int, default=20, dest="keep_last",
+                      help="always keep the newest N runs per factory (default 20)")
+    gc_p.add_argument("--factory", default="", help="limit pruning to one factory name")
+    gc_p.add_argument("--apply", action="store_true",
+                      help="actually delete matching run folders (default is dry-run preview)")
+    gc_p.add_argument("--json", action="store_true", help="emit JSON")
     hook = sub.add_parser("hook", help="loopback or shared-server capture webhook").add_subparsers(dest="sub", required=True)
     hook.add_parser("set", help="create a webhook token. Printed once. Stored in stead.json.")
     hook.add_parser("show", help="say whether a webhook token is set. Never prints it.")
@@ -997,6 +1015,7 @@ def main(argv: list[str] | None = None) -> int:
         "build": handlers._handle_build,
         "diff": handlers._handle_diff,
         "schedule": handlers._handle_schedule,
+        "gc": handlers._handle_gc,
         "factory": handlers._handle_factory,
         "account": handlers._handle_account,
         "lock": handlers._handle_lock,
