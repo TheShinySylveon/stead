@@ -1730,7 +1730,7 @@ def dispatch(root: Path, method: str, path: str, query: dict,
                 raise UiError("task id is required")
             snap = tasks.cancel(tid)
             if snap is None:
-                return _json({"error": "task not found"}, 404)
+                raise UiError("task not found", 404)
             result = {"ok": True, "task": snap}
         elif path == "/api/run/file":
             result = file_run(root, payload.get("id"), payload.get("title"))

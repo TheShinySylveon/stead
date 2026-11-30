@@ -1427,6 +1427,7 @@ document.body.addEventListener("click", async (event) => {
     state.wiki = null;
     state.wikiPath = "";
     state.wikiPageData = null;
+    syncWikiHash();
     render();
     return;
   }
@@ -1435,6 +1436,7 @@ document.body.addEventListener("click", async (event) => {
   if (event.target.closest("[data-wiki-home]")) {
     state.wikiPath = "";
     state.wikiPageData = null;
+    syncWikiHash();
     render();
     return;
   }
@@ -1973,9 +1975,22 @@ document.addEventListener("keydown", (event) => {
     document.getElementById("q").focus();
   }
 });
-window.addEventListener("hashchange", () => {
-  const v = viewFromHash();
-  if (v && v !== state.view) go(v);
+window.addEventListener("hashchange", async () => {
+  const parsed = parseHash(location.hash);
+  if (!parsed.view) return;
+  if (parsed.view === "wiki") {
+    const wikiChanged = parsed.wikiRepo !== state.wikiRepo || parsed.wikiPath !== state.wikiPath;
+    state.wikiRepo = parsed.wikiRepo;
+    state.wikiPath = parsed.wikiPath;
+    if (state.view !== "wiki") {
+      await go("wiki");
+    } else if (wikiChanged) {
+      if (state.wikiRepo) await openWiki(state.wikiRepo);
+      else { state.wiki = null; state.wikiPageData = null; render(); }
+    }
+    return;
+  }
+  if (parsed.view !== state.view) await go(parsed.view);
 });
 if (!location.hash) history.replaceState(null, "", "#home");
 load().catch(err => {

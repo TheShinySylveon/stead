@@ -263,30 +263,11 @@ def _handle_run(args, root: Path) -> int:
         print("local document only. Nothing was posted, pushed, or merged.")
         return 0
     if args.sub == "cancel":
-        from ctx.tasks import TaskRunner
-        runner = TaskRunner(root=root)
-        # Mark persisted running task cancelled in state.db when invoked from CLI.
-        import sqlite3
-        db_file = root / "state.db"
-        if not db_file.is_file():
+        from ctx.tasks import cancel_persisted_task
+        snap = cancel_persisted_task(root, args.id)
+        if snap is None:
             raise SystemExit(f"task not found: {args.id}")
-        conn = sqlite3.connect(str(db_file), timeout=2.0)
-        try:
-            cur = conn.execute(
-                "UPDATE background_tasks SET status = 'cancelled', error = 'cancelled by user' "
-                "WHERE id = ? AND status = 'running'",
-                (args.id,),
-            )
-            conn.commit()
-            if cur.rowcount == 0:
-                existing = runner.get(args.id)
-                if existing is None:
-                    raise SystemExit(f"task not found: {args.id}")
-                print(f"task {args.id} is already {existing['status']}")
-                return 0
-        finally:
-            conn.close()
-        print(f"cancelled task {args.id}")
+        print(f"task {args.id}: {snap['status']}")
         return 0
     if args.sub == "tasks":
         from ctx.tasks import TaskRunner

@@ -37,9 +37,13 @@ function parseHash(raw) {
   const parts = h.split("/");
   const head = parts[0];
   if (head === "wiki") {
-    const wikiRepo = parts[1] ? decodeURIComponent(parts[1]) : "";
-    const wikiPath = parts.length > 2 ? parts.slice(2).map(decodeURIComponent).join("/") : "";
-    return { view: "wiki", wikiRepo, wikiPath };
+    try {
+      const wikiRepo = parts[1] ? decodeURIComponent(parts[1]) : "";
+      const wikiPath = parts.length > 2 ? parts.slice(2).map(decodeURIComponent).join("/") : "";
+      return { view: "wiki", wikiRepo, wikiPath };
+    } catch {
+      return { view: "wiki", wikiRepo: "", wikiPath: "" };
+    }
   }
   return { view: VALID_VIEWS.has(head) ? head : "", wikiRepo: "", wikiPath: "" };
 }
@@ -79,6 +83,7 @@ async function go(view, { reposTab } = {}) {
   if (view === "wiki" && state.wikiRepo) {
     await openWiki(state.wikiRepo);
   } else {
+    if (view === "factories") await loadTasks();
     render();
   }
   // A new view is a new page: put focus on its heading so it is announced.
@@ -426,6 +431,7 @@ async function awaitTask(path, payload, verb, logEl) {
   const started = await api(path, {method: "POST", body: JSON.stringify(payload)});
   const taskId = started.task;
   if (!taskId) throw new Error(verb + " did not start");
+  loadTasks().then(() => { if (state.view === "factories") render(); });
   const setActivityLine = (text) => {
     if (!contribution) return;
     state.activity = { contribution, verb, line: text };
