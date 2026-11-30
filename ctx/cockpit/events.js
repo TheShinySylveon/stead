@@ -1052,8 +1052,10 @@ document.body.addEventListener("click", async (event) => {
       state.watchBuildBusy = true;
       state.globalActivity = "Running watched builds…";
       render();
+      const rawWorkers = (document.getElementById("watch-workers")?.value ?? "1").trim();
+      const workers = Math.max(1, Math.min(8, Number(rawWorkers) || 1));
       const result = await api("/api/factory/watch", {method: "POST", body: JSON.stringify({
-        build: true,
+        build: true, workers,
       })});
       toast("built " + result.ran.length + ", skipped " + result.skipped.length);
       await load();

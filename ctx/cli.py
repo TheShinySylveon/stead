@@ -767,6 +767,8 @@ def build_parser() -> argparse.ArgumentParser:
                         help="with --build, open a pull request when the ceiling allows")
     fwatch.add_argument("--merge", action="store_true",
                         help="with --publish, merge when the repo says reach: merge and checks are green")
+    fwatch.add_argument("--workers", type=int, default=1,
+                        help="max concurrent cross-repo builds when --build is set (1-8, default 1)")
     fnew = fr.add_parser("new", help="scaffold a factory folder. Does not call a model.")
     fnew.add_argument("--name", required=True)
     fnew.add_argument("--title", required=True)

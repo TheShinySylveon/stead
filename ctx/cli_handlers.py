@@ -707,7 +707,8 @@ def _handle_factory(args, root: Path) -> int:
         return 0
     if args.sub == "watch":
         report = factory.watch_specs(root, build=args.build,
-                                     publish=args.publish, merge=args.merge)
+                                     publish=args.publish, merge=args.merge,
+                                     workers=int(getattr(args, "workers", 1) or 1))
         if report.get("stopped"):
             print(f"stopped: {report.get('reason')}")
             return 0
