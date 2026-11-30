@@ -11,7 +11,7 @@ import re
 import sqlite3
 from pathlib import Path
 
-from ctx import db, objects
+from ctx import db, frontmatter, objects
 
 SNIPPET_RADIUS = 40
 SNIPPET_MAX = 100
@@ -79,8 +79,44 @@ def search(root: Path, query: str, repo: str | None = None) -> list[dict]:
         repo_id = found[1]["id"]
 
     results: list[dict] = []
+    seen_paths: set[str] = set()
+    # Prefer BM25-ranked FTS5 results when state.db is initialized, then merge any
+    # exact-substring matches missed by FTS5 tokenization (e.g. URLs, punctuation).
+    if db.db_path(root).is_file():
+        fts_hits = fts_search(root, query, repo=repo_id, limit=50)
+        q_lower = query.lower()
+        for hit in fts_hits:
+            rel_p = str(hit.get("path") or "")
+            full = root / rel_p
+            if not rel_p or not full.is_file():
+                continue
+            try:
+                meta, body = frontmatter.parse(full.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            title = str(meta.get("title", ""))
+            if q_lower in title.lower():
+                snippet = _snippet(title, query)
+            elif q_lower in body.lower():
+                snippet = _snippet(body, query)
+            else:
+                # FTS5 matched individual tokens across title/body; show a clean excerpt.
+                snippet = (title or body.strip().splitlines()[0] if body.strip() else title)[:160]
+            if snippet:
+                seen_paths.add(rel_p)
+                results.append({
+                    "id": str(meta.get("id", full.stem)),
+                    "type": str(hit.get("type") or ""),
+                    "path": rel_p,
+                    "snippet": snippet,
+                })
+
+    extra: list[dict] = []
     for otype in objects.TYPE_DIRS:
         for path, meta, body in objects.iter_objects(root, otype):
+            rel_p = path.relative_to(root).as_posix()
+            if rel_p in seen_paths:
+                continue
             if repo:
                 if otype == "repo":
                     if meta.get("id") != repo_id:
@@ -96,14 +132,14 @@ def search(root: Path, query: str, repo: str | None = None) -> list[dict]:
             elif query.lower() in body.lower():
                 snippet = _snippet(body, query)
             if snippet:
-                results.append({
+                extra.append({
                     "id": str(meta.get("id", path.stem)),
                     "type": otype,
-                    "path": path.relative_to(root).as_posix(),
+                    "path": rel_p,
                     "snippet": snippet,
                 })
-    results.sort(key=lambda r: r["path"])
-    return results
+    extra.sort(key=lambda r: r["path"])
+    return results + extra
 
 
 _FTS_TOKEN_RE = re.compile(r"[A-Za-z0-9_]+")

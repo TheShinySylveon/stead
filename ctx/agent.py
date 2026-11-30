@@ -1288,12 +1288,20 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
                     progress_log("done: " + ("merged" if result.get("merged") else
                                      "published" if result.get("published") else "committed"))
                 progress_log.finish(root / result["run_dir"])
-                from ctx import writeback
+                from ctx import events as events_mod, writeback
                 try:
                     record = writeback.record_delivery(root, contribution_ref, result, run_id)
                     result["record"] = record["id"]
                 except writeback.WritebackError:
                     pass
+                try:
+                    events_mod.record_event(
+                        root, "build_finished", target=str(spec.get("id") or contribution_ref),
+                        repo=str(spec.get("repo") or ""),
+                        summary=f"build committed on {branch}",
+                    )
+                except OSError:
+                    pass  # best-effort event log; build already succeeded
                 if result.get("pr_checks_error"):
                     raise PublishedChecksError(
                         f"PR already opened: {result['pr_url']}. "
