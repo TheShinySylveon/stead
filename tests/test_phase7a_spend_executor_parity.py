@@ -84,7 +84,7 @@ class TestPhase7AGlobalSpendAndParity(unittest.TestCase):
             with mock.patch.object(ui, "watch_now", return_value={"ok": True, "ran": [], "skipped": []}):
                 status, body, _ = ui.dispatch(root, "POST", "/api/factory/watch", "",
                                               {"build": True, "workers": 2, "async": True},
-                                              tasks=runner)
+                                              token_ok=True, tasks=runner)
                 import json
                 res = json.loads(body) if isinstance(body, (bytes, str)) else body
                 self.assertEqual(status, 200)
