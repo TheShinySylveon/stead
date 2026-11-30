@@ -45,6 +45,17 @@ def _handle_repo(args, root: Path) -> int:
                     extra[key] = [part.strip() for part in raw.split(",") if part.strip()]
                 else:
                     extra[key] = raw
+            if getattr(args, "detect_checks", False):
+                from ctx import safety as _safety
+                found_r = objects.find(root, "repo", args.id)
+                raw_code = args.path or (found_r[1].get("code_path") if found_r else "") or ""
+                if not raw_code:
+                    raise AutonomyError("set --path or code_path on the repo before --detect-checks")
+                det = _safety.detect_checks(Path(raw_code).expanduser())
+                if not det["detected"]:
+                    raise AutonomyError(f"could not auto-detect checks: {det['reason']}")
+                extra["checks"] = det["command"]
+                print(f"detected {det['stack']} checks ({det['reason']}): {det['command']}")
             policy = set_repo(root, args.id, trigger=args.trigger, reach=args.reach,
                               code_path=args.path, extra=extra)
         except AutonomyError as exc:
@@ -170,6 +181,39 @@ def _handle_eval(args, root: Path) -> int:
 
 
 def _handle_context(args, root: Path) -> int:
+    if args.sub == "bundle":
+        from ctx.bundle import BundleError, assemble_bundle
+        try:
+            res = assemble_bundle(
+                root, args.contribution,
+                budget=int(args.budget),
+                include_private=bool(args.include_private),
+            )
+        except BundleError as exc:
+            raise SystemExit(str(exc)) from exc
+        if args.json:
+            print(json.dumps(res, indent=2))
+        else:
+            print(res["markdown"])
+        return 0
+    if args.sub == "compact":
+        from ctx.events import EventError, compact_quarter
+        try:
+            res = compact_quarter(
+                root, args.quarter,
+                dry_run=not bool(args.apply),
+                include_private=bool(args.include_private),
+            )
+        except EventError as exc:
+            raise SystemExit(str(exc)) from exc
+        if args.json:
+            print(json.dumps(res, indent=2))
+        else:
+            verb = "preview" if res["dry_run"] else "wrote"
+            print(f"{verb} {res['path']} ({res['event_count']} event(s))")
+            if res["dry_run"]:
+                print(res["markdown"])
+        return 0
     if args.sub == "search":
         from ctx import search
         try:
@@ -435,6 +479,28 @@ def _handle_review(args, root: Path) -> int:
     return 0 if result["verdict"] == "approve" else 1
 
 
+def _handle_repair(args, root: Path) -> int:
+    from ctx.agent import BuildError
+    from ctx.models import ModelError
+    from ctx.repair import RepairError, repair_ci
+    try:
+        result = repair_ci(
+            root, args.contribution, push=not args.no_push,
+            progress=lambda line: print(line, file=sys.stderr, flush=True),
+        )
+    except (RepairError, BuildError, ModelError) as exc:
+        raise SystemExit(str(exc)) from exc
+    if getattr(args, "json", False):
+        print(json.dumps(result, indent=2))
+        return 0
+    if not result.get("repaired"):
+        print(result.get("message") or "no failing CI checks found")
+        return 0
+    print(f"repaired {result['contribution']} on {result['branch']} "
+          f"(failed checks: {', '.join(result.get('failed_checks') or [])})")
+    return 0
+
+
 def _handle_address(args, root: Path) -> int:
     from ctx.agent import BuildError, address_review
     from ctx.models import ModelError
@@ -681,11 +747,14 @@ def _handle_factory(args, root: Path) -> int:
     if args.sub == "merge":
         from ctx.merge import MergeError, merge
         try:
-            opened = merge(root, args.contribution)
+            opened = merge(root, args.contribution,
+                           cleanup=bool(getattr(args, "cleanup", False)))
         except MergeError as exc:
             raise SystemExit(str(exc)) from exc
         print(f"merged {opened['url']}")
         print(f"branch {opened['branch']} -> {opened['base']}")
+        if opened.get("cleaned_branch"):
+            print(f"deleted local branch {opened['cleaned_branch']}")
         print("branch protection was not bypassed.")
         return 0
     if args.sub == "comment":

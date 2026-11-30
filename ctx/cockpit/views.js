@@ -471,6 +471,9 @@ function renderRepos() {
     const approveAndBuildBtn = c.stage === "drafted" && !state.snap.shared_server
       ? `<button type="button" class="quiet" data-approve-and-build="${esc(c.act_id)}" data-title="${esc(c.title)}">Approve &amp; Build</button>`
       : "";
+    const repairCiBtn = c.ci === "fail" && !state.snap.shared_server
+      ? `<button type="button" class="quiet" data-repair-ci="${esc(c.act_id)}" data-title="${esc(c.title)}">Repair CI</button>`
+      : "";
     const r = c.readiness;
     let readinessHtml = "";
     if (r && !r.ready && r.hint) {
@@ -509,6 +512,8 @@ function renderRepos() {
       <div style="margin-top:8px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
         ${buttons}
         ${approveAndBuildBtn}
+        <button type="button" class="quiet" data-preview-bundle="${esc(c.act_id)}">Bundle</button>
+        ${repairCiBtn}
         <span class="activity" data-activity="${esc(c.act_id)}">${esc(actText)}</span>
         ${String(c.url || "").startsWith("https://") ? `<a href="${esc(c.url)}" target="_blank" rel="noopener">GitHub</a>` : ""}
       </div>
@@ -1138,6 +1143,19 @@ function renderSettings() {
       </div>
       <div class="meta" id="gc-result" style="margin-top:8px"></div>
     </div>
+    <div class="section-title">Quarterly history compaction</div>
+    <div class="panel" style="padding:14px 16px;margin-bottom:16px">
+      <strong>Compact event log into quarterly summary</strong>
+      <p class="meta">Summarizes public events from <code>history/events.jsonl</code> into <code>history/YYYY-QN.md</code>. Preview is dry-run.</p>
+      <div class="inline fields" style="margin:0">
+        ${field("Quarter", `<input type="text" id="compact-quarter" placeholder="2026-Q4" value="2026-Q4" style="width:7em">`)}
+        <label class="meta" style="display:inline-flex;gap:6px;align-items:center"><input type="checkbox" id="compact-private" value="1"> Include private</label>
+        <button type="button" class="quiet" data-compact-preview>Preview summary</button>
+        <button type="button" class="quiet" data-compact-apply>Write summary</button>
+      </div>
+      <div class="meta" id="compact-result" style="margin-top:8px"></div>
+      <pre id="compact-preview" style="overflow:auto;margin-top:8px;max-height:260px" hidden></pre>
+    </div>
     <div class="panel danger-zone" style="padding:14px 16px;margin-bottom:16px">
       <strong>Danger zone</strong>
       <p class="meta">Resetting drops and recreates state.db tables, clearing logged factory runs and resetting prompt promotions. Markdown files in context/ are untouched.</p>
@@ -1639,7 +1657,7 @@ function openRepoSettings(repoId) {
       ${field("Require tests", `<select data-set-repo data-id="${esc(r.id)}" data-field="require_tests">${options(["off", "on"], String(r.require_tests || "").toLowerCase() === "false" ? "off" : "on")}</select>`)}
       ${field("Anti-slop gate", `<select data-set-repo data-id="${esc(r.id)}" data-field="slop_gate">${options(["off", "on"], String(r.slop_gate || "").toLowerCase() === "false" ? "off" : "on")}</select>`)}
     </div>
-    ${state.snap.shared_server ? `<p class="meta" style="margin-top:16px">Execution and safety fields are read-only on a shared server.</p>` : `<div class="section-title">Containment &amp; safety</div>${repoSafetyFields(r)}<div style="margin-top:12px"><button type="button" class="quiet" data-publish-stead="${esc(r.id)}">Publish .stead/ context</button></div>`}`;
+    ${state.snap.shared_server ? `<p class="meta" style="margin-top:16px">Execution and safety fields are read-only on a shared server.</p>` : `<div class="section-title">Containment &amp; safety</div>${repoSafetyFields(r)}<div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="quiet" data-detect-checks="${esc(r.id)}">Detect checks</button><button type="button" class="quiet" data-publish-stead="${esc(r.id)}">Publish .stead/ context</button></div>`}`;
   panel.setAttribute("aria-labelledby", "reader-title");
 }
 async function closeReader(force) {

@@ -661,8 +661,15 @@ document.body.addEventListener("click", async (event) => {
           confirmLabel: "Merge PR",
           danger: true,
         }))) return;
-        await api("/api/factory/merge", {method: "POST", body: JSON.stringify({contribution: id, confirm: true})});
-        toast("Merged");
+        const cleanup = await confirmDialog({
+          title: "Clean up local build branch?",
+          message: "Delete the local build branch after merging (only if it matches the merged commit)?",
+          confirmLabel: "Delete branch after merge",
+        });
+        const merged = await api("/api/factory/merge", {
+          method: "POST", body: JSON.stringify({contribution: id, confirm: true, cleanup}),
+        });
+        toast(merged.cleaned_branch ? `Merged & deleted ${merged.cleaned_branch}` : "Merged");
       }
       await load();
       await closeReader(true);
@@ -732,6 +739,104 @@ document.body.addEventListener("click", async (event) => {
       render();
       toast(`Switched to ${mode} view`);
     } catch (err) { toast(err.message); }
+    return;
+  }
+  const previewBundleBtn = event.target.closest("[data-preview-bundle]");
+  if (previewBundleBtn) {
+    const cid = previewBundleBtn.dataset.previewBundle;
+    const rawBudget = await promptDialog({
+      title: "Context bundle budget",
+      message: "Maximum characters for the assembled bundle (optional: append ',private' to include private docs on OSS repos).",
+      value: "12000",
+      confirmLabel: "Assemble bundle",
+    });
+    if (rawBudget === null) return;
+    const parts = rawBudget.split(",").map(s => s.trim());
+    const budget = Number(parts[0] || "12000");
+    if (!Number.isInteger(budget) || budget < 200) { toast("Budget must be an integer >= 200"); return; }
+    const includePrivate = parts.slice(1).some(p => p.toLowerCase() === "private");
+    try {
+      previewBundleBtn.disabled = true;
+      const qs = `contribution=${encodeURIComponent(cid)}&budget=${encodeURIComponent(budget)}&include_private=${includePrivate ? "1" : "0"}`;
+      const res = await api("/api/context/bundle?" + qs);
+      const summary = `${res.mandatory_count} mandatory, ${res.relevant_count} relevant (${res.used_chars}/${res.budget} chars):\n\n` + (res.markdown || "");
+      await promptDialog({
+        title: `Context bundle (${res.used_chars}/${res.budget} chars)`,
+        message: (res.items || []).map(i => `${i.id} [${i.tier}]`).join(", "),
+        value: summary,
+        multiline: true,
+        confirmLabel: "Close",
+      });
+    } catch (err) { toast(err.message); }
+    finally { previewBundleBtn.disabled = false; }
+    return;
+  }
+  const compactPrev = event.target.closest("[data-compact-preview]");
+  const compactApply = event.target.closest("[data-compact-apply]");
+  if (compactPrev || compactApply) {
+    const quarter = (document.getElementById("compact-quarter")?.value ?? "").trim();
+    const includePrivate = Boolean(document.getElementById("compact-private")?.checked);
+    const dryRun = Boolean(compactPrev);
+    if (!dryRun) {
+      if (!(await confirmDialog({
+        title: "Write quarterly history summary?",
+        message: `Compact ${quarter} events from history/events.jsonl into history/${quarter}.md?`,
+        confirmLabel: "Write summary",
+      }))) return;
+    }
+    const btn = compactPrev || compactApply;
+    try {
+      btn.disabled = true;
+      const res = await api("/api/context/compact", {
+        method: "POST",
+        body: JSON.stringify({quarter, dry_run: dryRun, include_private: includePrivate, confirm: !dryRun}),
+      });
+      const verb = dryRun ? "Previewed" : "Wrote";
+      const msg = `${verb} ${res.path} (${res.event_count} event(s)).`;
+      const out = document.getElementById("compact-result");
+      if (out) out.textContent = msg;
+      const pre = document.getElementById("compact-preview");
+      if (pre) { pre.textContent = res.markdown || ""; pre.hidden = !res.markdown; }
+      toast(msg);
+    } catch (err) { toast(err.message); }
+    finally { btn.disabled = false; }
+    return;
+  }
+  const repairBtn = event.target.closest("[data-repair-ci]");
+  if (repairBtn) {
+    const cid = repairBtn.dataset.repairCi;
+    if (!(await confirmDialog({
+      title: "Repair failing CI?",
+      message: "Fetch failing GitHub Actions logs, run a resumable repair build, and push fixes to the PR branch?",
+      confirmLabel: "Repair CI",
+    }))) return;
+    try {
+      repairBtn.disabled = true;
+      await awaitTask("/api/repair", {contribution: cid, push: true, confirm: true}, "CI repair");
+      toast("CI repair finished");
+      await load();
+    } catch (err) { toast(err.message); }
+    finally { repairBtn.disabled = false; }
+    return;
+  }
+  const detectChecks = event.target.closest("[data-detect-checks]");
+  if (detectChecks) {
+    const repoId = detectChecks.dataset.detectChecks;
+    try {
+      detectChecks.disabled = true;
+      const res = await api("/api/repo/detect-checks", {method: "POST", body: JSON.stringify({repo: repoId})});
+      if (!res.detected) { toast("No standard test runner detected: " + (res.reason || "")); return; }
+      if (await confirmDialog({
+        title: "Apply detected check command?",
+        message: `Detected ${res.stack} (${res.reason}): ${res.command}`,
+        confirmLabel: "Save checks",
+      })) {
+        await api("/api/repo/field", {method: "POST", body: JSON.stringify({id: repoId, field: "checks", value: res.command})});
+        toast("Saved checks: " + res.command);
+        await load();
+      }
+    } catch (err) { toast(err.message); }
+    finally { detectChecks.disabled = false; }
     return;
   }
   const gcPrev = event.target.closest("[data-gc-preview]");
