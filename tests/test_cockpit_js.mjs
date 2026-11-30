@@ -29,7 +29,7 @@ function loadCockpit() {
     },
   };
   vm.createContext(sandbox);
-  for (const rel of ["ctx/cockpit/state.js", "ctx/cockpit/views.js"]) {
+  for (const rel of ["ctx/cockpit/state.js", "ctx/cockpit/palette.js", "ctx/cockpit/views.js"]) {
     const src = fs.readFileSync(path.join(root, rel), "utf8");
     vm.runInContext(src, sandbox, { filename: rel });
   }
@@ -96,4 +96,37 @@ test("visibleNavGroups filters to core views in simplified mode and exposes all 
   assert.ok(adv.includes("tasks"));
   assert.ok(adv.includes("projects"));
   assert.ok(adv.includes("home"));
+});
+
+test("scorePaletteMatch ranks exact > prefix > substring > fuzzy > miss", () => {
+  const ctx = loadCockpit();
+  const exact = ctx.scorePaletteMatch("settings", "Settings", "", "View");
+  const prefix = ctx.scorePaletteMatch("set", "Settings", "", "View");
+  const sub = ctx.scorePaletteMatch("ting", "Settings", "", "View");
+  const fuzzy = ctx.scorePaletteMatch("sg", "Sync GitHub", "", "Action");
+  const miss = ctx.scorePaletteMatch("zzz", "Settings", "", "View");
+  assert.ok(exact > prefix && prefix > sub && sub > fuzzy && fuzzy > 0);
+  assert.equal(miss, 0);
+});
+
+test("paletteItems ranks matches and merges FTS5 body hits without duplicates", () => {
+  const ctx = loadCockpit();
+  vm.runInContext('state.snap = { ui_mode: "advanced", repos: [], projects: [], tasks: [], documents: [{ id: "doc-1", title: "Alpha Spec", project: "" }], meetings: [], pipeline: [], inbox: [] };', ctx);
+  const items = ctx.paletteItems("alpha", [
+    { id: "doc-1", type: "document", title: "Alpha Spec", snippet: "duplicate should be skipped" },
+    { id: "doc-2", type: "document", title: "Beta Notes", snippet: "mentions alpha in body" },
+  ]);
+  const labels = items.map(it => it.label);
+  assert.equal(labels.filter(l => l === "Alpha Spec").length, 1);
+  assert.ok(labels.includes("Beta Notes"));
+  assert.equal(items[0].label, "Alpha Spec");
+});
+
+test("formatTaskMetrics and formatBytes format telemetry cleanly", () => {
+  const ctx = loadCockpit();
+  assert.equal(ctx.formatBytes(512), "512 B");
+  assert.equal(ctx.formatBytes(2048), "2.0 KB");
+  const m = ctx.formatTaskMetrics({ metrics: { step: 3, max_steps: 20, tokens_in: 1200, tokens_out: 300, cost_usd: 0.0123 } });
+  assert.match(m, /step 3\/20/);
+  assert.match(m, /1,500 tok|1.5k tok|1500/);
 });
