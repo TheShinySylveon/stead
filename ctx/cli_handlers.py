@@ -266,6 +266,13 @@ def _handle_run(args, root: Path) -> int:
         print(f"filed {filed['id']} -> {_rel(root, filed['path'])}")
         print("local document only. Nothing was posted, pushed, or merged.")
         return 0
+    if args.sub == "cancel":
+        from ctx.tasks import cancel_persisted_task
+        snap = cancel_persisted_task(root, args.id)
+        if snap is None:
+            raise SystemExit(f"task not found: {args.id}")
+        print(f"task {args.id}: {snap['status']}")
+        return 0
     if args.sub == "tasks":
         from ctx.tasks import TaskRunner
         items = TaskRunner(root).list()[:max(1, int(getattr(args, "limit", 20)))]

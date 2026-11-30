@@ -43,9 +43,18 @@ def utcnow() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def _read_body_fallback(path: Path) -> str:
+    try:
+        from ctx import frontmatter
+        _, body = frontmatter.parse(path.read_text(encoding="utf-8"))
+        return body
+    except (OSError, ValueError):
+        return ""
+
+
 def index_repo(conn: sqlite3.Connection, root: Path, path: Path, meta: dict,
-               today: str) -> None:
-    """Upsert one context/repos/ file into the repos index."""
+               today: str, body: str | None = None) -> None:
+    """Upsert one context/repos/ file into the repos and FTS5 indexes."""
     conn.execute(
         "INSERT OR REPLACE INTO repos "
         "(id, title, kind, url, default_branch, status, contributing, notes, path, created, updated) "
@@ -56,11 +65,13 @@ def index_repo(conn: sqlite3.Connection, root: Path, path: Path, meta: dict,
          path.relative_to(root).as_posix(),
          meta.get("created", today), meta.get("updated", today)),
     )
+    resolved_body = _read_body_fallback(path) if body is None else body
+    _upsert_object_conn(conn, root, "repo", path, meta, resolved_body, today)
 
 
 def index_contribution(conn: sqlite3.Connection, root: Path, path: Path, meta: dict,
-                       today: str) -> None:
-    """Upsert one context/contributions/ file into the contributions index."""
+                       today: str, body: str | None = None) -> None:
+    """Upsert one context/contributions/ file into the contributions and FTS5 indexes."""
     conn.execute(
         "INSERT OR REPLACE INTO contributions "
         "(id, title, repo, kind, number, url, role, state, ci, review, method, visibility, path, created, updated) "
@@ -72,17 +83,19 @@ def index_contribution(conn: sqlite3.Connection, root: Path, path: Path, meta: d
          path.relative_to(root).as_posix(),
          meta.get("created", today), meta.get("updated", today)),
     )
+    resolved_body = _read_body_fallback(path) if body is None else body
+    _upsert_object_conn(conn, root, "contribution", path, meta, resolved_body, today)
 
 
 def reindex_github(conn: sqlite3.Connection, root: Path) -> dict[str, int]:
     """Re-index repos + contributions from markdown (source of truth)."""
     today = date.today().isoformat()
     n_repos = n_contribs = 0
-    for path, meta, _body in objects.iter_objects(root, "repo"):
-        index_repo(conn, root, path, meta, today)
+    for path, meta, body in objects.iter_objects(root, "repo"):
+        index_repo(conn, root, path, meta, today, body)
         n_repos += 1
-    for path, meta, _body in objects.iter_objects(root, "contribution"):
-        index_contribution(conn, root, path, meta, today)
+    for path, meta, body in objects.iter_objects(root, "contribution"):
+        index_contribution(conn, root, path, meta, today, body)
         n_contribs += 1
     return {"repos": n_repos, "contributions": n_contribs}
 
@@ -244,11 +257,9 @@ def _repo_refs_str(meta: dict) -> str:
     return ",".join(refs)
 
 
-def upsert_object(root: Path, otype: str, path: Path, meta: dict, body: str) -> None:
-    """Incrementally update ``objects`` and ``objects_fts`` for one markdown file."""
-    if not db_path(root).is_file():
-        return
-    today = date.today().isoformat()
+def _upsert_object_conn(conn: sqlite3.Connection, root: Path, otype: str,
+                        path: Path, meta: dict, body: str, today: str) -> None:
+    """Upsert one object row into ``objects`` and ``objects_fts`` on an open connection."""
     default_vis = "public" if otype in ("repo", "contribution") else "private"
     oid = str(meta.get("id") or path.stem)
     title = str(meta.get("title") or oid)
@@ -259,20 +270,31 @@ def upsert_object(root: Path, otype: str, path: Path, meta: dict, body: str) -> 
     updated = str(meta.get("updated") or today).strip()
     rel = path.relative_to(root).as_posix()
     try:
+        conn.execute(
+            "INSERT OR REPLACE INTO objects "
+            "(id, type, title, repo, project, visibility, status, updated, path, body) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (oid, otype, title, repo_str, proj_str, vis, status, updated, rel, body),
+        )
+        conn.execute("DELETE FROM objects_fts WHERE path = ?", (rel,))
+        conn.execute(
+            "INSERT INTO objects_fts (id, type, title, body, repo, project, path) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (oid, otype, title, body, repo_str, proj_str, rel),
+        )
+    except sqlite3.Error:
+        pass  # older state.db without objects_fts; rebuilt on next `stead init`
+
+
+def upsert_object(root: Path, otype: str, path: Path, meta: dict, body: str) -> None:
+    """Incrementally update ``objects`` and ``objects_fts`` for one markdown file."""
+    if not db_path(root).is_file():
+        return
+    today = date.today().isoformat()
+    try:
         conn = connect(root)
         try:
-            conn.execute(
-                "INSERT OR REPLACE INTO objects "
-                "(id, type, title, repo, project, visibility, status, updated, path, body) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (oid, otype, title, repo_str, proj_str, vis, status, updated, rel, body),
-            )
-            conn.execute("DELETE FROM objects_fts WHERE path = ?", (rel,))
-            conn.execute(
-                "INSERT INTO objects_fts (id, type, title, body, repo, project, path) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?)",
-                (oid, otype, title, body, repo_str, proj_str, rel),
-            )
+            _upsert_object_conn(conn, root, otype, path, meta, body, today)
             conn.commit()
         finally:
             conn.close()
@@ -280,9 +302,27 @@ def upsert_object(root: Path, otype: str, path: Path, meta: dict, body: str) -> 
         pass  # older state.db without objects_fts; rebuilt on next `stead init`
 
 
+def delete_object_index(root: Path, rel_path: str) -> None:
+    """Remove a deleted markdown file from ``objects`` and ``objects_fts``."""
+    if not db_path(root).is_file():
+        return
+    try:
+        conn = connect(root)
+        try:
+            conn.execute("DELETE FROM objects WHERE path = ?", (rel_path,))
+            conn.execute("DELETE FROM objects_fts WHERE path = ?", (rel_path,))
+            conn.commit()
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        pass  # best-effort removal on older state.db without objects_fts
+
+
 def reindex_objects(conn, root: Path, today: str | None = None) -> int:
     """Populate the unified ``objects`` and ``objects_fts`` tables from markdown."""
     today = today or date.today().isoformat()
+    conn.execute("DELETE FROM objects")
+    conn.execute("DELETE FROM objects_fts")
     count = 0
     for otype in objects.TYPE_DIRS:
         default_vis = "public" if otype in ("repo", "contribution") else "private"

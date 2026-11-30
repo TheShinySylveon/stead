@@ -102,6 +102,11 @@ def run(root: Path) -> dict:
                     elif spec_sha != _body_hash(body, str(meta.get("acceptance") or "")):
                         warnings.append(_issue(
                             relative, "body changed (spec_sha mismatch)"))
+            if otype == "repo":
+                from ctx import safety
+                preflight = safety.check_isolation_preflight(meta)
+                for msg in preflight["issues"]:
+                    warnings.append(_issue(relative, msg))
     return {"checked": checked, "errors": errors, "warnings": warnings}
 
 

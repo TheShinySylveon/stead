@@ -513,6 +513,28 @@ def feature_build_context(root: Path, spec_meta: dict, spec_body: str,
             parts.append(rbody.strip()[:1500])
     else:
         parts.append("_No prior build records for this repo._")
+    cid = str(spec_meta.get("id") or "").strip()
+    if cid:
+        try:
+            from ctx import bundle as bundle_mod
+            remaining = max(1200, budget - len("\n".join(parts)) - 200)
+            b = bundle_mod.assemble_bundle(root, cid, budget=min(budget, remaining + 4000))
+            extra_items = [
+                it for it in b.get("items", [])
+                if it.get("tier") == "relevant" or it.get("why") == "repository glossary"
+            ]
+            if extra_items:
+                parts += ["", "### Retrieved context (FTS5 & glossary)"]
+                for it in extra_items[:5]:
+                    stale_note = " [STALE]" if it.get("stale") else ""
+                    parts.append(
+                        f"#### {it['title']} (`{it['id']}`, {it['path']}){stale_note} — {it['why']}"
+                    )
+                    found_obj = objects.find(root, it["type"], it["id"])
+                    if found_obj is not None and found_obj[2].strip():
+                        parts.append(found_obj[2].strip()[:1500])
+        except Exception:
+            pass  # bundle enrichment is best-effort; never fail build context assembly
     text = "\n".join(parts)
     if len(text) > budget:
         text = text[:budget] + "\n[context trimmed to fit the prompt budget]"
@@ -999,8 +1021,8 @@ def watch_specs(root: Path, *, build: bool = False, publish: bool = False,
                     skipped.append({"id": meta.get("id"), "reason": reason})
                     continue
             if worker_count > 1:
-                rid = str(repo[1].get("id") or "")
-                build_queues.setdefault(rid, []).append((meta, policy))
+                # Per-worktree locking allows independent specs in the same repo to build concurrently.
+                build_queues.setdefault(str(meta.get("id") or ""), []).append((meta, policy))
                 continue
             from ctx.agent import BuildError, build as build_spec
             from ctx.models import ModelError
@@ -1064,6 +1086,7 @@ def watch_specs(root: Path, *, build: bool = False, publish: bool = False,
                         max_minutes=int(defaults.get("build_minutes") or 240),
                         max_tokens=int(defaults.get("max_tokens_per_build") or 0),
                         max_cost=float(defaults.get("max_cost_per_build_usd") or 0),
+                        parallel_worktree=True,
                     )
                 except (BuildError, ModelError, TimeoutError) as exc:
                     reason = getattr(exc, "reason", "build")

@@ -422,7 +422,8 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
           max_tokens: int | None = None,
           max_cost: float | None = None,
           progress=None,
-          repair_context: str = "") -> dict:
+          repair_context: str = "",
+          parallel_worktree: bool = False) -> dict:
     """Plan and implement one authored feature spec. Raises BuildError.
 
     Progress is written live to a log under the runs folder (and passed to
@@ -452,7 +453,19 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
     base_run = runner or _git_run
     started = time.monotonic()
     deadline = started + max(1, max_minutes) * 60
-    lock = _lock(anchor)
+    # Always guard the branch lock so manual and parallel watch builds for the
+    # same contribution never race or delete each other's started marker.
+    branch_lock = _lock(anchor, branch)
+    if parallel_worktree:
+        lock = branch_lock
+        extra_lock = None
+    else:
+        try:
+            lock = _lock(anchor)
+        except Exception:
+            _unlock(branch_lock)
+            raise
+        extra_lock = branch_lock
     # Every git call Stead makes runs with the checkout's hooks and fsmonitor
     # disabled: checks execute model-written code that could plant either.
     hooks_dir = Path(tempfile.mkdtemp(prefix="stead-no-hooks-"))
@@ -1327,12 +1340,20 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
                     progress_log("done: " + ("merged" if result.get("merged") else
                                      "published" if result.get("published") else "committed"))
                 progress_log.finish(root / result["run_dir"])
-                from ctx import writeback
+                from ctx import events as events_mod, writeback
                 try:
                     record = writeback.record_delivery(root, contribution_ref, result, run_id)
                     result["record"] = record["id"]
                 except writeback.WritebackError:
                     pass
+                try:
+                    events_mod.record_event(
+                        root, "build_finished", target=str(spec.get("id") or contribution_ref),
+                        repo=str(spec.get("repo") or ""),
+                        summary=f"build committed on {branch}",
+                    )
+                except OSError:
+                    pass  # best-effort event log; build already succeeded
                 if result.get("pr_checks_error"):
                     raise PublishedChecksError(
                         f"PR already opened: {result['pr_url']}. "
@@ -1379,6 +1400,8 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
         except (BuildError, OSError):
             pass  # teardown must not mask the real failure
         _unlock(lock)
+        if extra_lock is not None:
+            _unlock(extra_lock)
         shutil.rmtree(hooks_dir, ignore_errors=True)
 
 

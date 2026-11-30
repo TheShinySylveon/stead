@@ -41,6 +41,7 @@ jobs:
       - name: Cockpit JS syntax, unit tests & offline check
         run: |
           node --check ctx/cockpit/state.js
+          node --check ctx/cockpit/palette.js
           node --check ctx/cockpit/views.js
           node --check ctx/cockpit/events.js
           node --test tests/test_cockpit_js.mjs

@@ -21,9 +21,18 @@ class RepairError(Exception):
     pass
 
 
-def fetch_failed_ci_logs(code: Path, branch: str, *, runner=None) -> dict:
-    """Fetch failing GitHub Actions check logs for the PR on ``branch`` (read-only)."""
+def fetch_failed_ci_logs(code: Path, branch: str, *, runner=None,
+                         repo_meta: dict | None = None) -> dict:
+    """Fetch failing CI check logs for the PR/MR on ``branch`` (read-only)."""
     run = safety.safe_runner(runner or _run)
+    if repo_meta is not None:
+        from ctx import forge
+        adapter = forge.adapter_for_repo(repo_meta)
+        if adapter.kind != "github":
+            try:
+                return adapter.fetch_ci_logs(code, branch=branch, runner=run)
+            except (forge.ForgeError, PublishError) as exc:
+                raise RepairError(str(exc)) from exc
     try:
         raw = run(["gh", "pr", "checks", branch, "--json", "name,state,bucket,link"], code)
         checks = json.loads(raw) if raw.strip() else []
@@ -88,7 +97,7 @@ def repair_ci(root: Path, contribution_ref: str, *, push: bool = True,
 
     if progress:
         progress(f"fetching failed CI logs for {branch}")
-    ci_info = fetch_failed_ci_logs(code, branch, runner=runner)
+    ci_info = fetch_failed_ci_logs(code, branch, runner=runner, repo_meta=repo_meta)
     if not ci_info["failed_checks"]:
         return {
             "ok": True,
@@ -117,6 +126,15 @@ def repair_ci(root: Path, contribution_ref: str, *, push: bool = True,
         root, spec["id"], resume=True, publish=push, progress=progress,
         repair_context=repair_ctx,
     )
+    from ctx import events as events_mod
+    try:
+        events_mod.record_event(
+            root, "repair_completed", target=str(spec["id"]),
+            repo=str(spec.get("repo") or ""),
+            summary=f"repaired CI ({', '.join(ci_info['failed_checks'][:3])})",
+        )
+    except OSError:
+        pass  # best-effort event log; repair already completed
     return {
         "ok": True,
         "repaired": True,

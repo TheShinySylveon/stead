@@ -29,6 +29,7 @@ COCKPIT_DIR = PKG_DIR / "cockpit"
 _COCKPIT_INLINES = (
     ("/* INLINE:styles.css */", "styles.css"),
     ("// INLINE:state.js", "state.js"),
+    ("// INLINE:palette.js", "palette.js"),
     ("// INLINE:views.js", "views.js"),
     ("// INLINE:events.js", "events.js"),
 )
@@ -1731,6 +1732,14 @@ def dispatch(root: Path, method: str, path: str, query: dict,
                 project=payload.get("project") or None,
                 mode=payload.get("mode") or "shadow",
             )
+        elif path == "/api/task/cancel":
+            tid = str(payload.get("id") or "").strip()
+            if not tid:
+                raise UiError("task id is required")
+            snap = tasks.cancel(tid)
+            if snap is None:
+                raise UiError("task not found", 404)
+            result = {"ok": True, "task": snap}
         elif path == "/api/run/file":
             result = file_run(root, payload.get("id"), payload.get("title"))
         elif path == "/api/factory/new":
