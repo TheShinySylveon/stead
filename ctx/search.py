@@ -7,9 +7,11 @@ network.
 
 from __future__ import annotations
 
+import re
+import sqlite3
 from pathlib import Path
 
-from ctx import objects
+from ctx import db, objects
 
 SNIPPET_RADIUS = 40
 SNIPPET_MAX = 100
@@ -102,6 +104,58 @@ def search(root: Path, query: str, repo: str | None = None) -> list[dict]:
                 })
     results.sort(key=lambda r: r["path"])
     return results
+
+
+_FTS_TOKEN_RE = re.compile(r"[A-Za-z0-9_]+")
+
+
+def fts_search(root: Path, query: str, *, repo: str | None = None,
+               limit: int = 20) -> list[dict]:
+    """BM25-ranked FTS5 search over ``state.db`` ``objects_fts``.
+
+    Falls back to ``search()`` if ``state.db`` or ``objects_fts`` is unavailable.
+    """
+    tokens = _FTS_TOKEN_RE.findall(query or "")
+    if not tokens:
+        return []
+    if not db.db_path(root).is_file():
+        return search(root, query, repo=repo)[:limit]
+    match_expr = " OR ".join(f'"{tok}"' for tok in tokens[:12])
+    conn = db.connect(root)
+    try:
+        rows = conn.execute(
+            "SELECT f.id, f.type, f.title, f.path, f.repo, o.visibility, o.updated, "
+            "bm25(objects_fts) AS rank "
+            "FROM objects_fts f "
+            "LEFT JOIN objects o ON o.path = f.path "
+            "WHERE objects_fts MATCH ? "
+            "ORDER BY rank ASC LIMIT ?",
+            (match_expr, max(1, int(limit)) * 3),
+        ).fetchall()
+    except sqlite3.Error:
+        return search(root, query, repo=repo)[:limit]
+    finally:
+        conn.close()
+    out: list[dict] = []
+    for row in rows:
+        if repo:
+            r_field = str(row["repo"] or "")
+            if row["type"] == "repo" and row["id"] != repo:
+                continue
+            if row["type"] != "repo" and repo not in r_field.split(","):
+                continue
+        out.append({
+            "id": str(row["id"]),
+            "type": str(row["type"]),
+            "title": str(row["title"]),
+            "path": str(row["path"]),
+            "visibility": str(row["visibility"] or "private"),
+            "updated": str(row["updated"] or ""),
+            "rank": float(row["rank"]),
+        })
+        if len(out) >= limit:
+            break
+    return out
 
 
 def render(results: list[dict], query: str) -> str:

@@ -120,6 +120,26 @@ def init_db(root: Path, *, reset: bool = False) -> dict[str, int]:
             conn.execute("DELETE FROM repos")
             conn.execute("DELETE FROM contributions")
             conn.execute("DELETE FROM evals")
+            # Ensure unified objects + FTS5 tables exist when preserving an older state.db.
+            conn.execute(
+                "CREATE TABLE IF NOT EXISTS objects ("
+                "id TEXT NOT NULL, type TEXT NOT NULL, title TEXT NOT NULL, "
+                "repo TEXT NOT NULL DEFAULT '', project TEXT NOT NULL DEFAULT '', "
+                "visibility TEXT NOT NULL DEFAULT 'private', status TEXT NOT NULL DEFAULT '', "
+                "updated TEXT NOT NULL DEFAULT '', path TEXT NOT NULL PRIMARY KEY, "
+                "body TEXT NOT NULL DEFAULT '')"
+            )
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_objects_type ON objects(type)")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_objects_repo ON objects(repo)")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_objects_project ON objects(project)")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_objects_updated ON objects(updated)")
+            conn.execute(
+                "CREATE VIRTUAL TABLE IF NOT EXISTS objects_fts USING fts5("
+                "id UNINDEXED, type UNINDEXED, title, body, "
+                "repo UNINDEXED, project UNINDEXED, path UNINDEXED)"
+            )
+            conn.execute("DELETE FROM objects")
+            conn.execute("DELETE FROM objects_fts")
         today = date.today().isoformat()
 
         # Seed prompt versions from factories/*/prompts/v*.md. For a fresh
@@ -189,11 +209,49 @@ def init_db(root: Path, *, reset: bool = False) -> dict[str, int]:
             )
             n_evals += 1
 
+        # Re-index all context/* markdown objects into unified objects + objects_fts.
+        n_objects = reindex_objects(conn, root, today)
+
         conn.commit()
         return {"tasks": n_tasks, "evals": n_evals, "prompt_versions": n_prompts,
-                "repos": gh_counts["repos"], "contributions": gh_counts["contributions"]}
+                "repos": gh_counts["repos"], "contributions": gh_counts["contributions"],
+                "objects": n_objects}
     finally:
         conn.close()
+
+
+def reindex_objects(conn, root: Path, today: str | None = None) -> int:
+    """Populate the unified ``objects`` and ``objects_fts`` tables from markdown."""
+    today = today or date.today().isoformat()
+    count = 0
+    for otype in objects.TYPE_DIRS:
+        default_vis = "public" if otype in ("repo", "contribution") else "private"
+        for path, meta, body in objects.iter_objects(root, otype):
+            oid = str(meta.get("id") or path.stem)
+            title = str(meta.get("title") or oid)
+            repo_val = meta.get("repo") or ""
+            if isinstance(repo_val, list):
+                repo_str = ",".join(str(v).strip() for v in repo_val if v)
+            else:
+                repo_str = str(repo_val).strip()
+            proj_str = str(meta.get("project") or "").strip()
+            vis = str(meta.get("visibility") or default_vis).strip().lower()
+            status = str(meta.get("status") or meta.get("state") or "").strip()
+            updated = str(meta.get("updated") or today).strip()
+            rel = path.relative_to(root).as_posix()
+            conn.execute(
+                "INSERT OR REPLACE INTO objects "
+                "(id, type, title, repo, project, visibility, status, updated, path, body) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (oid, otype, title, repo_str, proj_str, vis, status, updated, rel, body),
+            )
+            conn.execute(
+                "INSERT INTO objects_fts (id, type, title, body, repo, project, path) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (oid, otype, title, body, repo_str, proj_str, rel),
+            )
+            count += 1
+    return count
 
 
 def index_new_factory(root: Path, name: str) -> None:

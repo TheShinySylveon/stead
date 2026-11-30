@@ -487,6 +487,7 @@ function renderRepos() {
       <div style="margin-top:8px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
         ${buttons}
         ${approveAndBuildBtn}
+        <button type="button" class="quiet" data-preview-bundle="${esc(c.act_id)}">Bundle</button>
         <span class="activity" data-activity="${esc(c.act_id)}">${esc(actText)}</span>
         ${String(c.url || "").startsWith("https://") ? `<a href="${esc(c.url)}" target="_blank" rel="noopener">GitHub</a>` : ""}
       </div>
@@ -1115,6 +1116,17 @@ function renderSettings() {
         <button type="button" class="danger" data-gc-apply>Prune old runs</button>
       </div>
       <div class="meta" id="gc-result" style="margin-top:8px"></div>
+    </div>
+    <div class="section-title">Quarterly history compaction</div>
+    <div class="panel" style="padding:14px 16px;margin-bottom:16px">
+      <strong>Compact event log into quarterly summary</strong>
+      <p class="meta">Summarizes public events from <code>history/events.jsonl</code> into <code>history/YYYY-QN.md</code>. Preview is dry-run.</p>
+      <div class="inline fields" style="margin:0">
+        ${field("Quarter", `<input type="text" id="compact-quarter" placeholder="2026-Q4" value="2026-Q4" style="width:7em">`)}
+        <button type="button" class="quiet" data-compact-preview>Preview summary</button>
+        <button type="button" class="quiet" data-compact-apply>Write summary</button>
+      </div>
+      <div class="meta" id="compact-result" style="margin-top:8px"></div>
     </div>
     <div class="panel danger-zone" style="padding:14px 16px;margin-bottom:16px">
       <strong>Danger zone</strong>

@@ -1,0 +1,171 @@
+"""Budgeted two-tier context bundle builder (`stead context bundle`).
+
+Assembles a bounded, provenance-tagged context slice for one contribution:
+- Tier 1 (mandatory): the target spec, its repo conventions/notes, and any
+  glossary document. Fails loudly with ``BundleOverflowError`` if mandatory
+  material does not fit ``budget`` (never silently truncates mandatory context).
+- Tier 2 (relevant): FTS5 + recency ranked related documents, decisions, and
+  prior build records, filtered by visibility so private notes never leak into
+  public/OSS bundles unless ``include_private=True``.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from ctx import objects, search
+
+DEFAULT_BUDGET = 12000
+
+
+class BundleError(Exception):
+    pass
+
+
+class BundleOverflowError(BundleError):
+    pass
+
+
+def _render_item(item: dict) -> str:
+    return (
+        f"## [{item['tier'].upper()}] {item['title']} ({item['type']})\n"
+        f"- id: `{item['id']}` · path: `{item['path']}` · visibility: `{item['visibility']}` · why: {item['why']}\n\n"
+        f"{item['text'].strip()}\n"
+    )
+
+
+def assemble_bundle(root: Path, contribution_ref: str, *,
+                    budget: int = DEFAULT_BUDGET,
+                    include_private: bool = False) -> dict:
+    """Build a budgeted, provenance-tagged context bundle for ``contribution_ref``."""
+    if budget < 200:
+        raise BundleError("budget must be at least 200 characters")
+    found = objects.find(root, "contribution", contribution_ref)
+    if found is None:
+        raise BundleError(f"contribution not found: {contribution_ref}")
+    cpath, cmeta, cbody = found
+    cid = str(cmeta.get("id") or cpath.stem)
+    repo_id = str(cmeta.get("repo") or "").strip()
+    repo_found = objects.find(root, "repo", repo_id) if repo_id else None
+
+    mandatory: list[dict] = [{
+        "id": cid,
+        "type": "contribution",
+        "title": str(cmeta.get("title") or cid),
+        "path": cpath.relative_to(root).as_posix(),
+        "visibility": str(cmeta.get("visibility") or "public"),
+        "tier": "mandatory",
+        "why": "target contribution spec",
+        "text": cbody or str(cmeta.get("title") or ""),
+    }]
+
+    repo_kind = "oss"
+    if repo_found is not None:
+        rpath, rmeta, rbody = repo_found
+        repo_kind = str(rmeta.get("kind") or "oss").lower()
+        repo_text = "\n".join(p for p in [str(rmeta.get("notes") or "").strip(), rbody.strip()] if p)
+        if repo_text:
+            mandatory.append({
+                "id": str(rmeta.get("id") or rpath.stem),
+                "type": "repo",
+                "title": str(rmeta.get("title") or repo_id),
+                "path": rpath.relative_to(root).as_posix(),
+                "visibility": "public",
+                "tier": "mandatory",
+                "why": "linked repository conventions and notes",
+                "text": repo_text,
+            })
+
+    allow_private = bool(include_private) or repo_kind == "own"
+
+    # Glossary documents linked to this repo are mandatory when present and visible.
+    for dpath, dmeta, dbody in objects.iter_objects(root, "document"):
+        tags = [str(t).lower() for t in (dmeta.get("tags") or [])]
+        title_l = str(dmeta.get("title") or "").lower()
+        if "glossary" not in tags and "glossary" not in title_l:
+            continue
+        if repo_id and str(dmeta.get("repo") or "").strip() not in ("", repo_id):
+            continue
+        vis = str(dmeta.get("visibility") or "private").lower()
+        if vis != "public" and not allow_private:
+            continue
+        mandatory.append({
+            "id": str(dmeta.get("id") or dpath.stem),
+            "type": "document",
+            "title": str(dmeta.get("title") or dpath.stem),
+            "path": dpath.relative_to(root).as_posix(),
+            "visibility": vis,
+            "tier": "mandatory",
+            "why": "repository glossary",
+            "text": dbody,
+        })
+
+    rendered_mandatory = [_render_item(item) for item in mandatory]
+    mandatory_chars = sum(len(chunk) for chunk in rendered_mandatory)
+    if mandatory_chars > budget:
+        raise BundleOverflowError(
+            f"mandatory context ({mandatory_chars} chars) exceeds budget ({budget} chars). "
+            "Raise --budget or trim the spec."
+        )
+
+    used_chars = mandatory_chars
+    seen_ids = {item["id"] for item in mandatory}
+    relevant: list[dict] = []
+    rendered_relevant: list[str] = []
+
+    query_text = f"{cmeta.get('title') or ''} {cbody[:400]}"
+    hits = search.fts_search(root, query_text, repo=repo_id or None, limit=25)
+    for hit in hits:
+        hid = hit["id"]
+        if hid in seen_ids:
+            continue
+        vis = str(hit.get("visibility") or "private").lower()
+        if vis != "public" and not allow_private:
+            continue
+        obj = objects.find(root, hit["type"], hid)
+        if obj is None:
+            continue
+        opath, ometa, obody = obj
+        item = {
+            "id": hid,
+            "type": hit["type"],
+            "title": str(ometa.get("title") or hid),
+            "path": opath.relative_to(root).as_posix(),
+            "visibility": vis,
+            "tier": "relevant",
+            "why": f"FTS5 match (updated {ometa.get('updated') or 'unknown'})",
+            "text": obody[:2000],
+        }
+        rendered = _render_item(item)
+        if used_chars + len(rendered) > budget:
+            continue
+        seen_ids.add(hid)
+        relevant.append(item)
+        rendered_relevant.append(rendered)
+        used_chars += len(rendered)
+
+    all_items = [
+        {
+            "id": item["id"],
+            "type": item["type"],
+            "title": item["title"],
+            "path": item["path"],
+            "visibility": item["visibility"],
+            "tier": item["tier"],
+            "why": item["why"],
+            "chars": len(chunk),
+        }
+        for item, chunk in zip(mandatory + relevant, rendered_mandatory + rendered_relevant)
+    ]
+    markdown = "\n---\n\n".join(rendered_mandatory + rendered_relevant)
+    return {
+        "ok": True,
+        "contribution": cid,
+        "repo": repo_id,
+        "budget": budget,
+        "used_chars": used_chars,
+        "mandatory_count": len(mandatory),
+        "relevant_count": len(relevant),
+        "items": all_items,
+        "markdown": markdown,
+    }

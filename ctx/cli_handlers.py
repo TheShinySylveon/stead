@@ -170,6 +170,39 @@ def _handle_eval(args, root: Path) -> int:
 
 
 def _handle_context(args, root: Path) -> int:
+    if args.sub == "bundle":
+        from ctx.bundle import BundleError, assemble_bundle
+        try:
+            res = assemble_bundle(
+                root, args.contribution,
+                budget=int(args.budget),
+                include_private=bool(args.include_private),
+            )
+        except BundleError as exc:
+            raise SystemExit(str(exc)) from exc
+        if args.json:
+            print(json.dumps(res, indent=2))
+        else:
+            print(res["markdown"])
+        return 0
+    if args.sub == "compact":
+        from ctx.events import EventError, compact_quarter
+        try:
+            res = compact_quarter(
+                root, args.quarter,
+                dry_run=not bool(args.apply),
+                include_private=bool(args.include_private),
+            )
+        except EventError as exc:
+            raise SystemExit(str(exc)) from exc
+        if args.json:
+            print(json.dumps(res, indent=2))
+        else:
+            verb = "preview" if res["dry_run"] else "wrote"
+            print(f"{verb} {res['path']} ({res['event_count']} event(s))")
+            if res["dry_run"]:
+                print(res["markdown"])
+        return 0
     if args.sub == "search":
         from ctx import search
         try:

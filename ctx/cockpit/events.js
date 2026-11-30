@@ -715,6 +715,50 @@ document.body.addEventListener("click", async (event) => {
     } catch (err) { toast(err.message); }
     return;
   }
+  const previewBundleBtn = event.target.closest("[data-preview-bundle]");
+  if (previewBundleBtn) {
+    const cid = previewBundleBtn.dataset.previewBundle;
+    try {
+      previewBundleBtn.disabled = true;
+      const res = await api("/api/context/bundle?contribution=" + encodeURIComponent(cid));
+      await confirmDialog({
+        title: `Context bundle (${res.used_chars}/${res.budget} chars)`,
+        message: `${res.mandatory_count} mandatory, ${res.relevant_count} relevant item(s): `
+          + (res.items || []).map(i => `${i.id} [${i.tier}]`).join(", "),
+        confirmLabel: "Close",
+      });
+    } catch (err) { toast(err.message); }
+    finally { previewBundleBtn.disabled = false; }
+    return;
+  }
+  const compactPrev = event.target.closest("[data-compact-preview]");
+  const compactApply = event.target.closest("[data-compact-apply]");
+  if (compactPrev || compactApply) {
+    const quarter = (document.getElementById("compact-quarter")?.value ?? "").trim();
+    const dryRun = Boolean(compactPrev);
+    if (!dryRun) {
+      if (!(await confirmDialog({
+        title: "Write quarterly history summary?",
+        message: `Compact ${quarter} events from history/events.jsonl into history/${quarter}.md?`,
+        confirmLabel: "Write summary",
+      }))) return;
+    }
+    const btn = compactPrev || compactApply;
+    try {
+      btn.disabled = true;
+      const res = await api("/api/context/compact", {
+        method: "POST",
+        body: JSON.stringify({quarter, dry_run: dryRun, confirm: !dryRun}),
+      });
+      const verb = dryRun ? "Previewed" : "Wrote";
+      const msg = `${verb} ${res.path} (${res.event_count} event(s)).`;
+      const out = document.getElementById("compact-result");
+      if (out) out.textContent = msg;
+      toast(msg);
+    } catch (err) { toast(err.message); }
+    finally { btn.disabled = false; }
+    return;
+  }
   const gcPrev = event.target.closest("[data-gc-preview]");
   const gcApply = event.target.closest("[data-gc-apply]");
   if (gcPrev || gcApply) {
