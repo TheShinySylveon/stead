@@ -131,3 +131,21 @@ test("formatTaskMetrics and formatBytes format telemetry cleanly", () => {
   assert.match(m, /1,500|1\.5k|1500/);
   assert.match(m, /\$0\.01/);
 });
+
+test("schedulePaletteSearch handles array response from /api/search", async () => {
+  const ctx = loadCockpit();
+  let rendered = 0;
+  vm.runInContext(`
+    state.paletteQ = "cache";
+    api = async () => [{ id: "doc-9", type: "document", title: "Cache Guide", snippet: "LRU cache details" }];
+    renderPaletteList = () => { globalThis.__rendered = (globalThis.__rendered || 0) + 1; };
+    setTimeout = (fn) => { fn(); return 1; };
+    clearTimeout = () => {};
+  `, ctx);
+  ctx.schedulePaletteSearch("cache");
+  await new Promise(r => setImmediate(r));
+  rendered = vm.runInContext("globalThis.__rendered || 0", ctx);
+  const hitsLen = vm.runInContext("(state._paletteFtsHits || []).length", ctx);
+  assert.equal(rendered, 1);
+  assert.equal(hitsLen, 1);
+});

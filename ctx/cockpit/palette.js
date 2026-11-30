@@ -101,7 +101,8 @@ function schedulePaletteSearch(query) {
     try {
       const res = await api("/api/search?q=" + encodeURIComponent(q));
       if (seq !== _paletteSearchSeq || String(state.paletteQ || "").trim() !== q) return;
-      state._paletteFtsHits = Array.isArray(res && res.results) ? res.results.slice(0, 6) : [];
+      const rows = Array.isArray(res) ? res : (Array.isArray(res && res.results) ? res.results : []);
+      state._paletteFtsHits = rows.slice(0, 6);
       renderPaletteList();
     } catch {
       // Offline or transient error: keep instant local matches.
