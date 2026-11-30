@@ -63,9 +63,11 @@ class ParallelWatchTests(unittest.TestCase):
                 cpath, cmeta, _cbody = objects.find(root, "contribution", cid)
                 cmeta["tags"] = ["feature-spec"]
                 body = (
-                    f"Implement feature {idx}.\n\n"
-                    "## Acceptance criteria\n- [ ] works\n\n"
-                    "## Plan\n1. Edit app.py\n"
+                    f"Implement feature {idx} for repository {name} so that callers receive "
+                    "deterministic JSON output with clear error handling, full test coverage, "
+                    "and zero regressions across existing commands and cockpit views.\n\n"
+                    "## Acceptance criteria\n- [ ] works cleanly and passes tests\n\n"
+                    "## Plan\n1. Edit app.py and add a unit test\n"
                 )
                 cpath.write_text(frontmatter.dumps(cmeta, body), encoding="utf-8")
                 spec.approve(root, cid)
