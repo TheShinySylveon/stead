@@ -243,19 +243,15 @@ def cmd_status(root: Path, project: str) -> int:
 def cmd_run_log(root: Path, factory_name: str, task_ref: str, prompt_version: str,
                 output: str | None = None, verdict: str = "pending",
                 project: str | None = None, mode: str = "shadow") -> int:
-    db.require_db(root)
-    conn = db.connect(root)
     try:
-        cur = conn.execute(
-            "INSERT INTO runs (factory, task_ref, project, prompt_version, mode, output, verdict, created) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-            (factory_name, task_ref, project, prompt_version, mode, output, verdict, db.utcnow()))
-        conn.commit()
-        run_id = cur.lastrowid
-    finally:
-        conn.close()
-    print(f"logged run {run_id}: {factory_name} task={task_ref} "
-          f"prompt={prompt_version} verdict={verdict}")
+        rec = _commands.log_run(
+            root, factory_name, task_ref, prompt_version,
+            output=output, verdict=verdict, project=project, mode=mode,
+        )
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from exc
+    print(f"logged run {rec['id']}: {rec['factory']} task={rec['task']} "
+          f"prompt={rec['prompt_version']} verdict={rec['verdict']}")
     return 0
 
 

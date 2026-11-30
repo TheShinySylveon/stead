@@ -657,31 +657,14 @@ def sync_github(root: Path, offline: bool = False, *, repos: list[str] | None = 
 def log_run(root: Path, factory_name: str, task_ref: str, prompt_version: str,
             *, output: str | None = None, verdict: str = "pending",
             project: str | None = None, mode: str = "shadow") -> dict:
-    factory_name = (factory_name or "").strip()
-    task_ref = (task_ref or "").strip()
-    prompt_version = (prompt_version or "").strip()
-    if not factory_name or not task_ref or not prompt_version:
-        raise UiError("factory, task, and prompt version are required")
-    mode = (mode or "shadow").strip()
-    if mode not in ("shadow", "live"):
-        raise UiError(f"invalid mode: {mode!r}")
-    verdict = (verdict or "pending").strip()
-    if verdict not in ("pending", "approved", "rejected", "pass", "fail"):
-        raise UiError(f"invalid verdict: {verdict!r}")
-    db.require_db(root)
-    conn = db.connect(root)
+    from ctx import commands
     try:
-        cur = conn.execute(
-            "INSERT INTO runs (factory, task_ref, project, prompt_version, mode, output, verdict, created) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-            (factory_name, task_ref, (project or None), prompt_version, mode,
-             (output if output else None), verdict, db.utcnow()))
-        conn.commit()
-        run_id = cur.lastrowid
-    finally:
-        conn.close()
-    return {"ok": True, "id": run_id, "factory": factory_name, "task": task_ref,
-            "prompt_version": prompt_version, "verdict": verdict, "mode": mode}
+        return commands.log_run(
+            root, factory_name, task_ref, prompt_version,
+            output=output, verdict=verdict, project=project, mode=mode,
+        )
+    except ValueError as exc:
+        raise UiError(str(exc)) from exc
 
 
 def file_run(root: Path, run_id: object, title: str | None = None) -> dict:
@@ -1753,25 +1736,32 @@ def dispatch(root: Path, method: str, path: str, query: dict,
             result = wiki_action(root, payload.get("action") or "", payload)
         elif path == "/api/spec/approve":
             contribution = payload.get("contribution") or ""
-            result = approve_spec(root, contribution)
-            if payload.get("build"):
+            want_build = bool(payload.get("build"))
+            if want_build:
                 if payload.get("publish") or payload.get("merge"):
                     _require_confirm(payload, "build publish/merge")
                     _refuse_shared_remote(root)
-                pub_opt = payload["publish"] if "publish" in payload else None
-                started = build_task(
-                    root, contribution,
+                build_opts = (
                     _opt_int(payload, "max_minutes"),
                     _opt_int(payload, "max_tokens"),
                     _opt_float(payload, "max_cost"),
-                    _opt_int(payload, "max_steps"), tasks,
+                    _opt_int(payload, "max_steps"),
+                    _opt_int(payload, "wait_minutes"),
+                    _opt_int(payload, "repair_rounds"),
+                )
+            result = approve_spec(root, contribution)
+            if want_build:
+                pub_opt = payload["publish"] if "publish" in payload else None
+                started = build_task(
+                    root, contribution,
+                    build_opts[0], build_opts[1], build_opts[2], build_opts[3], tasks,
                     resume=bool(payload.get("resume")),
                     retry=bool(payload.get("retry")),
                     publish=pub_opt,
                     merge=bool(payload.get("merge")),
                     wait=bool(payload.get("wait")),
-                    wait_minutes=_opt_int(payload, "wait_minutes"),
-                    repair_rounds=_opt_int(payload, "repair_rounds"),
+                    wait_minutes=build_opts[4],
+                    repair_rounds=build_opts[5],
                 )
                 result = {**result, **started}
         elif path == "/api/spec/acceptance":

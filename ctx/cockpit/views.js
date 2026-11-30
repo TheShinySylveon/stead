@@ -848,7 +848,9 @@ function renderFactories() {
         <div class="inline">
           <select name="factory" aria-label="Factory for manual run">${factories.map(f => `<option value="${esc(f.name)}">${esc(f.name)}</option>`).join("")}</select>
           <input type="text" name="task" placeholder="task or contribution ref" required aria-label="Task reference">
+          <select name="project" aria-label="Project for manual run"><option value="">No project</option>${state.snap.projects.map(p => `<option value="${esc(p.id)}">${esc(p.title)}</option>`).join("")}</select>
           <input type="text" name="prompt_version" placeholder="v1" value="v1" required style="width:6em" aria-label="Prompt version">
+          <select name="mode" aria-label="Run mode"><option value="shadow">shadow</option><option value="live">live</option></select>
           <select name="verdict" aria-label="Run verdict"><option value="pending">pending</option><option value="approved">approved</option><option value="rejected">rejected</option><option value="pass">pass</option><option value="fail">fail</option></select>
         </div>
         <textarea name="output" rows="2" placeholder="Optional run output text" aria-label="Run output"></textarea>

@@ -717,9 +717,19 @@ document.body.addEventListener("click", async (event) => {
   }
   const pubStead = event.target.closest("[data-publish-stead]");
   if (pubStead) {
+    const dir = await promptDialog({
+      title: "Publish .stead/ context",
+      message: "Optional target directory (leave blank to export into the repo's code_path/.stead/).",
+      placeholder: "Optional target directory",
+      confirmLabel: "Publish",
+      allowEmpty: true,
+    });
+    if (dir === null) return;
     try {
       pubStead.disabled = true;
-      const result = await api("/api/context/publish", {method: "POST", body: JSON.stringify({repo: pubStead.dataset.publishStead})});
+      const body = {repo: pubStead.dataset.publishStead};
+      if (dir.trim()) body.dir = dir.trim();
+      const result = await api("/api/context/publish", {method: "POST", body: JSON.stringify(body)});
       toast(`Published .stead/ (${result.specs} specs, ${result.docs} docs)`);
     } catch (err) { toast(err.message); }
     finally { pubStead.disabled = false; }

@@ -72,6 +72,7 @@ class RbacAndHeadersTests(unittest.TestCase):
         self.assertIn("/api/factory/delete", ui_server.ADMIN_ONLY_PATHS)
         self.assertIn("/api/prompt/promote", ui_server.ADMIN_ONLY_PATHS)
         self.assertIn("/api/spec/draft", ui_server.ADMIN_ONLY_PATHS)
+        self.assertIn("/api/spec/draft-all", ui_server.ADMIN_ONLY_PATHS)
         self.assertIn("/api/review", ui_server.ADMIN_ONLY_PATHS)
         self.assertIn("/api/context/publish", ui_server.ADMIN_ONLY_PATHS)
         self.assertIn("/api/schedule", ui_server.ADMIN_ONLY_PATHS)
@@ -80,7 +81,10 @@ class RbacAndHeadersTests(unittest.TestCase):
 
         self.assertIsNotNone(ui_server.check_permission("editor", "POST", "/api/model/add"))
         self.assertIsNotNone(ui_server.check_permission("editor", "POST", "/api/factory/new"))
+        self.assertIsNotNone(ui_server.check_permission("editor", "POST", "/api/spec/draft"))
+        self.assertIsNotNone(ui_server.check_permission("editor", "POST", "/api/spec/draft-all"))
         self.assertIsNone(ui_server.check_permission("admin", "POST", "/api/model/add"))
+        self.assertIsNone(ui_server.check_permission("admin", "POST", "/api/spec/draft-all"))
 
     def test_http_security_headers_sent(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -138,7 +142,31 @@ class Phase0ParityTests(unittest.TestCase):
 
         html = ui.render_page()
         self.assertIn('id="log-run"', html)
+        self.assertIn('name="project"', html)
+        self.assertIn('name="mode"', html)
         self.assertIn("/api/run/log", html)
+
+    def test_spec_approve_rejects_invalid_build_before_approving(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            db.init_db(root)
+            with patch.object(ui, "approve_spec") as m_app:
+                status, _body, _ctype = ui.dispatch(
+                    root, "POST", "/api/spec/approve", {},
+                    payload={"contribution": "contribution-demo-1", "build": True, "publish": True},
+                    token_ok=True,
+                )
+            self.assertEqual(status, 400)
+            m_app.assert_not_called()
+
+            with patch.object(ui, "approve_spec") as m_app:
+                status, _body, _ctype = ui.dispatch(
+                    root, "POST", "/api/spec/approve", {},
+                    payload={"contribution": "contribution-demo-1", "build": True, "max_steps": "bad"},
+                    token_ok=True,
+                )
+            self.assertEqual(status, 400)
+            m_app.assert_not_called()
 
     def test_context_publish_accepts_custom_dir(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

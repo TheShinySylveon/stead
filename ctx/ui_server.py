@@ -105,6 +105,7 @@ ADMIN_ONLY_PATHS = frozenset({
     "/api/eval/judge",
     "/api/eval/replay",
     "/api/spec/draft",
+    "/api/spec/draft-all",
     "/api/review",
     "/api/build/lock/remove",
     "/api/context/publish",

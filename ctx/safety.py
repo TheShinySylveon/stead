@@ -546,6 +546,7 @@ def _docker_command(code: Path, command: str, image: str, repo_meta: dict,
                             if common.is_dir() and common != gitdir:
                                 argv += ["-v", f"{common}:{common}:ro"]
                         except OSError:
+                            # ignore unreadable commondir; /src/.git and worktree gitdir are already mounted
                             pass
     argv += ["-w", "/src", image, "sh", "-lc", command]
     return argv
