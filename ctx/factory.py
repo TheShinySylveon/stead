@@ -26,6 +26,23 @@ def branch_for(spec: dict) -> str:
     return f"stead/{number}-{slug}" if number else f"stead/{slug}"
 
 
+def _bundled_factories_source(pkg_dir: Path | None = None) -> Path | None:
+    """Locate shipped factory definitions in a git checkout or installed wheel."""
+    here = (pkg_dir or Path(__file__).resolve().parent)
+    candidates = (
+        here.parent / "factories",
+        here / "_bundled_factories",
+    )
+    for candidate in candidates:
+        if candidate.is_dir() and any(
+            (child / "FACTORY.md").is_file()
+            for child in candidate.iterdir()
+            if child.is_dir()
+        ):
+            return candidate
+    return None
+
+
 def seed_builtin_factories(root: Path) -> int:
     """Copy the built-in factory *definitions* into a fresh store.
 
@@ -35,8 +52,8 @@ def seed_builtin_factories(root: Path) -> int:
     from the package's bundled ``factories/``, never the ``runs/`` or
     ``results/`` data, and never overwrites a factory that already exists.
     """
-    source = Path(__file__).resolve().parent.parent / "factories"
-    if not source.is_dir():
+    source = _bundled_factories_source()
+    if source is None:
         return 0
     dest = root / "factories"
     try:
@@ -48,7 +65,9 @@ def seed_builtin_factories(root: Path) -> int:
     seeded = 0
     dest.mkdir(parents=True, exist_ok=True)
     for fdir in sorted(source.iterdir()):
-        if not fdir.is_dir() or (dest / fdir.name).exists():
+        if not fdir.is_dir() or not (fdir / "FACTORY.md").is_file():
+            continue
+        if (dest / fdir.name).exists():
             continue
         shutil.copytree(fdir, dest / fdir.name,
                         ignore=shutil.ignore_patterns("runs", "results"))
