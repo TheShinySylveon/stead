@@ -540,7 +540,8 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
                            if line}
         branch_tracked = _tracked_files(run, code)
         git_before = safety.git_state_snapshot(code)
-        require_tests = safety.truthy(repo_meta.get("require_tests", "true"))
+        spec_only = reach == "spec"
+        require_tests = (not spec_only) and safety.truthy(repo_meta.get("require_tests", "true"))
         if checks and not ghost and require_tests:
             # (a) The base alone must pass before the model runs: a pre-existing
             # red suite cannot satisfy "fails before", and it is a harness
@@ -657,7 +658,7 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
                 raise BuildError(str(exc), reason="gate") from exc
             if not exec_changed and not exec_deleted:
                 raise BuildError("pluggable CLI executor made no file changes", reason="build")
-            req_tests = str(repo_meta.get("require_tests", "true")).strip().lower() != "false"
+            req_tests = (not spec_only) and str(repo_meta.get("require_tests", "true")).strip().lower() != "false"
             test_files = [p for p in exec_changed if safety.is_test_path(p)]
             if req_tests and criteria and not ghost and not test_files:
                 raise BuildError(
@@ -1130,7 +1131,7 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
                 if not changed and not ghost:
                     raise BuildError("the model finished without changing a file",
                                      reason="protocol")
-                if criteria and not ghost and safety.truthy(repo_meta.get("require_tests", "true")):
+                if criteria and not ghost and require_tests:
                     touched_tests = [p for p in files if safety.is_test_path(p)]
                     if not touched_tests:
                         no_test += 1
