@@ -143,10 +143,21 @@ all Phase 3–5 code roadmap items have now shipped on `main`:
 - **Pluggable sandboxed CLI executor** (`executor: cli` + `executor_command` behind mandatory Docker/host-trust gate and post-diff containment checks) — **shipped** (#54, PR #222).
 - **`.stead/` public context publish & global chronological timeline** (manifest-pruned public export, symlink guards, cross-context timeline with filters & JSON export) — **shipped** (#65, PR #225).
 
+- **Post-Phase 5 roadmap (Phases 0–5, PRs #254–#262)** — **shipped**:
+  - Local hardening & parity (atomic `0o600` config writes, Docker worktree `.git` mounts, CSP/`X-Frame-Options`, CLI ↔ GUI parity) (#254).
+  - Live SSE task streaming, structured step/token/cost metrics, SQLite `background_tasks` persistence, and `stead run tasks` (#235, PR #255).
+  - Run-log garbage collection (`stead gc`) and offline scheduled job health tracking (`stead schedule status`) (#236, #237, PR #256).
+  - CI failure repair (`stead repair`), check auto-detection (`--detect-checks`), post-merge branch cleanup, HTTP 5xx retry, and Anthropic `max_tokens`/prompt caching (#257).
+  - Universal `observe / spec / build / deliver` autonomy ladder with enforced docs-only `spec` rung (#258).
+  - Full-object SQLite FTS5 index, budgeted two-tier `stead context bundle`, and append-only `history/events.jsonl` + `stead context compact` (#259).
+  - Simplified vs. Advanced cockpit mode (`stead settings ui`), GFM tables/strikethrough, and Node JS cockpit tests in CI (#260).
+  - Pluggable `ForgeAdapter` (GitHub, GitLab, LocalGit) and parallel cross-repo `factory watch --workers N` (#238, PR #261).
+  - Shared-server end-to-end RBAC/session-revocation tests, SSRF metadata guard, and `checks_isolation: vm` (`--runtime runsc` / `checks_runtime`) (#262).
+
 Remaining open roadmap items:
 - **External developer Alpha pilot** — issue #197 (human pilot).
 - **Ongoing dogfooding ledger** — issue #58 ([Dogfood](dogfood.md)).
-- **Post-Alpha operator & cockpit backlog** — issues #235 (live token/cost/step streaming), #236 (`stead gc` run-log retention), #237 (scheduled job health), and #238 (pluggable forge adapter boundary).
+- **Model readiness self-test** — issue #241 (`stead model bench` ledger & comparison).
 
 ## Rule
 

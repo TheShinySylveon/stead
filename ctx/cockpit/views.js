@@ -1192,10 +1192,27 @@ const RENDER = {
   improvements: renderImprovements,
   factories: renderFactories, settings: renderSettings,
 };
+function renderWelcomeNextSteps(projectTitle) {
+  return `<div class="welcome" id="welcome-next-steps">
+    <h2>Workspace ready</h2>
+    <p><strong>${esc(projectTitle || "Your project")}</strong> is saved as plain Markdown. Everything works offline with no model required.</p>
+    <ol class="stack" style="padding-left:20px;margin:12px 0">
+      <li><strong>Step 1 — Workspace created ✓</strong> <span class="meta">Markdown files and local SQLite index initialized.</span></li>
+      <li><strong>Step 2 — Link a local repo &amp; checks</strong> <span class="meta">Optional: open Repos to set <code>code_path</code> and run Detect checks.</span></li>
+      <li><strong>Step 3 — Configure a model profile</strong> <span class="meta">Optional: open Settings → Model only when you want AI drafting or builds.</span></li>
+    </ol>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">
+      <button type="button" class="primary" id="welcome-continue">Open cockpit</button>
+      <button type="button" id="welcome-go-repos">Link repo &amp; checks</button>
+      <button type="button" id="welcome-go-settings">Configure model</button>
+    </div>
+  </div>`;
+}
 function renderWelcome() {
   return `<div class="welcome">
     <h2>Welcome to Stead</h2>
     <p>Create your first project to set up this workspace. Everything is saved as plain Markdown files you own.</p>
+    <p class="meta"><strong>3-step setup:</strong> 1. Create workspace → 2. Link repo &amp; checks (optional) → 3. Configure model (optional)</p>
     <form class="stack" id="welcome">
       ${field("Project title", `<input type="text" name="title" placeholder="e.g. My App" required autofocus>`)}
       ${field("GitHub URL <span class=\"meta\">optional</span>", `<input type="text" name="url" placeholder="https://github.com/owner/name">`)}

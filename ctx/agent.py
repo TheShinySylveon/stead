@@ -583,7 +583,7 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
             def complete(prompt, **kwargs):
                 try:
                     return models.complete(prompt, settings, timeout=call_timeout,
-                                           usage=usage, **kwargs)
+                                           usage=usage, record_spend=False, **kwargs)
                 except TimeoutError:
                     raise BuildModelTimeout(call_timeout, profile) from None
                 except models.ModelError as exc:
@@ -654,7 +654,7 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
             entries = _porcelain(run, code)
             try:
                 exec_changed, exec_deleted = exec_mod.verify_executor_changes(
-                    entries, base_tracked_cf, repo_meta, ghost=ghost)
+                    entries, base_tracked_cf, repo_meta, ghost=ghost, spec_only=spec_only)
             except exec_mod.ExecutorError as exc:
                 raise BuildError(str(exc), reason="gate") from exc
             if not exec_changed and not exec_deleted:
@@ -692,7 +692,26 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
                 post_entries = _porcelain(run, code)
                 try:
                     exec_changed, exec_deleted = exec_mod.verify_executor_changes(
-                        post_entries, base_tracked_cf, repo_meta, ghost=ghost)
+                        post_entries, base_tracked_cf, repo_meta, ghost=ghost, spec_only=spec_only)
+                except exec_mod.ExecutorError as exc:
+                    raise BuildError(str(exc), reason="gate") from exc
+            acceptance_cmd = str(spec.get("acceptance") or "").strip()
+            if acceptance_cmd and not ghost and not spec_only:
+                progress_log("running per-spec acceptance command")
+                acc_ok, acc_out, _acc_mode = _run_checks(code, acceptance_cmd, repo_meta, deadline)
+                _verify_git_hygiene(code, git_before)
+                if _git(run, code, ["rev-parse", "HEAD"]).strip() != commit_base:
+                    raise BuildError("acceptance command moved HEAD; refusing to commit", reason="tamper")
+                if not acc_ok:
+                    raise BuildError(
+                        "per-spec acceptance command failed after CLI executor:\n"
+                        + (acc_out or "").strip()[-1000:],
+                        reason="acceptance")
+                _git(run, code, ["reset", "HEAD"])
+                acc_entries = _porcelain(run, code)
+                try:
+                    exec_changed, exec_deleted = exec_mod.verify_executor_changes(
+                        acc_entries, base_tracked_cf, repo_meta, ghost=ghost, spec_only=spec_only)
                 except exec_mod.ExecutorError as exc:
                     raise BuildError(str(exc), reason="gate") from exc
             for rel_p in exec_changed:
@@ -719,36 +738,10 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
                 "published": False,
                 "merged": False,
             }
-            if publish:
-                from ctx.publish import PublishError, publish as publish_pr
-                try:
-                    opened = publish_pr(root, contribution_ref, code=code)
-                except PublishError as exc:
-                    raise BuildError(f"committed {commit_sha[:12]}, but publish failed: {exc}") from exc
-                result["published"] = True
-                result["pr_url"] = opened["url"]
-                if safety.truthy(repo_meta.get("allow_comment")):
-                    from ctx.comment import CommentError, comment as post_comment
-                    try:
-                        post_comment(root, contribution_ref, opened["url"])
-                    except CommentError:
-                        pass  # PR is already published; comment failure does not fail build
-                if wait:
-                    try:
-                        pr_num = _pr_number(opened["url"])
-                        if not pr_num:
-                            raise BuildError("could not identify the PR number")
-                        _wait_for_checks(code, pr_num, wait_minutes)
-                    except BuildError as exc:
-                        result["pr_checks_error"] = str(exc)
-                if merge and not result.get("pr_checks_error"):
-                    from ctx.merge import MergeError, merge as merge_pr
-                    try:
-                        merged = merge_pr(root, contribution_ref, code=code)
-                    except MergeError as exc:
-                        raise BuildError(f"opened {opened['url']}, but merge failed: {exc}") from exc
-                    result["merged"] = bool(merged.get("merged"))
-                    result["merged_url"] = merged.get("url") or opened["url"]
+            _post_build_publish(
+                root, contribution_ref, code, branch, repo_meta, result,
+                publish=publish, merge=merge, wait=wait,
+                wait_minutes=wait_minutes, deadline=deadline)
             run_id = _record_run(root, spec, result, mode="live" if publish else "shadow",
                                  transcript=[exec_out[-2000:] if exec_out else ""], replies=[])
             progress_log.finish(root / result["run_dir"])
@@ -1295,12 +1288,20 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
                     progress_log("done: " + ("merged" if result.get("merged") else
                                      "published" if result.get("published") else "committed"))
                 progress_log.finish(root / result["run_dir"])
-                from ctx import writeback
+                from ctx import events as events_mod, writeback
                 try:
                     record = writeback.record_delivery(root, contribution_ref, result, run_id)
                     result["record"] = record["id"]
                 except writeback.WritebackError:
                     pass
+                try:
+                    events_mod.record_event(
+                        root, "build_finished", target=str(spec.get("id") or contribution_ref),
+                        repo=str(spec.get("repo") or ""),
+                        summary=f"build committed on {branch}",
+                    )
+                except OSError:
+                    pass  # best-effort event log; build already succeeded
                 if result.get("pr_checks_error"):
                     raise PublishedChecksError(
                         f"PR already opened: {result['pr_url']}. "

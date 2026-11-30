@@ -120,3 +120,14 @@ test("paletteItems hides non-core views in simplified mode", () => {
   assert.ok(!labels.includes("Tasks"));
   assert.ok(!labels.includes("Add a new task"));
 });
+
+test("renderWelcome and renderWelcomeNextSteps render 3-step onboarding safely", () => {
+  const ctx = loadCockpit();
+  const w = ctx.renderWelcome();
+  assert.match(w, /3-step setup/);
+  const next = ctx.renderWelcomeNextSteps("<App & Co>");
+  assert.match(next, /&lt;App &amp; Co&gt;/);
+  assert.match(next, /id="welcome-continue"/);
+  assert.match(next, /id="welcome-go-repos"/);
+  assert.match(next, /id="welcome-go-settings"/);
+});
