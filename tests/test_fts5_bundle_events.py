@@ -67,8 +67,8 @@ class Fts5AndBundleTests(unittest.TestCase):
                 }, "Previous rate limiter build passed checks."),
                 encoding="utf-8",
             )
-            db.upsert_object(root, "document", brec, frontmatter.loads(brec.read_text(encoding="utf-8"))[0],
-                             frontmatter.loads(brec.read_text(encoding="utf-8"))[1])
+            bmeta, bbody = frontmatter.parse(brec.read_text(encoding="utf-8"))
+            db.upsert_object(root, "document", brec, bmeta, bbody)
             tag_hits = search.fts_search(root, "rate limiter", repo="repo-acme-demo")
             self.assertIn("doc-build-7", [h["id"] for h in tag_hits])
 
