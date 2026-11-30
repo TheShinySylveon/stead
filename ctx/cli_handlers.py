@@ -406,17 +406,17 @@ def _handle_spec(args, root: Path) -> int:
             import types
             build_args = types.SimpleNamespace(
                 contribution=approved["id"],
-                publish=False,
-                merge=False,
-                resume=False,
-                retry=False,
-                wait=False,
-                wait_minutes=30,
-                repair_rounds=2,
-                steps=300,
-                max_minutes=240,
-                max_tokens=None,
-                max_cost=None,
+                publish=bool(getattr(args, "publish", False)),
+                merge=bool(getattr(args, "merge", False)),
+                resume=bool(getattr(args, "resume", False)),
+                retry=bool(getattr(args, "retry", False)),
+                wait=bool(getattr(args, "wait", False)),
+                wait_minutes=int(getattr(args, "wait_minutes", 30) or 30),
+                repair_rounds=int(getattr(args, "repair_rounds", 2) if getattr(args, "repair_rounds", None) is not None else 2),
+                steps=int(getattr(args, "steps", 300) or 300),
+                max_minutes=int(getattr(args, "max_minutes", 240) or 240),
+                max_tokens=getattr(args, "max_tokens", None),
+                max_cost=getattr(args, "max_cost", None),
             )
             return _handle_build(build_args, root)
         return 0

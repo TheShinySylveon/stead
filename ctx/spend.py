@@ -80,6 +80,7 @@ def summarize_spend(root: Path, *, now: datetime | None = None) -> dict:
     total_tokens = 0
     entries = 0
     provider_reported = 0
+    by_role: dict[str, dict[str, float | int]] = {}
     path = ledger_path(root)
     if path.is_file():
         for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
@@ -97,6 +98,11 @@ def summarize_spend(root: Path, *, now: datetime | None = None) -> dict:
                 provider_reported += 1
             usd = float(item.get("cost_usd") or 0.0)
             toks = int(item.get("prompt_tokens") or 0) + int(item.get("completion_tokens") or 0)
+            role = str(item.get("role") or "build")
+            bucket = by_role.setdefault(role, {"usd": 0.0, "tokens": 0, "entries": 0})
+            bucket["usd"] = round(float(bucket["usd"]) + usd, 6)
+            bucket["tokens"] = int(bucket["tokens"]) + toks
+            bucket["entries"] = int(bucket["entries"]) + 1
             total_usd += usd
             total_tokens += toks
             if item.get("month") == month:
@@ -116,6 +122,7 @@ def summarize_spend(root: Path, *, now: datetime | None = None) -> dict:
         "total_tokens": total_tokens,
         "entries": entries,
         "provider_reported_entries": provider_reported,
+        "by_role": by_role,
     }
 
 
