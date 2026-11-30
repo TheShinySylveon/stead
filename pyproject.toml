@@ -10,12 +10,50 @@ readme = "README.md"
 license = {text = "Apache-2.0"}
 requires-python = ">=3.11"
 dependencies = []
+keywords = ["context", "markdown", "agents", "factories", "local-first", "cli"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Environment :: Web Environment",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: Apache Software License",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Software Development",
+]
+
+[project.urls]
+Homepage = "https://github.com/TheShinySylveon/stead"
+Repository = "https://github.com/TheShinySylveon/stead"
+Issues = "https://github.com/TheShinySylveon/stead/issues"
 
 [project.scripts]
 stead = "ctx.cli:main"
 
-[tool.setuptools.packages.find]
-include = ["ctx*", "stead*"]
+[tool.setuptools]
+packages = ["ctx", "stead", "ctx._bundled_factories"]
+
+[tool.setuptools.package-dir]
+ctx = "ctx"
+stead = "stead"
+"ctx._bundled_factories" = "factories"
 
 [tool.setuptools.package-data]
 ctx = ["cockpit.html", "cockpit/*", "schema.sql"]
+"ctx._bundled_factories" = [
+    "*/FACTORY.md",
+    "*/prompts/*.md",
+    "*/evals/*.json",
+    "*/evals/pipeline/*.json",
+]
+
+[tool.setuptools.exclude-package-data]
+"ctx._bundled_factories" = [
+    "*/runs/*",
+    "*/results/*",
+    "*/evals/results/*",
+    "*/evals/pipeline-runs/*",
+]
