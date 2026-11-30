@@ -509,8 +509,11 @@ def feature_build_context(root: Path, spec_meta: dict, spec_body: str,
                 for it in extra_items[:5]:
                     stale_note = " [STALE]" if it.get("stale") else ""
                     parts.append(
-                        f"- `{it['id']}` ({it['type']}, {it['path']}){stale_note}: {it['title']} — {it['why']}"
+                        f"#### {it['title']} (`{it['id']}`, {it['path']}){stale_note} — {it['why']}"
                     )
+                    found_obj = objects.find(root, it["type"], it["id"])
+                    if found_obj is not None and found_obj[2].strip():
+                        parts.append(found_obj[2].strip()[:1500])
         except Exception:
             pass  # bundle enrichment is best-effort; never fail build context assembly
     text = "\n".join(parts)

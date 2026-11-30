@@ -66,12 +66,19 @@ class TestPhase7BFts5BundleEvents(unittest.TestCase):
             new_path.write_text(frontmatter.dumps(meta, body), encoding="utf-8")
             conn = db.connect(root)
             try:
-                db.index_contribution(conn, root, new_path, meta, "2026-11-30", body)
+                # Passing body=None should load body from disk instead of erasing it.
+                db.index_contribution(conn, root, new_path, meta, "2026-11-30")
                 conn.commit()
+                # Verify no duplicate FTS5 rows exist after init_db() + index_contribution.
+                dup_rows = conn.execute(
+                    "SELECT path, COUNT(*) AS c FROM objects_fts GROUP BY path HAVING c > 1"
+                ).fetchall()
+                self.assertEqual(dup_rows, [])
             finally:
                 conn.close()
 
-            hits = search.search(root, "quantum telemetry", repo="repo-demo")
+            # Non-contiguous multi-token query ("quantum metrics") only matches via FTS5, not substring scan.
+            hits = search.search(root, "quantum metrics", repo="repo-demo")
             self.assertTrue(any(h["id"] == "contrib-2" for h in hits))
 
     def test_bundle_staleness_and_feature_build_context_enrichment(self) -> None:
@@ -82,6 +89,10 @@ class TestPhase7BFts5BundleEvents(unittest.TestCase):
             adr_items = [it for it in res["items"] if it["id"] == "doc-cache-adr"]
             self.assertEqual(len(adr_items), 1)
             self.assertTrue(adr_items[0]["stale"])
+            # Mandatory glossary should also carry staleness metadata.
+            gloss_items = [it for it in res["items"] if it["id"] == "doc-glossary"]
+            self.assertEqual(len(gloss_items), 1)
+            self.assertTrue(gloss_items[0]["stale"])
 
             spec_meta = {"id": "contrib-1", "repo": "repo-demo", "title": "Add caching layer"}
             repo_meta = {"id": "repo-demo", "title": "Demo Repo"}
@@ -90,6 +101,7 @@ class TestPhase7BFts5BundleEvents(unittest.TestCase):
             )
             self.assertIn("### Retrieved context (FTS5 & glossary)", ctx_text)
             self.assertIn("doc-cache-adr", ctx_text)
+            self.assertIn("functools.lru_cache", ctx_text)
 
     def test_timeline_merges_events_and_stead_publish_exports_repo_glossary_events(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -118,6 +130,18 @@ class TestPhase7BFts5BundleEvents(unittest.TestCase):
             ]
             self.assertEqual(len(exported_lines), 1)
             self.assertEqual(exported_lines[0]["kind"], "build_finished")
+
+            # Making the glossary private must prune the previously exported glossary.md.
+            (root / "context/documents/glossary.md").write_text(
+                frontmatter.dumps({
+                    "id": "doc-glossary", "type": "document", "title": "Demo Glossary",
+                    "repo": "repo-demo", "visibility": "private", "tags": ["glossary"],
+                    "created": "2025-01-01", "updated": "2026-11-30",
+                }, "Private glossary.\n"),
+                encoding="utf-8",
+            )
+            stead_publish.publish_stead_dir(root, "repo-demo", target_dir=out_dir)
+            self.assertFalse((out_dir / "glossary.md").exists())
 
 
 if __name__ == "__main__":

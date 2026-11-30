@@ -148,7 +148,7 @@ def file_issue(root: Path, contribution_ref: str, *, labels: list[str] | None = 
                 summary=f"filed upstream issue #{number}: {title[:120]}",
             )
         except OSError:
-            pass
+            pass  # best-effort event log; issue already filed
 
         return {
             "filed": True,
@@ -161,4 +161,4 @@ def file_issue(root: Path, contribution_ref: str, *, labels: list[str] | None = 
         try:
             lock.unlink()
         except OSError:
-            pass  # best-effort lock cleanup
+            pass  # best-effort event log; issue already filed  # best-effort lock cleanup

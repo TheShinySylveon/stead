@@ -125,7 +125,7 @@ def repair_ci(root: Path, contribution_ref: str, *, push: bool = True,
             summary=f"repaired CI ({', '.join(ci_info['failed_checks'][:3])})",
         )
     except OSError:
-        pass
+        pass  # best-effort event log; repair already completed
     return {
         "ok": True,
         "repaired": True,

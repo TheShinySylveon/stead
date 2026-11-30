@@ -133,7 +133,7 @@ def comment(root: Path, contribution_ref: str, pr_url: str, *, runner=None) -> d
             summary=f"commented on issue #{number}",
         )
     except OSError:
-        pass
+        pass  # best-effort event log; comment already posted
     return {"created": True, "url": url or ""}
 
 

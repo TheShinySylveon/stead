@@ -1308,7 +1308,7 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
                         summary=f"build committed on {branch}",
                     )
                 except OSError:
-                    pass
+                    pass  # best-effort event log; build already succeeded
                 if result.get("pr_checks_error"):
                     raise PublishedChecksError(
                         f"PR already opened: {result['pr_url']}. "

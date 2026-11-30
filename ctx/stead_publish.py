@@ -172,18 +172,6 @@ def publish_stead_dir(root: Path, repo_ref: str, *,
                 "path": f"docs/{name}",
             })
 
-    current_managed = {s["path"] for s in exported_specs} | {d["path"] for d in exported_docs}
-    for stale_rel in prior_files - current_managed:
-        if not stale_rel.startswith(("specs/", "docs/")):
-            continue
-        stale_path = dest / stale_rel
-        if stale_path.is_file() and not stale_path.is_symlink():
-            if stale_path.resolve().is_relative_to(dest):
-                try:
-                    stale_path.unlink()
-                except OSError:
-                    pass  # best-effort removal of previously exported file
-
     # Export public repo.md summary, opted-in glossary.md (if any), and public repo events.
     repo_md_lines = [
         f"# {repo_meta.get('title') or repo_id}",
@@ -196,7 +184,6 @@ def publish_stead_dir(root: Path, repo_ref: str, *,
     if repo_meta.get("notes"):
         repo_md_lines += ["", str(repo_meta["notes"]).strip()]
     _safe_write(dest / "repo.md", "\n".join(repo_md_lines) + "\n", dest)
-    current_managed.add("repo.md")
 
     extra_exported: list[str] = ["repo.md"]
     for doc_path, dmeta, dbody in objects.iter_objects(root, "document"):
@@ -207,7 +194,6 @@ def publish_stead_dir(root: Path, repo_ref: str, *,
         if not _is_opted_in_doc(dmeta, repo_id, project_id):
             continue
         _safe_write(dest / "glossary.md", dbody.strip() + "\n", dest)
-        current_managed.add("glossary.md")
         extra_exported.append("glossary.md")
         break
 
@@ -220,8 +206,24 @@ def publish_stead_dir(root: Path, repo_ref: str, *,
         _ensure_safe_dir(dest / "history", dest)
         ev_text = "\n".join(json.dumps(ev, ensure_ascii=False) for ev in pub_events) + "\n"
         _safe_write(dest / "history" / "events.jsonl", ev_text, dest)
-        current_managed.add("history/events.jsonl")
         extra_exported.append("history/events.jsonl")
+
+    current_managed = (
+        {s["path"] for s in exported_specs}
+        | {d["path"] for d in exported_docs}
+        | set(extra_exported)
+    )
+    _CLEANABLE_EXACT = {"repo.md", "glossary.md", "history/events.jsonl"}
+    for stale_rel in prior_files - current_managed:
+        if not stale_rel.startswith(("specs/", "docs/")) and stale_rel not in _CLEANABLE_EXACT:
+            continue
+        stale_path = dest / stale_rel
+        if stale_path.is_file() and not stale_path.is_symlink():
+            if stale_path.resolve().is_relative_to(dest):
+                try:
+                    stale_path.unlink()
+                except OSError:
+                    pass  # best-effort removal of previously exported file
 
     _safe_write(
         manifest_path,

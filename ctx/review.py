@@ -465,5 +465,5 @@ def review(root: Path, contribution_ref: str, *, responder=None,
             summary=f"review {result.get('verdict', 'unknown')}",
         )
     except OSError:
-        pass
+        pass  # best-effort event log; review already completed
     return result
