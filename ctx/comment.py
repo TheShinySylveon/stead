@@ -101,10 +101,19 @@ def comment(root: Path, contribution_ref: str, pr_url: str, *, runner=None) -> d
     code = Path(repo_meta.get("code_path") or "")
     if not code.is_dir():
         raise CommentError("set the repo code_path before commenting")
+    run = runner or _run
+    from ctx import forge
+    adapter = forge.adapter_for_repo(repo_meta)
+    if adapter.kind != "github":
+        text = _comment_body(pr_url)
+        try:
+            url = adapter.comment_issue(code, number=int(number), body=text, runner=run)
+        except forge.ForgeError as exc:
+            raise CommentError(str(exc)) from exc
+        return {"created": True, "url": url}
     owner_name = _owner_name(repo_meta)
     if not _pr_in_repo(pr_url, owner_name):
         raise CommentError(f"the PR url {pr_url!r} is not in {owner_name}")
-    run = runner or _run
 
     upstream = _upstream_issue(run, owner_name, number, code)
     if upstream != "issue":

@@ -422,7 +422,8 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
           max_tokens: int | None = None,
           max_cost: float | None = None,
           progress=None,
-          repair_context: str = "") -> dict:
+          repair_context: str = "",
+          parallel_worktree: bool = False) -> dict:
     """Plan and implement one authored feature spec. Raises BuildError.
 
     Progress is written live to a log under the runs folder (and passed to
@@ -452,7 +453,7 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
     base_run = runner or _git_run
     started = time.monotonic()
     deadline = started + max(1, max_minutes) * 60
-    lock = _lock(anchor)
+    lock = _lock(anchor, branch if parallel_worktree else "")
     # Every git call Stead makes runs with the checkout's hooks and fsmonitor
     # disabled: checks execute model-written code that could plant either.
     hooks_dir = Path(tempfile.mkdtemp(prefix="stead-no-hooks-"))

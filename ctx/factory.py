@@ -999,8 +999,8 @@ def watch_specs(root: Path, *, build: bool = False, publish: bool = False,
                     skipped.append({"id": meta.get("id"), "reason": reason})
                     continue
             if worker_count > 1:
-                rid = str(repo[1].get("id") or "")
-                build_queues.setdefault(rid, []).append((meta, policy))
+                # Per-worktree locking allows independent specs in the same repo to build concurrently.
+                build_queues.setdefault(str(meta.get("id") or ""), []).append((meta, policy))
                 continue
             from ctx.agent import BuildError, build as build_spec
             from ctx.models import ModelError
@@ -1064,6 +1064,7 @@ def watch_specs(root: Path, *, build: bool = False, publish: bool = False,
                         max_minutes=int(defaults.get("build_minutes") or 240),
                         max_tokens=int(defaults.get("max_tokens_per_build") or 0),
                         max_cost=float(defaults.get("max_cost_per_build_usd") or 0),
+                        parallel_worktree=True,
                     )
                 except (BuildError, ModelError, TimeoutError) as exc:
                     reason = getattr(exc, "reason", "build")

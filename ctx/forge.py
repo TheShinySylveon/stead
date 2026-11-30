@@ -38,6 +38,16 @@ class ForgeAdapter(Protocol):
                  expected_sha: str, runner) -> str:
         """Merge a verified PR/MR."""
 
+    def fetch_ci_logs(self, code: Path, *, branch: str, runner) -> dict:
+        """Return failed checks and trimmed failure logs for a branch."""
+
+    def create_issue(self, code: Path, *, repo_slug: str, title: str,
+                     body: str, labels: list[str], runner) -> str:
+        """Create an upstream issue and return raw CLI output containing its URL."""
+
+    def check_branch_protection(self, code: Path, *, default_branch: str, runner) -> bool:
+        """Return True if the default branch enforces required checks/protection."""
+
 
 class GitHubCliAdapter:
     """Default zero-dependency adapter backed by the open-source ``gh`` CLI."""
@@ -79,6 +89,57 @@ class GitHubCliAdapter:
             argv += ["--match-head-commit", expected_sha]
         return str(runner(argv, code)).strip()
 
+    def fetch_ci_logs(self, code: Path, *, branch: str, runner) -> dict:
+        raw = str(runner(["gh", "pr", "checks", branch, "--json", "name,state,link"], code))
+        try:
+            checks = json.loads(raw or "[]")
+        except json.JSONDecodeError:
+            checks = []
+        failed = [
+            c for c in checks
+            if isinstance(c, dict)
+            and str(c.get("state") or "").upper() in ("FAILURE", "ERROR", "CANCELLED", "TIMED_OUT", "FAIL")
+        ]
+        if not failed:
+            return {"failed_checks": [], "log": ""}
+        log_chunks: list[str] = []
+        for chk in failed[:3]:
+            name = str(chk.get("name") or "check")
+            link = str(chk.get("link") or "")
+            run_id = ""
+            if "/runs/" in link:
+                tail = link.split("/runs/", 1)[1]
+                run_id = tail.split("/", 1)[0].split("?", 1)[0]
+            if run_id.isdigit():
+                try:
+                    out = str(runner(["gh", "run", "view", run_id, "--log-failed"], code))
+                    log_chunks.append(f"=== {name} (run {run_id}) ===\n{out[-3000:]}")
+                except Exception:
+                    log_chunks.append(f"=== {name} ===\n(failed to fetch run log)")
+            else:
+                log_chunks.append(f"=== {name} ===\nstate={chk.get('state')} link={link}")
+        return {
+            "failed_checks": [str(c.get("name") or "check") for c in failed],
+            "log": "\n\n".join(log_chunks)[-8000:],
+        }
+
+    def create_issue(self, code: Path, *, repo_slug: str, title: str,
+                     body: str, labels: list[str], runner) -> str:
+        argv = ["gh", "issue", "create", "--repo", repo_slug, "--title", title, "--body", body]
+        for lbl in labels:
+            if str(lbl).strip():
+                argv += ["--label", str(lbl).strip()]
+        return str(runner(argv, code)).strip()
+
+    def check_branch_protection(self, code: Path, *, default_branch: str, runner) -> bool:
+        raw = str(runner(["gh", "api", f"repos/{{owner}}/{{repo}}/branches/{default_branch}/protection"], code))
+        try:
+            data = json.loads(raw or "{}")
+        except json.JSONDecodeError:
+            return False
+        rsc = data.get("required_status_checks") if isinstance(data, dict) else None
+        return isinstance(rsc, dict) and bool(rsc.get("contexts") or rsc.get("checks"))
+
 
 class GitLabCliAdapter:
     """Adapter backed by the open-source ``glab`` CLI for GitLab repositories."""
@@ -108,6 +169,16 @@ class GitLabCliAdapter:
             raise ForgeError("could not parse glab mr view output") from exc
         if not isinstance(data, dict):
             raise ForgeError("unexpected glab mr view payload")
+        pipeline = data.get("head_pipeline") or data.get("pipeline")
+        rollup: list[dict] = []
+        if isinstance(pipeline, dict) and pipeline.get("status"):
+            pstat = str(pipeline.get("status") or "").lower()
+            if pstat == "success":
+                rollup.append({"name": "gitlab-pipeline", "status": "COMPLETED", "conclusion": "SUCCESS"})
+            elif pstat in ("failed", "canceled", "cancelled"):
+                rollup.append({"name": "gitlab-pipeline", "status": "COMPLETED", "conclusion": "FAILURE"})
+            else:
+                rollup.append({"name": "gitlab-pipeline", "status": "IN_PROGRESS", "conclusion": ""})
         return {
             "number": data.get("iid"),
             "url": data.get("web_url") or "",
@@ -116,7 +187,7 @@ class GitLabCliAdapter:
             "baseRefName": data.get("target_branch") or "",
             "headRefName": data.get("source_branch") or "",
             "headRefOid": data.get("sha") or "",
-            "statusCheckRollup": [],
+            "statusCheckRollup": rollup,
         }
 
     def merge_pr(self, code: Path, *, number: int, method: str,
@@ -129,6 +200,32 @@ class GitLabCliAdapter:
         if expected_sha:
             argv += ["--sha", expected_sha]
         return str(runner(argv, code)).strip()
+
+    def fetch_ci_logs(self, code: Path, *, branch: str, runner) -> dict:
+        raw = str(runner(["glab", "ci", "status", "--branch", branch], code))
+        failed = [line.strip() for line in raw.splitlines() if "failed" in line.lower()]
+        if not failed:
+            return {"failed_checks": [], "log": ""}
+        try:
+            trace = str(runner(["glab", "ci", "trace", "--branch", branch], code))
+        except Exception:
+            trace = raw
+        return {"failed_checks": failed[:5], "log": trace[-8000:]}
+
+    def create_issue(self, code: Path, *, repo_slug: str, title: str,
+                     body: str, labels: list[str], runner) -> str:
+        argv = ["glab", "issue", "create", "--title", title, "--description", body, "--yes"]
+        if labels:
+            argv += ["--label", ",".join(str(lbl).strip() for lbl in labels if str(lbl).strip())]
+        return str(runner(argv, code)).strip()
+
+    def check_branch_protection(self, code: Path, *, default_branch: str, runner) -> bool:
+        try:
+            raw = str(runner(["glab", "api", f"projects/:id/protected_branches/{default_branch}"], code))
+            data = json.loads(raw or "{}")
+            return isinstance(data, dict) and bool(data.get("name"))
+        except Exception:
+            return False
 
 
 class LocalGitAdapter:
@@ -149,6 +246,16 @@ class LocalGitAdapter:
     def merge_pr(self, code: Path, *, number: int, method: str,
                  expected_sha: str, runner) -> str:
         raise ForgeError("repo uses forge: local — remote PR merge is disabled")
+
+    def fetch_ci_logs(self, code: Path, *, branch: str, runner) -> dict:
+        raise ForgeError("repo uses forge: local — no remote CI logs available")
+
+    def create_issue(self, code: Path, *, repo_slug: str, title: str,
+                     body: str, labels: list[str], runner) -> str:
+        raise ForgeError("repo uses forge: local — remote issue creation is disabled")
+
+    def check_branch_protection(self, code: Path, *, default_branch: str, runner) -> bool:
+        return False
 
 
 _ADAPTERS: dict[str, ForgeAdapter] = {

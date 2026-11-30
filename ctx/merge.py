@@ -206,6 +206,14 @@ def _require_protected_default(run, code: Path, default: str, repo_meta: dict) -
     """
     if safety.truthy(repo_meta.get("merge_without_required_checks")):
         return
+    adapter = forge.adapter_for_repo(repo_meta)
+    if adapter.kind != "github":
+        if adapter.check_branch_protection(code, default_branch=default, runner=run):
+            return
+        raise MergeError(
+            f"default branch {default!r} on {adapter.kind} does not report branch protection. "
+            "Protect the branch or set merge_without_required_checks: true to override."
+        )
     try:
         name = run(["gh", "repo", "view", "--json", "nameWithOwner",
                     "--jq", ".nameWithOwner"], code).strip()
