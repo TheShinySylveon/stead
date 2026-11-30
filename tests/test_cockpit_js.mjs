@@ -97,3 +97,14 @@ test("visibleNavGroups filters to core views in simplified mode and exposes all 
   assert.ok(adv.includes("projects"));
   assert.ok(adv.includes("home"));
 });
+
+test("renderWelcome and renderWelcomeNextSteps render 3-step onboarding safely", () => {
+  const ctx = loadCockpit();
+  const w = ctx.renderWelcome();
+  assert.match(w, /3-step setup/);
+  const next = ctx.renderWelcomeNextSteps("<App & Co>");
+  assert.match(next, /&lt;App &amp; Co&gt;/);
+  assert.match(next, /id="welcome-continue"/);
+  assert.match(next, /id="welcome-go-repos"/);
+  assert.match(next, /id="welcome-go-settings"/);
+});

@@ -1480,6 +1480,8 @@ document.body.addEventListener("click", async (event) => {
     return;
   }
   if (event.target.id === "welcome-continue") { await load(); return; }
+  if (event.target.id === "welcome-go-repos") { await load(); go("repos", { reposTab: "repos" }); return; }
+  if (event.target.id === "welcome-go-settings") { state.settingsTab = "models"; await load(); go("settings"); return; }
   if (event.target.id === "close-reader") { closeReader(); return; }
   const toggle = event.target.closest("[data-toggle-contrib]");
   if (toggle) { toggleContrib(toggle.dataset.toggleContrib); return; }
@@ -1651,6 +1653,8 @@ document.body.addEventListener("submit", async (event) => {
         return;
       }
       toast("Project created");
+      document.getElementById("main").innerHTML = renderWelcomeNextSteps(data.title);
+      return;
     } else if (form.id === "set-factory") {
       const body = {trigger: data.trigger, reach: data.reach};
       if (data.build_minutes) body.build_minutes = Number(data.build_minutes);

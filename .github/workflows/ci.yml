@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.11", "3.12"]
+        python-version: ["3.11", "3.12", "3.13"]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -20,6 +20,11 @@ jobs:
           python-version: ${{ matrix.python-version }}
       - name: Unit tests
         run: python -m unittest discover -s tests -b
+      - name: Structural & pipeline replay evals
+        run: |
+          python -m stead init
+          python -m stead eval run
+          python -m stead eval replay
 
   lint:
     name: lint (ruff)
@@ -63,7 +68,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.11", "3.12"]
+        python-version: ["3.11", "3.12", "3.13"]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -71,6 +76,45 @@ jobs:
           python-version: ${{ matrix.python-version }}
       - name: Unit tests
         run: python -m unittest discover -s tests -b
+      - name: Structural & pipeline replay evals
+        shell: bash
+        run: |
+          python -m stead init
+          python -m stead eval run
+          python -m stead eval replay
+
+  package:
+    name: package (wheel & sdist smoke)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Build wheel and sdist
+        run: |
+          python -m pip install --upgrade build
+          python -m build
+      - name: Verify wheel contents and isolated install outside checkout
+        run: |
+          python - <<'PY'
+          import pathlib, zipfile
+          wheels = list(pathlib.Path("dist").glob("stead-*.whl"))
+          assert len(wheels) == 1, f"expected 1 wheel, got {wheels}"
+          with zipfile.ZipFile(wheels[0]) as zf:
+              names = zf.namelist()
+          assert any(n.endswith("_bundled_factories/feature-builder/FACTORY.md") for n in names), "missing bundled factories in wheel"
+          assert not any("/runs/" in n or "/results/" in n for n in names), "run logs or results leaked into wheel"
+          PY
+          python -m venv /tmp/stead-venv
+          /tmp/stead-venv/bin/pip install --no-deps dist/stead-*.whl
+          mkdir -p /tmp/stead-smoke
+          cd /tmp
+          /tmp/stead-venv/bin/stead --root /tmp/stead-smoke init
+          /tmp/stead-venv/bin/stead --root /tmp/stead-smoke doctor
+          /tmp/stead-venv/bin/stead --root /tmp/stead-smoke eval run
+          /tmp/stead-venv/bin/stead --root /tmp/stead-smoke eval replay
+          test -f /tmp/stead-smoke/factories/feature-builder/FACTORY.md
 
   docker:
     name: docker image
