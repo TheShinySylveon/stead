@@ -532,7 +532,7 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
                            if line}
         branch_tracked = _tracked_files(run, code)
         git_before = safety.git_state_snapshot(code)
-        spec_only = policy["ceiling"] == "spec"
+        spec_only = reach == "spec"
         require_tests = (not spec_only) and safety.truthy(repo_meta.get("require_tests", "true"))
         if checks and not ghost and require_tests:
             # (a) The base alone must pass before the model runs: a pre-existing
