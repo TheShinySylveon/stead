@@ -7,9 +7,11 @@ also assembles that project's status. Nothing is posted.
 
 from __future__ import annotations
 
+import json
 import re
 import subprocess
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 
 TASK_NAME = "SteadWeekly"
@@ -223,6 +225,98 @@ def install_monitor(root: Path, *, runner=None, platform: str | None = None,
     run = runner or _run
     run(argv)
     return "SteadMonitor"
+
+
+HEALTH_FILE = "private/schedule-health.jsonl"
+KNOWN_JOBS = ("weekly", "monitor")
+
+
+def health_path(root: Path) -> Path:
+    return root / HEALTH_FILE
+
+
+def record_job_run(root: Path, job: str, *, ok: bool, summary: str = "",
+                   error: str = "", duration_s: float = 0.0,
+                   timestamp: str | None = None) -> dict:
+    """Append one scheduled job execution record to ``private/schedule-health.jsonl``."""
+    job_name = (job or "").strip().lower()
+    if job_name not in KNOWN_JOBS:
+        raise ScheduleError(f"unknown scheduled job {job!r} (expected weekly or monitor)")
+    entry = {
+        "job": job_name,
+        "timestamp": timestamp or datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "ok": bool(ok),
+        "exit_status": 0 if ok else 1,
+        "summary": (summary or "").strip()[:300],
+        "error": (error or "").strip()[:500],
+        "duration_s": round(max(0.0, float(duration_s)), 2),
+    }
+    path = health_path(root)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps(entry, ensure_ascii=False) + "\n")
+    return entry
+
+
+def job_status(root: Path, *, limit: int = 20) -> dict:
+    """Read local scheduled job health offline from ``private/schedule-health.jsonl``."""
+    path = health_path(root)
+    entries: list[dict] = []
+    if path.is_file():
+        try:
+            for line in path.read_text(encoding="utf-8").splitlines():
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    rec = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(rec, dict) and rec.get("job") in KNOWN_JOBS:
+                    entries.append(rec)
+        except OSError:
+            entries = []
+
+    jobs: dict[str, dict] = {}
+    for name in KNOWN_JOBS:
+        job_entries = [e for e in entries if e.get("job") == name]
+        if not job_entries:
+            jobs[name] = {
+                "job": name,
+                "total_runs": 0,
+                "last_run": None,
+                "last_ok": None,
+                "exit_status": None,
+                "last_summary": "",
+                "last_error": "",
+                "consecutive_failures": 0,
+            }
+            continue
+        latest = job_entries[-1]
+        consec = 0
+        for rec in reversed(job_entries):
+            if rec.get("ok"):
+                break
+            consec += 1
+        last_err = ""
+        for rec in reversed(job_entries):
+            if not rec.get("ok") and rec.get("error"):
+                last_err = str(rec["error"])
+                break
+        jobs[name] = {
+            "job": name,
+            "total_runs": len(job_entries),
+            "last_run": latest.get("timestamp"),
+            "last_ok": bool(latest.get("ok")),
+            "exit_status": int(latest.get("exit_status", 0 if latest.get("ok") else 1)),
+            "last_summary": str(latest.get("summary") or ""),
+            "last_error": last_err,
+            "consecutive_failures": consec,
+        }
+
+    recent = list(reversed(entries[-max(1, int(limit)):]))
+    healthy = all(j["last_ok"] is not False for j in jobs.values())
+    return {"jobs": jobs, "recent": recent, "healthy": healthy}
 
 
 def _run(argv: list[str]) -> str:

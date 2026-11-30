@@ -110,6 +110,7 @@ ADMIN_ONLY_PATHS = frozenset({
     "/api/build/lock/remove",
     "/api/context/publish",
     "/api/schedule",
+    "/api/gc",
     "/api/init",
     "/api/doctor/fix",
     "/api/sync/context",
