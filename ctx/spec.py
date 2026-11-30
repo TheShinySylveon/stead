@@ -111,7 +111,7 @@ def approve(root: Path, ref: str) -> dict:
         finally:
             conn.close()
     try:
-        from ctx import db, events
+        from ctx import events
         db.upsert_object(root, "contribution", path, meta, body)
         events.record_event(
             root, "spec_approved", target=str(meta.get("id") or ""),
