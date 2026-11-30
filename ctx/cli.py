@@ -16,7 +16,7 @@ from ctx.commands import (
     CONTRIB_CI, CONTRIB_KINDS, CONTRIB_METHODS, CONTRIB_REVIEW, CONTRIB_ROLES,
     CONTRIB_STATES, REPO_KINDS, REPO_STATUSES, TASK_STATUSES, _info, _maybe_draft,
     _print_draft, cmd_digest, cmd_prompt_promote, cmd_sync_github, cmd_task_add,
-    cmd_task_set,
+    cmd_task_set, log_run as _log_run,
 )
 from ctx.commands import (  # noqa: F401
     cmd_contribution_add,
@@ -244,7 +244,7 @@ def cmd_run_log(root: Path, factory_name: str, task_ref: str, prompt_version: st
                 output: str | None = None, verdict: str = "pending",
                 project: str | None = None, mode: str = "shadow") -> int:
     try:
-        rec = _commands.log_run(
+        rec = _log_run(
             root, factory_name, task_ref, prompt_version,
             output=output, verdict=verdict, project=project, mode=mode,
         )
