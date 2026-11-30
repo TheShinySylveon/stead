@@ -68,6 +68,16 @@ def publish(root: Path, contribution_ref: str, *, runner=None,
     if not ahead.isdigit() or int(ahead) < 1:
         raise PublishError(
             f"{branch} has no commits ahead of {default}. Nothing to publish.")
+    if reach == "spec":
+        from ctx.autonomy import spec_rung_violations
+        changed_raw = _git(run, code, ["diff", "--name-only", "--no-renames", "-z", f"{default}...{branch}"])
+        changed = [part for part in changed_raw.split("\x00") if part]
+        bad = spec_rung_violations(changed)
+        if bad:
+            raise PublishError(
+                "repo ceiling is `spec` (docs/spec PRs only), but branch modifies "
+                f"non-doc file(s): {', '.join(bad[:5])}. Raise ceiling to `build`/`pr` to publish code."
+            )
     _git(run, code, ["push", "-u", "origin", f"{branch}:{branch}"])
     number = spec.get("number")
     title = spec.get("title") or branch

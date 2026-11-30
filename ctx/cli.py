@@ -406,8 +406,10 @@ def build_parser() -> argparse.ArgumentParser:
     rs = repo.add_parser("set", help="set this repo's factory trigger and ceiling")
     rs.add_argument("id")
     rs.add_argument("--trigger", choices=("on-demand", "watch"))
-    rs.add_argument("--reach", choices=("ghost", "shadow", "draft-pr", "pr", "merge"))
+    rs.add_argument("--reach", choices=("observe", "spec", "build", "deliver", "ghost", "shadow", "draft-pr", "pr", "merge"))
     rs.add_argument("--path", help="local checkout for this repo. Not this Stead directory.")
+    rs.add_argument("--detect-checks", action="store_true",
+                    help="auto-detect a test command from the repo's local checkout and save it to checks:")
     rs.add_argument("--set", action="append", default=[], metavar="KEY=VALUE",
                     help="set any repo field, e.g. checks_isolation=docker. "
                          "true/false become booleans; commas become lists")
@@ -767,7 +769,7 @@ def build_parser() -> argparse.ArgumentParser:
     frun.add_argument("--live", action="store_true", help="record as live. Still does not push or open a PR.")
     frun.add_argument("--generate", action="store_true",
                       help="draft with the configured model. Nothing is posted or pushed.")
-    frun.add_argument("--reach", choices=("ghost", "shadow", "draft-pr", "pr", "merge"),
+    frun.add_argument("--reach", choices=("observe", "spec", "build", "deliver", "ghost", "shadow", "draft-pr", "pr", "merge"),
                       help="feature-builder only. Cannot exceed the repo ceiling. "
                            "Does not push. Merge is never inherited.")
     fwatch = fr.add_parser("watch", help="assemble open feature specs on repos set to watch")
@@ -788,12 +790,18 @@ def build_parser() -> argparse.ArgumentParser:
     fpub.add_argument("--contribution", required=True)
     fmerge = fr.add_parser("merge", help="merge a green pull request. Repo must say reach: merge. Never bypasses protection.")
     fmerge.add_argument("--contribution", required=True)
+    fmerge.add_argument("--cleanup", action="store_true",
+                        help="delete the local build branch after a verified merge")
+    rep = sub.add_parser("repair", help="fetch failing CI logs for a PR and run a resumable repair build")
+    rep.add_argument("--contribution", required=True)
+    rep.add_argument("--no-push", action="store_true", help="commit locally without pushing")
+    rep.add_argument("--json", action="store_true", help="emit JSON")
     fcomment = fr.add_parser("comment", help="comment on the issue linking the PR. Gated: allow_comment + kind own.")
     fcomment.add_argument("--contribution", required=True)
     fcomment.add_argument("--pr-url", help="the pull request URL to link; defaults to the build record's")
     fdef = fr.add_parser("defaults", help="install factory preference. Cannot be merge.")
     fdef.add_argument("--trigger", choices=("on-demand", "watch"))
-    fdef.add_argument("--reach", choices=("ghost", "shadow", "draft-pr", "pr"))
+    fdef.add_argument("--reach", choices=("observe", "spec", "build", "ghost", "shadow", "draft-pr", "pr"))
     fdef.add_argument("--max-builds-per-day", type=int,
                       help="watched builds after which the scheduler stops (0 = no cap)")
     fdef.add_argument("--build-minutes", type=int,
@@ -1016,6 +1024,7 @@ def main(argv: list[str] | None = None) -> int:
         "spec": handlers._handle_spec,
         "review": handlers._handle_review,
         "address": handlers._handle_address,
+        "repair": handlers._handle_repair,
         "build": handlers._handle_build,
         "diff": handlers._handle_diff,
         "schedule": handlers._handle_schedule,
