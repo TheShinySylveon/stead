@@ -43,7 +43,7 @@ One ladder per repo. Stead supports the universal `observe / spec / build / deli
 - `trigger` stays separate: `on-demand` or `watch`.
 - The ceiling is per repo. The install default cannot be `deliver`.
 - A run may ask for a lower rung, never a higher one.
-- Compatibility mapping: `shadow` → `observe`, `ghost` → `spec`, `draft-pr` and `pr` → `build`, `merge` → `deliver`. The docs-only `spec` rung is enforced in both `ctx/agent.py` and `ctx/publish.py`.
+- Compatibility mapping: `shadow` → `observe`, `draft-pr` and `pr` → `build`, `merge` → `deliver`; `ghost` stays a separate local-only docs/plan ceiling that refuses all PR pushes, while `spec` enforces docs-only diffs before push in `ctx/publish.py`.
 
 ## Shared repo context for OSS
 

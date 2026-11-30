@@ -317,9 +317,9 @@ residual risks of the design, not the project status.
   for defense in depth.
 - Shared-server permissions are role-based (`viewer`/`editor`/`admin`), not
   per-object; use a reverse proxy with SSO if exposing beyond a trusted team.
-  In `--deploy` shared-server mode, model endpoints also enforce an SSRF guard
-  blocking loopback, private, link-local/cloud-metadata IPs, and unsafe HTTP
-  redirects (`ctx/models.py`).
+  In `--deploy` shared-server mode, model endpoints also enforce an SSRF
+  metadata guard blocking cloud-metadata hosts, link-local IP addresses, and
+  unsafe HTTP redirects (`ctx/models.py`).
 - Container isolation (`checks_isolation: docker` or `checks_isolation: vm`
   with `--runtime runsc` / `checks_runtime`) is per repo and opt-in, not
   enforced globally. Host checks (and host-trusted CLI executors) can still

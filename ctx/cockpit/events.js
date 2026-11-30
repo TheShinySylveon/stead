@@ -1476,8 +1476,8 @@ document.body.addEventListener("click", async (event) => {
     return;
   }
   if (event.target.id === "welcome-continue") { await load(); return; }
-  if (event.target.id === "welcome-go-repos") { await load(); go("repos"); return; }
-  if (event.target.id === "welcome-go-settings") { state.settingsTab = "model"; await load(); go("settings"); return; }
+  if (event.target.id === "welcome-go-repos") { await load(); go("repos", { reposTab: "repos" }); return; }
+  if (event.target.id === "welcome-go-settings") { state.settingsTab = "models"; await load(); go("settings"); return; }
   if (event.target.id === "close-reader") { closeReader(); return; }
   const toggle = event.target.closest("[data-toggle-contrib]");
   if (toggle) { toggleContrib(toggle.dataset.toggleContrib); return; }
