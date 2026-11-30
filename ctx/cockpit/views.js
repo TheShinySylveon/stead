@@ -39,6 +39,9 @@ function renderNav() {
   const mode = effectiveUiMode();
   if (mode === "simplified" && !SIMPLIFIED_VIEWS.has(state.view)) {
     state.view = "repos";
+    if (typeof history !== "undefined" && location.hash !== "#repos") {
+      history.replaceState(null, "", "#repos");
+    }
   }
   const nextMode = mode === "simplified" ? "advanced" : "simplified";
   const groups = visibleNavGroups(mode);
@@ -607,7 +610,7 @@ function wikiToc(markdown) {
   });
   if (rows.length < 2) return "";
   return `<div class="wiki-toc"><div class="section-title">On this page</div>${rows.map(row =>
-    `<a href="#${headingId(row.text)}" class="meta" style="display:block;padding-left:${(row.level - 2) * 12}px">${esc(row.text)}</a>`).join("")}</div>`;
+    `<button type="button" class="linkish meta" data-wiki-heading="${esc(headingId(row.text))}" style="display:block;text-align:left;padding-left:${(row.level - 2) * 12}px">${esc(row.text)}</button>`).join("")}</div>`;
 }
 function renderWiki() {
   const repos = (state.snap.repos || []).filter(match);
@@ -860,9 +863,26 @@ function renderFactories() {
       ${runs || `<div class="meta">No runs yet.</div>`}
     </div>`;
   }).join("") || `<div class="empty">No factories.</div>`;
+  const bgJobs = (state.tasksList || []).slice(0, 10);
+  const bgJobsBox = bgJobs.length ? disclose(`Background jobs (${bgJobs.length})`, `
+    <div class="stack">${bgJobs.map(t => {
+      const mText = formatTaskMetrics(t);
+      const tone = t.status === "done" ? "done" : (t.status === "running" ? "doing" : "fail");
+      return `<div class="row" style="justify-content:space-between;gap:8px">
+        <div style="min-width:0">
+          <strong>${esc(t.kind)}</strong> <span class="meta">${esc(t.target)}</span>
+          <div class="meta">${esc(t.elapsed)}s${mText ? " · " + esc(mText) : ""}${t.error ? " · " + esc(t.error) : ""}</div>
+        </div>
+        <div style="display:flex;gap:6px;align-items:center">
+          ${chip(t.status, tone)}
+          ${t.status === "running" ? `<button type="button" class="danger" data-cancel-task="${esc(t.id)}">Cancel</button>` : ""}
+        </div>
+      </div>`;
+    }).join("")}</div>`, "factories-bg-jobs") : "";
   return `
     <p class="meta" style="margin-bottom:12px">A factory is a named pipeline: assemble a context bundle → draft → review → deliver. Factories draft locally. Only the build lifecycle on Pipeline &amp; Repos publishes to GitHub, and it asks first.</p>
     ${state.globalActivity ? `<div class="banner" role="status">${esc(state.globalActivity)}</div>` : ""}
+    ${bgJobsBox}
     ${panels}
     ${disclose("Watch · create a custom factory",
       `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
@@ -1172,10 +1192,27 @@ const RENDER = {
   improvements: renderImprovements,
   factories: renderFactories, settings: renderSettings,
 };
+function renderWelcomeNextSteps(projectTitle) {
+  return `<div class="welcome" id="welcome-next-steps">
+    <h2>Workspace ready</h2>
+    <p><strong>${esc(projectTitle || "Your project")}</strong> is saved as plain Markdown. Everything works offline with no model required.</p>
+    <ol class="stack" style="padding-left:20px;margin:12px 0">
+      <li><strong>Step 1 — Workspace created ✓</strong> <span class="meta">Markdown files and local SQLite index initialized.</span></li>
+      <li><strong>Step 2 — Link a local repo &amp; checks</strong> <span class="meta">Optional: open Repos to set <code>code_path</code> and run Detect checks.</span></li>
+      <li><strong>Step 3 — Configure a model profile</strong> <span class="meta">Optional: open Settings → Model only when you want AI drafting or builds.</span></li>
+    </ol>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">
+      <button type="button" class="primary" id="welcome-continue">Open cockpit</button>
+      <button type="button" id="welcome-go-repos">Link repo &amp; checks</button>
+      <button type="button" id="welcome-go-settings">Configure model</button>
+    </div>
+  </div>`;
+}
 function renderWelcome() {
   return `<div class="welcome">
     <h2>Welcome to Stead</h2>
     <p>Create your first project to set up this workspace. Everything is saved as plain Markdown files you own.</p>
+    <p class="meta"><strong>3-step setup:</strong> 1. Create workspace → 2. Link repo &amp; checks (optional) → 3. Configure model (optional)</p>
     <form class="stack" id="welcome">
       ${field("Project title", `<input type="text" name="title" placeholder="e.g. My App" required autofocus>`)}
       ${field("GitHub URL <span class=\"meta\">optional</span>", `<input type="text" name="url" placeholder="https://github.com/owner/name">`)}
@@ -1297,6 +1334,7 @@ function renderMarkdown(src) {
 async function openWiki(repo) {
   try {
     state.wikiRepo = repo;
+    syncWikiHash();
     state.wiki = await api("/api/wiki?repo=" + encodeURIComponent(repo));
     if (state.wikiPath) {
       state.wikiPageData = await api("/api/wiki?repo=" + encodeURIComponent(repo) +
@@ -1313,6 +1351,7 @@ async function openWikiPage(path) {
   if (!state.wikiRepo) return;
   try {
     state.wikiPath = path;
+    syncWikiHash();
     state.wikiPageData = await api("/api/wiki?repo=" + encodeURIComponent(state.wikiRepo) +
       "&page=" + encodeURIComponent(path));
     render();

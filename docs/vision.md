@@ -31,8 +31,7 @@ delivers a pull request — without changing tools or losing the history.
 
 ## The autonomy slider
 
-One ladder per repo. The current `reach` values are the implementation of the
-bottom three rungs; `spec` is the missing rung.
+One ladder per repo. Stead supports the universal `observe / spec / build / deliver` vocabulary (`ctx/autonomy.py`) alongside the legacy `ghost / shadow / draft-pr / pr / merge` compatibility aliases.
 
 | Rung | The agent may | SDD artifacts | Human gate |
 |---|---|---|---|
@@ -44,8 +43,7 @@ bottom three rungs; `spec` is the missing rung.
 - `trigger` stays separate: `on-demand` or `watch`.
 - The ceiling is per repo. The install default cannot be `deliver`.
 - A run may ask for a lower rung, never a higher one.
-- Today: `shadow` ≈ observe/spec, `draft-pr` and `pr` ≈ build,
-  `merge` = deliver. Adding `spec` is the first step.
+- Compatibility mapping: `shadow` → `observe`, `draft-pr` and `pr` → `build`, `merge` → `deliver`; `ghost` stays a separate local-only docs/plan ceiling that refuses all PR pushes, while `spec` enforces docs-only diffs before push in `ctx/publish.py`.
 
 ## Shared repo context for OSS
 
@@ -237,34 +235,25 @@ portable. The files are the source; the index is a cache.
 
 ## Phases
 
-### Near term
+### Near term (shipped)
 
-1. Add the `spec` rung; make `autonomy` one ladder while keeping `trigger`.
-2. Add `.stead/` opt-in with an allowlist, `autonomy.toml`, and a dry-run
-   `stead context publish` that shows exactly what would be committed.
-3. Add `stead context search` (built: a read-only, model-free markdown scan with
-   `--repo` and `--json`) and `timeline` over the local index.
-4. Add an append-only event log for runs and builds.
+1. ~~Add the `spec` rung; make `autonomy` one ladder while keeping `trigger`.~~ **Shipped** (PR #258).
+2. ~~Add `.stead/` opt-in with an allowlist and `stead context publish`.~~ **Shipped** (PR #225).
+3. ~~Add `stead context search` and `timeline` over the local index (plus FTS5 index).~~ **Shipped** (PRs #225, #259).
+4. ~~Add an append-only event log (`history/events.jsonl`).~~ **Shipped** (PR #259; full lifecycle coverage in progress).
 
-### Middle
+### Middle (partially shipped)
 
-5. `stead context bundle` with an explicit budget and source links, used by
-   `stead build`.
-6. A server global index across repos, read-only at first.
-7. Compaction: quarterly history from events, reviewed before commit.
+5. `stead context bundle` with an explicit budget and source links — **CLI/UI shipped** (PR #259); wiring into `stead build` next.
+6. A server global index across repos, read-only at first — **planned**.
+7. Compaction: quarterly history from events (`stead context compact`) — **shipped** (PR #259).
 
 ### Later
 
 8. Cross-repo context graph queries and related-work suggestions.
 9. Multi-writer server storage (Postgres) with the same file truth.
 10. Policy: per-repo and per-person read scopes on a shared server.
-11. Stronger code isolation for checks — a `checks_isolation: vm` seam so
-    native code (C/C++/Rust/Go) can be built, mocked, and verified in a
-    near-VM boundary instead of the docker ceiling. Locally this would back
-    onto gVisor (`runsc`); a remote sandbox (e.g. Boat.dev) is a possible
-    optional, opt-in backend. **Deferred, not near-term** — the docker + scrubbed
-    environment + the repo's own linter/toolchain (`cppcheck`, `clang-tidy`,
-    `cargo test`, `go test`) cover the common case today.
+11. Stronger code isolation for checks — `checks_isolation: vm` (`--runtime runsc` / `checks_runtime`) **seam shipped** (PR #262); optional remote microVM sandbox backend remains deferred.
 
 ## Open decisions
 
@@ -304,36 +293,26 @@ gap, `factory delete`, landed with the Factories UX work. Publish, merge, and
 issue comments are reachable behind a human confirmation, and long model steps
 (build, spec draft, review) run in the background with live progress.
 
-**Safety / autonomy**
+**Safety / autonomy (shipped)**
 
-- Independent reviewer pass before merge is **built**: a fresh model invocation
-  must approve the diff against the spec, unless `merge_without_review: true`.
-  Remaining: a stronger, model-agnostic reviewer and a recorded per-spec
-  acceptance check (see [Trust](trust.md)).
-- Token and USD budgets are **built** (`--max-tokens`, `--max-cost`, default 10M
-  tokens). Remaining: a provider-usage-funded spend cap and provider-side quota
-  enforcement.
+- Independent reviewer pass before merge is **built** with pre-model static diff
+  checks, structured criterion verification, `require_independent_reviewer`, and
+  per-spec `acceptance:` checks bound to the approval hash (PRs #216, #219).
+- Per-build token/USD budgets (`--max-tokens`, `--max-cost`) and cumulative
+  daily/monthly USD spend caps (`private/spend.jsonl`) plus HTTP 429/402
+  `QuotaExceededError` handling are **built** (PR #221).
 
-**The executor**
+**The executor (shipped)**
 
-- Pluggable executor: hand the edit loop to a headless agent CLI inside a
-  sandbox while Stead keeps assembly, the reach ladder, eval gates, the ledger,
-  and write-back. The trade-off is giving up "no model-chosen shell commands"
-  inside the sandbox, which matters less once checks are sandboxed.
-- Unified-diff edits. Exact-snippet `edit` and line-range reads landed (#18), so
-  long files are buildable; a per-file size cap exists.
+- Pluggable sandboxed CLI executor (`executor: cli` + `executor_command`) and
+  unified-diff `patch` edits are **built** (PRs #217, #222).
 
 **Evals and proof**
 
-- The promotion gate is a single-run LLM pass/fail and is noisy. Pin a judge
-  model different from the generator, run each case several times, record the
-  judge prompt version, and compare against the previous prompt version rather
-  than requiring an absolute pass.
-- `feature-builder` needs code-pipeline evals: replay past specs and score on
-  checks passed, diff size, and human acceptance — not digest-style cases.
-- Dogfood Stead on Stead and publish ledger numbers: specs built, share merged
-  without human edits, repair rounds used, cost and time per build. Replace
-  Lighthouse-on-loopback as the quality signal.
+- Multi-run judge, relative promotion gate against production baseline, and
+  code-pipeline replay evals (`stead eval replay`) are **built** (PRs #215, #220).
+- Ongoing: dogfood Stead on Stead and publish ledger numbers (#58) and run the
+  external developer Alpha pilot (#197).
 
 **Positioning and scope**
 

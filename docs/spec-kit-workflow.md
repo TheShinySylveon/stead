@@ -50,11 +50,11 @@ acceptance criteria) and a shadow `feature-builder` run.
    `Converged`.
 9. **Map artifacts** — tasks -> `context/tasks/`, plan + spec ->
    `context/documents/`, constitution -> repo notes; `stead init`. One context.
-10. **Deliver** — SHADOW (artifacts + proposed diff, zero remote writes).
-    When the repo ceiling allows it, `stead factory publish` opens a pull
-    request from an isolated branch. `stead factory merge` is a separate
-    command, and only when that repo says `reach: merge` and the checks are
-    green.
+10. **Deliver** — `observe` / `SHADOW` (artifacts + proposed diff, zero remote writes),
+    `spec` (docs-only PR), `build` (`draft-pr` / `pr`: `stead factory publish` opens a pull
+    request from an isolated branch), or `deliver` (`merge`: `stead factory merge` is a separate
+    command, and only when that repo says `reach: deliver` or `reach: merge` and the checks are
+    green).
 
 ## Tooling (`method` on the spec)
 

@@ -149,3 +149,37 @@ test("schedulePaletteSearch handles array response from /api/search", async () =
   assert.equal(rendered, 1);
   assert.equal(hitsLen, 1);
 });
+
+test("parseHash parses wiki repo/page routes and wikiToc uses non-hash buttons", () => {
+  const ctx = loadCockpit();
+  const w = ctx.parseHash("#wiki/repo-demo/specs/feat-1");
+  assert.equal(w.view, "wiki");
+  assert.equal(w.wikiRepo, "repo-demo");
+  assert.equal(w.wikiPath, "specs/feat-1");
+  const r = ctx.parseHash("#repos");
+  assert.equal(r.view, "repos");
+  assert.equal(r.wikiRepo, "");
+  const toc = ctx.wikiToc("## Overview\n\n### Details\n");
+  assert.match(toc, /data-wiki-heading="/);
+  assert.doesNotMatch(toc, /<a href="#/);
+});
+
+test("paletteItems hides non-core views in simplified mode", () => {
+  const ctx = loadCockpit();
+  vm.runInContext('state.snap = { ui_mode: "simplified", repos: [], projects: [], tasks: [], documents: [], meetings: [], pipeline: [], inbox: [] };', ctx);
+  const labels = ctx.paletteItems("").map(it => it.label);
+  assert.ok(labels.includes("Pipeline & Repos"));
+  assert.ok(!labels.includes("Tasks"));
+  assert.ok(!labels.includes("Add a new task"));
+});
+
+test("renderWelcome and renderWelcomeNextSteps render 3-step onboarding safely", () => {
+  const ctx = loadCockpit();
+  const w = ctx.renderWelcome();
+  assert.match(w, /3-step setup/);
+  const next = ctx.renderWelcomeNextSteps("<App & Co>");
+  assert.match(next, /&lt;App &amp; Co&gt;/);
+  assert.match(next, /id="welcome-continue"/);
+  assert.match(next, /id="welcome-go-repos"/);
+  assert.match(next, /id="welcome-go-settings"/);
+});
