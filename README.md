@@ -33,7 +33,7 @@ Install from a GitHub Release wheel (`pipx` / `uv tool` / `pip` — shipped fact
 
 - **One connected graph.** Projects, tasks, documents, meetings, and repos linked
   by relations in flat-YAML-frontmatter markdown. Git is the audit trail.
-- **Two readers & FTS5 retrieval.** Agents get token-budgeted, provenance-tagged
+- **Two readers & FTS5 retrieval.** Agents get character-budgeted, provenance-tagged
   bundles (`stead context bundle`) and BM25-ranked FTS5 search (`stead context search`);
   people get a Confluence-style wiki with `#wiki/<repo>/<page>` URLs. No second store to drift.
 - **One autonomy dial per repo, any forge.** Choose `observe / spec / build / deliver`
@@ -57,8 +57,8 @@ Install from a GitHub Release wheel (`pipx` / `uv tool` / `pip` — shipped fact
 - **Per-role model profiles, readiness bench & global spend caps.** Bind separate
   connections for `build`, `draft`, `review`, `address`, and `judge`, verify any
   model with `stead model bench` (with persisted comparison history), enforce
-  daily/monthly USD spend caps across *all* model roles, and gate prompt promotion
-  with repeated evals and live pipeline replay (`stead eval replay --live`).
+  daily/monthly USD spend caps across *all* model roles, gate prompt promotion
+  with recorded judge evals, and separately run live pipeline replay (`stead eval replay --live`).
 
 ## Build checks
 

@@ -8,9 +8,10 @@ It does not call a model unless you ask for a draft.
 
 - Python 3.11 or newer. The standard library is enough. There is no `pip install`.
 - Git, if you want history. The app does not require a remote.
-- Optional: the [GitHub CLI](https://cli.github.com) (`gh`) or [GitLab CLI](https://gitlab.com/gitlab-org/cli) (`glab`), signed in, if you
-  want a read-only cache of your issues and pull requests, or if a repo is
-  allowed to open or merge a pull request / merge request.
+- Optional: the [GitHub CLI](https://cli.github.com) (`gh`), signed in, for a
+  read-only cache of GitHub issues and pull requests, or for allowed GitHub delivery actions.
+- Optional: the [GitLab CLI](https://gitlab.com/gitlab-org/cli) (`glab`), signed in,
+  for GitLab delivery and repair actions. GitLab issue caching is not supported.
 - Optional: Docker, if several people will use one shared server. The image
   is `ghcr.io/theshinysylveon/stead`. See [Deploy](deploy.md).
 - Optional: [uv](https://docs.astral.sh/uv/) and `specify-cli`, if you later
@@ -87,8 +88,8 @@ On **Welcome to Stead**, enter a **Project title**, leave the **GitHub URL**
 blank, keep **Just me on this computer** selected, and click **Create workspace**.
 Click **Open cockpit** on the 3-step setup summary (linking a repo or configuring
 a model is optional). Stead opens in **Simplified** view (5 core views); click
-**All views (Advanced)** in the sidebar if you want the **Tasks** board, or drop
-a note in **Inbox**. Open the new `.md` file under `context/tasks/` inside
+**All views (Advanced)** in the sidebar, go to **Tasks**, enter a task, and click
+**Add task**. Open the new `.md` file under `context/tasks/` inside
 **Stead Workspace**, not the app checkout. Restart using the same launch
 command and check that the task is still there. You don't need a GitHub login,
 a model, Docker, or a network connection after cloning for this walkthrough.

@@ -125,6 +125,9 @@ All model calls across every role (`build`, `draft`, `review`, `address`,
 `judge`, and `bench`) are recorded in gitignored `private/spend.jsonl` with
 role attribution and checked against configured daily/monthly USD spend caps
 (`stead factory defaults --max-spend-per-day / --max-spend-per-month`).
+For each paid profile, set `--input-price` and `--output-price` unless the
+provider returns the dollar cost. Without either source of prices, calls are
+recorded as costing zero and dollar caps will not stop them.
 
 For local-first use, Ollama keeps every prompt on this computer and needs no
 key. If it is not installed:

@@ -178,7 +178,7 @@ python -m stead factory merge --contribution ID    # green checks + independent 
 python -m stead account add --name NAME --actor ACTOR [--role viewer|editor|admin]  # shared-server sign-in. Hash only.
 python -m stead account role --name NAME --role viewer|editor|admin  # update a shared-server account role
 python -m stead init [--reset]                # rebuild markdown index (preserves runs unless --reset)
-python -m stead gc [--factory F] [--days N] [--keep N] [--apply]  # prune old factory run artifacts (dry-run default)
+python -m stead gc [--factory F] [--older-than DAYS] [--keep-last N] [--apply]  # prune old factory run artifacts (dry-run default)
 python -m stead lock --contribution ID [--clear] [--force]  # inspect or clear a checkout build lock
 python -m stead settings deployment --mode single|multi     # switch deployment mode
 python -m stead settings ui --mode simplified|advanced      # switch cockpit Simplified vs Advanced mode

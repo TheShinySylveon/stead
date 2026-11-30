@@ -98,7 +98,7 @@ unless `--force`.
 
 ```bash
 python -m stead context search QUERY [--repo ID] [--json]
-python -m stead context bundle --contribution ID [--budget N] [--include-private] [--json]
+python -m stead context bundle --contribution ID [--budget CHARS] [--include-private] [--json]
 python -m stead context publish --repo ID [--dir PATH]
 python -m stead context timeline [--since YYYY-MM-DD] [--repo ID] [--kind TYPE] [--limit N] [--json]
 python -m stead context compact --quarter YYYY-QN [--apply] [--include-private]
@@ -107,7 +107,7 @@ python -m stead context compact --quarter YYYY-QN [--apply] [--include-private]
 `context search` is read-only: when `state.db` exists, it ranks matches via
 SQLite FTS5 BM25 (kept incrementally up to date on writes) and merges exact
 substring matches; without `state.db` it falls back to a markdown scan.
-`context bundle` assembles a two-tier, token-budgeted, provenance- and
+`context bundle` assembles a two-tier, character-budgeted (`--budget CHARS`), provenance- and
 staleness-tagged slice (mandatory spec/repo/glossary + FTS5-ranked related docs).
 `context publish` exports public specs, opted-in docs, `repo.md`, public
 `glossary.md`, and repo-filtered public `history/events.jsonl` into `.stead/`
@@ -392,7 +392,7 @@ python -m stead run tasks [--limit N] [--json]
 python -m stead run cancel --id TASK_ID
 python -m stead prompt list --factory F
 python -m stead prompt promote --factory F --version V
-python -m stead gc [--factory F] [--days N] [--keep N] [--apply]
+python -m stead gc [--factory F] [--older-than DAYS] [--keep-last N] [--apply]
 python -m stead schedule status [--json]
 python -m stead repair --contribution ID [--no-push]
 python -m stead settings ui --mode simplified|advanced
