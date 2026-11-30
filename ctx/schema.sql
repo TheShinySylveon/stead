@@ -9,6 +9,8 @@ DROP TABLE IF EXISTS contributions;
 DROP TABLE IF EXISTS prompt_versions;
 DROP TABLE IF EXISTS runs;
 DROP TABLE IF EXISTS evals;
+DROP TABLE IF EXISTS objects;
+DROP TABLE IF EXISTS objects_fts;
 
 -- Mirror of context/tasks/ frontmatter (files are the source of truth).
 CREATE TABLE tasks (
@@ -101,4 +103,33 @@ CREATE TABLE evals (
     input         TEXT NOT NULL,        -- description of the test input
     pass_criteria TEXT NOT NULL,        -- how judgement is made
     path          TEXT NOT NULL
+);
+
+-- Unified mirror of all context/* markdown objects for fast indexed queries & FTS5.
+CREATE TABLE objects (
+    id         TEXT NOT NULL,
+    type       TEXT NOT NULL,
+    title      TEXT NOT NULL,
+    repo       TEXT NOT NULL DEFAULT '',
+    project    TEXT NOT NULL DEFAULT '',
+    visibility TEXT NOT NULL DEFAULT 'private',
+    status     TEXT NOT NULL DEFAULT '',
+    updated    TEXT NOT NULL DEFAULT '',
+    path       TEXT NOT NULL PRIMARY KEY,
+    body       TEXT NOT NULL DEFAULT ''
+);
+
+CREATE INDEX idx_objects_type ON objects(type);
+CREATE INDEX idx_objects_repo ON objects(repo);
+CREATE INDEX idx_objects_project ON objects(project);
+CREATE INDEX idx_objects_updated ON objects(updated);
+
+CREATE VIRTUAL TABLE objects_fts USING fts5(
+    id UNINDEXED,
+    type UNINDEXED,
+    title,
+    body,
+    repo UNINDEXED,
+    project UNINDEXED,
+    path UNINDEXED
 );

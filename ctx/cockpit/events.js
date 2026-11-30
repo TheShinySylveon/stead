@@ -722,6 +722,67 @@ document.body.addEventListener("click", async (event) => {
     } catch (err) { toast(err.message); }
     return;
   }
+  const previewBundleBtn = event.target.closest("[data-preview-bundle]");
+  if (previewBundleBtn) {
+    const cid = previewBundleBtn.dataset.previewBundle;
+    const rawBudget = await promptDialog({
+      title: "Context bundle budget",
+      message: "Maximum characters for the assembled bundle (optional: append ',private' to include private docs on OSS repos).",
+      value: "12000",
+      confirmLabel: "Assemble bundle",
+    });
+    if (rawBudget === null) return;
+    const parts = rawBudget.split(",").map(s => s.trim());
+    const budget = Number(parts[0] || "12000");
+    if (!Number.isInteger(budget) || budget < 200) { toast("Budget must be an integer >= 200"); return; }
+    const includePrivate = parts.slice(1).some(p => p.toLowerCase() === "private");
+    try {
+      previewBundleBtn.disabled = true;
+      const qs = `contribution=${encodeURIComponent(cid)}&budget=${encodeURIComponent(budget)}&include_private=${includePrivate ? "1" : "0"}`;
+      const res = await api("/api/context/bundle?" + qs);
+      const summary = `${res.mandatory_count} mandatory, ${res.relevant_count} relevant (${res.used_chars}/${res.budget} chars):\n\n` + (res.markdown || "");
+      await promptDialog({
+        title: `Context bundle (${res.used_chars}/${res.budget} chars)`,
+        message: (res.items || []).map(i => `${i.id} [${i.tier}]`).join(", "),
+        value: summary,
+        multiline: true,
+        confirmLabel: "Close",
+      });
+    } catch (err) { toast(err.message); }
+    finally { previewBundleBtn.disabled = false; }
+    return;
+  }
+  const compactPrev = event.target.closest("[data-compact-preview]");
+  const compactApply = event.target.closest("[data-compact-apply]");
+  if (compactPrev || compactApply) {
+    const quarter = (document.getElementById("compact-quarter")?.value ?? "").trim();
+    const includePrivate = Boolean(document.getElementById("compact-private")?.checked);
+    const dryRun = Boolean(compactPrev);
+    if (!dryRun) {
+      if (!(await confirmDialog({
+        title: "Write quarterly history summary?",
+        message: `Compact ${quarter} events from history/events.jsonl into history/${quarter}.md?`,
+        confirmLabel: "Write summary",
+      }))) return;
+    }
+    const btn = compactPrev || compactApply;
+    try {
+      btn.disabled = true;
+      const res = await api("/api/context/compact", {
+        method: "POST",
+        body: JSON.stringify({quarter, dry_run: dryRun, include_private: includePrivate, confirm: !dryRun}),
+      });
+      const verb = dryRun ? "Previewed" : "Wrote";
+      const msg = `${verb} ${res.path} (${res.event_count} event(s)).`;
+      const out = document.getElementById("compact-result");
+      if (out) out.textContent = msg;
+      const pre = document.getElementById("compact-preview");
+      if (pre) { pre.textContent = res.markdown || ""; pre.hidden = !res.markdown; }
+      toast(msg);
+    } catch (err) { toast(err.message); }
+    finally { btn.disabled = false; }
+    return;
+  }
   const repairBtn = event.target.closest("[data-repair-ci]");
   if (repairBtn) {
     const cid = repairBtn.dataset.repairCi;

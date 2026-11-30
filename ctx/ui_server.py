@@ -111,6 +111,7 @@ ADMIN_ONLY_PATHS = frozenset({
     "/api/repo/detect-checks",
     "/api/build/lock/remove",
     "/api/context/publish",
+    "/api/context/compact",
     "/api/schedule",
     "/api/gc",
     "/api/init",

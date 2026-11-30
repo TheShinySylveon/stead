@@ -141,6 +141,15 @@ def merge(root: Path, contribution_ref: str, *, runner=None,
                               head_sha=head_sha or expected)
     except writeback.WritebackError:
         pass  # the merge succeeded; a failed ledger update is not a failed merge
+    try:
+        from ctx import events
+        events.record_event(
+            root, "pr_merged", target=str(spec.get("id") or contribution_ref),
+            repo=str(repo_meta.get("id") or ""),
+            summary=f"Merged PR #{number} ({branch} -> {default})",
+        )
+    except Exception:
+        pass  # best-effort event log; PR is already merged
     cleaned_branch = ""
     cleanup_skipped = ""
     if cleanup and branch not in {default, "main", "master"}:

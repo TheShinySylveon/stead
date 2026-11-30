@@ -7,9 +7,11 @@ network.
 
 from __future__ import annotations
 
+import re
+import sqlite3
 from pathlib import Path
 
-from ctx import objects
+from ctx import db, objects
 
 SNIPPET_RADIUS = 40
 SNIPPET_MAX = 100
@@ -102,6 +104,101 @@ def search(root: Path, query: str, repo: str | None = None) -> list[dict]:
                 })
     results.sort(key=lambda r: r["path"])
     return results
+
+
+_FTS_TOKEN_RE = re.compile(r"[A-Za-z0-9_]+")
+
+
+def _fallback_token_search(root: Path, tokens: list[str], *,
+                           repo: str | None = None, limit: int = 20) -> list[dict]:
+    """Token-based markdown scan preserving visibility when FTS5 is unavailable."""
+    lowered = [t.lower() for t in tokens[:12]]
+    scored: list[tuple[int, str, dict]] = []
+    for otype in objects.TYPE_DIRS:
+        default_vis = "public" if otype in ("repo", "contribution") else "private"
+        for path, meta, body in objects.iter_objects(root, otype):
+            if repo:
+                if otype == "repo":
+                    if meta.get("id") != repo:
+                        continue
+                else:
+                    if repo not in _repo_refs(meta, body):
+                        continue
+            hay = f"{meta.get('title') or ''}\n{body}".lower()
+            hits = sum(1 for tok in lowered if tok in hay)
+            if not hits:
+                continue
+            oid = str(meta.get("id") or path.stem)
+            vis = str(meta.get("visibility") or default_vis).strip().lower()
+            updated = str(meta.get("updated") or "")
+            scored.append((hits, updated, {
+                "id": oid,
+                "type": otype,
+                "title": str(meta.get("title") or oid),
+                "path": path.relative_to(root).as_posix(),
+                "visibility": vis,
+                "updated": updated,
+                "rank": float(-hits),
+            }))
+    scored.sort(key=lambda item: (item[0], item[1]), reverse=True)
+    return [item[2] for item in scored[:max(1, int(limit))]]
+
+
+def fts_search(root: Path, query: str, *, repo: str | None = None,
+               limit: int = 20) -> list[dict]:
+    """BM25-ranked FTS5 search over ``state.db`` ``objects_fts``.
+
+    Applies the ``repo`` filter inside SQL before ``LIMIT`` so other repos
+    cannot crowd out matches. Falls back to token scanning (preserving
+    visibility) if ``state.db`` or ``objects_fts`` is unavailable.
+    """
+    tokens = _FTS_TOKEN_RE.findall(query or "")
+    if not tokens:
+        return []
+    if not db.db_path(root).is_file():
+        return _fallback_token_search(root, tokens, repo=repo, limit=limit)
+    match_expr = " OR ".join(f'"{tok}"' for tok in tokens[:12])
+    lim = max(1, int(limit))
+    conn = db.connect(root)
+    try:
+        if repo:
+            rows = conn.execute(
+                "SELECT f.id, f.type, f.title, f.path, f.repo, o.visibility, o.updated, "
+                "bm25(objects_fts) AS rank "
+                "FROM objects_fts f "
+                "LEFT JOIN objects o ON o.path = f.path "
+                "WHERE objects_fts MATCH ? "
+                "AND ((f.type = 'repo' AND f.id = ?) "
+                "     OR (f.type != 'repo' AND (',' || f.repo || ',') LIKE ?)) "
+                "ORDER BY rank ASC LIMIT ?",
+                (match_expr, repo, f"%,{repo},%", lim),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT f.id, f.type, f.title, f.path, f.repo, o.visibility, o.updated, "
+                "bm25(objects_fts) AS rank "
+                "FROM objects_fts f "
+                "LEFT JOIN objects o ON o.path = f.path "
+                "WHERE objects_fts MATCH ? "
+                "ORDER BY rank ASC LIMIT ?",
+                (match_expr, lim),
+            ).fetchall()
+    except sqlite3.Error:
+        return _fallback_token_search(root, tokens, repo=repo, limit=limit)
+    finally:
+        conn.close()
+    return [
+        {
+            "id": str(row["id"]),
+            "type": str(row["type"]),
+            "title": str(row["title"]),
+            "path": str(row["path"]),
+            "visibility": str(row["visibility"] or "private"),
+            "updated": str(row["updated"] or ""),
+            "rank": float(row["rank"]),
+        }
+        for row in rows
+    ]
 
 
 def render(results: list[dict], query: str) -> str:

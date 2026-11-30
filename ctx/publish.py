@@ -120,6 +120,15 @@ def publish(root: Path, contribution_ref: str, *, runner=None,
     if reach == "draft-pr":
         argv.insert(3, "--draft")
     url = run(argv, code).strip()
+    try:
+        from ctx import events
+        events.record_event(
+            root, "pr_opened", target=str(spec.get("id") or ""),
+            repo=str(repo_meta.get("id") or ""),
+            summary=f"Opened PR on {branch}",
+        )
+    except Exception:
+        pass  # best-effort event log; PR is already opened
     return {
         "reach": reach,
         "repo": str(repo_meta.get("id") or ""),

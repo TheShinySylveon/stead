@@ -1376,6 +1376,21 @@ def dispatch(root: Path, method: str, path: str, query: dict,
         if method == "GET" and path == "/api/search":
             return 200, _json(search_objects(root, query.get("q", ""), query.get("repo", ""))), \
                 "application/json; charset=utf-8"
+        if method == "GET" and path == "/api/context/bundle":
+            from ctx.bundle import BundleError, assemble_bundle
+            try:
+                budget = int(query.get("budget", "12000"))
+            except ValueError as exc:
+                raise UiError("budget must be an integer") from exc
+            try:
+                res = assemble_bundle(
+                    root, query.get("contribution", ""),
+                    budget=budget,
+                    include_private=query.get("include_private", "").lower() in ("1", "true", "yes"),
+                )
+            except BundleError as exc:
+                raise UiError(str(exc)) from exc
+            return 200, _json(res), "application/json; charset=utf-8"
         if method == "GET" and path == "/api/context/timeline":
             from ctx.stead_publish import timeline as build_timeline
             try:
@@ -1716,6 +1731,20 @@ def dispatch(root: Path, method: str, path: str, query: dict,
             result = watch_now(root, bool(payload.get("build")),
                                publish=bool(payload.get("publish")),
                                merge=bool(payload.get("merge")))
+        elif path == "/api/context/compact":
+            require_local_execution(root)
+            from ctx.events import EventError, compact_quarter
+            dry_run = bool(payload.get("dry_run", True))
+            if not dry_run:
+                _require_confirm(payload, "quarterly history compaction")
+            try:
+                result = compact_quarter(
+                    root, str(payload.get("quarter") or ""),
+                    dry_run=dry_run,
+                    include_private=bool(payload.get("include_private")),
+                )
+            except EventError as exc:
+                raise UiError(str(exc)) from exc
         elif path == "/api/context/publish":
             require_local_execution(root)
             from ctx.stead_publish import SteadPublishError, publish_stead_dir
