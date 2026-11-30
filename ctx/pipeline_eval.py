@@ -193,15 +193,114 @@ def past_spec_scores(root: Path) -> list[dict]:
     return entries
 
 
+def replay_case_live(root: Path, case: dict, *, responder=None,
+                     role: str = "build", timeout: int = 120) -> dict:
+    """Run the configured model (or injected ``responder``) against one pipeline eval fixture."""
+    import time
+    from ctx import models as models_mod
+
+    case_id = str(case.get("id") or "unknown")
+    title = str(case.get("title") or case_id)
+    files = case.get("files") or {}
+    checks = str(case.get("checks") or "").strip()
+    max_diff_lines = int(case.get("max_diff_lines") or 200)
+    spec_text = str(case.get("spec") or title)
+
+    file_listing = "\n\n".join(
+        f"### {rel}\n```\n{content}\n```" for rel, content in sorted(files.items())
+    )
+    prompt = (
+        f"You are evaluating a code-pipeline task.\n"
+        f"Spec:\n{spec_text}\n\n"
+        f"Check command: `{checks}`\n\n"
+        f"Current files:\n{file_listing}\n\n"
+        "Return ONLY a JSON object with a single key `files` mapping relative paths to their full updated file contents."
+    )
+    start = time.monotonic()
+    model_name = ""
+    if responder is None:
+        settings = models_mod.resolve(root, role)
+        model_name = str(settings.get("name") or "")
+        raw_reply = models_mod.complete(prompt, settings, timeout=timeout, temperature=0)
+    else:
+        raw_reply = str(responder(prompt))
+    elapsed_ms = round((time.monotonic() - start) * 1000)
+
+    cleaned = raw_reply.strip()
+    if cleaned.startswith("```"):
+        cleaned = "\n".join(cleaned.splitlines()[1:])
+        if cleaned.rstrip().endswith("```"):
+            cleaned = cleaned.rstrip()[:-3].rstrip()
+    try:
+        parsed = json.loads(cleaned)
+        cand = parsed.get("files") if isinstance(parsed, dict) else None
+    except json.JSONDecodeError:
+        cand = None
+    if not isinstance(cand, dict) or not cand:
+        return {
+            "id": case_id,
+            "title": title,
+            "source": "live",
+            "model": model_name,
+            "elapsed_ms": elapsed_ms,
+            "checks_passed": False,
+            "expected_checks": True,
+            "diff_lines": 0,
+            "max_diff_lines": max_diff_lines,
+            "within_diff_budget": True,
+            "human_acceptance": "pending",
+            "passed": False,
+            "check_excerpt": "model did not return a valid JSON {\"files\": {...}} payload",
+        }
+    # Guard against path traversal and overwriting fixture test/check files.
+    safe_cand: dict[str, str] = {}
+    blocked_tests: list[str] = []
+    for rel, content in cand.items():
+        rel_s = str(rel).replace("\\", "/").lstrip("/")
+        if not rel_s or ".." in Path(rel_s).parts:
+            continue
+        if safety.is_test_path(rel_s) or safety.protected_by(rel_s, {}):
+            blocked_tests.append(rel_s)
+            continue
+        safe_cand[rel_s] = str(content)
+    if blocked_tests:
+        return {
+            "id": case_id,
+            "title": title,
+            "source": "live",
+            "model": model_name,
+            "elapsed_ms": elapsed_ms,
+            "checks_passed": False,
+            "expected_checks": True,
+            "diff_lines": 0,
+            "max_diff_lines": max_diff_lines,
+            "within_diff_budget": True,
+            "human_acceptance": "pending",
+            "passed": False,
+            "check_excerpt": f"model attempted to overwrite protected/test file(s): {', '.join(blocked_tests)}",
+        }
+    live_case = {**case, "candidate_files": safe_cand, "expected_checks": True, "human_accepted": None}
+    res = replay_case(live_case, timeout=timeout)
+    res["source"] = "live"
+    res["model"] = model_name
+    res["elapsed_ms"] = elapsed_ms
+    return res
+
+
 def run_pipeline_evals(root: Path, factory_name: str = "feature-builder", *,
-                       case_id: str = "", include_history: bool = True) -> dict:
+                       case_id: str = "", include_history: bool = True,
+                       live: bool = False, role: str = "build",
+                       responder=None) -> dict:
     """Replay fixture cases (and optionally summarize past build-records) and save a report."""
     cases = list_pipeline_cases(root, factory_name)
     if case_id:
         cases = [c for c in cases if c.get("id") == case_id]
         if not cases:
             raise PipelineEvalError(f"pipeline eval case not found: {case_id}")
-    results = [replay_case(c) for c in cases]
+    if live:
+        results = [replay_case_live(root, c, responder=responder, role=role) for c in cases]
+    else:
+        results = [replay_case(c) for c in cases]
     history = past_spec_scores(root) if (include_history and not case_id) else []
     passed = sum(1 for r in results if r["passed"])
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")

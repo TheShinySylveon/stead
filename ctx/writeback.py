@@ -993,6 +993,11 @@ def accept_improvement(root: Path, name: str) -> dict:
         result["path"] = _write_eval_case(root, factory, title, rationale, change)
     elif itype == "prompt":
         result["path"] = _write_prompt(root, factory, change)
+        from ctx import models as models_mod
+        try:
+            result["eval_check"] = models_mod.check_eval_files(root, factory)
+        except Exception:
+            result["eval_check"] = None
     else:  # code (and any future code-adjacent type) -> a task for the human
         result["path"] = _file_improvement_task(root, title, rationale, change,
                                                 meta.get("source") or "")
@@ -1033,6 +1038,8 @@ def _write_eval_case(root: Path, factory: str, title: str, rationale: str,
     case = {"id": path.stem, "factory": factory, "title": title,
             "input": rationale or title, "pass_criteria": change}
     path.write_text(json.dumps(case, indent=2) + "\n", encoding="utf-8")
+    if db.db_path(root).is_file():
+        db.init_db(root)
     return path.relative_to(root).as_posix()
 
 
@@ -1046,6 +1053,8 @@ def _write_prompt(root: Path, factory: str, change: str) -> str:
             best = max(best, int(m.group(1)))
     path = pdir / f"v{best + 1}.md"
     path.write_text(change.strip() + "\n", encoding="utf-8")
+    if db.db_path(root).is_file():
+        db.init_db(root)
     return path.relative_to(root).as_posix()
 
 

@@ -1060,6 +1060,22 @@ document.body.addEventListener("click", async (event) => {
     } catch (err) { if (out) out.textContent = err.message; toast(err.message); }
     return;
   }
+  const benchHist = event.target.closest("[data-model-bench-history]");
+  if (benchHist) {
+    benchHist.disabled = true;
+    try {
+      const r = await api("/api/model/bench/history");
+      const rows = r.comparison || [];
+      if (!rows.length) {
+        toast("No model benchmark history yet");
+      } else {
+        const lines = rows.map(x => `${x.ready ? "READY" : "NOT READY"} · ${x.role} · ${x.profile || x.provider} ${x.model} (${x.passed}/${x.total}, ${x.total_ms}ms)`);
+        toast(lines.slice(0, 3).join(" | "));
+      }
+    } catch (err) { toast(err.message); }
+    finally { benchHist.disabled = false; }
+    return;
+  }
   const modelBench = event.target.closest("[data-model-bench]");
   if (modelBench) {
     const out = document.getElementById("model-test-result");
@@ -1142,7 +1158,9 @@ document.body.addEventListener("click", async (event) => {
     try {
       evalReplay.disabled = true;
       const factory = evalReplay.dataset.evalReplay;
-      const result = await api("/api/eval/replay", {method: "POST", body: JSON.stringify({factory})});
+      const live = !!(document.getElementById("eval-replay-live") && document.getElementById("eval-replay-live").checked);
+      const role = (document.getElementById("eval-replay-role") && document.getElementById("eval-replay-role").value) || "build";
+      const result = await api("/api/eval/replay", {method: "POST", body: JSON.stringify({factory, live, role})});
       if (state.evals[factory]) state.evals[factory].pipeline = result;
       toast(`Pipeline evals: ${result.passed}/${result.total} passed`);
       render();

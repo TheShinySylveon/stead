@@ -1352,6 +1352,13 @@ def dispatch(root: Path, method: str, path: str, query: dict,
     try:
         if method == "GET" and path == "/":
             return 200, render_page().encode("utf-8"), "text/html; charset=utf-8"
+        if method == "GET" and path == "/api/model/bench/history":
+            from ctx.bench import bench_history, compare_profiles
+            return 200, _json({
+                "ok": True,
+                "history": bench_history(root, limit=30),
+                "comparison": compare_profiles(root),
+            }), "application/json; charset=utf-8"
         if method == "GET" and path == "/api/snapshot":
             return 200, _json(snapshot(root, port=port, session_actor=session_actor,
                                        session_role=session_role,
@@ -1894,13 +1901,16 @@ def dispatch(root: Path, method: str, path: str, query: dict,
                                 payload.get("version") or "", payload.get("runs", 1))
         elif path == "/api/eval/replay":
             require_local_execution(root)
+            from ctx.models import ModelError
             from ctx.pipeline_eval import PipelineEvalError, run_pipeline_evals
             try:
                 result = run_pipeline_evals(
                     root, payload.get("factory") or "feature-builder",
                     case_id=payload.get("case") or "",
+                    live=bool(payload.get("live")),
+                    role=str(payload.get("role") or "build"),
                 )
-            except PipelineEvalError as exc:
+            except (PipelineEvalError, ModelError) as exc:
                 raise UiError(str(exc)) from exc
         elif path == "/api/object/delete":
             result = delete_object(root, payload.get("type") or "",

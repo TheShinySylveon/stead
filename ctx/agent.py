@@ -908,6 +908,45 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
                         "Stop re-reading it. Edit a file now, or finish if the spec is met.")
                     read_warned.add(rel)
                 continue
+            if kind == "context_search":
+                query = str(action.get("query") or "").strip()
+                if len(query) < 2:
+                    transcript.append("context_search: query must be at least two characters")
+                    continue
+                from ctx import search as ctx_search
+                repo_id_ctx = str(repo_meta.get("id") or spec.get("repo") or "").strip() or None
+                allow_priv = str(repo_meta.get("kind") or "oss").lower() == "own"
+                hits = ctx_search.fts_search(root, query, repo=repo_id_ctx, limit=5)
+                lines_out: list[str] = []
+                for h in hits:
+                    vis = str(h.get("visibility") or "private").lower()
+                    if vis != "public" and not allow_priv:
+                        continue
+                    lines_out.append(f"- [{h['type']}] {h['id']} ({h['path']}): {h['title']}")
+                actions.append({"action": "context_search", "query": query, "hits": len(lines_out)})
+                transcript.append(f"context_search {query!r}:\n" + ("\n".join(lines_out) or "no matches"))
+                continue
+            if kind == "context_timeline":
+                since = str(action.get("since") or "").strip()
+                from ctx import stead_publish
+                repo_id_ctx = str(repo_meta.get("id") or spec.get("repo") or "").strip()
+                allow_priv = str(repo_meta.get("kind") or "oss").lower() == "own"
+                rows = stead_publish.timeline(root, since=since, repo=repo_id_ctx, limit=25)
+                lines_out: list[str] = []
+                for r in rows:
+                    rtype = str(r.get("type") or "")
+                    if not allow_priv and rtype not in ("repo", "contribution"):
+                        found_obj = objects.find(root, rtype, str(r.get("id") or "")) if rtype in objects.TYPE_DIRS else None
+                        if found_obj is None or str(found_obj[1].get("visibility") or "private").lower() != "public":
+                            continue
+                    lines_out.append(
+                        f"- {r.get('when', '')} [{rtype}] {r.get('id', '')}: {r.get('title', '')}"
+                    )
+                    if len(lines_out) >= 10:
+                        break
+                actions.append({"action": "context_timeline", "since": since, "hits": len(lines_out)})
+                transcript.append(f"context_timeline since={since!r}:\n" + ("\n".join(lines_out) or "no entries"))
+                continue
             if kind == "search":
                 query = str(action.get("query") or "").strip()
                 if len(query) < 2:
