@@ -1393,6 +1393,9 @@ def dispatch(root: Path, method: str, path: str, query: dict,
         if method == "GET" and path == "/api/model/profiles":
             from ctx.models import profiles_view
             return 200, _json(profiles_view(root)), "application/json; charset=utf-8"
+        if method == "GET" and path == "/api/tasks":
+            return 200, _json({"tasks": tasks.list() if tasks is not None else []}), \
+                "application/json; charset=utf-8"
         if method == "GET" and path == "/api/build/lock":
             return 200, _json(build_lock(root, query.get("contribution", ""))), \
                 "application/json; charset=utf-8"
