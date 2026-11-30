@@ -206,6 +206,7 @@ def _require_protected_default(run, code: Path, default: str, repo_meta: dict) -
     """
     if safety.truthy(repo_meta.get("merge_without_required_checks")):
         return
+    from ctx import forge
     adapter = forge.adapter_for_repo(repo_meta)
     if adapter.kind != "github":
         if adapter.check_branch_protection(code, default_branch=default, runner=run):
