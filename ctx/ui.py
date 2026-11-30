@@ -1351,6 +1351,13 @@ def dispatch(root: Path, method: str, path: str, query: dict,
     try:
         if method == "GET" and path == "/":
             return 200, render_page().encode("utf-8"), "text/html; charset=utf-8"
+        if method == "GET" and path == "/api/model/bench/history":
+            from ctx.bench import bench_history, compare_profiles
+            return 200, _json({
+                "ok": True,
+                "history": bench_history(root, limit=30),
+                "comparison": compare_profiles(root),
+            }), "application/json; charset=utf-8"
         if method == "GET" and path == "/api/snapshot":
             return 200, _json(snapshot(root, port=port, session_actor=session_actor,
                                        session_role=session_role,

@@ -8,6 +8,7 @@ patching before spending a full build run. Never prints or returns API keys.
 from __future__ import annotations
 
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 from ctx import agent, models, patch
@@ -122,12 +123,74 @@ _CHECKS = (
 )
 
 
+def bench_ledger_path(root: Path) -> Path:
+    return root / "private" / "bench-history.jsonl"
+
+
+def record_bench(root: Path, result: dict) -> dict:
+    """Append one benchmark result to ``private/bench-history.jsonl`` (never stores secrets)."""
+    entry = {
+        "timestamp": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "role": str(result.get("role") or "build"),
+        "profile": str(result.get("profile") or ""),
+        "provider": str(result.get("provider") or ""),
+        "model": str(result.get("model") or ""),
+        "ready": bool(result.get("ready")),
+        "passed": int(result.get("passed") or 0),
+        "total": int(result.get("total") or 0),
+        "total_ms": sum(int(c.get("ms") or 0) for c in (result.get("checks") or [])),
+        "checks": [
+            {"id": str(c.get("id") or ""), "passed": bool(c.get("passed")), "ms": int(c.get("ms") or 0)}
+            for c in (result.get("checks") or [])
+        ],
+    }
+    path = bench_ledger_path(root)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
+    except OSError:
+        pass  # best-effort ledger write; benchmark result still stands
+    return entry
+
+
+def bench_history(root: Path, *, limit: int = 30) -> list[dict]:
+    """Return recent benchmark ledger entries (newest first)."""
+    path = bench_ledger_path(root)
+    if not path.is_file():
+        return []
+    rows: list[dict] = []
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            item = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(item, dict):
+            rows.append(item)
+    rows.reverse()
+    return rows[:max(1, int(limit))]
+
+
+def compare_profiles(root: Path) -> list[dict]:
+    """Return the latest benchmark result per (role, profile, model) for side-by-side comparison."""
+    latest: dict[tuple[str, str, str], dict] = {}
+    for row in bench_history(root, limit=500):
+        key = (str(row.get("role") or ""), str(row.get("profile") or ""), str(row.get("model") or ""))
+        if key not in latest:
+            latest[key] = row
+    return sorted(latest.values(), key=lambda r: (not r.get("ready"), -int(r.get("passed") or 0), int(r.get("total_ms") or 0)))
+
+
 def bench_model(
     root: Path,
     *,
     role: str = "build",
     timeout: int | None = None,
     responder=None,
+    save: bool = True,
 ) -> dict:
     """Run deterministic readiness checks against the model configured for ``role``.
 
@@ -142,9 +205,11 @@ def bench_model(
         )
 
     api_key = ""
+    profile_name = ""
     if responder is None:
         settings = models.resolve(root, normalized_role)
         api_key = str(settings.get("api_key") or "")
+        profile_name = str(settings.get("profile") or "")
         provider = str(settings.get("provider") or "")
         model_name = str(settings.get("name") or "")
         call_timeout = (
@@ -184,13 +249,17 @@ def bench_model(
         })
 
     n_pass = sum(1 for item in results if item["passed"])
-    return {
+    out = {
         "ok": True,
         "ready": n_pass == len(results),
         "passed": n_pass,
         "total": len(results),
         "role": normalized_role,
+        "profile": profile_name,
         "provider": provider,
         "model": model_name,
         "checks": results,
     }
+    if save:
+        record_bench(root, out)
+    return out

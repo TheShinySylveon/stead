@@ -704,6 +704,10 @@ def build_parser() -> argparse.ArgumentParser:
                     help="model role to test (default: build)")
     mb.add_argument("--timeout", type=int, default=None,
                     help="per-check timeout in seconds")
+    mb.add_argument("--history", action="store_true",
+                    help="show recent persisted model benchmark ledger entries")
+    mb.add_argument("--compare", action="store_true",
+                    help="compare latest readiness scores across profiles and models")
     mb.add_argument("--json", action="store_true", help="output JSON")
     model.add_parser("list", help="list model ids the endpoint offers")
     model.add_parser("profiles", help="list saved model profiles and role bindings")
@@ -742,6 +746,8 @@ def build_parser() -> argparse.ArgumentParser:
     ep = ev.add_parser("replay", help="replay code-pipeline evals (checks, diff size, human acceptance)")
     ep.add_argument("--factory", default="feature-builder")
     ep.add_argument("--case", default="", help="optional single pipeline eval case id")
+    ep.add_argument("--live", action="store_true", help="run the configured model against fixture specs")
+    ep.add_argument("--role", default="build", choices=MODEL_ROLES, help="with --live, model role to evaluate")
     ep.add_argument("--json", action="store_true", help="emit machine-readable JSON")
 
     dg = sub.add_parser("digest", help="assemble the weekly contribution digest")
@@ -956,6 +962,30 @@ def main(argv: list[str] | None = None) -> int:
             if args.sub == "bench":
                 import json
                 from ctx import bench
+                if getattr(args, "compare", False):
+                    rows = bench.compare_profiles(root)
+                    if args.json:
+                        print(json.dumps({"comparison": rows}, indent=2))
+                    else:
+                        if not rows:
+                            print("no model benchmark history yet")
+                        for r in rows:
+                            v = "READY" if r.get("ready") else "NOT READY"
+                            print(f"  [{v}] {r.get('role')} · {r.get('profile') or r.get('provider')} "
+                                  f"{r.get('model')} ({r.get('passed')}/{r.get('total')}, {r.get('total_ms')} ms)")
+                    return 0
+                if getattr(args, "history", False):
+                    rows = bench.bench_history(root)
+                    if args.json:
+                        print(json.dumps({"history": rows}, indent=2))
+                    else:
+                        if not rows:
+                            print("no model benchmark history yet")
+                        for r in rows:
+                            v = "READY" if r.get("ready") else "NOT READY"
+                            print(f"  {r.get('timestamp')} [{v}] {r.get('role')} {r.get('model')} "
+                                  f"({r.get('passed')}/{r.get('total')})")
+                    return 0
                 result = bench.bench_model(root, role=args.role, timeout=args.timeout)
                 if args.json:
                     print(json.dumps(result, indent=2))

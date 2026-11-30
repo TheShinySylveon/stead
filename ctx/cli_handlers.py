@@ -138,7 +138,11 @@ def _handle_eval(args, root: Path) -> int:
     if args.sub == "replay":
         from ctx.pipeline_eval import PipelineEvalError, run_pipeline_evals
         try:
-            report = run_pipeline_evals(root, args.factory, case_id=args.case)
+            report = run_pipeline_evals(
+                root, args.factory, case_id=args.case,
+                live=bool(getattr(args, "live", False)),
+                role=str(getattr(args, "role", "build") or "build"),
+            )
         except PipelineEvalError as exc:
             raise SystemExit(str(exc)) from exc
         if args.json:
