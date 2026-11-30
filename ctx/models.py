@@ -870,10 +870,24 @@ def _block(root: Path, name: str = "model") -> dict:
     return raw if isinstance(raw, dict) else {}
 
 
+_METADATA_HOSTS = frozenset({
+    "169.254.169.254",
+    "metadata.google.internal",
+    "metadata.goog",
+    "100.100.100.200",
+})
+
+
 def _check_url(url: str) -> str:
     parsed = urlparse(url)
     if parsed.scheme not in ("http", "https") or not parsed.netloc:
         raise ModelError("model base URL must be http or https")
+    if os.environ.get("STEAD_DEPLOYMENT", "").strip() == "multi":
+        host = (parsed.hostname or "").strip("[]").lower()
+        if host in _METADATA_HOSTS or host.startswith("169.254."):
+            raise ModelError(
+                f"refusing model base URL targeting cloud metadata host {host!r} on a shared server"
+            )
     return url.rstrip("/")
 
 
