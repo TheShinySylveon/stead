@@ -22,14 +22,36 @@ function navBadge(id) {
   const n = { home: (c.attention || 0) + (c.pending_runs || 0), tasks: c.open_tasks, inbox: c.inbox, improvements: c.improvements, factories: c.pending_runs }[id];
   return n ? `<span class="badge">${esc(n)}</span>` : "";
 }
+const SIMPLIFIED_VIEWS = new Set(["repos", "wiki", "inbox", "factories", "settings"]);
+function visibleNavGroups(mode) {
+  if (mode === "advanced") return NAV_GROUPS;
+  return NAV_GROUPS.map(g => ({
+    label: g.label,
+    items: g.items.filter(([id]) => SIMPLIFIED_VIEWS.has(id)),
+  })).filter(g => g.items.length > 0);
+}
+function effectiveUiMode() {
+  const local = (() => { try { return localStorage.getItem("stead_ui_mode"); } catch { return ""; } })();
+  if (local === "simplified" || local === "advanced") return local;
+  return (state.snap && state.snap.ui_mode) || "simplified";
+}
 function renderNav() {
-  document.getElementById("nav").innerHTML = NAV_GROUPS.map(g => `
+  const mode = effectiveUiMode();
+  if (mode === "simplified" && !SIMPLIFIED_VIEWS.has(state.view)) {
+    state.view = "repos";
+  }
+  const nextMode = mode === "simplified" ? "advanced" : "simplified";
+  const groups = visibleNavGroups(mode);
+  document.getElementById("nav").innerHTML = groups.map(g => `
     <div class="nav-group">
       <span class="nav-group-label">${esc(g.label)}</span>
       ${g.items.map(([id, label]) =>
         `<button type="button" data-nav="${id}" ${state.view === id ? 'aria-current="page"' : ""}><span>${esc(label)}</span>${navBadge(id)}</button>`
       ).join("")}
-    </div>`).join("");
+    </div>`).join("") + `
+    <div class="nav-group" style="margin-top:12px">
+      <button type="button" class="quiet" data-ui-mode="${nextMode}">${mode === "simplified" ? "All views (Advanced)" : "Simplified view"}</button>
+    </div>`;
   const [title, sub] = TITLES[state.view];
   document.getElementById("title").textContent = title;
   document.title = title + " · Stead";
@@ -450,6 +472,9 @@ function renderRepos() {
     const approveAndBuildBtn = c.stage === "drafted" && !state.snap.shared_server
       ? `<button type="button" class="quiet" data-approve-and-build="${esc(c.act_id)}" data-title="${esc(c.title)}">Approve &amp; Build</button>`
       : "";
+    const repairCiBtn = c.ci === "fail" && !state.snap.shared_server
+      ? `<button type="button" class="quiet" data-repair-ci="${esc(c.act_id)}" data-title="${esc(c.title)}">Repair CI</button>`
+      : "";
     const r = c.readiness;
     let readinessHtml = "";
     if (r && !r.ready && r.hint) {
@@ -488,6 +513,8 @@ function renderRepos() {
       <div style="margin-top:8px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
         ${buttons}
         ${approveAndBuildBtn}
+        <button type="button" class="quiet" data-preview-bundle="${esc(c.act_id)}">Bundle</button>
+        ${repairCiBtn}
         <span class="activity" data-activity="${esc(c.act_id)}">${esc(actText)}</span>
         ${String(c.url || "").startsWith("https://") ? `<a href="${esc(c.url)}" target="_blank" rel="noopener">GitHub</a>` : ""}
       </div>
@@ -840,6 +867,7 @@ function renderFactories() {
     ${disclose("Watch · create a custom factory",
       `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
         <button type="button" class="quiet" data-watch>Watch now</button>
+        <label class="meta" style="display:inline-flex;gap:4px;align-items:center">Workers <input type="number" id="watch-workers" min="1" max="8" value="1" style="width:4em"></label>
         <button type="button" class="quiet" data-watch-build ${state.watchBuildBusy ? "disabled" : ""}>Watch and build</button>
         <span class="meta">Watch assembles bundles for watched repos. Watch and build uses the model, runs checks, and commits locally.</span>
       </div>
@@ -1117,6 +1145,19 @@ function renderSettings() {
       </div>
       <div class="meta" id="gc-result" style="margin-top:8px"></div>
     </div>
+    <div class="section-title">Quarterly history compaction</div>
+    <div class="panel" style="padding:14px 16px;margin-bottom:16px">
+      <strong>Compact event log into quarterly summary</strong>
+      <p class="meta">Summarizes public events from <code>history/events.jsonl</code> into <code>history/YYYY-QN.md</code>. Preview is dry-run.</p>
+      <div class="inline fields" style="margin:0">
+        ${field("Quarter", `<input type="text" id="compact-quarter" placeholder="2026-Q4" value="2026-Q4" style="width:7em">`)}
+        <label class="meta" style="display:inline-flex;gap:6px;align-items:center"><input type="checkbox" id="compact-private" value="1"> Include private</label>
+        <button type="button" class="quiet" data-compact-preview>Preview summary</button>
+        <button type="button" class="quiet" data-compact-apply>Write summary</button>
+      </div>
+      <div class="meta" id="compact-result" style="margin-top:8px"></div>
+      <pre id="compact-preview" style="overflow:auto;margin-top:8px;max-height:260px" hidden></pre>
+    </div>
     <div class="panel danger-zone" style="padding:14px 16px;margin-bottom:16px">
       <strong>Danger zone</strong>
       <p class="meta">Resetting drops and recreates state.db tables, clearing logged factory runs and resetting prompt promotions. Markdown files in context/ are untouched.</p>
@@ -1168,6 +1209,7 @@ function inline(s) {
     .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, (_, text, url) => hold('<a href="' + url + '" target="_blank" rel="noopener">') + text + hold("</a>"))
     .replace(/\[([^\]]+)\]\(((?:specs|decisions|glossary|tasks|history|requests)\/[A-Za-z0-9._-]+)\)/g, (_, text, slug) => hold('<button type="button" class="linkish" data-wiki-page="' + slug + '">') + text + hold("</button>"))
     .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+    .replace(/~~([^~]+)~~/g, "<del>$1</del>")
     .replace(/(^|[^\w*])\*([^*\s][^*]*?)\*(?![\w*])/g, "$1<em>$2</em>")
     .replace(/(^|[^\w])_([^_\s][^_]*?)_(?!\w)/g, "$1<em>$2</em>")
     .replace(/\u0001(\d+)\u0001/g, (_, i) => kept[+i]);
@@ -1218,6 +1260,34 @@ function renderMarkdown(src) {
     if (olItems.every(Boolean)) {
       const start = olItems[0][1] !== "1" ? ` start="${esc(olItems[0][1])}"` : "";
       html += `<ol${start}>` + olItems.map(item => "<li>" + inline(item[2]) + "</li>").join("") + "</ol>";
+      continue;
+    }
+    if (lines.length >= 2 && lines[0].includes("|") && /^\|?[\s:-]+\|[\s|:-]*$/.test(lines[1].trim())) {
+      const parseCells = row => {
+        const trimmed = row.trim().replace(/^\|/, "").replace(/(?<!\\)\|$/, "");
+        const cells = [];
+        let cur = "";
+        for (let i = 0; i < trimmed.length; i++) {
+          if (trimmed[i] === "\\" && trimmed[i + 1] === "|") { cur += "|"; i++; }
+          else if (trimmed[i] === "|") { cells.push(cur.trim()); cur = ""; }
+          else { cur += trimmed[i]; }
+        }
+        cells.push(cur.trim());
+        return cells;
+      };
+      const headers = parseCells(lines[0]);
+      const bodyRows = [];
+      let tailStart = lines.length;
+      for (let i = 2; i < lines.length; i++) {
+        if (!lines[i].includes("|")) { tailStart = i; break; }
+        bodyRows.push(parseCells(lines[i]));
+      }
+      html += "<table><thead><tr>" + headers.map(h => `<th>${inline(h)}</th>`).join("") + "</tr></thead><tbody>"
+        + bodyRows.map(cells => "<tr>" + headers.map((_, idx) => `<td>${inline(cells[idx] || "")}</td>`).join("") + "</tr>").join("")
+        + "</tbody></table>";
+      if (tailStart < lines.length) {
+        html += renderMarkdown(lines.slice(tailStart).join("\n"));
+      }
       continue;
     }
     html += "<p>" + inline(lines.join(" ")) + "</p>";
@@ -1574,6 +1644,7 @@ function openRepoSettings(repoId) {
     <div class="section-title" style="margin-top:0">General</div>
     <div class="settings-grid">
       ${field("Kind", `<select data-set-repo data-id="${esc(r.id)}" data-field="kind">${options(choices.repo_kind, r.kind || "oss")}</select>`)}
+      ${field("Forge", `<select data-set-repo data-id="${esc(r.id)}" data-field="forge">${options(["github", "gitlab", "local"], r.forge || "github")}</select>`)}
       ${field("Status", `<select data-set-repo data-id="${esc(r.id)}" data-field="status">${options(choices.repo_status, r.status || "active")}</select>`)}
       ${field("Repo URL", `<input type="text" data-set-repo-text data-id="${esc(r.id)}" data-field="url" value="${esc(r.url || "")}" placeholder="https://github.com/owner/name">`)}
       ${field("Default branch", `<input type="text" data-set-repo-text data-id="${esc(r.id)}" data-field="default_branch" value="${esc(r.default_branch || "")}" placeholder="main">`)}
@@ -1589,7 +1660,7 @@ function openRepoSettings(repoId) {
       ${field("Require tests", `<select data-set-repo data-id="${esc(r.id)}" data-field="require_tests">${options(["off", "on"], String(r.require_tests || "").toLowerCase() === "false" ? "off" : "on")}</select>`)}
       ${field("Anti-slop gate", `<select data-set-repo data-id="${esc(r.id)}" data-field="slop_gate">${options(["off", "on"], String(r.slop_gate || "").toLowerCase() === "false" ? "off" : "on")}</select>`)}
     </div>
-    ${state.snap.shared_server ? `<p class="meta" style="margin-top:16px">Execution and safety fields are read-only on a shared server.</p>` : `<div class="section-title">Containment &amp; safety</div>${repoSafetyFields(r)}<div style="margin-top:12px"><button type="button" class="quiet" data-publish-stead="${esc(r.id)}">Publish .stead/ context</button></div>`}`;
+    ${state.snap.shared_server ? `<p class="meta" style="margin-top:16px">Execution and safety fields are read-only on a shared server.</p>` : `<div class="section-title">Containment &amp; safety</div>${repoSafetyFields(r)}<div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="quiet" data-detect-checks="${esc(r.id)}">Detect checks</button><button type="button" class="quiet" data-publish-stead="${esc(r.id)}">Publish .stead/ context</button></div>`}`;
   panel.setAttribute("aria-labelledby", "reader-title");
 }
 async function closeReader(force) {

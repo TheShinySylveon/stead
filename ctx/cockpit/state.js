@@ -121,11 +121,15 @@ const TYPE_LABEL = {
 };
 const REACH_TONE = { ghost: "done", shadow: "doing", "draft-pr": "review", pr: "review", merge: "fail" };
 const REACH_DESC = {
-  ghost: "Spec and plan only. No code changes, no checks, no remote writes.",
-  shadow: "Plans, edits locally, and runs checks. Never pushes to GitHub.",
-  "draft-pr": "May push an isolated branch and open a draft pull request. Human merges.",
-  pr: "May push an isolated branch and open a pull request. Human merges.",
-  merge: "May merge when checks pass and independent review approves. Never pushes default branch.",
+  ghost: "Observe (ghost): spec and plan only. No code changes, no checks, no remote writes.",
+  shadow: "Observe (shadow): plans, edits locally, and runs checks. Never pushes to GitHub.",
+  observe: "Observe: plans, edits locally, and runs checks. Never pushes to GitHub.",
+  spec: "Spec: may open a docs/spec-only pull request (.stead/, docs/, *.md). Refuses code edits.",
+  "draft-pr": "Build (draft-pr): may push an isolated branch and open a draft pull request. Human merges.",
+  pr: "Build (pr): may push an isolated branch and open a pull request. Human merges.",
+  build: "Build: may push an isolated branch and open a pull request. Human merges.",
+  merge: "Deliver (merge): may merge when checks pass and independent review approves. Never pushes default branch.",
+  deliver: "Deliver: may merge when checks pass and independent review approves. Never pushes default branch.",
 };
 const REPO_STATUS_TONE = { active: "", paused: "blocked", archived: "done" };
 function hideToast() {

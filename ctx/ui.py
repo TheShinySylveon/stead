@@ -55,7 +55,7 @@ REPO_SAFETY_BOOLEANS = (
     "require_independent_reviewer",
 )
 REPO_SAFETY_TEXT = (
-    "checks", "checks_isolation", "checks_image", "checks_runtime", "trust_checks",
+    "checks", "checks_isolation", "checks_image", "checks_runtime", "trust_checks", "forge",
     "executor", "executor_command",
 )
 REPO_SAFETY_FIELDS = (*REPO_SAFETY_BOOLEANS, *REPO_SAFETY_TEXT, "protected_paths")
@@ -531,6 +531,11 @@ def set_repo(root: Path, repo_id: str, payload: dict) -> dict:
             val = (payload.get(text_field) or "").strip()
             if text_field == "checks_isolation" and val and val not in ("host", "docker", "vm"):
                 raise UiError(f"invalid checks_isolation {val!r}")
+            if text_field == "forge" and val:
+                from ctx.forge import FORGES
+                val = val.lower()
+                if val not in FORGES:
+                    raise UiError(f"invalid forge {val!r} (expected one of {', '.join(FORGES)})")
             if text_field == "trust_checks" and val and val != "host":
                 raise UiError("trust_checks must be 'host' or empty")
             if val:
@@ -700,14 +705,15 @@ def delete_factory(root: Path, name: str, force: bool = False) -> dict:
 
 
 def watch_now(root: Path, build: bool = False, publish: bool = False,
-              merge: bool = False) -> dict:
+              merge: bool = False, workers: int = 1) -> dict:
     """Watch from the cockpit. Publish/merge are remote writes, so they are
     refused on a shared server."""
     if build:
         require_local_execution(root)
     if publish or merge:
         _refuse_shared_remote(root)
-    report = factory.watch_specs(root, build=build, publish=publish, merge=merge)
+    report = factory.watch_specs(root, build=build, publish=publish, merge=merge,
+                                 workers=max(1, min(int(workers or 1), 8)))
     return {"ok": True, **report}
 
 
@@ -1007,11 +1013,11 @@ def publish_contribution(root: Path, contribution: str) -> dict:
     return {"ok": True, **result}
 
 
-def merge_contribution(root: Path, contribution: str) -> dict:
+def merge_contribution(root: Path, contribution: str, *, cleanup: bool = False) -> dict:
     _refuse_shared_remote(root)
     from ctx.merge import MergeError, merge
     try:
-        return {"ok": True, **merge(root, contribution)}
+        return {"ok": True, **merge(root, contribution, cleanup=cleanup)}
     except MergeError as exc:
         raise UiError(str(exc)) from exc
 
@@ -1376,6 +1382,21 @@ def dispatch(root: Path, method: str, path: str, query: dict,
         if method == "GET" and path == "/api/search":
             return 200, _json(search_objects(root, query.get("q", ""), query.get("repo", ""))), \
                 "application/json; charset=utf-8"
+        if method == "GET" and path == "/api/context/bundle":
+            from ctx.bundle import BundleError, assemble_bundle
+            try:
+                budget = int(query.get("budget", "12000"))
+            except ValueError as exc:
+                raise UiError("budget must be an integer") from exc
+            try:
+                res = assemble_bundle(
+                    root, query.get("contribution", ""),
+                    budget=budget,
+                    include_private=query.get("include_private", "").lower() in ("1", "true", "yes"),
+                )
+            except BundleError as exc:
+                raise UiError(str(exc)) from exc
+            return 200, _json(res), "application/json; charset=utf-8"
         if method == "GET" and path == "/api/context/timeline":
             from ctx.stead_publish import timeline as build_timeline
             try:
@@ -1715,7 +1736,22 @@ def dispatch(root: Path, method: str, path: str, query: dict,
                 _require_confirm(payload, "watch publish")
             result = watch_now(root, bool(payload.get("build")),
                                publish=bool(payload.get("publish")),
-                               merge=bool(payload.get("merge")))
+                               merge=bool(payload.get("merge")),
+                               workers=_opt_int(payload, "workers") or 1)
+        elif path == "/api/context/compact":
+            require_local_execution(root)
+            from ctx.events import EventError, compact_quarter
+            dry_run = bool(payload.get("dry_run", True))
+            if not dry_run:
+                _require_confirm(payload, "quarterly history compaction")
+            try:
+                result = compact_quarter(
+                    root, str(payload.get("quarter") or ""),
+                    dry_run=dry_run,
+                    include_private=bool(payload.get("include_private")),
+                )
+            except EventError as exc:
+                raise UiError(str(exc)) from exc
         elif path == "/api/context/publish":
             require_local_execution(root)
             from ctx.stead_publish import SteadPublishError, publish_stead_dir
@@ -1794,6 +1830,36 @@ def dispatch(root: Path, method: str, path: str, query: dict,
                 wait_minutes=_opt_int(payload, "wait_minutes"),
                 repair_rounds=_opt_int(payload, "repair_rounds"),
             )
+        elif path == "/api/repo/detect-checks":
+            require_local_execution(root)
+            from ctx import safety as _safety
+            found = objects.find(root, "repo", payload.get("repo") or "")
+            if found is None:
+                raise UiError("repo not found", 404)
+            _rpath, rmeta, _rbody = found
+            raw_code = str(payload.get("code_path") or rmeta.get("code_path") or "").strip()
+            result = _safety.detect_checks(Path(raw_code)) if raw_code else {
+                "detected": False, "command": "", "stack": "",
+                "reason": "set code_path first",
+            }
+        elif path == "/api/repair":
+            require_local_execution(root)
+            push = bool(payload.get("push", True))
+            if push:
+                _require_confirm(payload, "CI repair push")
+                _refuse_shared_remote(root)
+            contribution = payload.get("contribution") or ""
+            from ctx.repair import RepairError, repair_ci
+            if tasks is not None:
+                def _run_repair(progress):
+                    return repair_ci(root, contribution, push=push, progress=progress)
+                tid = tasks.start("repair", contribution, _run_repair)
+                result = {"ok": True, "task": tid}
+            else:
+                try:
+                    result = repair_ci(root, contribution, push=push)
+                except RepairError as exc:
+                    raise UiError(str(exc)) from exc
         elif path == "/api/build/lock/remove":
             if shared_server(root):
                 raise UiError(
@@ -1821,6 +1887,13 @@ def dispatch(root: Path, method: str, path: str, query: dict,
         elif path == "/api/prompt/promote":
             result = promote_prompt(root, payload.get("factory") or "",
                                     payload.get("version") or "")
+        elif path == "/api/settings/ui":
+            from ctx.config import ConfigError, save_ui_mode
+            try:
+                saved = save_ui_mode(root, str(payload.get("mode") or ""))
+            except ConfigError as exc:
+                raise UiError(str(exc)) from exc
+            result = {"ok": True, "mode": saved}
         elif path == "/api/init":
             result = rebuild_index(root, reset=bool(payload.get("reset")))
         elif path == "/api/doctor/fix":
@@ -1898,7 +1971,8 @@ def dispatch(root: Path, method: str, path: str, query: dict,
                 raise UiError(str(exc)) from exc
         elif path == "/api/factory/merge":
             _require_confirm(payload, "merge")
-            result = merge_contribution(root, payload.get("contribution") or "")
+            result = merge_contribution(root, payload.get("contribution") or "",
+                                        cleanup=bool(payload.get("cleanup")))
         elif path == "/api/factory/comment":
             _require_confirm(payload, "comment")
             result = comment_contribution(root, payload.get("contribution") or "",

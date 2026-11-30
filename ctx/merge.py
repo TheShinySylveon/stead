@@ -30,7 +30,7 @@ class MergeError(PublishError):
 
 
 def merge(root: Path, contribution_ref: str, *, runner=None,
-          reviewer=None, code: Path | None = None) -> dict:
+          reviewer=None, code: Path | None = None, cleanup: bool = False) -> dict:
     """Merge the checkout's open pull request. Raises MergeError.
 
     ``code`` names the checkout whose branch is merged; a worktree build passes
@@ -72,14 +72,27 @@ def merge(root: Path, contribution_ref: str, *, runner=None,
     if not _git(run, code, ["branch", "--list", branch]).strip():
         raise MergeError(
             f"build branch {branch} does not exist. Run `stead build` first.")
-    raw = run([
-        "gh", "pr", "view", branch, "--json",
-        "number,url,state,isDraft,baseRefName,headRefName,headRefOid,statusCheckRollup",
-    ], code)
+    from ctx.forge import ForgeError, adapter_for_repo
     try:
-        view = json.loads(raw)
-    except json.JSONDecodeError as exc:
-        raise MergeError("could not read the pull request") from exc
+        adapter = adapter_for_repo(repo_meta)
+    except ForgeError as exc:
+        raise MergeError(str(exc)) from exc
+    if adapter.kind == "local":
+        raise MergeError("repo uses forge: local — remote merge is disabled")
+    if adapter.kind == "github":
+        raw = run([
+            "gh", "pr", "view", branch, "--json",
+            "number,url,state,isDraft,baseRefName,headRefName,headRefOid,statusCheckRollup",
+        ], code)
+        try:
+            view = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            raise MergeError("could not read the pull request") from exc
+    else:
+        try:
+            view = adapter.view_pr(code, branch=branch, runner=run)
+        except ForgeError as exc:
+            raise MergeError(str(exc)) from exc
     if not isinstance(view, dict):
         raise MergeError("could not read the pull request")
     head = (view.get("headRefName") or "").strip()
@@ -132,15 +145,44 @@ def merge(root: Path, contribution_ref: str, *, runner=None,
                 "the independent reviewer rejected this change: "
                 + (verdict.get("reason") or "no reason given"))
     argv = ["gh", "pr", "merge", str(number), "--merge"]
-    if expected:
-        argv += ["--match-head-commit", expected]
-    run(argv, code)
+    if adapter.kind == "github":
+        if expected:
+            argv += ["--match-head-commit", expected]
+        run(argv, code)
+    else:
+        try:
+            adapter.merge_pr(code, number=number, method="merge",
+                             expected_sha=expected, runner=run)
+        except ForgeError as exc:
+            raise MergeError(str(exc)) from exc
     try:
         writeback.mark_merged(root, contribution_ref,
                               url=(view.get("url") or "").strip(),
                               head_sha=head_sha or expected)
     except writeback.WritebackError:
         pass  # the merge succeeded; a failed ledger update is not a failed merge
+    try:
+        from ctx import events
+        events.record_event(
+            root, "pr_merged", target=str(spec.get("id") or contribution_ref),
+            repo=str(repo_meta.get("id") or ""),
+            summary=f"Merged PR #{number} ({branch} -> {default})",
+        )
+    except Exception:
+        pass  # best-effort event log; PR is already merged
+    cleaned_branch = ""
+    cleanup_skipped = ""
+    if cleanup and branch not in {default, "main", "master"}:
+        merged_sha = (head_sha or expected or "").strip()
+        try:
+            local_tip = _git(run, code, ["rev-parse", branch]).strip()
+            if merged_sha and local_tip and local_tip != merged_sha:
+                cleanup_skipped = "local branch has unmerged commits"
+            else:
+                _git(run, code, ["branch", "-D", branch])
+                cleaned_branch = branch
+        except PublishError:
+            cleanup_skipped = "could not verify or delete local branch"
     return {
         "merged": True,
         "number": number,
@@ -148,6 +190,8 @@ def merge(root: Path, contribution_ref: str, *, runner=None,
         "branch": branch,
         "base": default,
         "bypassed": False,
+        "cleaned_branch": cleaned_branch,
+        "cleanup_skipped": cleanup_skipped,
     }
 
 

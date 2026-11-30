@@ -122,6 +122,8 @@ def public_model(root: Path, block: str = "model") -> dict:
         "output_price_per_mtok": _price(raw.get("output_price_per_mtok")),
         "call_timeout": _call_timeout(raw.get("call_timeout")),
         "context": _context(raw.get("context")),
+        "max_tokens": _max_tokens(raw.get("max_tokens")),
+        "prompt_caching": bool(raw.get("prompt_caching")),
     }
 
 
@@ -344,12 +346,22 @@ def resolve(root: Path, role: str = "build") -> dict:
         "output_price_per_mtok": _price(raw.get("output_price_per_mtok")),
         "call_timeout": _call_timeout(raw.get("call_timeout")),
         "context": _context(raw.get("context")),
+        "max_tokens": _max_tokens(raw.get("max_tokens")),
+        "prompt_caching": bool(raw.get("prompt_caching")),
     }
     if _needs_key(settings) and not key:
         raise ModelError(
             f"this model needs an API key. Set {key_env}, or save a key in "
             "Settings. The key is not written into context/.")
     return settings
+
+
+def _max_tokens(value) -> int:
+    try:
+        n = int(value)
+        return n if n > 0 else ANTHROPIC_MAX_TOKENS
+    except (TypeError, ValueError):
+        return ANTHROPIC_MAX_TOKENS
 
 
 def _price(value) -> float:
@@ -930,10 +942,16 @@ def _request(settings: dict, prompt: str, temperature: float,
         }
         if key:
             headers["x-api-key"] = key
+        max_tokens = int(settings.get("max_tokens") or ANTHROPIC_MAX_TOKENS)
+        if settings.get("prompt_caching"):
+            headers["anthropic-beta"] = "prompt-caching-2024-07-31"
+            content_val = [{"type": "text", "text": prompt, "cache_control": {"type": "ephemeral"}}]
+        else:
+            content_val = prompt
         body = {
             "model": settings["name"],
-            "max_tokens": ANTHROPIC_MAX_TOKENS,
-            "messages": [{"role": "user", "content": prompt}],
+            "max_tokens": max_tokens,
+            "messages": [{"role": "user", "content": content_val}],
             "temperature": temperature,
         }
         return base + "/messages", headers, body
@@ -981,48 +999,74 @@ def _scrub(text: str, api_key: str) -> str:
     return text
 
 
+_TRANSIENT_HTTP = frozenset({500, 502, 503, 504})
+_RETRY_BACKOFF = (0.5, 1.5)
+
+
+def _sleep(seconds: float) -> None:
+    time.sleep(seconds)
+
+
+def _parse_retry_after(raw: str) -> float | None:
+    if not raw:
+        return None
+    try:
+        val = float(raw)
+        return min(10.0, max(0.0, val))
+    except ValueError:
+        return None
+
+
 def _post(url: str, body: dict, headers: dict, api_key: str, timeout: float) -> dict:
     data = json.dumps(body).encode("utf-8")
-    req = urllib.request.Request(url, data=data, method="POST")
-    for name, value in headers.items():
-        req.add_header(name, value)
-    try:
-        with _OPENER.open(req, timeout=timeout) as resp:
-            raw = resp.read(_MAX_RESPONSE_BYTES + 1)
-    except urllib.error.HTTPError as exc:
-        detail = ""
+    attempts = len(_RETRY_BACKOFF) + 1
+    raw = b""
+    for attempt in range(attempts):
+        req = urllib.request.Request(url, data=data, method="POST")
+        for name, value in headers.items():
+            req.add_header(name, value)
         try:
-            detail = exc.read(4096).decode("utf-8", errors="replace")[:500]
-        except (OSError, UnicodeDecodeError):
-            pass  # a body we cannot read is still an error; report the code
-        detail = _scrub(detail, api_key)
-        headers_obj = getattr(exc, "headers", None)
-        retry_after = str(headers_obj.get("Retry-After") or "").strip() if headers_obj else ""
-        reset = str(
-            (headers_obj.get("x-ratelimit-reset-requests")
-             or headers_obj.get("x-ratelimit-reset-tokens")
-             or headers_obj.get("x-ratelimit-reset")
-             or "") if headers_obj else ""
-        ).strip()
-        lower_detail = detail.lower()
-        if exc.code in (402, 429) or "insufficient_quota" in lower_detail or "quota exceeded" in lower_detail:
-            hints = []
-            if retry_after:
-                hints.append(f"retry-after={retry_after}")
-            if reset:
-                hints.append(f"reset={reset}")
-            hint_txt = f" ({', '.join(hints)})" if hints else ""
-            raise QuotaExceededError(
-                f"provider quota or rate limit exceeded ({exc.code}){hint_txt}: {detail}",
-                status_code=exc.code, retry_after=retry_after, reset=reset,
-            ) from exc
-        raise ModelError(f"model request failed ({exc.code}) {detail}") from exc
-    except urllib.error.URLError as exc:
-        raise ModelError(f"could not reach the model: {_scrub(str(exc.reason), api_key)}") from exc
-    except (http.client.HTTPException, OSError) as exc:
-        if isinstance(exc, TimeoutError):
-            raise
-        raise ModelError(f"model connection failed: {_scrub(str(exc), api_key)}") from exc
+            with _OPENER.open(req, timeout=timeout) as resp:
+                raw = resp.read(_MAX_RESPONSE_BYTES + 1)
+            break
+        except urllib.error.HTTPError as exc:
+            detail = ""
+            try:
+                detail = exc.read(4096).decode("utf-8", errors="replace")[:500]
+            except (OSError, UnicodeDecodeError):
+                pass  # a body we cannot read is still an error; report the code
+            detail = _scrub(detail, api_key)
+            headers_obj = getattr(exc, "headers", None)
+            retry_after = str(headers_obj.get("Retry-After") or "").strip() if headers_obj else ""
+            if exc.code in _TRANSIENT_HTTP and attempt < len(_RETRY_BACKOFF):
+                delay = _parse_retry_after(retry_after)
+                _sleep(_RETRY_BACKOFF[attempt] if delay is None else delay)
+                continue
+            reset = str(
+                (headers_obj.get("x-ratelimit-reset-requests")
+                 or headers_obj.get("x-ratelimit-reset-tokens")
+                 or headers_obj.get("x-ratelimit-reset")
+                 or "") if headers_obj else ""
+            ).strip()
+            lower_detail = detail.lower()
+            if exc.code in (402, 429) or "insufficient_quota" in lower_detail or "quota exceeded" in lower_detail:
+                hints = []
+                if retry_after:
+                    hints.append(f"retry-after={retry_after}")
+                if reset:
+                    hints.append(f"reset={reset}")
+                hint_txt = f" ({', '.join(hints)})" if hints else ""
+                raise QuotaExceededError(
+                    f"provider quota or rate limit exceeded ({exc.code}){hint_txt}: {detail}",
+                    status_code=exc.code, retry_after=retry_after, reset=reset,
+                ) from exc
+            raise ModelError(f"model request failed ({exc.code}) {detail}") from exc
+        except urllib.error.URLError as exc:
+            raise ModelError(f"could not reach the model: {_scrub(str(exc.reason), api_key)}") from exc
+        except (http.client.HTTPException, OSError) as exc:
+            if isinstance(exc, TimeoutError):
+                raise
+            raise ModelError(f"model connection failed: {_scrub(str(exc), api_key)}") from exc
     if len(raw) > _MAX_RESPONSE_BYTES:
         raise ModelError("the model response exceeded the 20 MB limit")
     try:

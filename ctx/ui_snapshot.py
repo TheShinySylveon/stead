@@ -69,7 +69,7 @@ def _summary(root: Path, otype: str, path: Path, meta: dict) -> dict:
     }
     for key in ("status", "project", "repo", "kind", "url", "role", "state",
                 "ci", "review", "method", "number", "trigger", "reach",
-                "code_path", "default_branch", "drafted_from", "spec_sha", "checks_runtime",
+                "code_path", "default_branch", "drafted_from", "spec_sha", "checks_runtime", "forge",
                 "auto_publish", "require_tests", "slop_gate"):
         if meta.get(key) not in (None, ""):
             item[key] = meta[key]
@@ -816,6 +816,7 @@ def snapshot(root: Path, port: int | None = None, session_actor: str = "", *,
         "factories": factories,
         "runs": runs,
         "schedule_health": _schedule_health(root),
+        "ui_mode": _ui_mode(root),
         "choices": {
             "task_status": list(commands.TASK_STATUSES),
             "contrib_state": list(commands.CONTRIB_STATES),
@@ -833,6 +834,11 @@ def snapshot(root: Path, port: int | None = None, session_actor: str = "", *,
             "model_provider": _model_providers(),
         },
     }
+
+
+def _ui_mode(root: Path) -> str:
+    from ctx.config import ui_mode
+    return ui_mode(root)
 
 
 def _schedule_health(root: Path) -> dict:
