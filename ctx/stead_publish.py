@@ -184,6 +184,45 @@ def publish_stead_dir(root: Path, repo_ref: str, *,
                 except OSError:
                     pass  # best-effort removal of previously exported file
 
+    # Export public repo.md summary, opted-in glossary.md (if any), and public repo events.
+    repo_md_lines = [
+        f"# {repo_meta.get('title') or repo_id}",
+        "",
+        f"- id: `{repo_id}`",
+    ]
+    for rk in ("url", "kind", "default_branch", "status", "reach", "trigger", "forge"):
+        if repo_meta.get(rk):
+            repo_md_lines.append(f"- {rk}: `{repo_meta[rk]}`")
+    if repo_meta.get("notes"):
+        repo_md_lines += ["", str(repo_meta["notes"]).strip()]
+    _safe_write(dest / "repo.md", "\n".join(repo_md_lines) + "\n", dest)
+    current_managed.add("repo.md")
+
+    extra_exported: list[str] = ["repo.md"]
+    for doc_path, dmeta, dbody in objects.iter_objects(root, "document"):
+        tags = [str(t).strip().lower() for t in (dmeta.get("tags") or [])]
+        title_l = str(dmeta.get("title") or "").lower()
+        if "glossary" not in tags and "glossary" not in title_l:
+            continue
+        if not _is_opted_in_doc(dmeta, repo_id, project_id):
+            continue
+        _safe_write(dest / "glossary.md", dbody.strip() + "\n", dest)
+        current_managed.add("glossary.md")
+        extra_exported.append("glossary.md")
+        break
+
+    from ctx import events as events_mod
+    pub_events = [
+        ev for ev in events_mod.read_events(root, visibility="public")
+        if str(ev.get("repo") or "").strip() == repo_id
+    ]
+    if pub_events:
+        _ensure_safe_dir(dest / "history", dest)
+        ev_text = "\n".join(json.dumps(ev, ensure_ascii=False) for ev in pub_events) + "\n"
+        _safe_write(dest / "history" / "events.jsonl", ev_text, dest)
+        current_managed.add("history/events.jsonl")
+        extra_exported.append("history/events.jsonl")
+
     _safe_write(
         manifest_path,
         json.dumps({"repo": repo_id, "files": sorted(current_managed)}, indent=2) + "\n",
@@ -218,7 +257,8 @@ def publish_stead_dir(root: Path, repo_ref: str, *,
         "dir": str(dest),
         "specs": len(exported_specs),
         "docs": len(exported_docs),
-        "files": ["README.md"] + [s["path"] for s in exported_specs] + [d["path"] for d in exported_docs],
+        "events": len(pub_events),
+        "files": ["README.md"] + extra_exported + [s["path"] for s in exported_specs] + [d["path"] for d in exported_docs],
     }
 
 
@@ -333,6 +373,27 @@ def timeline(root: Path, *, since: str = "", repo: str = "",
         finally:
             if conn is not None:
                 conn.close()
+
+    if not kind or kind == "event":
+        from ctx import events as events_mod
+        for idx, ev in enumerate(events_mod.read_events(root)):
+            when = str(ev.get("timestamp") or "")
+            if since and when[:10] < since:
+                continue
+            ev_repo = str(ev.get("repo") or "").strip()
+            if repo and ev_repo != repo:
+                continue
+            ev_kind = str(ev.get("kind") or "event")
+            ev_target = str(ev.get("target") or f"event-{idx}")
+            items.append({
+                "when": when,
+                "type": "event",
+                "id": f"{ev_kind}:{ev_target}",
+                "title": str(ev.get("summary") or f"{ev_kind} {ev_target}").strip(),
+                "status": ev_kind,
+                "repo": ev_repo,
+                "project": "",
+            })
 
     items.sort(key=lambda x: (x.get("when") or "", x.get("id") or ""), reverse=True)
     return items[:limit]

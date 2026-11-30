@@ -494,6 +494,25 @@ def feature_build_context(root: Path, spec_meta: dict, spec_body: str,
             parts.append(rbody.strip()[:1500])
     else:
         parts.append("_No prior build records for this repo._")
+    cid = str(spec_meta.get("id") or "").strip()
+    if cid:
+        try:
+            from ctx import bundle as bundle_mod
+            remaining = max(1200, budget - len("\n".join(parts)) - 200)
+            b = bundle_mod.assemble_bundle(root, cid, budget=min(budget, remaining + 4000))
+            extra_items = [
+                it for it in b.get("items", [])
+                if it.get("tier") == "relevant" or it.get("why") == "repository glossary"
+            ]
+            if extra_items:
+                parts += ["", "### Retrieved context (FTS5 & glossary)"]
+                for it in extra_items[:5]:
+                    stale_note = " [STALE]" if it.get("stale") else ""
+                    parts.append(
+                        f"- `{it['id']}` ({it['type']}, {it['path']}){stale_note}: {it['title']} — {it['why']}"
+                    )
+        except Exception:
+            pass  # bundle enrichment is best-effort; never fail build context assembly
     text = "\n".join(parts)
     if len(text) > budget:
         text = text[:budget] + "\n[context trimmed to fit the prompt budget]"

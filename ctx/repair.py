@@ -117,6 +117,15 @@ def repair_ci(root: Path, contribution_ref: str, *, push: bool = True,
         root, spec["id"], resume=True, publish=push, progress=progress,
         repair_context=repair_ctx,
     )
+    from ctx import events as events_mod
+    try:
+        events_mod.record_event(
+            root, "repair_completed", target=str(spec["id"]),
+            repo=str(spec.get("repo") or ""),
+            summary=f"repaired CI ({', '.join(ci_info['failed_checks'][:3])})",
+        )
+    except OSError:
+        pass
     return {
         "ok": True,
         "repaired": True,

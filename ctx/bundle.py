@@ -11,11 +11,25 @@ Assembles a bounded, provenance-tagged context slice for one contribution:
 
 from __future__ import annotations
 
+from datetime import date
 from pathlib import Path
 
 from ctx import objects, search
 
 DEFAULT_BUDGET = 12000
+STALE_DAYS = 90
+
+
+def _is_stale(updated_raw: object, *, today: date | None = None) -> bool:
+    raw = str(updated_raw or "").strip()[:10]
+    if not raw:
+        return False
+    try:
+        dt = date.fromisoformat(raw)
+    except ValueError:
+        return False
+    ref = today or date.today()
+    return (ref - dt).days > STALE_DAYS
 
 
 class BundleError(Exception):
@@ -27,9 +41,11 @@ class BundleOverflowError(BundleError):
 
 
 def _render_item(item: dict) -> str:
+    stale_tag = " · **STALE**" if item.get("stale") else ""
+    upd_tag = f" · updated: `{item['updated']}`" if item.get("updated") else ""
     return (
         f"## [{item['tier'].upper()}] {item['title']} ({item['type']})\n"
-        f"- id: `{item['id']}` · path: `{item['path']}` · visibility: `{item['visibility']}` · why: {item['why']}\n\n"
+        f"- id: `{item['id']}` · path: `{item['path']}` · visibility: `{item['visibility']}`{upd_tag}{stale_tag} · why: {item['why']}\n\n"
         f"{item['text'].strip()}\n"
     )
 
@@ -127,14 +143,17 @@ def assemble_bundle(root: Path, contribution_ref: str, *,
         if obj is None:
             continue
         opath, ometa, obody = obj
+        updated_val = str(ometa.get("updated") or "")
         item = {
             "id": hid,
             "type": hit["type"],
             "title": str(ometa.get("title") or hid),
             "path": opath.relative_to(root).as_posix(),
             "visibility": vis,
+            "updated": updated_val,
+            "stale": _is_stale(updated_val),
             "tier": "relevant",
-            "why": f"FTS5 match (updated {ometa.get('updated') or 'unknown'})",
+            "why": f"FTS5 match (updated {updated_val or 'unknown'})",
             "text": obody[:2000],
         }
         rendered = _render_item(item)
@@ -153,6 +172,8 @@ def assemble_bundle(root: Path, contribution_ref: str, *,
             "title": item["title"],
             "path": item["path"],
             "visibility": item["visibility"],
+            "updated": item.get("updated", ""),
+            "stale": bool(item.get("stale", False)),
             "tier": item["tier"],
             "why": item["why"],
             "chars": len(chunk),
