@@ -661,8 +661,15 @@ document.body.addEventListener("click", async (event) => {
           confirmLabel: "Merge PR",
           danger: true,
         }))) return;
-        await api("/api/factory/merge", {method: "POST", body: JSON.stringify({contribution: id, confirm: true})});
-        toast("Merged");
+        const cleanup = await confirmDialog({
+          title: "Clean up local build branch?",
+          message: "Delete the local build branch after merging (only if it matches the merged commit)?",
+          confirmLabel: "Delete branch after merge",
+        });
+        const merged = await api("/api/factory/merge", {
+          method: "POST", body: JSON.stringify({contribution: id, confirm: true, cleanup}),
+        });
+        toast(merged.cleaned_branch ? `Merged & deleted ${merged.cleaned_branch}` : "Merged");
       }
       await load();
       await closeReader(true);
@@ -713,6 +720,43 @@ document.body.addEventListener("click", async (event) => {
       a.click();
       URL.revokeObjectURL(a.href);
     } catch (err) { toast(err.message); }
+    return;
+  }
+  const repairBtn = event.target.closest("[data-repair-ci]");
+  if (repairBtn) {
+    const cid = repairBtn.dataset.repairCi;
+    if (!(await confirmDialog({
+      title: "Repair failing CI?",
+      message: "Fetch failing GitHub Actions logs, run a resumable repair build, and push fixes to the PR branch?",
+      confirmLabel: "Repair CI",
+    }))) return;
+    try {
+      repairBtn.disabled = true;
+      await awaitTask("/api/repair", {contribution: cid, push: true, confirm: true}, "CI repair");
+      toast("CI repair finished");
+      await load();
+    } catch (err) { toast(err.message); }
+    finally { repairBtn.disabled = false; }
+    return;
+  }
+  const detectChecks = event.target.closest("[data-detect-checks]");
+  if (detectChecks) {
+    const repoId = detectChecks.dataset.detectChecks;
+    try {
+      detectChecks.disabled = true;
+      const res = await api("/api/repo/detect-checks", {method: "POST", body: JSON.stringify({repo: repoId})});
+      if (!res.detected) { toast("No standard test runner detected: " + (res.reason || "")); return; }
+      if (await confirmDialog({
+        title: "Apply detected check command?",
+        message: `Detected ${res.stack} (${res.reason}): ${res.command}`,
+        confirmLabel: "Save checks",
+      })) {
+        await api("/api/repo/field", {method: "POST", body: JSON.stringify({id: repoId, field: "checks", value: res.command})});
+        toast("Saved checks: " + res.command);
+        await load();
+      }
+    } catch (err) { toast(err.message); }
+    finally { detectChecks.disabled = false; }
     return;
   }
   const gcPrev = event.target.closest("[data-gc-preview]");
