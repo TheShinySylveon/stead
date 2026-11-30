@@ -1393,6 +1393,9 @@ def dispatch(root: Path, method: str, path: str, query: dict,
         if method == "GET" and path == "/api/model/profiles":
             from ctx.models import profiles_view
             return 200, _json(profiles_view(root)), "application/json; charset=utf-8"
+        if method == "GET" and path == "/api/schedule/status":
+            from ctx.schedule import job_status
+            return 200, _json(job_status(root)), "application/json; charset=utf-8"
         if method == "GET" and path == "/api/build/lock":
             return 200, _json(build_lock(root, query.get("contribution", ""))), \
                 "application/json; charset=utf-8"
@@ -1819,6 +1822,24 @@ def dispatch(root: Path, method: str, path: str, query: dict,
             result = rebuild_index(root, reset=bool(payload.get("reset")))
         elif path == "/api/doctor/fix":
             result = doctor_fix(root, dry_run=bool(payload.get("dry_run")))
+        elif path == "/api/gc":
+            require_local_execution(root)
+            from ctx.gc import GcError, collect_runs
+            dry_run = bool(payload.get("dry_run", True))
+            if not dry_run:
+                _require_confirm(payload, "run-log pruning")
+            older_than = _opt_int(payload, "older_than_days")
+            keep_last = _opt_int(payload, "keep_last")
+            try:
+                result = collect_runs(
+                    root,
+                    older_than_days=30 if older_than is None else older_than,
+                    keep_last=20 if keep_last is None else keep_last,
+                    factory=str(payload.get("factory") or ""),
+                    dry_run=dry_run,
+                )
+            except GcError as exc:
+                raise UiError(str(exc)) from exc
         elif path == "/api/hook":
             result = hook_new(root) if payload.get("create") else hook_view(root)
         elif path == "/api/schedule":
