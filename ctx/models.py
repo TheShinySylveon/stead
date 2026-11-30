@@ -348,6 +348,8 @@ def resolve(root: Path, role: str = "build") -> dict:
         "context": _context(raw.get("context")),
         "max_tokens": _max_tokens(raw.get("max_tokens")),
         "prompt_caching": bool(raw.get("prompt_caching")),
+        "_root": str(root),
+        "_role": role,
     }
     if _needs_key(settings) and not key:
         raise ModelError(
@@ -398,7 +400,16 @@ def draft(root: Path, prompt: str, *, transport=None, timeout: float | None = No
 def complete(prompt: str, settings: dict, *, transport=None,
              timeout: float = 120, temperature: float = 0.2,
              usage: dict | None = None,
-             response_format: dict | None = None) -> str:
+             response_format: dict | None = None,
+             record_spend: bool = True) -> str:
+    raw_root = settings.get("_root") if record_spend else None
+    spend_root = Path(raw_root) if isinstance(raw_root, (str, Path)) and str(raw_root) else None
+    if spend_root is not None:
+        from ctx import spend as spend_ledger
+        try:
+            spend_ledger.check_spend_caps(spend_root)
+        except spend_ledger.SpendCapError as exc:
+            raise ModelError(str(exc)) from exc
     url, headers, body = _request(settings, prompt, temperature,
                                   response_format=response_format)
     key = settings.get("api_key") or ""
@@ -407,8 +418,40 @@ def complete(prompt: str, settings: dict, *, transport=None,
     else:
         raw = transport(body, settings)
     text = _content(raw, settings.get("provider") or "")
+    call_usage: dict = {}
+    _add_usage(call_usage, raw, prompt, text)
     if usage is not None:
-        _add_usage(usage, raw, prompt, text)
+        if "provider_cost_usd" in call_usage:
+            usage["provider_cost_usd"] = (
+                float(usage.get("provider_cost_usd", 0.0)) + float(call_usage["provider_cost_usd"])
+            )
+        usage["prompt_tokens"] = int(usage.get("prompt_tokens", 0)) + int(call_usage.get("prompt_tokens", 0))
+        usage["completion_tokens"] = int(usage.get("completion_tokens", 0)) + int(call_usage.get("completion_tokens", 0))
+        if call_usage.get("estimated"):
+            usage["estimated"] = True
+    if spend_root is not None:
+        from ctx import spend as spend_ledger
+        prov_cost = call_usage.get("provider_cost_usd")
+        cost_usd = spend_ledger.compute_cost_usd(
+            int(call_usage.get("prompt_tokens", 0)),
+            int(call_usage.get("completion_tokens", 0)),
+            settings,
+            provider_cost_usd=prov_cost if isinstance(prov_cost, (int, float)) else None,
+        )
+        try:
+            spend_ledger.record_spend(
+                spend_root,
+                provider=str(settings.get("provider") or ""),
+                model=str(settings.get("name") or ""),
+                prompt_tokens=int(call_usage.get("prompt_tokens", 0)),
+                completion_tokens=int(call_usage.get("completion_tokens", 0)),
+                cost_usd=cost_usd,
+                provider_reported=prov_cost is not None,
+                estimated=bool(call_usage.get("estimated")),
+                role=str(settings.get("_role") or "build"),
+            )
+        except OSError:
+            pass  # ledger write failure must not abort a completed model call
     return text
 
 

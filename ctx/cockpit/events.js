@@ -1178,10 +1178,24 @@ document.body.addEventListener("click", async (event) => {
       state.watchBuildBusy = true;
       state.globalActivity = "Running watched builds…";
       render();
-      const result = await api("/api/factory/watch", {method: "POST", body: JSON.stringify({
-        build: true, workers,
+      const rawResult = await api("/api/factory/watch", {method: "POST", body: JSON.stringify({
+        build: true, workers, async: true,
       })});
-      toast("built " + result.ran.length + ", skipped " + result.skipped.length);
+      const tid = rawResult.task || rawResult.task_id;
+      const result = tid
+        ? await awaitTask(tid, {
+            onProgress: (lines) => {
+              const last = lines[lines.length - 1];
+              if (last) {
+                state.globalActivity = "Watched builds: " + last;
+                render();
+              }
+            },
+          })
+        : rawResult;
+      const ran = (result && result.ran) ? result.ran.length : 0;
+      const skipped = (result && result.skipped) ? result.skipped.length : 0;
+      toast("built " + ran + ", skipped " + skipped);
       await load();
     } catch (err) { toast(err.message); }
     finally {
