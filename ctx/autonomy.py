@@ -22,9 +22,57 @@ from pathlib import Path
 from ctx import config, frontmatter, objects
 
 TRIGGERS = ("on-demand", "watch")
-REACHES = ("ghost", "shadow", "draft-pr", "pr", "merge")
-INSTALL_REACHES = ("ghost", "shadow", "draft-pr", "pr")
+REACHES = ("ghost", "shadow", "spec", "draft-pr", "pr", "merge")
+INSTALL_REACHES = ("ghost", "shadow", "spec", "draft-pr", "pr")
+UNIVERSAL_REACHES = ("observe", "spec", "build", "deliver")
+REACH_ALIASES = {
+    "observe": "shadow",
+    "build": "pr",
+    "deliver": "merge",
+}
+UNIVERSAL_LABELS = {
+    "ghost": "observe (ghost)",
+    "shadow": "observe",
+    "spec": "spec",
+    "draft-pr": "build (draft-pr)",
+    "pr": "build",
+    "merge": "deliver",
+}
+CLI_REACH_CHOICES = ("observe", "spec", "build", "deliver", "ghost", "shadow", "draft-pr", "pr", "merge")
+CLI_INSTALL_REACH_CHOICES = ("observe", "spec", "build", "ghost", "shadow", "draft-pr", "pr")
 _RANK = {name: i for i, name in enumerate(REACHES)}
+
+_DOCS_EXTENSIONS = frozenset({".md", ".markdown", ".rst", ".txt"})
+
+
+def normalize_reach(value: str | None) -> str:
+    """Normalize universal (`observe/spec/build/deliver`) or legacy reach names."""
+    raw = (value or "").strip().lower()
+    return REACH_ALIASES.get(raw, raw)
+
+
+def universal_label(reach: str) -> str:
+    """Human-facing universal ladder label for a canonical reach value."""
+    return UNIVERSAL_LABELS.get(normalize_reach(reach), reach)
+
+
+def is_docs_only_path(rel_path: str) -> bool:
+    """True when ``rel_path`` is allowed under the docs-only ``spec`` rung."""
+    norm = rel_path.replace("\\", "/")
+    while norm.startswith("./"):
+        norm = norm[2:]
+    if not norm or norm.startswith("/") or ".." in norm.split("/"):
+        return False
+    lower = norm.lower()
+    if lower.startswith(".stead/") or lower.startswith("docs/"):
+        return True
+    suffix = Path(lower).suffix
+    return suffix in _DOCS_EXTENSIONS
+
+
+def spec_rung_violations(paths: list[str]) -> list[str]:
+    """Return any changed file paths that are not allowed at the ``spec`` rung."""
+    return [p for p in paths if not is_docs_only_path(p)]
 
 
 class AutonomyError(Exception):
@@ -38,7 +86,8 @@ def factory_defaults(root: Path) -> dict:
     if not isinstance(raw, dict):
         raw = {}
     trigger = raw.get("trigger") if raw.get("trigger") in TRIGGERS else "on-demand"
-    reach = raw.get("reach") if raw.get("reach") in INSTALL_REACHES else "shadow"
+    raw_reach = normalize_reach(raw.get("reach"))
+    reach = raw_reach if raw_reach in INSTALL_REACHES else "shadow"
     try:
         builds = int(raw.get("max_builds_per_day", 3))
     except (TypeError, ValueError):
@@ -88,12 +137,13 @@ def set_defaults(root: Path, *, trigger: str | None = None, reach: str | None = 
             raise AutonomyError(f"invalid trigger {trigger!r}")
         current["trigger"] = trigger
     if reach is not None:
-        if reach == "merge":
+        norm = normalize_reach(reach)
+        if norm == "merge":
             raise AutonomyError(
-                "the install default cannot be merge. Set merge on the repo.")
-        if reach not in INSTALL_REACHES:
+                "the install default cannot be merge/deliver. Set it on the repo.")
+        if norm not in INSTALL_REACHES:
             raise AutonomyError(f"invalid reach {reach!r}")
-        current["reach"] = reach
+        current["reach"] = norm
     if max_builds_per_day is not None:
         if max_builds_per_day < 0:
             raise AutonomyError("max_builds_per_day cannot be negative")
@@ -126,7 +176,7 @@ def effective(root: Path, repo_meta: dict) -> dict:
     """Ceiling for one repo. Merge only when this file says merge."""
     defaults = factory_defaults(root)
     trigger = repo_meta.get("trigger") if repo_meta.get("trigger") in TRIGGERS else defaults["trigger"]
-    explicit = repo_meta.get("reach") or ""
+    explicit = normalize_reach(repo_meta.get("reach"))
     if explicit == "merge":
         ceiling, merge_explicit = "merge", True
     elif explicit in REACHES:
@@ -136,6 +186,7 @@ def effective(root: Path, repo_meta: dict) -> dict:
     return {
         "trigger": trigger,
         "ceiling": ceiling,
+        "universal": universal_label(ceiling),
         "merge_explicit": merge_explicit,
         "trigger_explicit": repo_meta.get("trigger") in TRIGGERS,
         "reach_explicit": explicit in REACHES,
@@ -144,9 +195,9 @@ def effective(root: Path, repo_meta: dict) -> dict:
 
 def permit(policy: dict, requested: str | None) -> str:
     """Return the reach this run may use. Raises if it is above the ceiling."""
-    asked = requested or policy["ceiling"]
+    asked = normalize_reach(requested) if requested else policy["ceiling"]
     if asked not in REACHES:
-        raise AutonomyError(f"invalid reach {asked!r}")
+        raise AutonomyError(f"invalid reach {requested or asked!r}")
     if _RANK[asked] > _RANK[policy["ceiling"]]:
         raise AutonomyError(
             f"reach {asked} is above this repo's ceiling {policy['ceiling']}. "
@@ -162,7 +213,7 @@ def repo_auto_publish(root: Path, contribution: str) -> bool:
 
     Shared by both CLI (`stead build`) and cockpit (`ui.build_task`). True only
     when the repo opts in with `auto_publish: true` AND its reach ceiling allows
-    publishing (`draft-pr`, `pr`, or `merge`)."""
+    publishing (`spec`, `draft-pr`, `pr`, or `merge`)."""
     found = objects.find(root, "contribution", contribution)
     if found is None:
         return False
@@ -174,7 +225,7 @@ def repo_auto_publish(root: Path, contribution: str) -> bool:
     if not safety.truthy(repo_meta.get("auto_publish")):
         return False
     ceiling = effective(root, repo_meta)["ceiling"]
-    return ceiling in ("draft-pr", "pr", "merge")
+    return ceiling in ("spec", "draft-pr", "pr", "merge")
 
 
 _IMMUTABLE_REPO_KEYS = {"id", "type", "created"}
@@ -192,9 +243,10 @@ def set_repo(root: Path, repo_id: str, *, trigger: str | None = None,
             raise AutonomyError(f"invalid trigger {trigger!r}")
         meta["trigger"] = trigger
     if reach is not None:
-        if reach not in REACHES:
+        norm = normalize_reach(reach)
+        if norm not in REACHES:
             raise AutonomyError(f"invalid reach {reach!r}")
-        meta["reach"] = reach
+        meta["reach"] = norm
     if code_path is not None:
         target = Path(code_path).expanduser()
         if not target.is_dir():
@@ -208,8 +260,11 @@ def set_repo(root: Path, repo_id: str, *, trigger: str | None = None,
             raise AutonomyError(f"cannot modify immutable field {key_s!r}")
         if key_s == "trigger" and value is not None and str(value) not in TRIGGERS:
             raise AutonomyError(f"invalid trigger {value!r}")
-        if key_s == "reach" and value is not None and str(value) not in REACHES:
-            raise AutonomyError(f"invalid reach {value!r}")
+        if key_s == "reach" and value is not None:
+            norm = normalize_reach(str(value))
+            if norm not in REACHES:
+                raise AutonomyError(f"invalid reach {value!r}")
+            value = norm
         if value is None:
             meta.pop(key_s, None)
         else:

@@ -555,6 +555,68 @@ def _docker_command(code: Path, command: str, image: str, repo_meta: dict,
     return argv
 
 
+def detect_checks(code: Path) -> dict:
+    """Heuristically suggest a test command for a local checkout (read-only)."""
+    if not code.is_dir():
+        return {"detected": False, "command": "", "stack": "", "reason": "checkout directory not found"}
+    if (code / "Cargo.toml").is_file():
+        return {"detected": True, "command": "cargo test", "stack": "rust", "reason": "found Cargo.toml"}
+    if (code / "go.mod").is_file():
+        return {"detected": True, "command": "go test ./...", "stack": "go", "reason": "found go.mod"}
+    pkg_json = code / "package.json"
+    if pkg_json.is_file():
+        try:
+            pkg = json.loads(pkg_json.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            pkg = {}
+        scripts = pkg.get("scripts") if isinstance(pkg, dict) else None
+        if isinstance(scripts, dict) and scripts.get("test"):
+            return {"detected": True, "command": "npm test", "stack": "node",
+                    "reason": "found package.json with scripts.test"}
+    if (code / "pytest.ini").is_file() or (code / "conftest.py").is_file():
+        return {"detected": True, "command": "pytest", "stack": "python", "reason": "found pytest config"}
+    pyproject = code / "pyproject.toml"
+    if pyproject.is_file():
+        try:
+            text = pyproject.read_text(encoding="utf-8")
+        except OSError:
+            text = ""
+        if "pytest" in text:
+            return {"detected": True, "command": "pytest", "stack": "python",
+                    "reason": "found pytest in pyproject.toml"}
+    tests_dir = code / "tests"
+    if tests_dir.is_dir():
+        py_tests = sorted(tests_dir.glob("test_*.py"))[:10]
+        if py_tests:
+            saw_pytest = False
+            saw_unittest = False
+            for tfile in py_tests:
+                try:
+                    src = tfile.read_text(encoding="utf-8", errors="ignore")
+                except OSError:
+                    continue
+                if "import pytest" in src or "from pytest" in src or "@pytest." in src:
+                    saw_pytest = True
+                if "import unittest" in src or "from unittest" in src:
+                    saw_unittest = True
+            if saw_pytest:
+                return {"detected": True, "command": "pytest", "stack": "python",
+                        "reason": "found pytest imports in tests/test_*.py"}
+            if saw_unittest:
+                return {"detected": True, "command": "python -m unittest discover -s tests -b",
+                        "stack": "python", "reason": "found unittest imports in tests/test_*.py"}
+    makefile = code / "Makefile"
+    if makefile.is_file():
+        try:
+            mtext = makefile.read_text(encoding="utf-8")
+        except OSError:
+            mtext = ""
+        if any(line.startswith("test:") for line in mtext.splitlines()):
+            return {"detected": True, "command": "make test", "stack": "make",
+                    "reason": "found test: target in Makefile"}
+    return {"detected": False, "command": "", "stack": "", "reason": "no standard test runner detected"}
+
+
 def write_note(path: Path, result: dict) -> None:
     """Small local record of what a check run did. Never authoritative."""
     payload = dict(result)

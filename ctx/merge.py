@@ -30,7 +30,7 @@ class MergeError(PublishError):
 
 
 def merge(root: Path, contribution_ref: str, *, runner=None,
-          reviewer=None, code: Path | None = None) -> dict:
+          reviewer=None, code: Path | None = None, cleanup: bool = False) -> dict:
     """Merge the checkout's open pull request. Raises MergeError.
 
     ``code`` names the checkout whose branch is merged; a worktree build passes
@@ -161,6 +161,28 @@ def merge(root: Path, contribution_ref: str, *, runner=None,
                               head_sha=head_sha or expected)
     except writeback.WritebackError:
         pass  # the merge succeeded; a failed ledger update is not a failed merge
+    try:
+        from ctx import events
+        events.record_event(
+            root, "pr_merged", target=str(spec.get("id") or contribution_ref),
+            repo=str(repo_meta.get("id") or ""),
+            summary=f"Merged PR #{number} ({branch} -> {default})",
+        )
+    except Exception:
+        pass  # best-effort event log; PR is already merged
+    cleaned_branch = ""
+    cleanup_skipped = ""
+    if cleanup and branch not in {default, "main", "master"}:
+        merged_sha = (head_sha or expected or "").strip()
+        try:
+            local_tip = _git(run, code, ["rev-parse", branch]).strip()
+            if merged_sha and local_tip and local_tip != merged_sha:
+                cleanup_skipped = "local branch has unmerged commits"
+            else:
+                _git(run, code, ["branch", "-D", branch])
+                cleaned_branch = branch
+        except PublishError:
+            cleanup_skipped = "could not verify or delete local branch"
     return {
         "merged": True,
         "number": number,
@@ -168,6 +190,8 @@ def merge(root: Path, contribution_ref: str, *, runner=None,
         "branch": branch,
         "base": default,
         "bypassed": False,
+        "cleaned_branch": cleaned_branch,
+        "cleanup_skipped": cleanup_skipped,
     }
 
 

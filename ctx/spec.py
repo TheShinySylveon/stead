@@ -110,6 +110,16 @@ def approve(root: Path, ref: str) -> dict:
             conn.commit()
         finally:
             conn.close()
+    try:
+        from ctx import events
+        db.upsert_object(root, "contribution", path, meta, body)
+        events.record_event(
+            root, "spec_approved", target=str(meta.get("id") or ""),
+            repo=str(meta.get("repo") or ""),
+            summary=f"Approved {meta.get('title') or meta.get('id')}",
+        )
+    except Exception:
+        pass  # best-effort index/event update; approval is already saved
     return {"id": meta.get("id"), "sha": digest, "approved": today}
 
 

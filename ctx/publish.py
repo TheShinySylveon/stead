@@ -75,6 +75,16 @@ def publish(root: Path, contribution_ref: str, *, runner=None,
         raise PublishError(str(exc)) from exc
     if adapter.kind == "local":
         raise PublishError("repo uses forge: local — remote publish is disabled")
+    if reach == "spec":
+        from ctx.autonomy import spec_rung_violations
+        changed_raw = _git(run, code, ["diff", "--name-only", "--no-renames", "-z", f"{default}...{branch}"])
+        changed = [part for part in changed_raw.split("\x00") if part]
+        bad = spec_rung_violations(changed)
+        if bad:
+            raise PublishError(
+                "repo ceiling is `spec` (docs/spec PRs only), but branch modifies "
+                f"non-doc file(s): {', '.join(bad[:5])}. Raise ceiling to `build`/`pr` to publish code."
+            )
     _git(run, code, ["push", "-u", "origin", f"{branch}:{branch}"])
     number = spec.get("number")
     title = spec.get("title") or branch
@@ -119,6 +129,15 @@ def publish(root: Path, contribution_ref: str, *, runner=None,
         )
     except ForgeError as exc:
         raise PublishError(str(exc)) from exc
+    try:
+        from ctx import events
+        events.record_event(
+            root, "pr_opened", target=str(spec.get("id") or ""),
+            repo=str(repo_meta.get("id") or ""),
+            summary=f"Opened PR on {branch}",
+        )
+    except Exception:
+        pass  # best-effort event log; PR is already opened
     return {
         "reach": reach,
         "repo": str(repo_meta.get("id") or ""),
