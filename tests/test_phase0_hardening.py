@@ -45,7 +45,7 @@ class AtomicConfigWriteTests(unittest.TestCase):
 class DockerWorktreeMountTests(unittest.TestCase):
     def test_worktree_gitfile_mounts_gitdir_and_commondir_ro_on_posix(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            base = Path(tmp)
+            base = Path(tmp).resolve()
             common = base / "repo" / ".git"
             worktree_gitdir = common / "worktrees" / "wt1"
             worktree_gitdir.mkdir(parents=True)

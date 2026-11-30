@@ -538,8 +538,7 @@ def _docker_command(code: Path, command: str, image: str, repo_meta: dict,
             if raw_git.startswith("gitdir:"):
                 raw_target = raw_git.split(":", 1)[1].strip()
                 gitdir = Path(raw_target)
-                if not gitdir.is_absolute():
-                    gitdir = (code / gitdir).resolve()
+                gitdir = (code / gitdir).resolve() if not gitdir.is_absolute() else gitdir.resolve()
                 if gitdir.is_dir():
                     argv += ["-v", f"{gitdir}:{gitdir}:ro"]
                     commondir_file = gitdir / "commondir"
