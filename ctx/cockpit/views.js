@@ -866,6 +866,7 @@ function renderFactories() {
     ${disclose("Watch · create a custom factory",
       `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
         <button type="button" class="quiet" data-watch>Watch now</button>
+        <label class="meta" style="display:inline-flex;gap:4px;align-items:center">Workers <input type="number" id="watch-workers" min="1" max="8" value="1" style="width:4em"></label>
         <button type="button" class="quiet" data-watch-build ${state.watchBuildBusy ? "disabled" : ""}>Watch and build</button>
         <span class="meta">Watch assembles bundles for watched repos. Watch and build uses the model, runs checks, and commits locally.</span>
       </div>
@@ -1642,6 +1643,7 @@ function openRepoSettings(repoId) {
     <div class="section-title" style="margin-top:0">General</div>
     <div class="settings-grid">
       ${field("Kind", `<select data-set-repo data-id="${esc(r.id)}" data-field="kind">${options(choices.repo_kind, r.kind || "oss")}</select>`)}
+      ${field("Forge", `<select data-set-repo data-id="${esc(r.id)}" data-field="forge">${options(["github", "gitlab", "local"], r.forge || "github")}</select>`)}
       ${field("Status", `<select data-set-repo data-id="${esc(r.id)}" data-field="status">${options(choices.repo_status, r.status || "active")}</select>`)}
       ${field("Repo URL", `<input type="text" data-set-repo-text data-id="${esc(r.id)}" data-field="url" value="${esc(r.url || "")}" placeholder="https://github.com/owner/name">`)}
       ${field("Default branch", `<input type="text" data-set-repo-text data-id="${esc(r.id)}" data-field="default_branch" value="${esc(r.default_branch || "")}" placeholder="main">`)}

@@ -24,6 +24,7 @@ import shutil
 import subprocess
 import tempfile
 import time
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -1362,8 +1363,9 @@ class _Progress:
     def __init__(self, root: Path, spec: dict, echo=None):
         slug = re.sub(r"[^a-z0-9]+", "-",
                       (spec.get("title") or "build").lower()).strip("-") or "build"
+        nonce = uuid.uuid4().hex[:8]
         self.path = (root / "factories/feature-builder/runs"
-                     / f"{_stamp()}-build-{slug[:40]}.progress.log")
+                     / f"{_stamp()}-build-{slug[:40]}-{nonce}.progress.log")
         self.echo = echo
         self.started = time.monotonic()
 
@@ -1608,7 +1610,7 @@ def _record_run(root: Path, spec: dict, result: dict, *, mode: str,
                 transcript=None, replies=None):
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     slug = re.sub(r"[^a-z0-9]+", "-", (spec.get("title") or "build").lower()).strip("-") or "build"
-    folder = root / "factories/feature-builder/runs" / f"{stamp}-build-{slug[:40]}"
+    folder = root / "factories/feature-builder/runs" / f"{stamp}-build-{slug[:40]}-{uuid.uuid4().hex[:8]}"
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "plan.md").write_text(result.get("plan", "") + "\n", encoding="utf-8")
     (folder / "summary.md").write_text(result.get("summary", "") + "\n", encoding="utf-8")

@@ -55,7 +55,7 @@ REPO_SAFETY_BOOLEANS = (
     "require_independent_reviewer",
 )
 REPO_SAFETY_TEXT = (
-    "checks", "checks_isolation", "checks_image", "trust_checks",
+    "checks", "checks_isolation", "checks_image", "trust_checks", "forge",
     "executor", "executor_command",
 )
 REPO_SAFETY_FIELDS = (*REPO_SAFETY_BOOLEANS, *REPO_SAFETY_TEXT, "protected_paths")
@@ -531,6 +531,11 @@ def set_repo(root: Path, repo_id: str, payload: dict) -> dict:
             val = (payload.get(text_field) or "").strip()
             if text_field == "checks_isolation" and val and val not in ("host", "docker"):
                 raise UiError(f"invalid checks_isolation {val!r}")
+            if text_field == "forge" and val:
+                from ctx.forge import FORGES
+                val = val.lower()
+                if val not in FORGES:
+                    raise UiError(f"invalid forge {val!r} (expected one of {', '.join(FORGES)})")
             if text_field == "trust_checks" and val and val != "host":
                 raise UiError("trust_checks must be 'host' or empty")
             if val:
@@ -700,14 +705,15 @@ def delete_factory(root: Path, name: str, force: bool = False) -> dict:
 
 
 def watch_now(root: Path, build: bool = False, publish: bool = False,
-              merge: bool = False) -> dict:
+              merge: bool = False, workers: int = 1) -> dict:
     """Watch from the cockpit. Publish/merge are remote writes, so they are
     refused on a shared server."""
     if build:
         require_local_execution(root)
     if publish or merge:
         _refuse_shared_remote(root)
-    report = factory.watch_specs(root, build=build, publish=publish, merge=merge)
+    report = factory.watch_specs(root, build=build, publish=publish, merge=merge,
+                                 workers=max(1, min(int(workers or 1), 8)))
     return {"ok": True, **report}
 
 
@@ -1730,7 +1736,8 @@ def dispatch(root: Path, method: str, path: str, query: dict,
                 _require_confirm(payload, "watch publish")
             result = watch_now(root, bool(payload.get("build")),
                                publish=bool(payload.get("publish")),
-                               merge=bool(payload.get("merge")))
+                               merge=bool(payload.get("merge")),
+                               workers=_opt_int(payload, "workers") or 1)
         elif path == "/api/context/compact":
             require_local_execution(root)
             from ctx.events import EventError, compact_quarter

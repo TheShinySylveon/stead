@@ -68,6 +68,13 @@ def publish(root: Path, contribution_ref: str, *, runner=None,
     if not ahead.isdigit() or int(ahead) < 1:
         raise PublishError(
             f"{branch} has no commits ahead of {default}. Nothing to publish.")
+    from ctx.forge import ForgeError, adapter_for_repo
+    try:
+        adapter = adapter_for_repo(repo_meta)
+    except ForgeError as exc:
+        raise PublishError(str(exc)) from exc
+    if adapter.kind == "local":
+        raise PublishError("repo uses forge: local — remote publish is disabled")
     if reach == "spec":
         from ctx.autonomy import spec_rung_violations
         changed_raw = _git(run, code, ["diff", "--name-only", "--no-renames", "-z", f"{default}...{branch}"])
@@ -115,11 +122,13 @@ def publish(root: Path, contribution_ref: str, *, runner=None,
     if ci:
         body += ("\n\nThis branch touches CI config (the repo allows it):\n"
                  + "\n".join(f"- {path}" for path in ci[:20]))
-    argv = ["gh", "pr", "create", "--base", default, "--head", branch,
-            "--title", title, "--body", body]
-    if reach == "draft-pr":
-        argv.insert(3, "--draft")
-    url = run(argv, code).strip()
+    try:
+        url = adapter.create_pr(
+            code, base=default, head=branch, title=title, body=body,
+            draft=(reach == "draft-pr"), runner=run,
+        )
+    except ForgeError as exc:
+        raise PublishError(str(exc)) from exc
     try:
         from ctx import events
         events.record_event(

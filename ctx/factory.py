@@ -901,24 +901,31 @@ def _builds_today(root: Path) -> int:
 
 
 def watch_specs(root: Path, *, build: bool = False, publish: bool = False,
-                merge: bool = False) -> dict:
+                merge: bool = False, workers: int = 1) -> dict:
     """Assemble or build every open authored spec whose repo trigger is watch.
 
     Flagged specs are skipped, not guessed. On-demand repos are skipped.
     With build=True the configured model plans, edits, and commits; publish
     and merge follow the repo ceiling. A stop file ends the run; a daily build
-    budget stops new builds from starting.
+    budget stops new builds from starting. When ``workers > 1`` and
+    ``build=True``, specs belonging to distinct repositories run concurrently
+    (at most one build per repo at a time) under a shared daily build counter.
     """
+    import concurrent.futures
+    import threading
     from ctx import safety
     from ctx.autonomy import effective, factory_defaults
     if safety.stopped(root):
         return {"ran": [], "skipped": [], "stopped": True,
                 "reason": "Stead is stopped (.stead-stop)."}
+    worker_count = max(1, min(int(workers or 1), 8))
     defaults = factory_defaults(root)
     budget = int(defaults.get("max_builds_per_day") or 0)
     built = _builds_today(root) if build and budget else 0
     ran: list[dict] = []
     skipped: list[dict] = []
+    # Collect eligible build jobs grouped by repo when running with >1 worker.
+    build_queues: dict[str, list[tuple[dict, dict]]] = {}
     for _path, meta, body in objects.iter_objects(root, "contribution"):
         if safety.stopped(root):
             break
@@ -926,7 +933,7 @@ def watch_specs(root: Path, *, build: bool = False, publish: bool = False,
             continue
         if meta.get("state") not in (None, "", "open"):
             continue
-        if build and budget and built >= budget:
+        if build and worker_count == 1 and budget and built >= budget:
             skipped.append({"id": meta.get("id"),
                             "reason": f"daily build budget reached ({budget})"})
             continue
@@ -972,6 +979,10 @@ def watch_specs(root: Path, *, build: bool = False, publish: bool = False,
                                   "resume it or remove the branch")
                     skipped.append({"id": meta.get("id"), "reason": reason})
                     continue
+            if worker_count > 1:
+                rid = str(repo[1].get("id") or "")
+                build_queues.setdefault(rid, []).append((meta, policy))
+                continue
             from ctx.agent import BuildError, build as build_spec
             from ctx.models import ModelError
             try:
@@ -1011,4 +1022,52 @@ def watch_specs(root: Path, *, build: bool = False, publish: bool = False,
             "ceiling": info.get("ceiling"),
             "remote": info.get("remote"),
         })
-    return {"ran": ran, "skipped": skipped}
+    if build and worker_count > 1 and build_queues:
+        from ctx.agent import BuildError, build as build_spec
+        from ctx.models import ModelError
+        lock = threading.Lock()
+        shared_built = [built]
+
+        def _run_repo_queue(items: list[tuple[dict, dict]]) -> None:
+            for meta, policy in items:
+                if safety.stopped(root):
+                    break
+                with lock:
+                    if budget and shared_built[0] >= budget:
+                        skipped.append({"id": meta.get("id"),
+                                        "reason": f"daily build budget reached ({budget})"})
+                        continue
+                    # Reserve a slot up front so concurrent workers cannot exceed budget.
+                    shared_built[0] += 1
+                try:
+                    result = build_spec(
+                        root, meta["id"], publish=publish, merge=merge,
+                        max_minutes=int(defaults.get("build_minutes") or 240),
+                        max_tokens=int(defaults.get("max_tokens_per_build") or 0),
+                        max_cost=float(defaults.get("max_cost_per_build_usd") or 0),
+                    )
+                except (BuildError, ModelError, TimeoutError) as exc:
+                    reason = getattr(exc, "reason", "build")
+                    with lock:
+                        if reason in ("precondition", "infrastructure"):
+                            shared_built[0] = max(0, shared_built[0] - 1)
+                        skipped.append({"id": meta.get("id"), "reason": str(exc)})
+                    continue
+                with lock:
+                    ran.append({
+                        "id": meta.get("id"),
+                        "run_id": None,
+                        "run_dir": "",
+                        "reach": policy["ceiling"],
+                        "ceiling": policy["ceiling"],
+                        "remote": "built",
+                        "branch": result.get("branch"),
+                        "published": result.get("published"),
+                        "merged": result.get("merged"),
+                    })
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=worker_count) as pool:
+            futs = [pool.submit(_run_repo_queue, items) for items in build_queues.values()]
+            for fut in concurrent.futures.as_completed(futs):
+                fut.result()
+    return {"ran": ran, "skipped": skipped, "workers": worker_count}
