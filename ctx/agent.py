@@ -822,8 +822,19 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
             except spend_ledger.SpendCapError as exc:
                 raise BuildError(str(exc), reason="budget") from exc
             action = _parse(reply)
-            progress_log(f"step {_step + 1}/{max_steps}  {_describe(action)}  "
-                 f"({len(full_prompt) // 1000}k chars sent, {_step_latency / 1000:.0f}s)")
+            progress_log(
+                f"step {_step + 1}/{max_steps}  {_describe(action)}  "
+                f"({len(full_prompt) // 1000}k chars sent, {_step_latency / 1000:.0f}s)",
+                metrics={
+                    "step": _step + 1,
+                    "max_steps": max_steps,
+                    "tokens": recorded_in + recorded_out,
+                    "max_tokens": token_budget,
+                    "cost_usd": round(build_cost_usd, 4),
+                    "max_cost": cost_budget,
+                    "action": _describe(action),
+                },
+            )
             if action is None:
                 transcript.append("Your last reply was not one JSON object. Reply with JSON only.")
                 continue
@@ -1347,7 +1358,7 @@ class _Progress:
         self.echo = echo
         self.started = time.monotonic()
 
-    def __call__(self, text: str) -> None:
+    def __call__(self, text: str, *, metrics: dict | None = None) -> None:
         elapsed = int(time.monotonic() - self.started)
         line = f"[{elapsed // 60:02d}:{elapsed % 60:02d}] {text}"
         try:
@@ -1355,10 +1366,16 @@ class _Progress:
             with self.path.open("a", encoding="utf-8") as handle:
                 handle.write(line + "\n")
         except OSError:
-            pass
+            pass  # best-effort local progress log write
         if self.echo is not None:
             try:
-                self.echo(line)
+                if metrics is not None:
+                    try:
+                        self.echo(line, metrics)
+                    except TypeError:
+                        self.echo(line)
+                else:
+                    self.echo(line)
             except Exception:
                 pass  # a progress echo must never fail the build
 
