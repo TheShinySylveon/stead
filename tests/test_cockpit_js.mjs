@@ -126,7 +126,8 @@ test("formatTaskMetrics and formatBytes format telemetry cleanly", () => {
   const ctx = loadCockpit();
   assert.equal(ctx.formatBytes(512), "512 B");
   assert.equal(ctx.formatBytes(2048), "2.0 KB");
-  const m = ctx.formatTaskMetrics({ metrics: { step: 3, max_steps: 20, tokens_in: 1200, tokens_out: 300, cost_usd: 0.0123 } });
+  const m = ctx.formatTaskMetrics({ metrics: { step: 3, max_steps: 20, tokens: 1500, cost_usd: 0.0123 } });
   assert.match(m, /step 3\/20/);
-  assert.match(m, /1,500 tok|1.5k tok|1500/);
+  assert.match(m, /1,500|1\.5k|1500/);
+  assert.match(m, /\$0\.01/);
 });
