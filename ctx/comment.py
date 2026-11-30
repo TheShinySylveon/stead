@@ -105,10 +105,34 @@ def comment(root: Path, contribution_ref: str, pr_url: str, *, runner=None) -> d
     from ctx import forge
     adapter = forge.adapter_for_repo(repo_meta)
     if adapter.kind != "github":
+        repo_url = str(repo_meta.get("url") or "").strip().rstrip("/")
+        if repo_url:
+            from urllib.parse import urlparse
+            ru = urlparse(repo_url)
+            pu = urlparse(pr_url or "")
+            r_path = ru.path.rstrip("/").removesuffix(".git").lower()
+            p_path = pu.path.lower()
+            if (pu.hostname or "").lower() != (ru.hostname or "").lower() or not p_path.startswith(r_path + "/-/merge_requests/"):
+                raise CommentError(f"the MR url {pr_url!r} does not belong to {repo_url}")
         text = _comment_body(pr_url)
         try:
+            if adapter.kind == "gitlab":
+                raw_notes = run(["glab", "api", f"projects/:id/issues/{int(number)}/notes"], code)
+                try:
+                    notes = json.loads(raw_notes or "[]")
+                except json.JSONDecodeError:
+                    notes = []
+                if isinstance(notes, list):
+                    for item in notes:
+                        if isinstance(item, dict) and COMMENT_MARKER in str(item.get("body") or "") and item.get("id"):
+                            run([
+                                "glab", "api", "-X", "PUT",
+                                f"projects/:id/issues/{int(number)}/notes/{item['id']}",
+                                "-f", f"body={text}",
+                            ], code)
+                            return {"updated": True, "url": f"{repo_url}/-/issues/{int(number)}#note_{item['id']}"}
             url = adapter.comment_issue(code, number=int(number), body=text, runner=run)
-        except forge.ForgeError as exc:
+        except (forge.ForgeError, CommentError) as exc:
             raise CommentError(str(exc)) from exc
         return {"created": True, "url": url}
     owner_name = _owner_name(repo_meta)

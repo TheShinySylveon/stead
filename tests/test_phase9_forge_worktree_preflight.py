@@ -41,7 +41,9 @@ class TestPhase9ForgeWorktreePreflight(unittest.TestCase):
             if argv[:3] == ["glab", "ci", "trace"]:
                 return "AssertionError: boom"
             if argv[:2] == ["glab", "api"]:
-                return json.dumps({"name": "main"})
+                if "protected_branches" in argv[2]:
+                    return json.dumps({"name": "main"})
+                return json.dumps({"only_allow_merge_if_pipeline_succeeds": True})
             return ""
 
         res = repair.fetch_failed_ci_logs(

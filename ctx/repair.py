@@ -31,7 +31,7 @@ def fetch_failed_ci_logs(code: Path, branch: str, *, runner=None,
         if adapter.kind != "github":
             try:
                 return adapter.fetch_ci_logs(code, branch=branch, runner=run)
-            except forge.ForgeError as exc:
+            except (forge.ForgeError, PublishError) as exc:
                 raise RepairError(str(exc)) from exc
     try:
         raw = run(["gh", "pr", "checks", branch, "--json", "name,state,bucket,link"], code)

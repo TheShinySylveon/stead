@@ -221,9 +221,13 @@ class GitLabCliAdapter:
 
     def check_branch_protection(self, code: Path, *, default_branch: str, runner) -> bool:
         try:
-            raw = str(runner(["glab", "api", f"projects/:id/protected_branches/{default_branch}"], code))
-            data = json.loads(raw or "{}")
-            return isinstance(data, dict) and bool(data.get("name"))
+            raw_branch = str(runner(["glab", "api", f"projects/:id/protected_branches/{default_branch}"], code))
+            bdata = json.loads(raw_branch or "{}")
+            if not (isinstance(bdata, dict) and bdata.get("name")):
+                return False
+            raw_proj = str(runner(["glab", "api", "projects/:id"], code))
+            pdata = json.loads(raw_proj or "{}")
+            return isinstance(pdata, dict) and bool(pdata.get("only_allow_merge_if_pipeline_succeeds"))
         except Exception:
             return False
 

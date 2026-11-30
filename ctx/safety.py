@@ -465,22 +465,25 @@ def check_isolation_preflight(repo_meta: dict) -> dict:
     if iso in ("docker", "vm"):
         if not shutil.which("docker"):
             issues.append(f"checks_isolation is {iso!r}, but `docker` was not found on PATH")
-        elif iso == "vm":
-            runtime = str(repo_meta.get("checks_runtime") or "runsc").strip() or "runsc"
+        else:
             try:
                 proc = subprocess.run(
                     ["docker", "info", "--format", "{{json .Runtimes}}"],
                     capture_output=True, text=True, timeout=5, check=False,
                 )
                 if proc.returncode != 0:
-                    issues.append("checks_isolation is 'vm', but `docker info` failed (is Docker daemon running?)")
-                elif runtime not in (proc.stdout or ""):
                     issues.append(
-                        f"checks_isolation is 'vm' with runtime {runtime!r}, "
-                        f"but Docker did not report runtime {runtime!r}"
+                        f"checks_isolation is {iso!r}, but `docker info` failed (is Docker daemon running?)"
                     )
+                elif iso == "vm":
+                    runtime = str(repo_meta.get("checks_runtime") or "runsc").strip() or "runsc"
+                    if runtime not in (proc.stdout or ""):
+                        issues.append(
+                            f"checks_isolation is 'vm' with runtime {runtime!r}, "
+                            f"but Docker did not report runtime {runtime!r}"
+                        )
             except (OSError, subprocess.SubprocessError):
-                issues.append("checks_isolation is 'vm', but `docker info` could not be queried")
+                issues.append(f"checks_isolation is {iso!r}, but `docker info` could not be queried")
     return {"ok": not issues, "isolation": iso, "issues": issues}
 
 
