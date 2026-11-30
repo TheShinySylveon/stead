@@ -828,7 +828,7 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
                 metrics={
                     "step": _step + 1,
                     "max_steps": max_steps,
-                    "tokens": total_tokens,
+                    "tokens": recorded_in + recorded_out,
                     "max_tokens": token_budget,
                     "cost_usd": round(build_cost_usd, 4),
                     "max_cost": cost_budget,

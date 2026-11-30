@@ -214,7 +214,7 @@ class TaskRunner:
                     task.status = "done"
                     task.version += 1
                     self._cond.notify_all()
-            except BaseException as exc:  # noqa: BLE001 — surfaced to the poller/stream
+            except Exception as exc:  # noqa: BLE001 — surfaced to the poller/stream
                 msg = (str(exc).splitlines()[0][:400]
                        if str(exc) else type(exc).__name__)
                 with self._cond:
