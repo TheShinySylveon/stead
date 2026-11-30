@@ -368,6 +368,9 @@ class CockpitHandler(BaseHTTPRequestHandler):
         if method == "POST" and parsed.path == "/api/session/end":
             self._end_session()
             return
+        if method == "GET" and parsed.path == "/api/task/stream":
+            self._stream_task()
+            return
         from ctx.actors import bind, unbind
         bound = bind(self._session_actor())
         dep_token = ui._SERVER_DEPLOYMENT.set(getattr(self.server, "deployment", "single"))
@@ -566,6 +569,47 @@ class CockpitHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _stream_task(self) -> None:
+        task_id = self._query().get("id", "")
+        tasks = getattr(self.server, "tasks", None)
+        if tasks is None or not task_id:
+            self._reject(404, "task not found")
+            return
+        snap = tasks.get(task_id)
+        if snap is None:
+            self._reject(404, "task not found")
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+        self.send_header("Cache-Control", "no-cache")
+        self.send_header("X-Accel-Buffering", "no")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Connection", "close")
+        self.end_headers()
+        last_version = 0
+        try:
+            while True:
+                version, snap = tasks.wait_change(task_id, last_version, timeout=15.0)
+                if snap is None:
+                    break
+                if version == last_version and snap.get("status") == "running":
+                    self.wfile.write(b": keepalive\n\n")
+                    self.wfile.flush()
+                    continue
+                last_version = version
+                status = snap.get("status") or "running"
+                event_name = "progress" if status == "running" else status
+                payload = json.dumps(snap, ensure_ascii=False)
+                chunk = f"event: {event_name}\ndata: {payload}\n\n".encode("utf-8")
+                self.wfile.write(chunk)
+                self.wfile.flush()
+                if status != "running":
+                    break
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
+            # Client disconnected from the SSE stream; exit cleanly.
+            pass
+
     def do_GET(self) -> None:
         self._handle("GET")
 
@@ -578,6 +622,7 @@ class CockpitServer(ThreadingHTTPServer):
         self.root = root
         self.token = token
         self.tls = False
+        self.tasks = TaskRunner(root)
         super().__init__(address, CockpitHandler)
 
 
@@ -634,7 +679,7 @@ def make_server(root: Path, host: str | None = None, port: int | None = None,
     httpd.rate_limiter = RateLimiter()
     raw_proxies = os.environ.get("STEAD_TRUSTED_PROXIES", "")
     httpd.trusted_proxies = frozenset(p.strip() for p in raw_proxies.split(",") if p.strip())
-    httpd.tasks = TaskRunner()
+    httpd.tasks = TaskRunner(root)
     return httpd
 
 
