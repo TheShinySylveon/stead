@@ -715,6 +715,49 @@ document.body.addEventListener("click", async (event) => {
     } catch (err) { toast(err.message); }
     return;
   }
+  const gcPrev = event.target.closest("[data-gc-preview]");
+  const gcApply = event.target.closest("[data-gc-apply]");
+  if (gcPrev || gcApply) {
+    const rawDays = (document.getElementById("gc-days")?.value ?? "").trim();
+    const rawKeep = (document.getElementById("gc-keep")?.value ?? "").trim();
+    const factory = (document.getElementById("gc-factory")?.value ?? "").trim();
+    if (!rawDays || !rawKeep) {
+      toast("Enter non-negative whole numbers for days and keep newest.");
+      return;
+    }
+    const days = Number(rawDays);
+    const keep = Number(rawKeep);
+    if (!Number.isInteger(days) || days < 0 || !Number.isInteger(keep) || keep < 0) {
+      toast("Days and keep newest must be non-negative whole numbers.");
+      return;
+    }
+    const dryRun = Boolean(gcPrev);
+    if (!dryRun) {
+      const scope = factory ? ` for ${factory}` : "";
+      if (!(await confirmDialog({
+        title: "Prune old factory run logs?",
+        message: `Delete run folders${scope} older than ${days} day(s) beyond the newest ${keep} per factory? context/ markdown and metrics are never touched.`,
+        confirmLabel: "Prune runs",
+        danger: true,
+      }))) return;
+    }
+    const btn = gcPrev || gcApply;
+    try {
+      btn.disabled = true;
+      const res = await api("/api/gc", {
+        method: "POST",
+        body: JSON.stringify({older_than_days: days, keep_last: keep, factory, dry_run: dryRun, confirm: !dryRun}),
+      });
+      const kb = (res.bytes_reclaimed / 1024).toFixed(1);
+      const verb = dryRun ? "Would prune" : "Pruned";
+      const msg = `${verb} ${res.pruned_count} run artifact(s) (${kb} KiB); kept ${res.kept_count}.`;
+      const out = document.getElementById("gc-result");
+      if (out) out.textContent = msg;
+      toast(msg);
+    } catch (err) { toast(err.message); }
+    finally { btn.disabled = false; }
+    return;
+  }
   const pubStead = event.target.closest("[data-publish-stead]");
   if (pubStead) {
     const dir = await promptDialog({

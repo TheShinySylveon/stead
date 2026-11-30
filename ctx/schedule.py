@@ -7,9 +7,11 @@ also assembles that project's status. Nothing is posted.
 
 from __future__ import annotations
 
+import json
 import re
 import subprocess
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 
 TASK_NAME = "SteadWeekly"
@@ -104,7 +106,10 @@ def _weekly_posix(root: Path, project: str | None = None, *,
             f" && {stead} factory watch --build --publish"
             + (" --merge" if merge else "")
         )
-    return command
+    return (
+        f"({command}) && {stead} schedule record --job weekly --ok --summary \"completed\" "
+        f"|| {stead} schedule record --job weekly --failed --error \"weekly job failed\""
+    )
 
 
 def _monitor_posix(root: Path, *, watch: bool = True, merge: bool = False) -> str:
@@ -115,7 +120,10 @@ def _monitor_posix(root: Path, *, watch: bool = True, merge: bool = False) -> st
     if watch:
         command += (f" && {stead} factory watch --build --publish"
                     + (" --merge" if merge else ""))
-    return command
+    return (
+        f"({command}) && {stead} schedule record --job monitor --ok --summary \"completed\" "
+        f"|| {stead} schedule record --job monitor --failed --error \"monitor job failed\""
+    )
 
 
 def monitor_launcher_path(root: Path) -> Path:
@@ -150,10 +158,21 @@ def launcher_path(root: Path) -> Path:
     return root / "private" / "run-weekly.cmd"
 
 
-def _write_launcher(root: Path, command: str, name: str = "run-weekly.cmd") -> Path:
+def _write_launcher(root: Path, command: str, name: str = "run-weekly.cmd",
+                    job: str = "weekly") -> Path:
     path = root / "private" / name
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("@echo off\r\n" + command + "\r\n", encoding="utf-8")
+    stead = _stead(str(root))
+    script = (
+        "@echo off\r\n"
+        f"{command}\r\n"
+        "if errorlevel 1 (\r\n"
+        f'  {stead} schedule record --job {job} --failed --error "{job} job failed"\r\n'
+        "  exit /b 1\r\n"
+        ")\r\n"
+        f'{stead} schedule record --job {job} --ok --summary "completed"\r\n'
+    )
+    path.write_text(script, encoding="utf-8")
     return path
 
 
@@ -210,7 +229,7 @@ def install_monitor(root: Path, *, runner=None, platform: str | None = None,
     if merge and not watch:
         raise ScheduleError("--merge needs --watch")
     command = monitor_command(root, watch=watch, merge=merge)
-    launcher = _write_launcher(root, command, name="run-monitor.cmd")
+    launcher = _write_launcher(root, command, name="run-monitor.cmd", job="monitor")
     trigger = f'cmd /c "{launcher}"'
     if len(trigger) > 261:
         raise ScheduleError("the launcher path is too long for Task Scheduler")
@@ -223,6 +242,98 @@ def install_monitor(root: Path, *, runner=None, platform: str | None = None,
     run = runner or _run
     run(argv)
     return "SteadMonitor"
+
+
+HEALTH_FILE = "private/schedule-health.jsonl"
+KNOWN_JOBS = ("weekly", "monitor")
+
+
+def health_path(root: Path) -> Path:
+    return root / HEALTH_FILE
+
+
+def record_job_run(root: Path, job: str, *, ok: bool, summary: str = "",
+                   error: str = "", duration_s: float = 0.0,
+                   timestamp: str | None = None) -> dict:
+    """Append one scheduled job execution record to ``private/schedule-health.jsonl``."""
+    job_name = (job or "").strip().lower()
+    if job_name not in KNOWN_JOBS:
+        raise ScheduleError(f"unknown scheduled job {job!r} (expected weekly or monitor)")
+    entry = {
+        "job": job_name,
+        "timestamp": timestamp or datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "ok": bool(ok),
+        "exit_status": 0 if ok else 1,
+        "summary": (summary or "").strip()[:300],
+        "error": (error or "").strip()[:500],
+        "duration_s": round(max(0.0, float(duration_s)), 2),
+    }
+    path = health_path(root)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps(entry, ensure_ascii=False) + "\n")
+    return entry
+
+
+def job_status(root: Path, *, limit: int = 20) -> dict:
+    """Read local scheduled job health offline from ``private/schedule-health.jsonl``."""
+    path = health_path(root)
+    entries: list[dict] = []
+    if path.is_file():
+        try:
+            for line in path.read_text(encoding="utf-8").splitlines():
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    rec = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(rec, dict) and rec.get("job") in KNOWN_JOBS:
+                    entries.append(rec)
+        except OSError:
+            entries = []
+
+    jobs: dict[str, dict] = {}
+    for name in KNOWN_JOBS:
+        job_entries = [e for e in entries if e.get("job") == name]
+        if not job_entries:
+            jobs[name] = {
+                "job": name,
+                "total_runs": 0,
+                "last_run": None,
+                "last_ok": None,
+                "exit_status": None,
+                "last_summary": "",
+                "last_error": "",
+                "consecutive_failures": 0,
+            }
+            continue
+        latest = job_entries[-1]
+        consec = 0
+        for rec in reversed(job_entries):
+            if rec.get("ok"):
+                break
+            consec += 1
+        last_err = ""
+        for rec in reversed(job_entries):
+            if not rec.get("ok") and rec.get("error"):
+                last_err = str(rec["error"])
+                break
+        jobs[name] = {
+            "job": name,
+            "total_runs": len(job_entries),
+            "last_run": latest.get("timestamp"),
+            "last_ok": bool(latest.get("ok")),
+            "exit_status": int(latest.get("exit_status", 0 if latest.get("ok") else 1)),
+            "last_summary": str(latest.get("summary") or ""),
+            "last_error": last_err,
+            "consecutive_failures": consec,
+        }
+
+    recent = list(reversed(entries[-max(1, int(limit)):]))
+    healthy = all(j["last_ok"] is not False for j in jobs.values())
+    return {"jobs": jobs, "recent": recent, "healthy": healthy}
 
 
 def _run(argv: list[str]) -> str:
