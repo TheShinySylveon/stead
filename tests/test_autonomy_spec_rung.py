@@ -64,7 +64,9 @@ class UnifiedAutonomyLadderTests(unittest.TestCase):
                 if "rev-list" in argv:
                     return "1\n"
                 if "diff" in argv and "--name-only" in argv:
-                    return "docs/spec.md\nctx/app.py\n"
+                    self.assertIn("--no-renames", argv)
+                    self.assertIn("-z", argv)
+                    return "docs/spec.md\x00ctx/app.py\x00"
                 raise AssertionError(f"unexpected call: {argv}")
 
             with self.assertRaises(publish.PublishError) as ctx_err:
@@ -80,7 +82,7 @@ class UnifiedAutonomyLadderTests(unittest.TestCase):
                 if "rev-list" in argv:
                     return "1\n"
                 if "diff" in argv and "--name-only" in argv:
-                    return ".stead/specs/42.md\ndocs/plan.md\n"
+                    return ".stead/specs/42.md\x00docs/café.md\x00"
                 if "push" in argv:
                     return ""
                 if argv[:3] == ["gh", "pr", "create"]:

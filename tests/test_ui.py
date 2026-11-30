@@ -86,9 +86,9 @@ class TestSnapshot(UiTestCase):
         snap = ui.snapshot(self.root)
         self.assertEqual(snap["choices"]["factory_reach"][0], "ghost")
         self.assertEqual(snap["choices"]["factory_reach"],
-                         ["ghost", "shadow", "draft-pr", "pr", "merge"])
+                         ["ghost", "shadow", "spec", "draft-pr", "pr", "merge"])
         self.assertEqual(snap["choices"]["factory_reach_install"],
-                         ["ghost", "shadow", "draft-pr", "pr"])
+                         ["ghost", "shadow", "spec", "draft-pr", "pr"])
 
     def test_status_write_goes_through_the_file(self) -> None:
         ui.set_task_status(self.root, "task-write-the-cockpit", "blocked")

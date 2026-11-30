@@ -70,8 +70,8 @@ def publish(root: Path, contribution_ref: str, *, runner=None,
             f"{branch} has no commits ahead of {default}. Nothing to publish.")
     if reach == "spec":
         from ctx.autonomy import spec_rung_violations
-        changed_raw = _git(run, code, ["diff", "--name-only", f"{default}...{branch}"])
-        changed = [line.strip() for line in changed_raw.splitlines() if line.strip()]
+        changed_raw = _git(run, code, ["diff", "--name-only", "--no-renames", "-z", f"{default}...{branch}"])
+        changed = [part for part in changed_raw.split("\x00") if part]
         bad = spec_rung_violations(changed)
         if bad:
             raise PublishError(
