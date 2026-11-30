@@ -505,6 +505,10 @@ def run_checks(code: Path, command: str, repo_meta: dict, *,
     return done.returncode == 0, output, mode
 
 
+def _is_posix() -> bool:
+    return os.name != "nt"
+
+
 def _docker_command(code: Path, command: str, image: str, repo_meta: dict,
                     name: str) -> list[str]:
     argv = [
@@ -512,7 +516,7 @@ def _docker_command(code: Path, command: str, image: str, repo_meta: dict,
         "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
         "--pids-limit", "256", "--memory", "2g", "--cpus", "2",
     ]
-    if os.name != "nt":
+    if _is_posix():
         argv += ["--user", f"{os.getuid()}:{os.getgid()}"]
     for key, value in _env_pairs(repo_meta.get("checks_env")).items():
         argv += ["-e", f"{key}={value}"]
@@ -526,7 +530,7 @@ def _docker_command(code: Path, command: str, image: str, repo_meta: dict,
     git_entry = code / ".git"
     if git_entry.exists():
         argv += ["-v", f"{git_entry}:/src/.git:ro"]
-        if git_entry.is_file() and os.name != "nt":
+        if git_entry.is_file() and _is_posix():
             try:
                 raw_git = git_entry.read_text(encoding="utf-8").strip()
             except OSError:

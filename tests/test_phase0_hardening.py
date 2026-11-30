@@ -55,7 +55,7 @@ class DockerWorktreeMountTests(unittest.TestCase):
             code.mkdir()
             (code / ".git").write_text(f"gitdir: {worktree_gitdir}\n", encoding="utf-8")
 
-            with patch.object(safety.os, "name", "posix"), \
+            with patch.object(safety, "_is_posix", return_value=True), \
                  patch.object(safety.os, "getuid", lambda: 1000, create=True), \
                  patch.object(safety.os, "getgid", lambda: 1000, create=True):
                 argv = safety._docker_command(code, "pytest", "python:3.12-slim", {}, "test-ctr")
