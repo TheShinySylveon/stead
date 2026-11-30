@@ -530,6 +530,9 @@ def build_parser() -> argparse.ArgumentParser:
     sdep = sett.add_parser("deployment", help="switch deployment mode between single and multi")
     sdep.add_argument("--mode", required=True, choices=("single", "multi"))
     sett.add_parser("rotate", help="rotate the shared-server access token (printed once)")
+    sui = sett.add_parser("ui", help="get or set the cockpit view mode (simplified or advanced)")
+    sui.add_argument("--mode", choices=("simplified", "advanced"),
+                     help="simplified (core workflow views) or advanced (all 10 views)")
     sched = sub.add_parser("schedule", help="the weekly local jobs").add_subparsers(dest="sub", required=True)
     sshow = sched.add_parser("show", help="print the Friday command. Does not install it.")
     sshow.add_argument("--project", help="also assemble this project's status")

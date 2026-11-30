@@ -893,13 +893,16 @@ def _handle_lock(args, root: Path) -> int:
 
 
 def _handle_settings(args, root: Path) -> int:
-    from ctx.config import ConfigError, choose, rotate_token
+    from ctx.config import ConfigError, choose, rotate_token, save_ui_mode, ui_mode
     try:
         if args.sub == "deployment":
             res = choose(root, args.mode)
             print(f"deployment: {res['deployment']} ({res['bind']}:{res['port']})")
             if res.get("access_token"):
                 print(f"access token, shown once: {res['access_token']}")
+        elif args.sub == "ui":
+            mode = save_ui_mode(root, args.mode) if getattr(args, "mode", None) else ui_mode(root)
+            print(f"ui mode: {mode}")
         else:
             token = rotate_token(root)
             print(f"access token, shown once: {token}")

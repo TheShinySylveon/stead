@@ -722,6 +722,25 @@ document.body.addEventListener("click", async (event) => {
     } catch (err) { toast(err.message); }
     return;
   }
+  const uiModeBtn = event.target.closest("[data-ui-mode]");
+  if (uiModeBtn) {
+    const mode = uiModeBtn.dataset.uiMode;
+    try {
+      const role = (state.snap && state.snap.session_role) || "admin";
+      const shared = !!(state.snap && state.snap.shared_server);
+      try { localStorage.setItem("stead_ui_mode", mode); } catch { /* ignore storage errors */ }
+      if (!shared || role === "admin") {
+        await api("/api/settings/ui", {method: "POST", body: JSON.stringify({mode})});
+      }
+      if (state.snap) state.snap.ui_mode = mode;
+      if (mode === "simplified" && !SIMPLIFIED_VIEWS.has(state.view)) {
+        state.view = "repos";
+      }
+      render();
+      toast(`Switched to ${mode} view`);
+    } catch (err) { toast(err.message); }
+    return;
+  }
   const previewBundleBtn = event.target.closest("[data-preview-bundle]");
   if (previewBundleBtn) {
     const cid = previewBundleBtn.dataset.previewBundle;

@@ -1880,6 +1880,13 @@ def dispatch(root: Path, method: str, path: str, query: dict,
         elif path == "/api/prompt/promote":
             result = promote_prompt(root, payload.get("factory") or "",
                                     payload.get("version") or "")
+        elif path == "/api/settings/ui":
+            from ctx.config import ConfigError, save_ui_mode
+            try:
+                saved = save_ui_mode(root, str(payload.get("mode") or ""))
+            except ConfigError as exc:
+                raise UiError(str(exc)) from exc
+            result = {"ok": True, "mode": saved}
         elif path == "/api/init":
             result = rebuild_index(root, reset=bool(payload.get("reset")))
         elif path == "/api/doctor/fix":
