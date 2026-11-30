@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 from typing import Protocol
+from urllib.parse import urlparse
 
 FORGES = ("github", "gitlab", "local")
 
@@ -24,14 +25,18 @@ class ForgeAdapter(Protocol):
     kind: str
 
     def create_pr(self, code: Path, *, base: str, head: str, title: str,
-                  body: str, draft: bool, runner) -> str: ...
+                  body: str, draft: bool, runner) -> str:
+        """Create a pull/merge request and return its URL."""
 
-    def comment_issue(self, code: Path, *, number: int, body: str, runner) -> str: ...
+    def comment_issue(self, code: Path, *, number: int, body: str, runner) -> str:
+        """Post a comment on an upstream issue."""
 
-    def view_pr(self, code: Path, *, branch: str, runner) -> dict: ...
+    def view_pr(self, code: Path, *, branch: str, runner) -> dict:
+        """Inspect the open PR/MR for a branch."""
 
     def merge_pr(self, code: Path, *, number: int, method: str,
-                 expected_sha: str, runner) -> str: ...
+                 expected_sha: str, runner) -> str:
+        """Merge a verified PR/MR."""
 
 
 class GitHubCliAdapter:
@@ -161,7 +166,8 @@ def adapter_for_repo(repo_meta: dict) -> ForgeAdapter:
         if adapter is None:
             raise ForgeError(f"unsupported forge {explicit!r} (expected one of {', '.join(FORGES)})")
         return adapter
-    url = str(repo_meta.get("url") or "").strip().lower()
-    if "gitlab.com" in url or "/gitlab/" in url:
+    url = str(repo_meta.get("url") or "").strip()
+    host = (urlparse(url).hostname or "").lower()
+    if host == "gitlab.com" or host.endswith(".gitlab.com"):
         return _ADAPTERS["gitlab"]
     return _ADAPTERS["github"]
