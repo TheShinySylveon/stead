@@ -95,7 +95,7 @@ def save(root: Path, data: dict) -> None:
         "port": int(data.get("port") or 8765),
         "access_token": token,
     }
-    for key in ("model", "reviewer", "models", "roles", "factory", "sync"):
+    for key in ("model", "reviewer", "models", "roles", "factory", "sync", "ui"):
         value = data[key] if key in data else current.get(key)
         if isinstance(value, dict) and value:
             payload[key] = value
@@ -139,6 +139,33 @@ def save_actor(root: Path, actor_id: str) -> None:
     current.setdefault("port", 8765)
     current.setdefault("access_token", "")
     _write_config(root, current)
+
+
+UI_MODES = ("simplified", "advanced")
+
+
+def ui_mode(root: Path) -> str:
+    """Cockpit view mode: 'simplified' (core workflow) or 'advanced' (all 10 views)."""
+    block = read_raw(root).get("ui")
+    raw = str(block.get("mode") or "").strip().lower() if isinstance(block, dict) else ""
+    return raw if raw in UI_MODES else "simplified"
+
+
+def save_ui_mode(root: Path, mode: str) -> str:
+    """Persist the cockpit view mode ('simplified' or 'advanced') atomically."""
+    chosen = (mode or "").strip().lower()
+    if chosen not in UI_MODES:
+        raise ConfigError(f"invalid ui mode {mode!r} (expected simplified or advanced)")
+    current = read_raw(root)
+    ui_block = dict(current.get("ui") or {}) if isinstance(current.get("ui"), dict) else {}
+    ui_block["mode"] = chosen
+    current["ui"] = ui_block
+    current.setdefault("deployment", "single")
+    current.setdefault("bind", "127.0.0.1")
+    current.setdefault("port", 8765)
+    current.setdefault("access_token", "")
+    _write_config(root, current)
+    return chosen
 
 
 def save_factory(root: Path, factory: dict) -> None:

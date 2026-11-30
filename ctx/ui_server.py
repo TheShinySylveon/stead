@@ -89,6 +89,7 @@ ADMIN_ONLY_PATHS = frozenset({
     "/api/account/reset",
     "/api/account/role",
     "/api/settings",
+    "/api/settings/ui",
     "/api/hook",
     "/api/model",
     "/api/model/add",

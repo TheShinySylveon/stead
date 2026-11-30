@@ -715,6 +715,17 @@ document.body.addEventListener("click", async (event) => {
     } catch (err) { toast(err.message); }
     return;
   }
+  const uiModeBtn = event.target.closest("[data-ui-mode]");
+  if (uiModeBtn) {
+    const mode = uiModeBtn.dataset.uiMode;
+    try {
+      await api("/api/settings/ui", {method: "POST", body: JSON.stringify({mode})});
+      if (state.snap) state.snap.ui_mode = mode;
+      render();
+      toast(`Switched to ${mode} view`);
+    } catch (err) { toast(err.message); }
+    return;
+  }
   const gcPrev = event.target.closest("[data-gc-preview]");
   const gcApply = event.target.closest("[data-gc-apply]");
   if (gcPrev || gcApply) {

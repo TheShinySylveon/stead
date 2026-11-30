@@ -22,14 +22,28 @@ function navBadge(id) {
   const n = { home: (c.attention || 0) + (c.pending_runs || 0), tasks: c.open_tasks, inbox: c.inbox, improvements: c.improvements, factories: c.pending_runs }[id];
   return n ? `<span class="badge">${esc(n)}</span>` : "";
 }
+const SIMPLIFIED_VIEWS = new Set(["repos", "wiki", "inbox", "factories", "settings"]);
+function visibleNavGroups(mode) {
+  if (mode === "advanced") return NAV_GROUPS;
+  return NAV_GROUPS.map(g => ({
+    label: g.label,
+    items: g.items.filter(([id]) => SIMPLIFIED_VIEWS.has(id)),
+  })).filter(g => g.items.length > 0);
+}
 function renderNav() {
-  document.getElementById("nav").innerHTML = NAV_GROUPS.map(g => `
+  const mode = (state.snap && state.snap.ui_mode) || "simplified";
+  const nextMode = mode === "simplified" ? "advanced" : "simplified";
+  const groups = visibleNavGroups(mode);
+  document.getElementById("nav").innerHTML = groups.map(g => `
     <div class="nav-group">
       <span class="nav-group-label">${esc(g.label)}</span>
       ${g.items.map(([id, label]) =>
         `<button type="button" data-nav="${id}" ${state.view === id ? 'aria-current="page"' : ""}><span>${esc(label)}</span>${navBadge(id)}</button>`
       ).join("")}
-    </div>`).join("");
+    </div>`).join("") + `
+    <div class="nav-group" style="margin-top:12px">
+      <button type="button" class="quiet" data-ui-mode="${nextMode}">${mode === "simplified" ? "All views (Advanced)" : "Simplified view"}</button>
+    </div>`;
   const [title, sub] = TITLES[state.view];
   document.getElementById("title").textContent = title;
   document.title = title + " · Stead";
@@ -1167,6 +1181,7 @@ function inline(s) {
     .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, (_, text, url) => hold('<a href="' + url + '" target="_blank" rel="noopener">') + text + hold("</a>"))
     .replace(/\[([^\]]+)\]\(((?:specs|decisions|glossary|tasks|history|requests)\/[A-Za-z0-9._-]+)\)/g, (_, text, slug) => hold('<button type="button" class="linkish" data-wiki-page="' + slug + '">') + text + hold("</button>"))
     .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+    .replace(/~~([^~]+)~~/g, "<del>$1</del>")
     .replace(/(^|[^\w*])\*([^*\s][^*]*?)\*(?![\w*])/g, "$1<em>$2</em>")
     .replace(/(^|[^\w])_([^_\s][^_]*?)_(?!\w)/g, "$1<em>$2</em>")
     .replace(/\u0001(\d+)\u0001/g, (_, i) => kept[+i]);
@@ -1217,6 +1232,15 @@ function renderMarkdown(src) {
     if (olItems.every(Boolean)) {
       const start = olItems[0][1] !== "1" ? ` start="${esc(olItems[0][1])}"` : "";
       html += `<ol${start}>` + olItems.map(item => "<li>" + inline(item[2]) + "</li>").join("") + "</ol>";
+      continue;
+    }
+    if (lines.length >= 2 && lines[0].includes("|") && /^\|?[\s:-]+\|[\s|:-]*$/.test(lines[1].trim())) {
+      const parseCells = row => row.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map(c => c.trim());
+      const headers = parseCells(lines[0]);
+      const bodyRows = lines.slice(2).map(parseCells);
+      html += "<table><thead><tr>" + headers.map(h => `<th>${inline(h)}</th>`).join("") + "</tr></thead><tbody>"
+        + bodyRows.map(cells => "<tr>" + headers.map((_, idx) => `<td>${inline(cells[idx] || "")}</td>`).join("") + "</tr>").join("")
+        + "</tbody></table>";
       continue;
     }
     html += "<p>" + inline(lines.join(" ")) + "</p>";
