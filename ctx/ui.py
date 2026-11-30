@@ -29,6 +29,7 @@ COCKPIT_DIR = PKG_DIR / "cockpit"
 _COCKPIT_INLINES = (
     ("/* INLINE:styles.css */", "styles.css"),
     ("// INLINE:state.js", "state.js"),
+    ("// INLINE:palette.js", "palette.js"),
     ("// INLINE:views.js", "views.js"),
     ("// INLINE:events.js", "events.js"),
 )

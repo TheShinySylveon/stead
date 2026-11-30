@@ -1866,6 +1866,7 @@ document.getElementById("palette").addEventListener("input", (event) => {
     state.paletteQ = event.target.value;
     state.paletteIdx = 0;
     renderPaletteList();
+    if (typeof schedulePaletteSearch === "function") schedulePaletteSearch(state.paletteQ);
   }
 });
 document.getElementById("palette").addEventListener("keydown", async (event) => {
