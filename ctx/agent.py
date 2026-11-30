@@ -917,11 +917,20 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
                 since = str(action.get("since") or "").strip()
                 from ctx import stead_publish
                 repo_id_ctx = str(repo_meta.get("id") or spec.get("repo") or "").strip()
-                rows = stead_publish.timeline(root, since=since, repo=repo_id_ctx, limit=10)
-                lines_out = [
-                    f"- {r.get('when', '')} [{r.get('type', '')}] {r.get('id', '')}: {r.get('title', '')}"
-                    for r in rows
-                ]
+                allow_priv = str(repo_meta.get("kind") or "oss").lower() == "own"
+                rows = stead_publish.timeline(root, since=since, repo=repo_id_ctx, limit=25)
+                lines_out: list[str] = []
+                for r in rows:
+                    rtype = str(r.get("type") or "")
+                    if not allow_priv and rtype not in ("repo", "contribution"):
+                        found_obj = objects.find(root, rtype, str(r.get("id") or "")) if rtype in objects.TYPE_DIRS else None
+                        if found_obj is None or str(found_obj[1].get("visibility") or "private").lower() != "public":
+                            continue
+                    lines_out.append(
+                        f"- {r.get('when', '')} [{rtype}] {r.get('id', '')}: {r.get('title', '')}"
+                    )
+                    if len(lines_out) >= 10:
+                        break
                 actions.append({"action": "context_timeline", "since": since, "hits": len(lines_out)})
                 transcript.append(f"context_timeline since={since!r}:\n" + ("\n".join(lines_out) or "no entries"))
                 continue

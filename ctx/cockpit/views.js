@@ -839,7 +839,7 @@ function renderFactories() {
         </div>`).join("")}
       </div>` : ""}
       <div class="inline" style="margin-top:8px">
-        ${f.name === "feature-builder" ? `<button type="button" class="quiet" data-eval-replay="${esc(f.name)}">Replay pipeline evals</button>` : ""}
+        ${f.name === "feature-builder" ? `<button type="button" class="quiet" data-eval-replay="${esc(f.name)}">Replay pipeline evals</button><label class="meta" style="display:inline-flex;gap:4px;align-items:center"><input type="checkbox" id="eval-replay-live"> Live model</label><select id="eval-replay-role" aria-label="Live replay role" style="width:auto"><option value="build">build</option><option value="draft">draft</option><option value="review">review</option></select>` : ""}
         <button type="button" class="quiet" data-eval-close="${esc(f.name)}">Close evals</button>
       </div>
     </div>` : "";
@@ -944,6 +944,7 @@ function renderSettings() {
           <button class="primary" type="submit">Save model</button>
           <button type="button" class="quiet" data-model-test>Test connection</button>
           <button type="button" class="quiet" data-model-bench>Bench model</button>
+          <button type="button" class="quiet" data-model-bench-history>Compare history</button>
           <select id="model-bench-role" aria-label="Bench role" style="width:auto">
             ${(Object.keys(pv.roles || {}).length ? Object.keys(pv.roles) : ["build", "draft", "review", "address", "judge"]).map(r => `<option value="${esc(r)}">${esc(r)}</option>`).join("")}
           </select>

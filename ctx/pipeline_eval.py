@@ -252,13 +252,33 @@ def replay_case_live(root: Path, case: dict, *, responder=None,
             "passed": False,
             "check_excerpt": "model did not return a valid JSON {\"files\": {...}} payload",
         }
-    # Guard against path traversal in model-proposed file keys.
+    # Guard against path traversal and overwriting fixture test/check files.
     safe_cand: dict[str, str] = {}
+    blocked_tests: list[str] = []
     for rel, content in cand.items():
         rel_s = str(rel).replace("\\", "/").lstrip("/")
         if not rel_s or ".." in Path(rel_s).parts:
             continue
+        if safety.is_test_path(rel_s) or safety.protected_by(rel_s, {}):
+            blocked_tests.append(rel_s)
+            continue
         safe_cand[rel_s] = str(content)
+    if blocked_tests:
+        return {
+            "id": case_id,
+            "title": title,
+            "source": "live",
+            "model": model_name,
+            "elapsed_ms": elapsed_ms,
+            "checks_passed": False,
+            "expected_checks": True,
+            "diff_lines": 0,
+            "max_diff_lines": max_diff_lines,
+            "within_diff_budget": True,
+            "human_acceptance": "pending",
+            "passed": False,
+            "check_excerpt": f"model attempted to overwrite protected/test file(s): {', '.join(blocked_tests)}",
+        }
     live_case = {**case, "candidate_files": safe_cand, "expected_checks": True, "human_accepted": None}
     res = replay_case(live_case, timeout=timeout)
     res["source"] = "live"

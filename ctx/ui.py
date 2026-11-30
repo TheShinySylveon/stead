@@ -1897,8 +1897,10 @@ def dispatch(root: Path, method: str, path: str, query: dict,
                 result = run_pipeline_evals(
                     root, payload.get("factory") or "feature-builder",
                     case_id=payload.get("case") or "",
+                    live=bool(payload.get("live")),
+                    role=str(payload.get("role") or "build"),
                 )
-            except PipelineEvalError as exc:
+            except (PipelineEvalError, models.ModelError) as exc:
                 raise UiError(str(exc)) from exc
         elif path == "/api/object/delete":
             result = delete_object(root, payload.get("type") or "",

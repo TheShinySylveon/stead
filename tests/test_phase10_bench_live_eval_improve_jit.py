@@ -61,6 +61,13 @@ class TestPhase10BenchLiveEvalImprove(unittest.TestCase):
             self.assertTrue(res["checks_passed"])
             self.assertEqual(res["source"], "live")
 
+            # Attempting to overwrite the fixture test file must be rejected.
+            bad = pipeline_eval.replay_case_live(
+                root, case, responder=lambda _p: json.dumps({"files": {"test_app.py": "pass\n"}})
+            )
+            self.assertFalse(bad["passed"])
+            self.assertIn("protected/test", bad["check_excerpt"])
+
     def test_accept_improvement_auto_indexes_prompt_and_eval_case_in_state_db(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
