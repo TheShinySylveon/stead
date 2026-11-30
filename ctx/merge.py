@@ -30,7 +30,7 @@ class MergeError(PublishError):
 
 
 def merge(root: Path, contribution_ref: str, *, runner=None,
-          reviewer=None, code: Path | None = None) -> dict:
+          reviewer=None, code: Path | None = None, cleanup: bool = False) -> dict:
     """Merge the checkout's open pull request. Raises MergeError.
 
     ``code`` names the checkout whose branch is merged; a worktree build passes
@@ -141,6 +141,13 @@ def merge(root: Path, contribution_ref: str, *, runner=None,
                               head_sha=head_sha or expected)
     except writeback.WritebackError:
         pass  # the merge succeeded; a failed ledger update is not a failed merge
+    cleaned_branch = ""
+    if cleanup and branch not in {default, "main", "master"}:
+        try:
+            _git(run, code, ["branch", "-D", branch])
+            cleaned_branch = branch
+        except PublishError:
+            pass  # merge already succeeded; local branch cleanup is best-effort
     return {
         "merged": True,
         "number": number,
@@ -148,6 +155,7 @@ def merge(root: Path, contribution_ref: str, *, runner=None,
         "branch": branch,
         "base": default,
         "bypassed": False,
+        "cleaned_branch": cleaned_branch,
     }
 
 

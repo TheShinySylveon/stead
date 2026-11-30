@@ -757,6 +757,12 @@ def build_parser() -> argparse.ArgumentParser:
     fpub.add_argument("--contribution", required=True)
     fmerge = fr.add_parser("merge", help="merge a green pull request. Repo must say reach: merge. Never bypasses protection.")
     fmerge.add_argument("--contribution", required=True)
+    fmerge.add_argument("--cleanup", action="store_true",
+                        help="delete the local build branch after a verified merge")
+    rep = sub.add_parser("repair", help="fetch failing CI logs for a PR and run a resumable repair build")
+    rep.add_argument("--contribution", required=True)
+    rep.add_argument("--no-push", action="store_true", help="commit locally without pushing")
+    rep.add_argument("--json", action="store_true", help="emit JSON")
     fcomment = fr.add_parser("comment", help="comment on the issue linking the PR. Gated: allow_comment + kind own.")
     fcomment.add_argument("--contribution", required=True)
     fcomment.add_argument("--pr-url", help="the pull request URL to link; defaults to the build record's")
@@ -985,6 +991,7 @@ def main(argv: list[str] | None = None) -> int:
         "spec": handlers._handle_spec,
         "review": handlers._handle_review,
         "address": handlers._handle_address,
+        "repair": handlers._handle_repair,
         "build": handlers._handle_build,
         "diff": handlers._handle_diff,
         "schedule": handlers._handle_schedule,

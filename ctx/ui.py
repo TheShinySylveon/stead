@@ -1007,11 +1007,11 @@ def publish_contribution(root: Path, contribution: str) -> dict:
     return {"ok": True, **result}
 
 
-def merge_contribution(root: Path, contribution: str) -> dict:
+def merge_contribution(root: Path, contribution: str, *, cleanup: bool = False) -> dict:
     _refuse_shared_remote(root)
     from ctx.merge import MergeError, merge
     try:
-        return {"ok": True, **merge(root, contribution)}
+        return {"ok": True, **merge(root, contribution, cleanup=cleanup)}
     except MergeError as exc:
         raise UiError(str(exc)) from exc
 
@@ -1788,6 +1788,36 @@ def dispatch(root: Path, method: str, path: str, query: dict,
                 wait_minutes=_opt_int(payload, "wait_minutes"),
                 repair_rounds=_opt_int(payload, "repair_rounds"),
             )
+        elif path == "/api/repo/detect-checks":
+            require_local_execution(root)
+            from ctx import safety as _safety
+            found = objects.find(root, "repo", payload.get("repo") or "")
+            if found is None:
+                raise UiError("repo not found", 404)
+            _rpath, rmeta, _rbody = found
+            raw_code = str(payload.get("code_path") or rmeta.get("code_path") or "").strip()
+            result = _safety.detect_checks(Path(raw_code)) if raw_code else {
+                "detected": False, "command": "", "stack": "",
+                "reason": "set code_path first",
+            }
+        elif path == "/api/repair":
+            require_local_execution(root)
+            push = bool(payload.get("push", True))
+            if push:
+                _require_confirm(payload, "CI repair push")
+                _refuse_shared_remote(root)
+            contribution = payload.get("contribution") or ""
+            from ctx.repair import RepairError, repair_ci
+            if tasks is not None:
+                def _run_repair(progress):
+                    return repair_ci(root, contribution, push=push, progress=progress)
+                tid = tasks.start("repair", contribution, _run_repair)
+                result = {"ok": True, "task": tid}
+            else:
+                try:
+                    result = repair_ci(root, contribution, push=push)
+                except RepairError as exc:
+                    raise UiError(str(exc)) from exc
         elif path == "/api/build/lock/remove":
             if shared_server(root):
                 raise UiError(
@@ -1874,7 +1904,8 @@ def dispatch(root: Path, method: str, path: str, query: dict,
                 raise UiError(str(exc)) from exc
         elif path == "/api/factory/merge":
             _require_confirm(payload, "merge")
-            result = merge_contribution(root, payload.get("contribution") or "")
+            result = merge_contribution(root, payload.get("contribution") or "",
+                                        cleanup=bool(payload.get("cleanup")))
         elif path == "/api/factory/comment":
             _require_confirm(payload, "comment")
             result = comment_contribution(root, payload.get("contribution") or "",

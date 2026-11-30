@@ -414,6 +414,28 @@ def _handle_review(args, root: Path) -> int:
     return 0 if result["verdict"] == "approve" else 1
 
 
+def _handle_repair(args, root: Path) -> int:
+    from ctx.agent import BuildError
+    from ctx.models import ModelError
+    from ctx.repair import RepairError, repair_ci
+    try:
+        result = repair_ci(
+            root, args.contribution, push=not args.no_push,
+            progress=lambda line: print(line, file=sys.stderr, flush=True),
+        )
+    except (RepairError, BuildError, ModelError) as exc:
+        raise SystemExit(str(exc)) from exc
+    if getattr(args, "json", False):
+        print(json.dumps(result, indent=2))
+        return 0
+    if not result.get("repaired"):
+        print(result.get("message") or "no failing CI checks found")
+        return 0
+    print(f"repaired {result['contribution']} on {result['branch']} "
+          f"(failed checks: {', '.join(result.get('failed_checks') or [])})")
+    return 0
+
+
 def _handle_address(args, root: Path) -> int:
     from ctx.agent import BuildError, address_review
     from ctx.models import ModelError
@@ -606,11 +628,14 @@ def _handle_factory(args, root: Path) -> int:
     if args.sub == "merge":
         from ctx.merge import MergeError, merge
         try:
-            opened = merge(root, args.contribution)
+            opened = merge(root, args.contribution,
+                           cleanup=bool(getattr(args, "cleanup", False)))
         except MergeError as exc:
             raise SystemExit(str(exc)) from exc
         print(f"merged {opened['url']}")
         print(f"branch {opened['branch']} -> {opened['base']}")
+        if opened.get("cleaned_branch"):
+            print(f"deleted local branch {opened['cleaned_branch']}")
         print("branch protection was not bypassed.")
         return 0
     if args.sub == "comment":

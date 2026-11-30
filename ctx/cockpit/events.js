@@ -715,6 +715,26 @@ document.body.addEventListener("click", async (event) => {
     } catch (err) { toast(err.message); }
     return;
   }
+  const detectChecks = event.target.closest("[data-detect-checks]");
+  if (detectChecks) {
+    const repoId = detectChecks.dataset.detectChecks;
+    try {
+      detectChecks.disabled = true;
+      const res = await api("/api/repo/detect-checks", {method: "POST", body: JSON.stringify({repo: repoId})});
+      if (!res.detected) { toast("No standard test runner detected: " + (res.reason || "")); return; }
+      if (await confirmDialog({
+        title: "Apply detected check command?",
+        message: `Detected ${res.stack} (${res.reason}): ${res.command}`,
+        confirmLabel: "Save checks",
+      })) {
+        await api("/api/repo/field", {method: "POST", body: JSON.stringify({id: repoId, field: "checks", value: res.command})});
+        toast("Saved checks: " + res.command);
+        await load();
+      }
+    } catch (err) { toast(err.message); }
+    finally { detectChecks.disabled = false; }
+    return;
+  }
   const pubStead = event.target.closest("[data-publish-stead]");
   if (pubStead) {
     const dir = await promptDialog({

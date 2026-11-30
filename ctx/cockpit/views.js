@@ -1553,7 +1553,7 @@ function openRepoSettings(repoId) {
       ${field("Require tests", `<select data-set-repo data-id="${esc(r.id)}" data-field="require_tests">${options(["off", "on"], String(r.require_tests || "").toLowerCase() === "false" ? "off" : "on")}</select>`)}
       ${field("Anti-slop gate", `<select data-set-repo data-id="${esc(r.id)}" data-field="slop_gate">${options(["off", "on"], String(r.slop_gate || "").toLowerCase() === "false" ? "off" : "on")}</select>`)}
     </div>
-    ${state.snap.shared_server ? `<p class="meta" style="margin-top:16px">Execution and safety fields are read-only on a shared server.</p>` : `<div class="section-title">Containment &amp; safety</div>${repoSafetyFields(r)}<div style="margin-top:12px"><button type="button" class="quiet" data-publish-stead="${esc(r.id)}">Publish .stead/ context</button></div>`}`;
+    ${state.snap.shared_server ? `<p class="meta" style="margin-top:16px">Execution and safety fields are read-only on a shared server.</p>` : `<div class="section-title">Containment &amp; safety</div>${repoSafetyFields(r)}<div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="quiet" data-detect-checks="${esc(r.id)}">Detect checks</button><button type="button" class="quiet" data-publish-stead="${esc(r.id)}">Publish .stead/ context</button></div>`}`;
   panel.setAttribute("aria-labelledby", "reader-title");
 }
 async function closeReader(force) {
