@@ -1744,8 +1744,8 @@ def dispatch(root: Path, method: str, path: str, query: dict,
                 task_id = tasks.start(
                     "watch",
                     f"workers={workers}",
-                    lambda: watch_now(root, True, publish=want_publish,
-                                      merge=want_merge, workers=workers),
+                    lambda _progress=None: watch_now(root, True, publish=want_publish,
+                                                     merge=want_merge, workers=workers),
                 )
                 result = {"ok": True, "task": task_id, "task_id": task_id, "async": True}
             else:
