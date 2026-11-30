@@ -38,6 +38,49 @@ CREATE TABLE IF NOT EXISTS background_tasks (
 """
 
 
+class TaskCancelledError(Exception):
+    """Raised inside a worker's progress callback when the task is cancelled."""
+
+
+def _cancel_flag_path(root: Path | None, task_id: str) -> Path | None:
+    if root is None or not task_id:
+        return None
+    safe = "".join(c for c in str(task_id) if c.isalnum() or c in ("-", "_"))
+    if not safe:
+        return None
+    return root / "private" / f"cancel-task-{safe}.flag"
+
+
+def cancel_persisted_task(root: Path, task_id: str) -> dict | None:
+    """Shared CLI + Cockpit helper: write a cancel flag and mark the task cancelled in state.db."""
+    flag = _cancel_flag_path(root, task_id)
+    if flag is not None:
+        try:
+            flag.parent.mkdir(parents=True, exist_ok=True)
+            flag.write_text("cancelled\n", encoding="utf-8")
+        except OSError:
+            pass  # best-effort cross-process cancel flag
+    db_path = root / "state.db"
+    if not db_path.exists():
+        return None
+    try:
+        conn = sqlite3.connect(str(db_path), timeout=2.0)
+        try:
+            conn.execute(_ENSURE_TABLE_SQL)
+            conn.execute(
+                "UPDATE background_tasks SET status = 'cancelled', error = 'cancelled by user', "
+                "finished = ? WHERE id = ? AND status = 'running'",
+                (time.time(), task_id),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        return None
+    items = _load_persisted(root, task_id=task_id, limit=1)
+    return items[0] if items else None
+
+
 @dataclass
 class Task:
     id: str
@@ -45,13 +88,15 @@ class Task:
     target: str
     started: float = field(default_factory=time.time)
     finished: float | None = None
-    status: str = "running"  # running | done | failed
+    status: str = "running"  # running | done | failed | cancelled
     result: dict | None = None
     error: str = ""
     lines: list[str] = field(default_factory=list)
     line_count: int = 0  # monotonic total of lines ever appended
     metrics: dict = field(default_factory=dict)
     version: int = 0  # bumped on every state/progress/metric update
+    cancelled: bool = False
+    thread_alive: bool = True
 
     def snapshot(self) -> dict:
         end = self.finished if self.finished is not None else time.time()
@@ -76,19 +121,25 @@ def _persist_task(root: Path | None, snap: dict) -> None:
         conn = sqlite3.connect(str(db_path), timeout=2.0)
         try:
             conn.execute(_ENSURE_TABLE_SQL)
+            stored_metrics = dict(snap.get("metrics") or {})
+            prog = list(snap.get("progress") or [])[-40:]
+            if prog:
+                stored_metrics["_progress"] = prog
+                stored_metrics["_progress_total"] = int(snap.get("progress_total") or len(prog))
             conn.execute(
                 "INSERT INTO background_tasks "
                 "(id, kind, target, status, started, finished, error, metrics, result) "
                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) "
                 "ON CONFLICT(id) DO UPDATE SET "
                 "status=excluded.status, finished=excluded.finished, "
-                "error=excluded.error, metrics=excluded.metrics, result=excluded.result",
+                "error=excluded.error, metrics=excluded.metrics, result=excluded.result "
+                "WHERE background_tasks.status = 'running'",
                 (
                     snap["id"], snap["kind"], snap["target"], snap["status"],
                     float(snap["started"]),
                     float(snap["started"]) + float(snap.get("elapsed") or 0.0),
                     str(snap.get("error") or ""),
-                    json.dumps(snap.get("metrics") or {}),
+                    json.dumps(stored_metrics),
                     json.dumps(snap["result"]) if snap.get("result") is not None else None,
                 ),
             )
@@ -144,6 +195,8 @@ def _load_persisted(root: Path | None, task_id: str | None = None,
             metrics = json.loads(row["metrics"] or "{}")
         except (ValueError, TypeError):
             metrics = {}
+        saved_progress = metrics.pop("_progress", []) if isinstance(metrics, dict) else []
+        saved_total = metrics.pop("_progress_total", len(saved_progress)) if isinstance(metrics, dict) else 0
         try:
             result = json.loads(row["result"]) if row["result"] else None
         except (ValueError, TypeError):
@@ -153,7 +206,9 @@ def _load_persisted(root: Path | None, task_id: str | None = None,
             "status": status, "started": started,
             "elapsed": round(max(0.0, end - started), 1),
             "error": str(row["error"] or ""), "result": result,
-            "metrics": metrics, "progress": [], "progress_total": 0,
+            "metrics": metrics,
+            "progress": saved_progress if isinstance(saved_progress, list) else [],
+            "progress_total": int(saved_total or 0),
         })
     return out
 
@@ -164,9 +219,14 @@ class TaskRunner:
     def __init__(self, root: Path | None = None) -> None:
         self._root = Path(root) if root is not None else None
         self._lock = threading.Lock()
+        self._persist_lock = threading.Lock()
         self._cond = threading.Condition(self._lock)
         self._seq = 0
         self._tasks: dict[str, Task] = {}
+
+    def _save(self, snap: dict) -> None:
+        with self._persist_lock:
+            _persist_task(self._root, snap)
 
     def _prune_locked(self) -> None:
         if len(self._tasks) <= MAX_RETAINED_TASKS:
@@ -189,14 +249,27 @@ class TaskRunner:
             self._tasks[task_id] = task
             initial_snap = task.snapshot()
             self._cond.notify_all()
-        _persist_task(self._root, initial_snap)
+        self._save(initial_snap)
 
         last_persisted = [time.monotonic()]
+        flag_path = _cancel_flag_path(self._root, task_id)
 
         def progress(line: str, metrics: dict | None = None) -> None:
             text = str(line)
             snap_to_save: dict | None = None
             with self._cond:
+                if task.cancelled or (flag_path is not None and flag_path.exists()):
+                    task.cancelled = True
+                    if task.status == "running":
+                        task.status = "cancelled"
+                        task.error = "cancelled by user"
+                        task.finished = time.time()
+                        task.version += 1
+                        snap_to_save = task.snapshot()
+                        self._cond.notify_all()
+                    if snap_to_save is not None:
+                        self._save(snap_to_save)
+                    raise TaskCancelledError("cancelled by user")
                 task.lines.append(text)
                 task.line_count += 1
                 del task.lines[:-PROGRESS_KEEP]
@@ -215,39 +288,93 @@ class TaskRunner:
                     snap_to_save = task.snapshot()
                 self._cond.notify_all()
             if snap_to_save is not None:
-                _persist_task(self._root, snap_to_save)
+                self._save(snap_to_save)
 
         def run() -> None:
             try:
                 res = fn(progress)
                 with self._cond:
+                    if task.status != "running":
+                        return
                     task.result = res
                     task.finished = time.time()
                     preview = task.snapshot()
                     preview["status"] = "done"
-                _persist_task(self._root, preview)
+                self._save(preview)
                 with self._cond:
-                    task.status = "done"
-                    task.version += 1
+                    if task.status == "running":
+                        task.status = "done"
+                        task.version += 1
+                        self._cond.notify_all()
+            except TaskCancelledError:
+                with self._cond:
+                    if task.status == "running":
+                        task.status = "cancelled"
+                        task.error = "cancelled by user"
+                        task.finished = time.time()
+                        task.version += 1
+                    snap = task.snapshot()
                     self._cond.notify_all()
+                self._save(snap)
             except Exception as exc:  # noqa: BLE001 — surfaced to the poller/stream
                 msg = (str(exc).splitlines()[0][:400]
                        if str(exc) else type(exc).__name__)
                 with self._cond:
+                    if task.status != "running":
+                        return
                     task.error = msg
                     task.finished = time.time()
                     preview = task.snapshot()
                     preview["status"] = "failed"
-                _persist_task(self._root, preview)
+                self._save(preview)
                 with self._cond:
-                    task.status = "failed"
-                    task.version += 1
-                    self._cond.notify_all()
+                    if task.status == "running":
+                        task.status = "failed"
+                        task.version += 1
+                        self._cond.notify_all()
+            finally:
+                with self._cond:
+                    task.thread_alive = False
+                if flag_path is not None:
+                    try:
+                        flag_path.unlink(missing_ok=True)
+                    except OSError:
+                        pass  # best-effort cleanup of cancel flag
 
         ctx = contextvars.copy_context()
         threading.Thread(target=ctx.run, args=(run,), daemon=True,
                          name=f"stead-task-{task_id}").start()
         return task_id
+
+    def cancel(self, task_id: str) -> dict | None:
+        """Signal a running task to stop and persist cancellation."""
+        with self._cond:
+            task = self._tasks.get(task_id)
+            if task is None:
+                if self._root is not None:
+                    return cancel_persisted_task(self._root, task_id)
+                return None
+            if task.status != "running":
+                return task.snapshot()
+            task.cancelled = True
+            task.status = "cancelled"
+            task.error = "cancelled by user"
+            task.finished = time.time()
+            task.lines.append("cancelled by user")
+            task.line_count += 1
+            task.version += 1
+            snap = task.snapshot()
+            self._cond.notify_all()
+        if self._root is not None:
+            flag = _cancel_flag_path(self._root, task_id)
+            if flag is not None:
+                try:
+                    flag.parent.mkdir(parents=True, exist_ok=True)
+                    flag.write_text("cancelled\n", encoding="utf-8")
+                except OSError:
+                    pass  # best-effort cancel flag write
+        self._save(snap)
+        return snap
 
     def get(self, task_id: str) -> dict | None:
         with self._lock:
@@ -282,8 +409,8 @@ class TaskRunner:
         return sorted(live.values(), key=lambda t: t["started"], reverse=True)[:MAX_RETAINED_TASKS]
 
     def active_targets(self) -> set[str]:
-        """The targets of tasks still running, so deletion can refuse to touch
-        a contribution a background build or draft is mid-way through."""
+        """The targets of tasks still running (or whose worker thread has not exited),
+        so deletion refuses to touch a contribution a background task is using."""
         with self._lock:
             return {task.target for task in self._tasks.values()
-                    if task.status == "running"}
+                    if task.status == "running" or task.thread_alive}

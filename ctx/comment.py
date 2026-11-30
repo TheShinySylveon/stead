@@ -158,6 +158,15 @@ def comment(root: Path, contribution_ref: str, pr_url: str, *, runner=None) -> d
                        f"#issuecomment-{existing}"}
     url = run(["gh", "issue", "comment", str(number), "--repo", owner_name,
                "--body", text], code).strip()
+    from ctx import events as events_mod
+    try:
+        events_mod.record_event(
+            root, "comment_posted", target=str(spec.get("id") or contribution_ref),
+            repo=str(spec.get("repo") or ""),
+            summary=f"commented on issue #{number}",
+        )
+    except OSError:
+        pass  # best-effort event log; comment already posted
     return {"created": True, "url": url or ""}
 
 

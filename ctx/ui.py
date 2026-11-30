@@ -29,6 +29,7 @@ COCKPIT_DIR = PKG_DIR / "cockpit"
 _COCKPIT_INLINES = (
     ("/* INLINE:styles.css */", "styles.css"),
     ("// INLINE:state.js", "state.js"),
+    ("// INLINE:palette.js", "palette.js"),
     ("// INLINE:views.js", "views.js"),
     ("// INLINE:events.js", "events.js"),
 )
@@ -1724,6 +1725,14 @@ def dispatch(root: Path, method: str, path: str, query: dict,
                 project=payload.get("project") or None,
                 mode=payload.get("mode") or "shadow",
             )
+        elif path == "/api/task/cancel":
+            tid = str(payload.get("id") or "").strip()
+            if not tid:
+                raise UiError("task id is required")
+            snap = tasks.cancel(tid)
+            if snap is None:
+                raise UiError("task not found", 404)
+            result = {"ok": True, "task": snap}
         elif path == "/api/run/file":
             result = file_run(root, payload.get("id"), payload.get("title"))
         elif path == "/api/factory/new":
@@ -1732,12 +1741,25 @@ def dispatch(root: Path, method: str, path: str, query: dict,
             result = delete_factory(root, payload.get("name") or "",
                                     force=bool(payload.get("force")))
         elif path == "/api/factory/watch":
-            if payload.get("publish") or payload.get("merge"):
+            want_build = bool(payload.get("build"))
+            want_publish = bool(payload.get("publish"))
+            want_merge = bool(payload.get("merge"))
+            workers = max(1, min(int(_opt_int(payload, "workers") or 1), 8))
+            if want_publish or want_merge:
                 _require_confirm(payload, "watch publish")
-            result = watch_now(root, bool(payload.get("build")),
-                               publish=bool(payload.get("publish")),
-                               merge=bool(payload.get("merge")),
-                               workers=_opt_int(payload, "workers") or 1)
+                _refuse_shared_remote(root)
+            if want_build and bool(payload.get("async")):
+                require_local_execution(root)
+                task_id = tasks.start(
+                    "watch",
+                    f"workers={workers}",
+                    lambda _progress=None: watch_now(root, True, publish=want_publish,
+                                                     merge=want_merge, workers=workers),
+                )
+                result = {"ok": True, "task": task_id, "task_id": task_id, "async": True}
+            else:
+                result = watch_now(root, want_build, publish=want_publish,
+                                   merge=want_merge, workers=workers)
         elif path == "/api/context/compact":
             require_local_execution(root)
             from ctx.events import EventError, compact_quarter

@@ -140,6 +140,15 @@ def file_issue(root: Path, contribution_ref: str, *, labels: list[str] | None = 
         fresh_spec["updated"] = date.today().isoformat()
         contrib_path.write_text(frontmatter.dumps(fresh_spec, fresh_body), encoding="utf-8")
         db.init_db(root)
+        from ctx import events as events_mod
+        try:
+            events_mod.record_event(
+                root, "issue_filed", target=str(fresh_spec.get("id") or contribution_ref),
+                repo=str(fresh_spec.get("repo") or ""),
+                summary=f"filed upstream issue #{number}: {title[:120]}",
+            )
+        except OSError:
+            pass  # best-effort event log; issue already filed
 
         return {
             "filed": True,
@@ -152,4 +161,4 @@ def file_issue(root: Path, contribution_ref: str, *, labels: list[str] | None = 
         try:
             lock.unlink()
         except OSError:
-            pass  # best-effort lock cleanup
+            pass  # best-effort event log; issue already filed  # best-effort lock cleanup

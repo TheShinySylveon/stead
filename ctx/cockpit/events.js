@@ -1178,10 +1178,14 @@ document.body.addEventListener("click", async (event) => {
       state.watchBuildBusy = true;
       state.globalActivity = "Running watched builds…";
       render();
-      const result = await api("/api/factory/watch", {method: "POST", body: JSON.stringify({
-        build: true, workers,
-      })});
-      toast("built " + result.ran.length + ", skipped " + result.skipped.length);
+      const result = await awaitTask(
+        "/api/factory/watch",
+        { build: true, workers, async: true },
+        "Watched builds",
+      );
+      const ran = (result && result.ran) ? result.ran.length : 0;
+      const skipped = (result && result.skipped) ? result.skipped.length : 0;
+      toast("built " + ran + ", skipped " + skipped);
       await load();
     } catch (err) { toast(err.message); }
     finally {
@@ -1405,12 +1409,29 @@ document.body.addEventListener("click", async (event) => {
     return;
   }
   const wikiOpen = event.target.closest("[data-wiki-open]");
+  const wikiHeading = event.target.closest("[data-wiki-heading]");
+  if (wikiHeading) {
+    const targetEl = document.getElementById(wikiHeading.dataset.wikiHeading);
+    if (targetEl && targetEl.scrollIntoView) targetEl.scrollIntoView({ behavior: "smooth", block: "start" });
+    return;
+  }
+  const cancelTaskBtn = event.target.closest("[data-cancel-task]");
+  if (cancelTaskBtn) {
+    try {
+      await api("/api/task/cancel", { method: "POST", body: JSON.stringify({ id: cancelTaskBtn.dataset.cancelTask }) });
+      toast("Task cancelled");
+      await loadTasks();
+      render();
+    } catch (err) { toast(err.message); }
+    return;
+  }
   if (wikiOpen) { await openWiki(wikiOpen.dataset.wikiOpen); return; }
   if (event.target.closest("[data-wiki-picker]")) {
     state.wikiRepo = "";
     state.wiki = null;
     state.wikiPath = "";
     state.wikiPageData = null;
+    syncWikiHash();
     render();
     return;
   }
@@ -1419,6 +1440,7 @@ document.body.addEventListener("click", async (event) => {
   if (event.target.closest("[data-wiki-home]")) {
     state.wikiPath = "";
     state.wikiPageData = null;
+    syncWikiHash();
     render();
     return;
   }
@@ -1844,6 +1866,7 @@ document.getElementById("palette").addEventListener("input", (event) => {
     state.paletteQ = event.target.value;
     state.paletteIdx = 0;
     renderPaletteList();
+    if (typeof schedulePaletteSearch === "function") schedulePaletteSearch(state.paletteQ);
   }
 });
 document.getElementById("palette").addEventListener("keydown", async (event) => {
@@ -1961,9 +1984,22 @@ document.addEventListener("keydown", (event) => {
     document.getElementById("q").focus();
   }
 });
-window.addEventListener("hashchange", () => {
-  const v = viewFromHash();
-  if (v && v !== state.view) go(v);
+window.addEventListener("hashchange", async () => {
+  const parsed = parseHash(location.hash);
+  if (!parsed.view) return;
+  if (parsed.view === "wiki") {
+    const wikiChanged = parsed.wikiRepo !== state.wikiRepo || parsed.wikiPath !== state.wikiPath;
+    state.wikiRepo = parsed.wikiRepo;
+    state.wikiPath = parsed.wikiPath;
+    if (state.view !== "wiki") {
+      await go("wiki");
+    } else if (wikiChanged) {
+      if (state.wikiRepo) await openWiki(state.wikiRepo);
+      else { state.wiki = null; state.wikiPageData = null; render(); }
+    }
+    return;
+  }
+  if (parsed.view !== state.view) await go(parsed.view);
 });
 if (!location.hash) history.replaceState(null, "", "#home");
 load().catch(err => {

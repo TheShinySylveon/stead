@@ -590,7 +590,11 @@ class CockpitHandler(BaseHTTPRequestHandler):
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("Connection", "close")
         self.end_headers()
-        last_version = 0
+        raw_last = (self.headers.get("Last-Event-ID") or self._query().get("last_event_id") or "").strip()
+        try:
+            last_version = max(0, int(raw_last)) if raw_last else 0
+        except ValueError:
+            last_version = 0
         try:
             while True:
                 version, snap = tasks.wait_change(task_id, last_version, timeout=15.0)
@@ -604,7 +608,7 @@ class CockpitHandler(BaseHTTPRequestHandler):
                 status = snap.get("status") or "running"
                 event_name = "progress" if status == "running" else status
                 payload = json.dumps(snap, ensure_ascii=False)
-                chunk = f"event: {event_name}\ndata: {payload}\n\n".encode("utf-8")
+                chunk = f"id: {version}\nevent: {event_name}\ndata: {payload}\n\n".encode("utf-8")
                 self.wfile.write(chunk)
                 self.wfile.flush()
                 if status != "running":

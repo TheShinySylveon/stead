@@ -90,12 +90,14 @@ def run_cli_executor(code: Path, prompt_text: str, repo_meta: dict, *,
 def verify_executor_changes(changed_entries: list[tuple[str, str]],
                             base_tracked: set[str],
                             repo_meta: dict, *,
-                            ghost: bool = False) -> tuple[list[str], list[str]]:
+                            ghost: bool = False,
+                            spec_only: bool = False) -> tuple[list[str], list[str]]:
     """Verify all paths touched by a CLI executor against Stead's containment rules.
 
     Returns ``(changed_paths, deleted_paths)`` or raises ``ExecutorError`` on
-    any protected-path, secret-file, or ghost-mode violation.
+    any protected-path, secret-file, ghost-mode, or spec-rung violation.
     """
+    from ctx import autonomy
     base_cf = {p.casefold() for p in base_tracked}
     changed: list[str] = []
     deleted: list[str] = []
@@ -105,6 +107,11 @@ def verify_executor_changes(changed_entries: list[tuple[str, str]],
         if ghost and Path(rel).suffix.lower() not in {".md", ".markdown", ".mdx"}:
             raise ExecutorError(
                 f"ghost reach allows markdown docs/specs only; executor touched {rel}")
+        if spec_only:
+            violations = autonomy.spec_rung_violations([rel])
+            if violations:
+                raise ExecutorError(
+                    f"spec reach allows markdown/docs changes only; executor touched {rel}")
         if safety.secret_by(rel):
             raise ExecutorError(f"executor touched secret-like file: {rel}")
         protected = safety.protected_by(rel, repo_meta)

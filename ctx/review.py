@@ -453,9 +453,17 @@ def review(root: Path, contribution_ref: str, *, responder=None,
             "independent": independent,
             "same_model": same_model,
         })
-    from ctx import writeback
+    from ctx import events as events_mod, writeback
     try:
         result["record"] = writeback.record_review(root, contribution_ref, result)
     except writeback.WritebackError:
         pass  # the verdict stands; a failed record is not a failed review
+    try:
+        events_mod.record_event(
+            root, "review_completed", target=str(spec.get("id") or contribution_ref),
+            repo=str(spec.get("repo") or ""),
+            summary=f"review {result.get('verdict', 'unknown')}",
+        )
+    except OSError:
+        pass  # best-effort event log; review already completed
     return result
