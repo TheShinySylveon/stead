@@ -31,10 +31,35 @@ const state = { snap: null, view: "home", q: "", onboardResult: null,
 
 const VALID_VIEWS = new Set(VIEWS.map(([id]) => id));
 const FILTERABLE_VIEWS = new Set(["home", "tasks", "projects", "library", "repos", "wiki", "inbox", "improvements", "factories"]);
+function parseHash(raw) {
+  const h = String(raw || "").replace(/^#\/?/, "");
+  if (!h) return { view: "home", wikiRepo: "", wikiPath: "" };
+  const parts = h.split("/");
+  const head = parts[0];
+  if (head === "wiki") {
+    try {
+      const wikiRepo = parts[1] ? decodeURIComponent(parts[1]) : "";
+      const wikiPath = parts.length > 2 ? parts.slice(2).map(decodeURIComponent).join("/") : "";
+      return { view: "wiki", wikiRepo, wikiPath };
+    } catch {
+      return { view: "wiki", wikiRepo: "", wikiPath: "" };
+    }
+  }
+  return { view: VALID_VIEWS.has(head) ? head : "", wikiRepo: "", wikiPath: "" };
+}
 function viewFromHash() {
-  const h = (location.hash || "").replace(/^#\/?/, "");
-  if (!h) return "home";
-  return VALID_VIEWS.has(h) ? h : "";
+  return parseHash(location.hash).view;
+}
+function syncWikiHash() {
+  if (state.view !== "wiki") return;
+  let target = "#wiki";
+  if (state.wikiRepo) {
+    target += "/" + encodeURIComponent(state.wikiRepo);
+    if (state.wikiPath) {
+      target += "/" + state.wikiPath.split("/").map(encodeURIComponent).join("/");
+    }
+  }
+  if (location.hash !== target) history.replaceState(null, "", target);
 }
 function setMobileNav(open) {
   const sidebar = document.getElementById("sidebar");
@@ -58,6 +83,7 @@ async function go(view, { reposTab } = {}) {
   if (view === "wiki" && state.wikiRepo) {
     await openWiki(state.wikiRepo);
   } else {
+    if (view === "factories") await loadTasks();
     render();
   }
   // A new view is a new page: put focus on its heading so it is announced.
@@ -192,22 +218,31 @@ function paletteItems(query) {
     const hay = (label + " " + meta + " " + kind).toLowerCase();
     if (!q || hay.includes(q)) out.push({ label, meta, kind, run });
   };
-  for (const [id, label] of VIEWS) add(label, "Go to section", "View", () => go(id));
+  const mode = typeof effectiveUiMode === "function" ? effectiveUiMode() : "simplified";
+  const allowedViews = (typeof SIMPLIFIED_VIEWS !== "undefined" && mode === "simplified")
+    ? SIMPLIFIED_VIEWS : VALID_VIEWS;
+  for (const [id, label] of VIEWS) {
+    if (allowedViews.has(id)) add(label, "Go to section", "View", () => go(id));
+  }
   add("Sync GitHub", "Refresh read-only PRs and issues", "Action", async () => {
     if (!(await go("repos", { reposTab: "pipeline" }))) return;
     const btn = document.querySelector('[data-sync="0"]');
     if (btn) btn.click();
   });
-  add("Capture thought to inbox", "Jump to quick capture", "Action", async () => {
-    await go("home");
-    const inp = document.querySelector('#capture input[name="title"]');
-    if (inp) inp.focus();
-  });
-  add("Add a new task", "Jump to Tasks quick-add", "Action", async () => {
-    await go("tasks");
-    const inp = document.querySelector('#add-task input[name="title"]');
-    if (inp) inp.focus();
-  });
+  if (allowedViews.has("home")) {
+    add("Capture thought to inbox", "Jump to quick capture", "Action", async () => {
+      await go("home");
+      const inp = document.querySelector('#capture input[name="title"]');
+      if (inp) inp.focus();
+    });
+  }
+  if (allowedViews.has("tasks")) {
+    add("Add a new task", "Jump to Tasks quick-add", "Action", async () => {
+      await go("tasks");
+      const inp = document.querySelector('#add-task input[name="title"]');
+      if (inp) inp.focus();
+    });
+  }
   add("Keyboard shortcuts", "Show shortcuts cheatsheet", "Action", () => openShortcuts());
   const replaceReader = (run) => async () => {
     if (await closeReader(false)) await run();
@@ -396,6 +431,7 @@ async function awaitTask(path, payload, verb, logEl) {
   const started = await api(path, {method: "POST", body: JSON.stringify(payload)});
   const taskId = started.task;
   if (!taskId) throw new Error(verb + " did not start");
+  loadTasks().then(() => { if (state.view === "factories") render(); });
   const setActivityLine = (text) => {
     if (!contribution) return;
     state.activity = { contribution, verb, line: text };
@@ -435,16 +471,18 @@ async function awaitTask(path, payload, verb, logEl) {
       write("✓ " + verb + " finished.", metricsText);
       return { done: true, result: snap.result };
     }
-    if (snap.status === "failed" || snap.status === "interrupted") {
+    if (snap.status === "failed" || snap.status === "interrupted" || snap.status === "cancelled") {
       const msg = snap.error || (verb + " " + snap.status);
       write("✗ " + msg, metricsText);
       return { done: true, error: new Error(msg) };
     }
     return { done: false };
   };
-  const streamViaSSE = () => new Promise((resolve, reject) => {
+  let lastEventId = 0;
+  const streamOnce = () => new Promise((resolve, reject) => {
     if (typeof EventSource === "undefined") { reject(new Error("no-sse")); return; }
-    const es = new EventSource("/api/task/stream?id=" + encodeURIComponent(taskId));
+    const suffix = lastEventId ? "&last_event_id=" + encodeURIComponent(String(lastEventId)) : "";
+    const es = new EventSource("/api/task/stream?id=" + encodeURIComponent(taskId) + suffix);
     let settled = false;
     const finish = (fn, val) => {
       if (settled) return;
@@ -454,6 +492,10 @@ async function awaitTask(path, payload, verb, logEl) {
     };
     const handle = (ev) => {
       try {
+        if (ev.lastEventId) {
+          const parsedId = Number(ev.lastEventId);
+          if (Number.isFinite(parsedId) && parsedId > lastEventId) lastEventId = parsedId;
+        }
         const snap = JSON.parse(ev.data);
         const out = consumeSnap(snap);
         if (out.done) {
@@ -468,17 +510,42 @@ async function awaitTask(path, payload, verb, logEl) {
     es.addEventListener("done", handle);
     es.addEventListener("failed", handle);
     es.addEventListener("interrupted", handle);
-    es.onerror = () => { finish(reject, new Error("sse-fallback")); };
+    es.addEventListener("cancelled", handle);
+    es.onerror = () => { finish(reject, new Error("sse-retry")); };
   });
+  const streamViaSSE = async () => {
+    const delays = [500, 1500, 3000];
+    for (let attempt = 0; attempt <= delays.length; attempt++) {
+      try {
+        return await streamOnce();
+      } catch (err) {
+        if (!err || err.message !== "sse-retry") throw err;
+        if (attempt === delays.length) throw new Error("sse-fallback");
+        setActivityLine("Reconnecting live stream…");
+        await new Promise(r => setTimeout(r, delays[attempt]));
+      }
+    }
+    throw new Error("sse-fallback");
+  };
   try {
     try {
       return await streamViaSSE();
     } catch (err) {
       if (err && err.message !== "no-sse" && err.message !== "sse-fallback") throw err;
     }
+    let pollErrs = 0;
     while (true) {
-      await new Promise(r => setTimeout(r, 1200));
-      const snap = await api("/api/task?id=" + encodeURIComponent(taskId));
+      await new Promise(r => setTimeout(r, pollErrs ? Math.min(5000, 1200 * (pollErrs + 1)) : 1200));
+      let snap;
+      try {
+        snap = await api("/api/task?id=" + encodeURIComponent(taskId));
+        pollErrs = 0;
+      } catch (err) {
+        pollErrs += 1;
+        if (pollErrs >= 5) throw err;
+        setActivityLine("Connection blip — retrying…");
+        continue;
+      }
       const out = consumeSnap(snap);
       if (out.done) {
         if (out.error) throw out.error;
@@ -494,12 +561,27 @@ async function awaitTask(path, payload, verb, logEl) {
     }
   }
 }
+async function loadTasks() {
+  try {
+    const res = await api("/api/tasks?limit=15");
+    state.tasksList = Array.isArray(res && res.tasks) ? res.tasks : [];
+  } catch {
+    state.tasksList = state.tasksList || [];
+  }
+}
 async function load() {
   const y = window.scrollY;
   state.snap = await api("/api/snapshot");
-  const v = viewFromHash();
-  if (v) state.view = v;
-  render();
+  await loadTasks();
+  const parsed = parseHash(location.hash);
+  if (parsed.view) state.view = parsed.view;
+  if (parsed.view === "wiki" && parsed.wikiRepo) {
+    state.wikiRepo = parsed.wikiRepo;
+    state.wikiPath = parsed.wikiPath || "";
+    await openWiki(state.wikiRepo);
+  } else {
+    render();
+  }
   const version = document.getElementById("version");
   if (version) version.textContent = "v" + state.snap.version;
   window.scrollTo(0, y);
