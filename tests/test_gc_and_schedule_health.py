@@ -125,7 +125,31 @@ class ScheduleHealthTests(unittest.TestCase):
         html = ui.render_page()
         self.assertIn("data-gc-preview", html)
         self.assertIn("data-gc-apply", html)
+        self.assertIn('id="gc-factory"', html)
         self.assertIn("Scheduled job health", html)
+
+    def test_launchers_and_cron_wire_schedule_record_cli(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            db.init_db(root)
+            shown = schedule.show(root)
+            self.assertIn("schedule record --job weekly --ok", shown)
+            self.assertIn("schedule record --job weekly --failed", shown)
+
+            mon = schedule.monitor_show(root, interval="hourly")
+            self.assertIn("schedule record --job monitor --ok", mon)
+            self.assertIn("schedule record --job monitor --failed", mon)
+
+            schedule.install(root, runner=lambda _argv: "", platform="win32")
+            launcher_text = (root / "private" / "run-weekly.cmd").read_text(encoding="utf-8")
+            self.assertIn("schedule record --job weekly --failed", launcher_text)
+            self.assertIn("schedule record --job weekly --ok", launcher_text)
+
+            rc = cli.main(["--root", str(root), "schedule", "record", "--job", "weekly", "--failed", "--error", "sync error"])
+            self.assertEqual(rc, 0)
+            st = schedule.job_status(root)
+            self.assertFalse(st["healthy"])
+            self.assertEqual(st["jobs"]["weekly"]["last_error"], "sync error")
 
 
 if __name__ == "__main__":

@@ -106,7 +106,10 @@ def _weekly_posix(root: Path, project: str | None = None, *,
             f" && {stead} factory watch --build --publish"
             + (" --merge" if merge else "")
         )
-    return command
+    return (
+        f"({command}) && {stead} schedule record --job weekly --ok --summary \"completed\" "
+        f"|| {stead} schedule record --job weekly --failed --error \"weekly job failed\""
+    )
 
 
 def _monitor_posix(root: Path, *, watch: bool = True, merge: bool = False) -> str:
@@ -117,7 +120,10 @@ def _monitor_posix(root: Path, *, watch: bool = True, merge: bool = False) -> st
     if watch:
         command += (f" && {stead} factory watch --build --publish"
                     + (" --merge" if merge else ""))
-    return command
+    return (
+        f"({command}) && {stead} schedule record --job monitor --ok --summary \"completed\" "
+        f"|| {stead} schedule record --job monitor --failed --error \"monitor job failed\""
+    )
 
 
 def monitor_launcher_path(root: Path) -> Path:
@@ -152,10 +158,21 @@ def launcher_path(root: Path) -> Path:
     return root / "private" / "run-weekly.cmd"
 
 
-def _write_launcher(root: Path, command: str, name: str = "run-weekly.cmd") -> Path:
+def _write_launcher(root: Path, command: str, name: str = "run-weekly.cmd",
+                    job: str = "weekly") -> Path:
     path = root / "private" / name
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("@echo off\r\n" + command + "\r\n", encoding="utf-8")
+    stead = _stead(str(root))
+    script = (
+        "@echo off\r\n"
+        f"{command}\r\n"
+        "if errorlevel 1 (\r\n"
+        f'  {stead} schedule record --job {job} --failed --error "{job} job failed"\r\n'
+        "  exit /b 1\r\n"
+        ")\r\n"
+        f'{stead} schedule record --job {job} --ok --summary "completed"\r\n'
+    )
+    path.write_text(script, encoding="utf-8")
     return path
 
 
@@ -212,7 +229,7 @@ def install_monitor(root: Path, *, runner=None, platform: str | None = None,
     if merge and not watch:
         raise ScheduleError("--merge needs --watch")
     command = monitor_command(root, watch=watch, merge=merge)
-    launcher = _write_launcher(root, command, name="run-monitor.cmd")
+    launcher = _write_launcher(root, command, name="run-monitor.cmd", job="monitor")
     trigger = f'cmd /c "{launcher}"'
     if len(trigger) > 261:
         raise ScheduleError("the launcher path is too long for Task Scheduler")

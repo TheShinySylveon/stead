@@ -718,13 +718,25 @@ document.body.addEventListener("click", async (event) => {
   const gcPrev = event.target.closest("[data-gc-preview]");
   const gcApply = event.target.closest("[data-gc-apply]");
   if (gcPrev || gcApply) {
-    const days = Number(document.getElementById("gc-days")?.value ?? 30);
-    const keep = Number(document.getElementById("gc-keep")?.value ?? 20);
+    const rawDays = (document.getElementById("gc-days")?.value ?? "").trim();
+    const rawKeep = (document.getElementById("gc-keep")?.value ?? "").trim();
+    const factory = (document.getElementById("gc-factory")?.value ?? "").trim();
+    if (!rawDays || !rawKeep) {
+      toast("Enter non-negative whole numbers for days and keep newest.");
+      return;
+    }
+    const days = Number(rawDays);
+    const keep = Number(rawKeep);
+    if (!Number.isInteger(days) || days < 0 || !Number.isInteger(keep) || keep < 0) {
+      toast("Days and keep newest must be non-negative whole numbers.");
+      return;
+    }
     const dryRun = Boolean(gcPrev);
     if (!dryRun) {
+      const scope = factory ? ` for ${factory}` : "";
       if (!(await confirmDialog({
         title: "Prune old factory run logs?",
-        message: `Delete run folders older than ${days} day(s) beyond the newest ${keep} per factory? context/ markdown and metrics are never touched.`,
+        message: `Delete run folders${scope} older than ${days} day(s) beyond the newest ${keep} per factory? context/ markdown and metrics are never touched.`,
         confirmLabel: "Prune runs",
         danger: true,
       }))) return;
@@ -734,7 +746,7 @@ document.body.addEventListener("click", async (event) => {
       btn.disabled = true;
       const res = await api("/api/gc", {
         method: "POST",
-        body: JSON.stringify({older_than_days: days, keep_last: keep, dry_run: dryRun, confirm: !dryRun}),
+        body: JSON.stringify({older_than_days: days, keep_last: keep, factory, dry_run: dryRun, confirm: !dryRun}),
       });
       const kb = (res.bytes_reclaimed / 1024).toFixed(1);
       const verb = dryRun ? "Would prune" : "Pruned";

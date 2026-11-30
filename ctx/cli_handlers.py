@@ -538,8 +538,20 @@ def _handle_schedule(args, root: Path) -> int:
         install_monitor,
         job_status,
         monitor_show,
+        record_job_run,
         show,
     )
+    if args.sub == "record":
+        ok = bool(getattr(args, "ok", False)) and not bool(getattr(args, "failed", False))
+        try:
+            record_job_run(
+                root, args.job, ok=ok,
+                summary=str(getattr(args, "summary", "") or ""),
+                error=str(getattr(args, "error", "") or ""),
+            )
+        except ScheduleError as exc:
+            raise SystemExit(str(exc)) from exc
+        return 0
     if args.sub == "status":
         status = job_status(root, limit=getattr(args, "limit", 20))
         if getattr(args, "json", False):

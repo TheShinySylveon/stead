@@ -536,6 +536,12 @@ def build_parser() -> argparse.ArgumentParser:
     sstat = sched.add_parser("status", help="show last-run health and recent errors for scheduled jobs")
     sstat.add_argument("--json", action="store_true", help="emit JSON")
     sstat.add_argument("--limit", type=int, default=20, help="recent runs to include (default 20)")
+    srec = sched.add_parser("record", help="record a scheduled job outcome in local health log")
+    srec.add_argument("--job", required=True, choices=("weekly", "monitor"))
+    srec.add_argument("--ok", action="store_true", help="mark run as succeeded")
+    srec.add_argument("--failed", action="store_true", help="mark run as failed")
+    srec.add_argument("--summary", default="", help="short run summary")
+    srec.add_argument("--error", default="", help="error message on failure")
     gc_p = sub.add_parser("gc", help="preview or prune old factory run-log folders (dry-run by default)")
     gc_p.add_argument("--older-than", type=int, default=30, dest="older_than",
                       help="prune runs older than N days (default 30)")

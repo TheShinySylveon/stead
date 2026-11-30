@@ -1108,6 +1108,7 @@ function renderSettings() {
       <strong>Prune old factory run folders</strong>
       <p class="meta">Removes old artifacts under <code>factories/*/runs/</code> while keeping <code>context/</code>, <code>build-record</code> documents, evals, and <code>stead metrics</code> untouched. Preview is dry-run.</p>
       <div class="inline fields" style="margin:0">
+        ${field("Factory", `<select id="gc-factory"><option value="">All factories</option>${(state.snap.factories || []).map(f => `<option value="${esc(f.name)}">${esc(f.name)}</option>`).join("")}</select>`)}
         ${field("Older than (days)", `<input type="number" id="gc-days" min="0" value="30" style="width:5.5em">`)}
         ${field("Keep newest", `<input type="number" id="gc-keep" min="0" value="20" style="width:5.5em">`)}
         <button type="button" class="quiet" data-gc-preview>Preview cleanup</button>
