@@ -842,6 +842,17 @@ function renderFactories() {
         <input type="text" name="name" placeholder="factory-name" required maxlength="40" pattern="[a-z][a-z0-9-]*" aria-label="New factory name">
         <input type="text" name="title" placeholder="What it drafts (one line)" required maxlength="80" aria-label="New factory title">
         <div><button class="primary" type="submit">Create factory</button></div>
+      </form>
+      <form class="stack" id="log-run" style="margin:12px 0 0">
+        <div class="section-title">Log a manual run</div>
+        <div class="inline">
+          <select name="factory" aria-label="Factory for manual run">${factories.map(f => `<option value="${esc(f.name)}">${esc(f.name)}</option>`).join("")}</select>
+          <input type="text" name="task" placeholder="task or contribution ref" required aria-label="Task reference">
+          <input type="text" name="prompt_version" placeholder="v1" value="v1" required style="width:6em" aria-label="Prompt version">
+          <select name="verdict" aria-label="Run verdict"><option value="pending">pending</option><option value="approved">approved</option><option value="rejected">rejected</option><option value="pass">pass</option><option value="fail">fail</option></select>
+        </div>
+        <textarea name="output" rows="2" placeholder="Optional run output text" aria-label="Run output"></textarea>
+        <div><button class="quiet" type="submit">Log run</button></div>
       </form>`, "factories-watch-new")}`;
 }
 

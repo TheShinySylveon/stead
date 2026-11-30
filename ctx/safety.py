@@ -519,9 +519,34 @@ def _docker_command(code: Path, command: str, image: str, repo_meta: dict,
     argv += ["-v", f"{code}:/src"]
     # The checkout is read-write so checks can build, but .git is read-only:
     # code in the container must not plant hooks or rewrite git config that
-    # the host would later execute.
-    if (code / ".git").exists():
-        argv += ["-v", f"{code / '.git'}:/src/.git:ro"]
+    # the host would later execute. For git worktrees, .git is a pointer file
+    # whose gitdir target lives outside the checkout; mount the resolved gitdir
+    # (and its common dir on POSIX) read-only so read-only git commands work
+    # inside the container without exposing write access.
+    git_entry = code / ".git"
+    if git_entry.exists():
+        argv += ["-v", f"{git_entry}:/src/.git:ro"]
+        if git_entry.is_file() and os.name != "nt":
+            try:
+                raw_git = git_entry.read_text(encoding="utf-8").strip()
+            except OSError:
+                raw_git = ""
+            if raw_git.startswith("gitdir:"):
+                raw_target = raw_git.split(":", 1)[1].strip()
+                gitdir = Path(raw_target)
+                if not gitdir.is_absolute():
+                    gitdir = (code / gitdir).resolve()
+                if gitdir.is_dir():
+                    argv += ["-v", f"{gitdir}:{gitdir}:ro"]
+                    commondir_file = gitdir / "commondir"
+                    if commondir_file.is_file():
+                        try:
+                            rel_common = commondir_file.read_text(encoding="utf-8").strip()
+                            common = (gitdir / rel_common).resolve()
+                            if common.is_dir() and common != gitdir:
+                                argv += ["-v", f"{common}:{common}:ro"]
+                        except OSError:
+                            pass
     argv += ["-w", "/src", image, "sh", "-lc", command]
     return argv
 

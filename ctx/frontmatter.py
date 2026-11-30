@@ -100,7 +100,7 @@ def parse(text: str) -> tuple[dict, str]:
         key, _, value = stripped.partition(":")
         key = key.strip()
         value = value.strip()
-        # strip trailing comments on scalar lines (naive but adequate for flat schema)
+        # flat schema: inline list, block list header, or scalar value (hashes inside scalars are preserved)
         if value.startswith("["):
             if not value.endswith("]"):
                 raise ValueError(f"malformed inline list for key {key!r}")

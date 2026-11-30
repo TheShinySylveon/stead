@@ -1440,7 +1440,7 @@ document.body.addEventListener("submit", async (event) => {
     || form.id === "add-spec" || form.id === "onboard" || form.id === "welcome"
     || form.id === "add-actor" || form.id === "use-actor" || form.id === "add-account" || form.id === "set-model" || form.id === "set-factory"
     || form.id === "add-model"
-    || form.id === "new-factory" || form.id === "import-inbox" || form.dataset.promote
+    || form.id === "new-factory" || form.id === "log-run" || form.id === "import-inbox" || form.dataset.promote
     || form.id === "wiki-request"
     || form.dataset.factory || form.dataset.triage;
   if (!handled) return;
@@ -1514,6 +1514,11 @@ document.body.addEventListener("submit", async (event) => {
     } else if (form.id === "new-factory") {
       const result = await api("/api/factory/new", {method: "POST", body: JSON.stringify({name: data.name, title: data.title})});
       toast("Created " + result.name + ". Next: Check evals, then Assemble shadow.");
+      form.reset();
+      await load();
+    } else if (form.id === "log-run") {
+      const result = await api("/api/run/log", {method: "POST", body: JSON.stringify(data)});
+      toast("Logged run #" + result.id);
       form.reset();
       await load();
     } else if (form.id === "import-inbox") {

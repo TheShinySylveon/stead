@@ -654,6 +654,36 @@ def sync_github(root: Path, offline: bool = False, *, repos: list[str] | None = 
     return {"ok": True, "offline": bool(offline)}
 
 
+def log_run(root: Path, factory_name: str, task_ref: str, prompt_version: str,
+            *, output: str | None = None, verdict: str = "pending",
+            project: str | None = None, mode: str = "shadow") -> dict:
+    factory_name = (factory_name or "").strip()
+    task_ref = (task_ref or "").strip()
+    prompt_version = (prompt_version or "").strip()
+    if not factory_name or not task_ref or not prompt_version:
+        raise UiError("factory, task, and prompt version are required")
+    mode = (mode or "shadow").strip()
+    if mode not in ("shadow", "live"):
+        raise UiError(f"invalid mode: {mode!r}")
+    verdict = (verdict or "pending").strip()
+    if verdict not in ("pending", "approved", "rejected", "pass", "fail"):
+        raise UiError(f"invalid verdict: {verdict!r}")
+    db.require_db(root)
+    conn = db.connect(root)
+    try:
+        cur = conn.execute(
+            "INSERT INTO runs (factory, task_ref, project, prompt_version, mode, output, verdict, created) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (factory_name, task_ref, (project or None), prompt_version, mode,
+             (output if output else None), verdict, db.utcnow()))
+        conn.commit()
+        run_id = cur.lastrowid
+    finally:
+        conn.close()
+    return {"ok": True, "id": run_id, "factory": factory_name, "task": task_ref,
+            "prompt_version": prompt_version, "verdict": verdict, "mode": mode}
+
+
 def file_run(root: Path, run_id: object, title: str | None = None) -> dict:
     from ctx.deliver import DeliveryError, file_run as deliver
     try:
@@ -714,15 +744,14 @@ def shared_server(root: Path) -> bool:
 def require_local_execution(root: Path) -> None:
     """Refuse to run model-written code from a shared server.
 
-    A build executes code on the host, and every account on a shared server is
-    an admin. The cockpit is not the place for that.
+    A build executes code on the host, so it stays restricted to the local
+    machine that owns the checkout unless explicitly overridden.
     """
     if shared_server(root) and os.environ.get("STEAD_ALLOW_SERVER_BUILD", "").strip() != "1":
         raise UiError(
             "the cockpit does not run builds on a shared server: a build runs "
-            "model-written code on the host, and every signed-in account is an "
-            "admin. Run `python -m stead build` on the machine that owns the "
-            "checkout.")
+            "model-written code on the host. Run `python -m stead build` on "
+            "the machine that owns the checkout.")
 
 
 def wiki_action(root: Path, action: str, payload: dict) -> dict:
@@ -1674,6 +1703,17 @@ def dispatch(root: Path, method: str, path: str, query: dict,
             result = {"ok": True, **updated}
         elif path == "/api/actor":
             result = add_actor(root, payload.get("title") or "", payload.get("kind") or "human")
+        elif path == "/api/run/log":
+            result = log_run(
+                root,
+                payload.get("factory") or "",
+                payload.get("task") or "",
+                payload.get("prompt_version") or "",
+                output=payload.get("output"),
+                verdict=payload.get("verdict") or "pending",
+                project=payload.get("project") or None,
+                mode=payload.get("mode") or "shadow",
+            )
         elif path == "/api/run/file":
             result = file_run(root, payload.get("id"), payload.get("title"))
         elif path == "/api/factory/new":
@@ -1690,8 +1730,11 @@ def dispatch(root: Path, method: str, path: str, query: dict,
         elif path == "/api/context/publish":
             require_local_execution(root)
             from ctx.stead_publish import SteadPublishError, publish_stead_dir
+            raw_dir = str(payload.get("dir") or "").strip()
+            target_dir = Path(raw_dir) if raw_dir else None
             try:
-                result = publish_stead_dir(root, payload.get("repo") or "")
+                result = publish_stead_dir(root, payload.get("repo") or "",
+                                           target_dir=target_dir)
             except SteadPublishError as exc:
                 raise UiError(str(exc)) from exc
         elif path == "/api/eval/run":
@@ -1709,7 +1752,28 @@ def dispatch(root: Path, method: str, path: str, query: dict,
         elif path == "/api/wiki/action":
             result = wiki_action(root, payload.get("action") or "", payload)
         elif path == "/api/spec/approve":
-            result = approve_spec(root, payload.get("contribution") or "")
+            contribution = payload.get("contribution") or ""
+            result = approve_spec(root, contribution)
+            if payload.get("build"):
+                if payload.get("publish") or payload.get("merge"):
+                    _require_confirm(payload, "build publish/merge")
+                    _refuse_shared_remote(root)
+                pub_opt = payload["publish"] if "publish" in payload else None
+                started = build_task(
+                    root, contribution,
+                    _opt_int(payload, "max_minutes"),
+                    _opt_int(payload, "max_tokens"),
+                    _opt_float(payload, "max_cost"),
+                    _opt_int(payload, "max_steps"), tasks,
+                    resume=bool(payload.get("resume")),
+                    retry=bool(payload.get("retry")),
+                    publish=pub_opt,
+                    merge=bool(payload.get("merge")),
+                    wait=bool(payload.get("wait")),
+                    wait_minutes=_opt_int(payload, "wait_minutes"),
+                    repair_rounds=_opt_int(payload, "repair_rounds"),
+                )
+                result = {**result, **started}
         elif path == "/api/spec/acceptance":
             result = run_spec_acceptance(
                 root, payload.get("contribution") or "",

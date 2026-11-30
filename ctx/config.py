@@ -126,7 +126,7 @@ def set_hook_token(root: Path) -> str:
     current.setdefault("bind", "127.0.0.1")
     current.setdefault("port", 8765)
     current.setdefault("access_token", "")
-    config_path(root).write_text(json.dumps(current, indent=2) + "\n", encoding="utf-8")
+    _write_config(root, current)
     return token
 
 
@@ -138,7 +138,7 @@ def save_actor(root: Path, actor_id: str) -> None:
     current.setdefault("bind", "127.0.0.1")
     current.setdefault("port", 8765)
     current.setdefault("access_token", "")
-    config_path(root).write_text(json.dumps(current, indent=2) + "\n", encoding="utf-8")
+    _write_config(root, current)
 
 
 def save_factory(root: Path, factory: dict) -> None:
@@ -149,7 +149,7 @@ def save_factory(root: Path, factory: dict) -> None:
     current.setdefault("bind", "127.0.0.1")
     current.setdefault("port", 8765)
     current.setdefault("access_token", "")
-    config_path(root).write_text(json.dumps(current, indent=2) + "\n", encoding="utf-8")
+    _write_config(root, current)
 
 
 _REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
@@ -192,7 +192,7 @@ def save_sync_repos(root: Path, repos: list[str]) -> list[str]:
     current.setdefault("bind", "127.0.0.1")
     current.setdefault("port", 8765)
     current.setdefault("access_token", "")
-    config_path(root).write_text(json.dumps(current, indent=2) + "\n", encoding="utf-8")
+    _write_config(root, current)
     return chosen
 
 
@@ -204,7 +204,7 @@ def save_model(root: Path, model: dict, block: str = "model") -> None:
     current.setdefault("bind", "127.0.0.1")
     current.setdefault("port", 8765)
     current.setdefault("access_token", "")
-    config_path(root).write_text(json.dumps(current, indent=2) + "\n", encoding="utf-8")
+    _write_config(root, current)
 
 
 def save_blocks(root: Path, **blocks) -> None:
@@ -220,7 +220,7 @@ def save_blocks(root: Path, **blocks) -> None:
     current.setdefault("bind", "127.0.0.1")
     current.setdefault("port", 8765)
     current.setdefault("access_token", "")
-    config_path(root).write_text(json.dumps(current, indent=2) + "\n", encoding="utf-8")
+    _write_config(root, current)
 
 
 def effective(root: Path, *, deploy: bool = False) -> dict:
