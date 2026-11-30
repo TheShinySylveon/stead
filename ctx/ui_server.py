@@ -90,15 +90,26 @@ ADMIN_ONLY_PATHS = frozenset({
     "/api/account/role",
     "/api/settings",
     "/api/hook",
-    "/api/hook/set",
     "/api/model",
+    "/api/model/add",
     "/api/model/bench",
-    "/api/model/profile",
     "/api/model/role",
     "/api/model/remove",
     "/api/factory/defaults",
+    "/api/factory/new",
+    "/api/factory/delete",
     "/api/factory/stop",
     "/api/factory/start",
+    "/api/factory/watch",
+    "/api/prompt/promote",
+    "/api/eval/judge",
+    "/api/eval/replay",
+    "/api/spec/draft",
+    "/api/spec/draft-all",
+    "/api/review",
+    "/api/build/lock/remove",
+    "/api/context/publish",
+    "/api/schedule",
     "/api/init",
     "/api/doctor/fix",
     "/api/sync/context",
@@ -274,6 +285,13 @@ class CockpitHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header(
+            "Content-Security-Policy",
+            "default-src 'self'; script-src 'self' 'unsafe-inline'; "
+            "style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
+            "frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
+        )
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("Connection", "close")
         self.end_headers()

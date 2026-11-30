@@ -366,6 +366,44 @@ def cmd_prompt_promote(root: Path, factory_name: str, version: str) -> int:
     return 0
 
 
+RUN_MODES = ("shadow", "live")
+RUN_VERDICTS = ("pending", "approved", "rejected", "pass", "fail")
+
+
+def log_run(root: Path, factory_name: str, task_ref: str, prompt_version: str,
+            *, output: str | None = None, verdict: str = "pending",
+            project: str | None = None, mode: str = "shadow") -> dict:
+    """Record a factory run in state.db. Shared by CLI and cockpit."""
+    factory_name = (factory_name or "").strip()
+    task_ref = (task_ref or "").strip()
+    prompt_version = (prompt_version or "").strip()
+    if not factory_name or not task_ref or not prompt_version:
+        raise ValueError("factory, task, and prompt version are required")
+    mode = (mode or "shadow").strip()
+    if mode not in RUN_MODES:
+        raise ValueError(f"invalid mode: {mode!r} (expected one of {', '.join(RUN_MODES)})")
+    verdict = (verdict or "pending").strip()
+    if verdict not in RUN_VERDICTS:
+        raise ValueError(f"invalid verdict: {verdict!r} (expected one of {', '.join(RUN_VERDICTS)})")
+    project_val = (project or "").strip() or None
+    output_val = output if output else None
+    db.require_db(root)
+    conn = db.connect(root)
+    try:
+        cur = conn.execute(
+            "INSERT INTO runs (factory, task_ref, project, prompt_version, mode, output, verdict, created) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (factory_name, task_ref, project_val, prompt_version, mode,
+             output_val, verdict, db.utcnow()))
+        conn.commit()
+        run_id = cur.lastrowid
+    finally:
+        conn.close()
+    return {"ok": True, "id": run_id, "factory": factory_name, "task": task_ref,
+            "project": project_val, "prompt_version": prompt_version,
+            "verdict": verdict, "mode": mode}
+
+
 def _model_timeout(root: Path, what: str) -> SystemExit:
     """A clean exit for a model call that ran past its call_timeout."""
     from ctx import models

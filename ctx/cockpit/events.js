@@ -717,9 +717,19 @@ document.body.addEventListener("click", async (event) => {
   }
   const pubStead = event.target.closest("[data-publish-stead]");
   if (pubStead) {
+    const dir = await promptDialog({
+      title: "Publish .stead/ context",
+      message: "Optional target directory (leave blank to export into the repo's code_path/.stead/).",
+      placeholder: "Optional target directory",
+      confirmLabel: "Publish",
+      allowEmpty: true,
+    });
+    if (dir === null) return;
     try {
       pubStead.disabled = true;
-      const result = await api("/api/context/publish", {method: "POST", body: JSON.stringify({repo: pubStead.dataset.publishStead})});
+      const body = {repo: pubStead.dataset.publishStead};
+      if (dir.trim()) body.dir = dir.trim();
+      const result = await api("/api/context/publish", {method: "POST", body: JSON.stringify(body)});
       toast(`Published .stead/ (${result.specs} specs, ${result.docs} docs)`);
     } catch (err) { toast(err.message); }
     finally { pubStead.disabled = false; }
@@ -1440,7 +1450,7 @@ document.body.addEventListener("submit", async (event) => {
     || form.id === "add-spec" || form.id === "onboard" || form.id === "welcome"
     || form.id === "add-actor" || form.id === "use-actor" || form.id === "add-account" || form.id === "set-model" || form.id === "set-factory"
     || form.id === "add-model"
-    || form.id === "new-factory" || form.id === "import-inbox" || form.dataset.promote
+    || form.id === "new-factory" || form.id === "log-run" || form.id === "import-inbox" || form.dataset.promote
     || form.id === "wiki-request"
     || form.dataset.factory || form.dataset.triage;
   if (!handled) return;
@@ -1514,6 +1524,11 @@ document.body.addEventListener("submit", async (event) => {
     } else if (form.id === "new-factory") {
       const result = await api("/api/factory/new", {method: "POST", body: JSON.stringify({name: data.name, title: data.title})});
       toast("Created " + result.name + ". Next: Check evals, then Assemble shadow.");
+      form.reset();
+      await load();
+    } else if (form.id === "log-run") {
+      const result = await api("/api/run/log", {method: "POST", body: JSON.stringify(data)});
+      toast("Logged run #" + result.id);
       form.reset();
       await load();
     } else if (form.id === "import-inbox") {

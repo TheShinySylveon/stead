@@ -58,7 +58,7 @@ def run_cli_executor(code: Path, prompt_text: str, repo_meta: dict, *,
     """Execute ``executor_command`` inside ``code`` using ``safety.run_checks``.
 
     Writes ``prompt_text`` to ``.stead-executor-prompt.md`` inside ``code`` so
-    it is visible both on host and inside a Docker mount (``/work``), expands
+    it is visible both on host and inside a Docker mount (``/src``), expands
     ``{prompt_file}`` in the command template, and removes the temporary prompt
     file in ``finally:`` before post-checks and git staging.
     """
