@@ -18,20 +18,38 @@ On this computer the server refuses any address except loopback
 
 The page has no external fonts or scripts. It works offline.
 
-Each section has a `#hash` route (for example `#repos`, `#tasks`), so the back
-button, browser history, and shared URLs land on the right view.
+Each section has a `#hash` route (for example `#repos`, `#tasks`, or `#wiki/<repo>/<page>`), so the back
+button, browser history, and shared URLs land on the right view or wiki page.
+
+### Simplified vs. Advanced view
+
+By default the cockpit opens in **Simplified** mode, showing the 5 core workflow
+views (**Pipeline & Repos**, **Wiki**, **Inbox**, **Factories**, **Settings**).
+Click **All views (Advanced)** at the bottom of the sidebar (or run
+`stead settings ui --mode advanced`) to show all 10 views (adding **Home**,
+**Tasks**, **Projects**, **Library**, and **Improvements**).
+
+### Command Palette (`Ctrl+K`)
+
+Press `Ctrl+K` (or click **Jump**) to search views, actions, and objects with
+ranked/fuzzy matching and debounced full-text FTS5 body search (`/api/search`).
+In Simplified mode, hidden views are filtered out automatically.
 
 Writes go through the same rules as the CLI. Markdown stays the source of
 truth. The page calls a model only when you check **Draft with model** or
-press **Build** on an approved spec. A cockpit build runs in the background
-with live progress, commits locally, and stops there. Publish, merge, and issue
-comments are explicit, confirmation-gated steps (and refused on a shared server).
+press **Build** on an approved spec. Cockpit builds, drafts, reviews, repairs,
+and watched builds run in the background with live SSE progress (`Last-Event-ID`
+reconnect with backoff, falling back to polling), persist recent progress lines
+in `state.db`, and appear under **Factories → Background jobs** with per-task
+**Cancel** controls. Publish, merge, and issue comments are explicit,
+confirmation-gated steps (and refused on a shared server).
 
 ## First visit
 
-If `context/projects/` is empty, you get Welcome instead of the normal
-navigation. Title, optional GitHub URL, and this computer or a shared server.
-See [First run](first-run.md).
+If `context/projects/` is empty, you get a 3-step Welcome screen instead of the
+normal navigation: (1) create your first workspace (title, optional URL, local
+or shared server), followed by optional shortcuts to (2) link a local repo &
+auto-detect checks or (3) configure a model profile. See [First run](first-run.md).
 
 ## Pages
 

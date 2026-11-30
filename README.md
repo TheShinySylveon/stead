@@ -21,12 +21,9 @@ where a person had to step in.
 
 ## Quick start
 
-Requires Python 3.11+. No pip packages.
+Requires Python 3.11+. Zero third-party runtime dependencies (Python standard library only).
 
-Follow [Getting started](docs/getting-started.md#install) for Windows or Linux.
-Keep the app checkout and your workspace in separate folders so replacing the
-app doesn't touch your notes. Open **http://127.0.0.1:8765/** and name your
-first project. The guide also covers setup without a browser.
+Install from a GitHub Release wheel (`pipx` / `uv tool` / `pip` — shipped factories are bundled in the wheel) or clone the repo directly. Follow [Getting started](docs/getting-started.md#install) for Windows or Linux. Keep the app and your workspace in separate folders so replacing the app never touches your notes. Open **http://127.0.0.1:8765/** and walk through the 3-step Welcome setup (no model or login required). The guide also covers setup without a browser.
 
 ![Stead cockpit](docs/images/cockpit.png)
 
@@ -36,23 +33,32 @@ first project. The guide also covers setup without a browser.
 
 - **One connected graph.** Projects, tasks, documents, meetings, and repos linked
   by relations in flat-YAML-frontmatter markdown. Git is the audit trail.
-- **Two readers.** Agents get scoped bundles; people get a Confluence-style wiki.
-  No second store to drift.
-- **One dial per repo.** A factory stops at a shadow plan, opens a draft or
-  normal PR, or merges — never inherited, never bypassing branch protection.
+- **Two readers & FTS5 retrieval.** Agents get token-budgeted, provenance-tagged
+  bundles (`stead context bundle`) and BM25-ranked FTS5 search (`stead context search`);
+  people get a Confluence-style wiki with `#wiki/<repo>/<page>` URLs. No second store to drift.
+- **One autonomy dial per repo, any forge.** Choose `observe / spec / build / deliver`
+  (with `ghost / shadow / draft-pr / pr / merge` compatibility aliases) per repo — never
+  inherited, never bypassing branch protection. Pluggable forge adapters support GitHub
+  (`gh`), GitLab (`glab`), and air-gapped `local` git checkouts.
 - **Factories that execute.** Four pipelines — contribution digest, project
   status, feature-builder, context maintenance — plan, assemble, and (with a
-  model) edit code, run checks, and deliver under the repo's ceiling.
-- **Write-back.** A delivered build writes a versioned `build-record`; decisions
-  and glossary terms are only *proposed* to the inbox, never quietly written.
-- **A browser cockpit or the CLI.** Every workflow works from both sides — a
-  grouped local cockpit (Work, Code & Docs, Automation) with a `Ctrl+K` command
-  palette, drag-and-drop task board with undo, Wiki focus mode, slide-over note
-  (with Markdown preview) and repo-settings drawers, sub-tabbed settings, and
-  JSON task export, plus an optional shared Docker server ([deploy](docs/deploy.md)).
-- **Per-role model profiles.** Bind separate connections for `build`, `draft`,
-  `review`, `address`, and `judge` (factory evals), with repeated eval history
-  tracked before prompt promotion.
+  model) edit code, run checks (host, Docker, or gVisor `vm`), repair failing CI
+  (`stead repair`), and deliver under the repo's ceiling, with parallel worktree
+  builds (`factory watch --workers N`).
+- **Write-back & event history.** Every build writes a versioned `build-record` and
+  appends to `history/events.jsonl` (compacted quarterly via `stead context compact`);
+  decisions and glossary terms are only *proposed* to the inbox, never quietly written.
+- **A browser cockpit or the CLI.** Strict CLI ↔ GUI parity — a dark-mode local
+  cockpit with **Simplified** (5 core views) and **Advanced** (all 10 views) modes,
+  a `Ctrl+K` command palette with ranked/fuzzy and FTS5 body search, resilient SSE
+  live progress with persisted Background Jobs and per-task cancel, drag-and-drop
+  task board with undo, Wiki focus mode, slide-over drawers, and JSON task export,
+  plus an optional shared Docker server ([deploy](docs/deploy.md)).
+- **Per-role model profiles, readiness bench & global spend caps.** Bind separate
+  connections for `build`, `draft`, `review`, `address`, and `judge`, verify any
+  model with `stead model bench` (with persisted comparison history), enforce
+  daily/monthly USD spend caps across *all* model roles, and gate prompt promotion
+  with repeated evals and live pipeline replay (`stead eval replay --live`).
 
 ## Build checks
 
@@ -138,12 +144,17 @@ source tree. See [local artifact rules](docs/README.md#keep-local-artifacts-out-
 
 ```bash
 python -m unittest discover -s tests -b
+node --test tests/test_cockpit_js.mjs
 ```
 
-CI runs the suite on Python 3.11 and 3.12, Linux and Windows, plus `ruff`
-(config in `ruff.toml`) and CodeQL. Merging to `main` publishes
-`ghcr.io/theshinysylveon/stead`. The [review guide](docs/review.md) applies
-whether feedback comes from a person or a review bot.
+CI runs the full suite on Python 3.11, 3.12, and 3.13 (Linux and Windows), plus
+`ruff` (config in `ruff.toml`), Node JS cockpit unit tests, structural & pipeline
+eval gates (`stead eval run` / `stead eval replay`), an isolated wheel/sdist
+install smoke test, Docker non-root upgrade verification, and CodeQL. Merging to
+`main` publishes `ghcr.io/theshinysylveon/stead`; pushing a `v*` tag builds and
+publishes a GitHub Release with wheel, sdist, and `SHA256SUMS.txt`. The
+[review guide](docs/review.md) applies whether feedback comes from a person or a
+review bot.
 
 ## License
 

@@ -94,20 +94,26 @@ contributions — deleting a contribution also removes the spec drafted from it.
 A project with linked objects, or a repo with cached contributions, is refused
 unless `--force`.
 
-## Search
+## Context search, bundles, publish, timeline & compaction
 
 ```bash
 python -m stead context search QUERY [--repo ID] [--json]
+python -m stead context bundle --contribution ID [--budget N] [--include-private] [--json]
+python -m stead context publish --repo ID [--dir PATH]
+python -m stead context timeline [--since YYYY-MM-DD] [--repo ID] [--kind TYPE] [--limit N] [--json]
+python -m stead context compact --quarter YYYY-QN [--apply] [--include-private]
 ```
 
-`context search` is read-only. It scans the `context/` markdown objects for a
-case-insensitive query in a title or body, and prints each match's path and a
-one-line snippet centered on the match. `--repo ID` limits the scan to one
-repo's objects (the repo file plus any object that references it through a
-`repo:` field or `repo:` tag); an unknown repo id is an error. `--json` emits
-one object per match with `id`, `type`, `path`, and `snippet`. It calls no
-model, touches no network, and writes nothing — it does not even create
-`state.db`.
+`context search` is read-only: when `state.db` exists, it ranks matches via
+SQLite FTS5 BM25 (kept incrementally up to date on writes) and merges exact
+substring matches; without `state.db` it falls back to a markdown scan.
+`context bundle` assembles a two-tier, token-budgeted, provenance- and
+staleness-tagged slice (mandatory spec/repo/glossary + FTS5-ranked related docs).
+`context publish` exports public specs, opted-in docs, `repo.md`, public
+`glossary.md`, and repo-filtered public `history/events.jsonl` into `.stead/`
+with manifest-based pruning. `context timeline` merges context objects, factory
+runs, and `history/events.jsonl`; `context compact` summarizes one quarter's
+events into `history/YYYY-QN.md` (dry-run by default).
 
 ## People, status, and GitHub
 
@@ -376,15 +382,34 @@ merged-after-a-human-edit, repair rounds, checks mode, time, tokens, and cost.
 unverified build never reads as a success. `--rule` optionally proposes an
 anti-slop rule to the inbox.
 
-## Runs and prompts
+## Runs, tasks, maintenance & UI settings
 
 ```bash
 python -m stead run log --factory F --task REF --prompt-version V \
     [--output TEXT] [--verdict approved|rejected]
 python -m stead run file --run ID [--title T]
+python -m stead run tasks [--limit N] [--json]
+python -m stead run cancel --id TASK_ID
 python -m stead prompt list --factory F
 python -m stead prompt promote --factory F --version V
+python -m stead gc [--factory F] [--days N] [--keep N] [--apply]
+python -m stead schedule status [--json]
+python -m stead repair --contribution ID [--no-push]
+python -m stead settings ui --mode simplified|advanced
+python -m stead model bench [--role R] [--history | --compare] [--json]
+python -m stead eval replay [--factory F] [--case ID] [--live --role R] [--json]
+python -m stead spec approve --contribution ID [--build [--publish --merge --wait ...]]
+python -m stead factory watch [--build] [--workers N]
+python -m stead repo set ID --detect-checks
 ```
+
+`run tasks` lists persisted background tasks and step/token/cost metrics from
+`state.db`; `run cancel --id TASK_ID` signals a running background task to stop
+and marks it cancelled. `gc` prunes old `factories/*/runs/` artifacts (dry-run
+by default; never touches `context/` or `stead metrics`). `schedule status`
+reports offline scheduled-job health (`private/schedule-health.jsonl`). `repair`
+fetches failing CI logs via the repo's forge adapter (GitHub or GitLab) and runs
+a resumable repair build.
 
 `run file` writes an approved digest or project status into
 `context/documents/` as a private document. It refuses a pending or rejected
@@ -399,5 +424,6 @@ with `--prompt-version` first. Old prompt files are kept.
 ## Tests
 
 ```bash
-python -m unittest discover -s tests
+python -m unittest discover -s tests -b
+node --test tests/test_cockpit_js.mjs
 ```

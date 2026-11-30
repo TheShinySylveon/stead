@@ -154,10 +154,20 @@ all Phase 3–5 code roadmap items have now shipped on `main`:
   - Pluggable `ForgeAdapter` (GitHub, GitLab, LocalGit) and parallel cross-repo `factory watch --workers N` (#238, PR #261).
   - Shared-server end-to-end RBAC/session-revocation tests, SSRF metadata guard, and `checks_isolation: vm` (`--runtime runsc` / `checks_runtime`) (#262).
 
+- **v2 Roadmap (Phases 6–10, PRs #263–#270)** — **shipped**:
+  - Wheel packaging for shipped `factories/` (`ctx._bundled_factories`), Python 3.11–3.13 CI matrix + eval CI gate + isolated wheel smoke test, and tag-triggered GitHub Release workflow (#263).
+  - Documentation sync across `docs/` and 3-step Cockpit Welcome onboarding (#264).
+  - Global role-tagged spend ledger & cap enforcement across all model callers, CLI executor `spec_only`/acceptance hardening, `stead spec approve --build` full flags, and async `/api/factory/watch` (#265).
+  - Incremental FTS5 indexing & BM25 `search()`, bundle staleness & build-context enrichment, lifecycle `events.jsonl` in `timeline()`, and manifest-pruned `repo.md`/`glossary.md`/`history/events.jsonl` in `.stead/` (#266).
+  - Persisted progress lines & shared CLI/Cockpit per-task cancellation, `Last-Event-ID` SSE reconnect with backoff, Background Jobs panel, Simplified Mode palette filtering, and `#wiki/<repo>/<page>` hash routing (#267).
+  - Modular `ctx/cockpit/palette.js` (ranked/fuzzy + ARIA combobox/listbox + debounced `/api/search` body hits) and expanded Node JS cockpit test suite (#268).
+  - Full `ForgeAdapter` parity (GitLab pipeline rollup, CI logs, required-pipeline branch protection, idempotent MR-validated issue notes), per-worktree branch locking for same-repo parallel watch builds, and Docker/VM isolation preflight in `stead doctor` (#269).
+  - Persisted `stead model bench` ledger & profile comparison (`--history`/`--compare`), live-model `stead eval replay --live` with test-overwrite guard, auto-indexed active `improve` loop, and visibility-safe `context_search`/`context_timeline` JIT tools in `agent.build` (#241, PR #270).
+
 Remaining open roadmap items:
 - **External developer Alpha pilot** — issue #197 (human pilot).
 - **Ongoing dogfooding ledger** — issue #58 ([Dogfood](dogfood.md)).
-- **Model readiness self-test** — issue #241 (`stead model bench` ledger & comparison).
+- **Team Shared-Server v2 (Phase 11)** — deferred until after the external Alpha pilot (#197).
 
 ## Rule
 

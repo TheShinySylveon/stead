@@ -8,9 +8,9 @@ It does not call a model unless you ask for a draft.
 
 - Python 3.11 or newer. The standard library is enough. There is no `pip install`.
 - Git, if you want history. The app does not require a remote.
-- Optional: the [GitHub CLI](https://cli.github.com) (`gh`), signed in, if you
+- Optional: the [GitHub CLI](https://cli.github.com) (`gh`) or [GitLab CLI](https://gitlab.com/gitlab-org/cli) (`glab`), signed in, if you
   want a read-only cache of your issues and pull requests, or if a repo is
-  allowed to open or merge a pull request.
+  allowed to open or merge a pull request / merge request.
 - Optional: Docker, if several people will use one shared server. The image
   is `ghcr.io/theshinysylveon/stead`. See [Deploy](deploy.md).
 - Optional: [uv](https://docs.astral.sh/uv/) and `specify-cli`, if you later
@@ -25,6 +25,24 @@ python3 --version
 On Windows, `python` is often the same interpreter.
 
 ## Install
+
+You can install Stead from a **GitHub Release wheel** (shipped factories are bundled inside the wheel, so `stead` works from any directory) or **clone the repository** directly.
+
+### Option A: Install a release wheel (`pipx` / `uv tool` / `pip`)
+
+Download `stead-*.whl` from [GitHub Releases](https://github.com/TheShinySylveon/stead/releases) (verify with `SHA256SUMS.txt` if desired) and install with zero third-party dependencies:
+
+```bash
+pipx install ./stead-0.1.0-py3-none-any.whl
+# or: uv tool install ./stead-0.1.0-py3-none-any.whl
+# or: python3 -m pip install --no-deps ./stead-0.1.0-py3-none-any.whl
+
+mkdir -p "$HOME/Stead Workspace"
+stead --root "$HOME/Stead Workspace" init
+stead --root "$HOME/Stead Workspace" ui
+```
+
+### Option B: Run from a git clone
 
 Keep the app in `stead` and your data in a separate folder, `Stead Workspace`.
 Choose a new, empty workspace folder. If you already have data inside a Stead
@@ -67,8 +85,10 @@ and [Deploy](deploy.md) for shared-server instructions.
 
 On **Welcome to Stead**, enter a **Project title**, leave the **GitHub URL**
 blank, keep **Just me on this computer** selected, and click **Create workspace**.
-Click **Continue on this computer** if shown. Go to **Tasks**, enter a task, and
-click **Add task**. Open the new `.md` file under `context/tasks/` inside
+Click **Open cockpit** on the 3-step setup summary (linking a repo or configuring
+a model is optional). Stead opens in **Simplified** view (5 core views); click
+**All views (Advanced)** in the sidebar if you want the **Tasks** board, or drop
+a note in **Inbox**. Open the new `.md` file under `context/tasks/` inside
 **Stead Workspace**, not the app checkout. Restart using the same launch
 command and check that the task is still there. You don't need a GitHub login,
 a model, Docker, or a network connection after cloning for this walkthrough.
@@ -157,7 +177,8 @@ Stead was useful enough to try on a second issue.
 From the repository root:
 
 ```bash
-python -m unittest discover -s tests
+python -m unittest discover -s tests -b
+node --test tests/test_cockpit_js.mjs
 ```
 
 ## Next
