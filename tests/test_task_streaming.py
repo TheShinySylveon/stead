@@ -71,6 +71,17 @@ class TaskStreamingTests(unittest.TestCase):
             self.assertEqual(persisted["result"]["branch"], "stead/1-demo")
             self.assertTrue(any(t["id"] == tid for t in restarted.list()))
 
+            # CLI parity: `stead run tasks --json` returns the same saved task history.
+            import io
+            from contextlib import redirect_stdout
+            from ctx import cli
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                rc = cli.main(["--root", str(root), "run", "tasks", "--json"])
+            self.assertEqual(rc, 0)
+            cli_tasks = json.loads(buf.getvalue())["tasks"]
+            self.assertTrue(any(t["id"] == tid and t["metrics"]["tokens"] == 1200 for t in cli_tasks))
+
     def test_sse_stream_progress_done_failed_and_404(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

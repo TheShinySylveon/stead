@@ -86,11 +86,17 @@ def _persist_task(root: Path | None, snap: dict) -> None:
                 (
                     snap["id"], snap["kind"], snap["target"], snap["status"],
                     float(snap["started"]),
-                    (float(snap["started"]) + float(snap["elapsed"])) if snap["status"] != "running" else None,
+                    float(snap["started"]) + float(snap.get("elapsed") or 0.0),
                     str(snap.get("error") or ""),
                     json.dumps(snap.get("metrics") or {}),
                     json.dumps(snap["result"]) if snap.get("result") is not None else None,
                 ),
+            )
+            # Bounded retention: trim oldest finished tasks beyond MAX_RETAINED_TASKS.
+            conn.execute(
+                "DELETE FROM background_tasks WHERE status != 'running' AND id NOT IN ("
+                "SELECT id FROM background_tasks ORDER BY started DESC LIMIT ?)",
+                (MAX_RETAINED_TASKS,),
             )
             conn.commit()
         finally:
@@ -185,13 +191,17 @@ class TaskRunner:
             self._cond.notify_all()
         _persist_task(self._root, initial_snap)
 
+        last_persisted = [time.monotonic()]
+
         def progress(line: str, metrics: dict | None = None) -> None:
             text = str(line)
+            snap_to_save: dict | None = None
             with self._cond:
                 task.lines.append(text)
                 task.line_count += 1
                 del task.lines[:-PROGRESS_KEEP]
-                if isinstance(metrics, dict) and metrics:
+                had_metrics = isinstance(metrics, dict) and bool(metrics)
+                if had_metrics:
                     task.metrics.update(metrics)
                 else:
                     match = _STEP_RE.search(text)
@@ -199,7 +209,13 @@ class TaskRunner:
                         task.metrics["step"] = int(match.group(1))
                         task.metrics["max_steps"] = int(match.group(2))
                 task.version += 1
+                now_m = time.monotonic()
+                if had_metrics or (now_m - last_persisted[0]) >= 5.0:
+                    last_persisted[0] = now_m
+                    snap_to_save = task.snapshot()
                 self._cond.notify_all()
+            if snap_to_save is not None:
+                _persist_task(self._root, snap_to_save)
 
         def run() -> None:
             try:
