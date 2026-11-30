@@ -106,13 +106,28 @@ with private code or unattended delivery.
 
 `model test` makes one live call and reports latency and the reply. It never
 prints the key. `model list` asks the endpoint which model ids it offers.
+`model bench` runs three deterministic readiness checks (JSON action protocol,
+exact line edit, and unified diff patch), persists results to gitignored
+`private/bench-history.jsonl`, and supports side-by-side profile comparison:
 
 ```bash
 python -m stead model test
 python -m stead model list
+python -m stead model bench --role build
+python -m stead model bench --compare
+python -m stead model bench --history --json
 ```
 
-Settings has **Test connection** and **List models** buttons that do the same.
+Settings → **Models** has **Test connection**, **List models**, **Bench model**,
+and **Compare history** buttons that do the same.
+
+All model calls across every role (`build`, `draft`, `review`, `address`,
+`judge`, and `bench`) are recorded in gitignored `private/spend.jsonl` with
+role attribution and checked against configured daily/monthly USD spend caps
+(`stead factory defaults --max-spend-per-day / --max-spend-per-month`).
+For each paid profile, set `--input-price` and `--output-price` unless the
+provider returns the dollar cost. Without either source of prices, calls are
+recorded as costing zero and dollar caps will not stop them.
 
 For local-first use, Ollama keeps every prompt on this computer and needs no
 key. If it is not installed:
@@ -167,7 +182,15 @@ Eval files are checked with no model and no network. That is what CI runs.
 ```bash
 python -m stead eval run
 python -m stead eval run --factory weekly-contribution-digest
+python -m stead eval replay
+python -m stead eval replay --live --role build
 ```
+
+`eval replay` replays code-pipeline fixtures offline (checks, diff size budget,
+human acceptance); `--live` runs the configured model for `--role` against each
+fixture in a disposable git checkout while preventing the model from overwriting
+protected/test files. The same **Replay pipeline evals** button (with **Live
+model** checkbox and role selector) is in **Factories**.
 
 Judging a draft uses the configured judge model. Use `--runs N` (1–10,
 default 1), or set **Runs** beside the case in **Factories → Check evals**.

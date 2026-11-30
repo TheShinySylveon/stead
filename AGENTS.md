@@ -142,15 +142,17 @@ python -m stead model add PROFILE --provider P --name NAME [--base-url U] [--key
 python -m stead model profiles                 # list saved profiles and role bindings
 python -m stead model role ROLE PROFILE        # bind build|draft|review|address|judge to a profile (PROFILE "-" = unbind)
 python -m stead model remove PROFILE
+python -m stead model bench [--role R] [--history|--compare] [--json]  # readiness self-test & comparison ledger
 python -m stead eval run [--factory F]        # structural check, no model
-python -m stead eval replay [--factory feature-builder] [--case ID] [--json]  # code-pipeline replay evals
-python -m stead repo set ID --trigger on-demand|watch --reach ghost|shadow|draft-pr|pr|merge
-python -m stead repo set ID --set checks_isolation=docker --set checks_image=python:3.12-slim
+python -m stead eval replay [--factory feature-builder] [--case ID] [--live --role R] [--json]  # code-pipeline replay evals
+python -m stead repo set ID --trigger on-demand|watch --reach observe|spec|build|deliver|ghost|shadow|draft-pr|pr|merge [--detect-checks]
+python -m stead repo set ID --set checks_isolation=docker|vm --set checks_image=python:3.12-slim [--set checks_runtime=runsc]
+python -m stead repo set ID --set forge=github|gitlab|local
 python -m stead repo set ID --set executor=cli --set executor_command="codex exec --prompt-file {prompt_file}"
 python -m stead factory stop                  # .stead-stop: halt builds between steps
 python -m stead factory start                 # remove the stop file
 python -m stead factory defaults --max-builds-per-day N --build-minutes N [--max-tokens-per-build N] [--max-cost-per-build USD] [--max-spend-per-day USD] [--max-spend-per-month USD]
-python -m stead factory watch                # watched feature specs; no push
+python -m stead factory watch [--build] [--workers N]  # watched feature specs; no push without --publish
 python -m stead factory new --name NAME --title T
 python -m stead factory delete --name NAME [--force]  # refuses shipped factories + run logs without --force
 python -m stead inbox import PATH             # local .eml .ics .md .txt into inbox/
@@ -168,23 +170,28 @@ python -m stead build --contribution ID [--publish] [--merge] [--resume] [--wait
 python -m stead diff --contribution ID [--stat] [--json]   # inspect committed local git diff on a build branch
 python -m stead review --contribution ID [--require-independent]  # static diff checks + independent reviewer pass
 python -m stead address --contribution ID [--no-push] [--json]  # fix the PR's review comments, commit, and push
+python -m stead repair --contribution ID [--no-push]  # fetch failing CI logs and run a resumable repair build
 python -m stead spec draft --contribution ID [--all] [--redraft]  # issue -> spec (model); --all drafts every open stead-build issue
-python -m stead spec approve --contribution ID  # bind approval to the spec body + acceptance hash
+python -m stead spec approve --contribution ID [--build [--publish --merge --wait ...]]  # bind approval to spec body + acceptance hash
 python -m stead spec acceptance --contribution ID [--path DIR]    # run approved per-spec acceptance command
 python -m stead factory merge --contribution ID    # green checks + independent reviewer. Repo must say reach: merge.
 python -m stead account add --name NAME --actor ACTOR [--role viewer|editor|admin]  # shared-server sign-in. Hash only.
 python -m stead account role --name NAME --role viewer|editor|admin  # update a shared-server account role
 python -m stead init [--reset]                # rebuild markdown index (preserves runs unless --reset)
+python -m stead gc [--factory F] [--older-than DAYS] [--keep-last N] [--apply]  # prune old factory run artifacts (dry-run default)
 python -m stead lock --contribution ID [--clear] [--force]  # inspect or clear a checkout build lock
 python -m stead settings deployment --mode single|multi     # switch deployment mode
+python -m stead settings ui --mode simplified|advanced      # switch cockpit Simplified vs Advanced mode
 python -m stead settings rotate                             # rotate shared-server access token
 python -m stead task add --title T --project P [--status to-do]
 python -m stead task list [--project P] [--status S] [--sort]
 python -m stead task set ID --status S
 python -m stead status PROJECT                # task rollup + recent factory runs
-python -m stead context search QUERY [--repo ID] [--json]  # read-only search over context objects
-python -m stead context publish --repo ID [--dir PATH]     # export public specs & opted-in docs to .stead/
+python -m stead context search QUERY [--repo ID] [--json]  # FTS5 BM25 + substring read-only search
+python -m stead context bundle --contribution ID [--budget N] [--include-private] [--json]  # budgeted two-tier context bundle
+python -m stead context publish --repo ID [--dir PATH]     # export public specs, docs, repo.md, glossary.md & events to .stead/
 python -m stead context timeline [--since YYYY-MM-DD] [--repo ID] [--kind TYPE] [--limit N] [--json]  # global chronological timeline
+python -m stead context compact --quarter YYYY-QN [--apply] [--include-private]  # quarterly history compaction
 
 python -m stead repo add --title T [--url URL] [--kind own|oss] [--status active|paused|archived]
 python -m stead repo list [--kind own|oss] [--json]
@@ -200,10 +207,13 @@ python -m stead sync github --digest                     # assemble only if the 
 python -m stead schedule show                            # the Friday local jobs
 python -m stead schedule install                         # Windows current user
 python -m stead schedule show --project P                # add a status draft
+python -m stead schedule status [--json]                 # offline scheduled-job health log
 
 python -m stead run log --factory F --task REF --prompt-version V [--output TEXT] [--verdict V]
 python -m stead run verdict --run ID --verdict approved|rejected [--note TEXT]
 python -m stead run file --run ID [--title T]   # approved digest/status -> context/documents/
+python -m stead run tasks [--limit N] [--json]  # list persisted background tasks & metrics
+python -m stead run cancel --id TASK_ID         # cancel a running background task
 python -m stead prompt list --factory F
 python -m stead prompt promote --factory F --version V
 python -m stead factory run --factory weekly-contribution-digest [--shadow|--live]
