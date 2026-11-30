@@ -719,8 +719,16 @@ document.body.addEventListener("click", async (event) => {
   if (uiModeBtn) {
     const mode = uiModeBtn.dataset.uiMode;
     try {
-      await api("/api/settings/ui", {method: "POST", body: JSON.stringify({mode})});
+      const role = (state.snap && state.snap.session_role) || "admin";
+      const shared = !!(state.snap && state.snap.shared_server);
+      try { localStorage.setItem("stead_ui_mode", mode); } catch { /* ignore storage errors */ }
+      if (!shared || role === "admin") {
+        await api("/api/settings/ui", {method: "POST", body: JSON.stringify({mode})});
+      }
       if (state.snap) state.snap.ui_mode = mode;
+      if (mode === "simplified" && !SIMPLIFIED_VIEWS.has(state.view)) {
+        state.view = "repos";
+      }
       render();
       toast(`Switched to ${mode} view`);
     } catch (err) { toast(err.message); }

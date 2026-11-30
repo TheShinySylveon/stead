@@ -30,8 +30,16 @@ function visibleNavGroups(mode) {
     items: g.items.filter(([id]) => SIMPLIFIED_VIEWS.has(id)),
   })).filter(g => g.items.length > 0);
 }
+function effectiveUiMode() {
+  const local = (() => { try { return localStorage.getItem("stead_ui_mode"); } catch { return ""; } })();
+  if (local === "simplified" || local === "advanced") return local;
+  return (state.snap && state.snap.ui_mode) || "simplified";
+}
 function renderNav() {
-  const mode = (state.snap && state.snap.ui_mode) || "simplified";
+  const mode = effectiveUiMode();
+  if (mode === "simplified" && !SIMPLIFIED_VIEWS.has(state.view)) {
+    state.view = "repos";
+  }
   const nextMode = mode === "simplified" ? "advanced" : "simplified";
   const groups = visibleNavGroups(mode);
   document.getElementById("nav").innerHTML = groups.map(g => `
@@ -1235,12 +1243,31 @@ function renderMarkdown(src) {
       continue;
     }
     if (lines.length >= 2 && lines[0].includes("|") && /^\|?[\s:-]+\|[\s|:-]*$/.test(lines[1].trim())) {
-      const parseCells = row => row.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map(c => c.trim());
+      const parseCells = row => {
+        const trimmed = row.trim().replace(/^\|/, "").replace(/(?<!\\)\|$/, "");
+        const cells = [];
+        let cur = "";
+        for (let i = 0; i < trimmed.length; i++) {
+          if (trimmed[i] === "\\" && trimmed[i + 1] === "|") { cur += "|"; i++; }
+          else if (trimmed[i] === "|") { cells.push(cur.trim()); cur = ""; }
+          else { cur += trimmed[i]; }
+        }
+        cells.push(cur.trim());
+        return cells;
+      };
       const headers = parseCells(lines[0]);
-      const bodyRows = lines.slice(2).map(parseCells);
+      const bodyRows = [];
+      let tailStart = lines.length;
+      for (let i = 2; i < lines.length; i++) {
+        if (!lines[i].includes("|")) { tailStart = i; break; }
+        bodyRows.push(parseCells(lines[i]));
+      }
       html += "<table><thead><tr>" + headers.map(h => `<th>${inline(h)}</th>`).join("") + "</tr></thead><tbody>"
         + bodyRows.map(cells => "<tr>" + headers.map((_, idx) => `<td>${inline(cells[idx] || "")}</td>`).join("") + "</tr>").join("")
         + "</tbody></table>";
+      if (tailStart < lines.length) {
+        html += renderMarkdown(lines.slice(tailStart).join("\n"));
+      }
       continue;
     }
     html += "<p>" + inline(lines.join(" ")) + "</p>";

@@ -68,6 +68,19 @@ test("renderMarkdown renders GFM tables, strikethrough, checklists, and escapes 
   assert.match(html, /<ul class="checklist">/);
 });
 
+test("renderMarkdown preserves escaped pipes in table cells and does not swallow trailing text", () => {
+  const ctx = loadCockpit();
+  const md = [
+    "| Field | Values |",
+    "| --- | --- |",
+    "| status | to-do\\|doing\\|done |",
+    "Following paragraph without blank line.",
+  ].join("\n");
+  const html = ctx.renderMarkdown(md);
+  assert.match(html, /<td>to-do\|doing\|done<\/td>/);
+  assert.match(html, /<\/table><p>Following paragraph without blank line\.<\/p>/);
+});
+
 test("visibleNavGroups filters to core views in simplified mode and exposes all in advanced mode", () => {
   const ctx = loadCockpit();
   const simp = ctx.visibleNavGroups("simplified").flatMap(g => g.items.map(([id]) => id));
