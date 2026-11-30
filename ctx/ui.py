@@ -1901,6 +1901,7 @@ def dispatch(root: Path, method: str, path: str, query: dict,
                                 payload.get("version") or "", payload.get("runs", 1))
         elif path == "/api/eval/replay":
             require_local_execution(root)
+            from ctx.models import ModelError
             from ctx.pipeline_eval import PipelineEvalError, run_pipeline_evals
             try:
                 result = run_pipeline_evals(
@@ -1909,7 +1910,7 @@ def dispatch(root: Path, method: str, path: str, query: dict,
                     live=bool(payload.get("live")),
                     role=str(payload.get("role") or "build"),
                 )
-            except (PipelineEvalError, models.ModelError) as exc:
+            except (PipelineEvalError, ModelError) as exc:
                 raise UiError(str(exc)) from exc
         elif path == "/api/object/delete":
             result = delete_object(root, payload.get("type") or "",
