@@ -50,10 +50,27 @@ class Fts5AndBundleTests(unittest.TestCase):
 
             # OSS bundle includes public ADR and NEVER leaks private note by default
             bun = bundle.assemble_bundle(root, "contribution-acme-demo-issue-7", budget=12000)
+            self.assertEqual(bun["used_chars"], len(bun["markdown"]))
+            self.assertLessEqual(len(bun["markdown"]), 12000)
             item_ids = [i["id"] for i in bun["items"]]
             self.assertIn("contribution-acme-demo-issue-7", item_ids)
             self.assertIn("doc-adr-rate-limit", item_ids)
             self.assertNotIn("doc-private-notes", item_ids)
+
+            # Repo-tagged build record (tags: ["repo:..."]) is indexed and found via fts_search
+            brec = docs / "build-7.md"
+            brec.write_text(
+                frontmatter.dumps({
+                    "id": "doc-build-7", "type": "document", "title": "Build record rate limiter",
+                    "tags": ["build-record", "repo:repo-acme-demo"], "visibility": "public",
+                    "created": "2026-11-26", "updated": "2026-11-26",
+                }, "Previous rate limiter build passed checks."),
+                encoding="utf-8",
+            )
+            db.upsert_object(root, "document", brec, frontmatter.loads(brec.read_text(encoding="utf-8"))[0],
+                             frontmatter.loads(brec.read_text(encoding="utf-8"))[1])
+            tag_hits = search.fts_search(root, "rate limiter", repo="repo-acme-demo")
+            self.assertIn("doc-build-7", [h["id"] for h in tag_hits])
 
             # Mandatory overflow fails loudly
             with self.assertRaises(bundle.BundleOverflowError):

@@ -220,6 +220,66 @@ def init_db(root: Path, *, reset: bool = False) -> dict[str, int]:
         conn.close()
 
 
+def _repo_refs_str(meta: dict) -> str:
+    """Comma-separated repo ids from `repo:` frontmatter and `repo:<id>` tags."""
+    refs: list[str] = []
+    seen: set[str] = set()
+    repo_val = meta.get("repo")
+    values = repo_val if isinstance(repo_val, list) else ([repo_val] if repo_val is not None else [])
+    for val in values:
+        s = str(val).strip()
+        if s and s not in seen:
+            seen.add(s)
+            refs.append(s)
+    tags = meta.get("tags") or []
+    if isinstance(tags, str):
+        tags = [tags]
+    for tag in tags:
+        text = str(tag).strip()
+        if text.lower().startswith("repo:"):
+            s = text[len("repo:"):].strip()
+            if s and s not in seen:
+                seen.add(s)
+                refs.append(s)
+    return ",".join(refs)
+
+
+def upsert_object(root: Path, otype: str, path: Path, meta: dict, body: str) -> None:
+    """Incrementally update ``objects`` and ``objects_fts`` for one markdown file."""
+    if not db_path(root).is_file():
+        return
+    today = date.today().isoformat()
+    default_vis = "public" if otype in ("repo", "contribution") else "private"
+    oid = str(meta.get("id") or path.stem)
+    title = str(meta.get("title") or oid)
+    repo_str = _repo_refs_str(meta)
+    proj_str = str(meta.get("project") or "").strip()
+    vis = str(meta.get("visibility") or default_vis).strip().lower()
+    status = str(meta.get("status") or meta.get("state") or "").strip()
+    updated = str(meta.get("updated") or today).strip()
+    rel = path.relative_to(root).as_posix()
+    try:
+        conn = connect(root)
+        try:
+            conn.execute(
+                "INSERT OR REPLACE INTO objects "
+                "(id, type, title, repo, project, visibility, status, updated, path, body) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (oid, otype, title, repo_str, proj_str, vis, status, updated, rel, body),
+            )
+            conn.execute("DELETE FROM objects_fts WHERE path = ?", (rel,))
+            conn.execute(
+                "INSERT INTO objects_fts (id, type, title, body, repo, project, path) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (oid, otype, title, body, repo_str, proj_str, rel),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        pass  # older state.db without objects_fts; rebuilt on next `stead init`
+
+
 def reindex_objects(conn, root: Path, today: str | None = None) -> int:
     """Populate the unified ``objects`` and ``objects_fts`` tables from markdown."""
     today = today or date.today().isoformat()
@@ -229,11 +289,7 @@ def reindex_objects(conn, root: Path, today: str | None = None) -> int:
         for path, meta, body in objects.iter_objects(root, otype):
             oid = str(meta.get("id") or path.stem)
             title = str(meta.get("title") or oid)
-            repo_val = meta.get("repo") or ""
-            if isinstance(repo_val, list):
-                repo_str = ",".join(str(v).strip() for v in repo_val if v)
-            else:
-                repo_str = str(repo_val).strip()
+            repo_str = _repo_refs_str(meta)
             proj_str = str(meta.get("project") or "").strip()
             vis = str(meta.get("visibility") or default_vis).strip().lower()
             status = str(meta.get("status") or meta.get("state") or "").strip()

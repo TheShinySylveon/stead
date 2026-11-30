@@ -100,8 +100,9 @@ def assemble_bundle(root: Path, contribution_ref: str, *,
             "text": dbody,
         })
 
+    sep = "\n---\n\n"
     rendered_mandatory = [_render_item(item) for item in mandatory]
-    mandatory_chars = sum(len(chunk) for chunk in rendered_mandatory)
+    mandatory_chars = len(sep.join(rendered_mandatory))
     if mandatory_chars > budget:
         raise BundleOverflowError(
             f"mandatory context ({mandatory_chars} chars) exceeds budget ({budget} chars). "
@@ -137,12 +138,13 @@ def assemble_bundle(root: Path, contribution_ref: str, *,
             "text": obody[:2000],
         }
         rendered = _render_item(item)
-        if used_chars + len(rendered) > budget:
+        added_len = len(rendered) + (len(sep) if (rendered_mandatory or rendered_relevant) else 0)
+        if used_chars + added_len > budget:
             continue
         seen_ids.add(hid)
         relevant.append(item)
         rendered_relevant.append(rendered)
-        used_chars += len(rendered)
+        used_chars += added_len
 
     all_items = [
         {
@@ -157,7 +159,8 @@ def assemble_bundle(root: Path, contribution_ref: str, *,
         }
         for item, chunk in zip(mandatory + relevant, rendered_mandatory + rendered_relevant)
     ]
-    markdown = "\n---\n\n".join(rendered_mandatory + rendered_relevant)
+    markdown = sep.join(rendered_mandatory + rendered_relevant)
+    used_chars = len(markdown)
     return {
         "ok": True,
         "contribution": cid,

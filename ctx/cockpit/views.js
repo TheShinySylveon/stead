@@ -1123,10 +1123,12 @@ function renderSettings() {
       <p class="meta">Summarizes public events from <code>history/events.jsonl</code> into <code>history/YYYY-QN.md</code>. Preview is dry-run.</p>
       <div class="inline fields" style="margin:0">
         ${field("Quarter", `<input type="text" id="compact-quarter" placeholder="2026-Q4" value="2026-Q4" style="width:7em">`)}
+        <label class="meta" style="display:inline-flex;gap:6px;align-items:center"><input type="checkbox" id="compact-private" value="1"> Include private</label>
         <button type="button" class="quiet" data-compact-preview>Preview summary</button>
         <button type="button" class="quiet" data-compact-apply>Write summary</button>
       </div>
       <div class="meta" id="compact-result" style="margin-top:8px"></div>
+      <pre id="compact-preview" style="overflow:auto;margin-top:8px;max-height:260px" hidden></pre>
     </div>
     <div class="panel danger-zone" style="padding:14px 16px;margin-bottom:16px">
       <strong>Danger zone</strong>
