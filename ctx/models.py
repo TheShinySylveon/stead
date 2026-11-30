@@ -417,41 +417,46 @@ def complete(prompt: str, settings: dict, *, transport=None,
         raw = _post(url, body, headers, key, timeout)
     else:
         raw = transport(body, settings)
-    text = _content(raw, settings.get("provider") or "")
-    call_usage: dict = {}
-    _add_usage(call_usage, raw, prompt, text)
-    if usage is not None:
-        if "provider_cost_usd" in call_usage:
-            usage["provider_cost_usd"] = (
-                float(usage.get("provider_cost_usd", 0.0)) + float(call_usage["provider_cost_usd"])
-            )
-        usage["prompt_tokens"] = int(usage.get("prompt_tokens", 0)) + int(call_usage.get("prompt_tokens", 0))
-        usage["completion_tokens"] = int(usage.get("completion_tokens", 0)) + int(call_usage.get("completion_tokens", 0))
-        if call_usage.get("estimated"):
-            usage["estimated"] = True
-    if spend_root is not None:
-        from ctx import spend as spend_ledger
-        prov_cost = call_usage.get("provider_cost_usd")
-        cost_usd = spend_ledger.compute_cost_usd(
-            int(call_usage.get("prompt_tokens", 0)),
-            int(call_usage.get("completion_tokens", 0)),
-            settings,
-            provider_cost_usd=prov_cost if isinstance(prov_cost, (int, float)) else None,
-        )
-        try:
-            spend_ledger.record_spend(
-                spend_root,
-                provider=str(settings.get("provider") or ""),
-                model=str(settings.get("name") or ""),
-                prompt_tokens=int(call_usage.get("prompt_tokens", 0)),
-                completion_tokens=int(call_usage.get("completion_tokens", 0)),
-                cost_usd=cost_usd,
-                provider_reported=prov_cost is not None,
-                estimated=bool(call_usage.get("estimated")),
-                role=str(settings.get("_role") or "build"),
-            )
-        except OSError:
-            pass  # ledger write failure must not abort a completed model call
+    text = ""
+    try:
+        text = _content(raw, settings.get("provider") or "")
+    finally:
+        # Record reported usage/cost even when _content() rejects an empty answer.
+        if text or (isinstance(raw, dict) and isinstance(raw.get("usage"), dict)):
+            call_usage: dict = {}
+            _add_usage(call_usage, raw, prompt, text)
+            if usage is not None:
+                if "provider_cost_usd" in call_usage:
+                    usage["provider_cost_usd"] = (
+                        float(usage.get("provider_cost_usd", 0.0)) + float(call_usage["provider_cost_usd"])
+                    )
+                usage["prompt_tokens"] = int(usage.get("prompt_tokens", 0)) + int(call_usage.get("prompt_tokens", 0))
+                usage["completion_tokens"] = int(usage.get("completion_tokens", 0)) + int(call_usage.get("completion_tokens", 0))
+                if call_usage.get("estimated"):
+                    usage["estimated"] = True
+            if spend_root is not None:
+                from ctx import spend as spend_ledger
+                prov_cost = call_usage.get("provider_cost_usd")
+                cost_usd = spend_ledger.compute_cost_usd(
+                    int(call_usage.get("prompt_tokens", 0)),
+                    int(call_usage.get("completion_tokens", 0)),
+                    settings,
+                    provider_cost_usd=prov_cost if isinstance(prov_cost, (int, float)) else None,
+                )
+                try:
+                    spend_ledger.record_spend(
+                        spend_root,
+                        provider=str(settings.get("provider") or ""),
+                        model=str(settings.get("name") or ""),
+                        prompt_tokens=int(call_usage.get("prompt_tokens", 0)),
+                        completion_tokens=int(call_usage.get("completion_tokens", 0)),
+                        cost_usd=cost_usd,
+                        provider_reported=prov_cost is not None,
+                        estimated=bool(call_usage.get("estimated")),
+                        role=str(settings.get("_role") or "build"),
+                    )
+                except OSError:
+                    pass  # ledger write failure must not abort a completed model call
     return text
 
 
