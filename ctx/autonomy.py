@@ -58,8 +58,10 @@ def universal_label(reach: str) -> str:
 
 def is_docs_only_path(rel_path: str) -> bool:
     """True when ``rel_path`` is allowed under the docs-only ``spec`` rung."""
-    norm = rel_path.replace("\\", "/").lstrip("./")
-    if not norm or norm.startswith("..") or "/../" in norm:
+    norm = rel_path.replace("\\", "/")
+    while norm.startswith("./"):
+        norm = norm[2:]
+    if not norm or norm.startswith("/") or ".." in norm.split("/"):
         return False
     lower = norm.lower()
     if lower.startswith(".stead/") or lower.startswith("docs/"):

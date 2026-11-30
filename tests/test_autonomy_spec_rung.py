@@ -47,47 +47,47 @@ class UnifiedAutonomyLadderTests(unittest.TestCase):
             code.mkdir()
             db.init_db(root)
             commands.cmd_repo_add(root, "demo", kind="own", url="https://github.com/acme/demo")
-            autonomy.set_repo(root, "repo-demo", reach="spec", code_path=str(code))
+            autonomy.set_repo(root, "repo-acme-demo", reach="spec", code_path=str(code))
             commands.cmd_contribution_add(
-                root, "Add docs spec", "repo-demo", kind="issue", number=42,
+                root, "Add docs spec", "repo-acme-demo", kind="issue", number=42,
                 role="author", state="open",
             )
             # Mark contribution enabled with feature-spec tag
             from ctx import frontmatter, objects
-            cpath, cmeta, cbody = objects.find(root, "contribution", "contribution-demo-issue-42")
+            cpath, cmeta, cbody = objects.find(root, "contribution", "contribution-acme-demo-issue-42")
             cmeta["tags"] = ["feature-spec"]
-            frontmatter.write_file(cpath, cmeta, cbody)
+            cpath.write_text(frontmatter.dumps(cmeta, cbody), encoding="utf-8")
 
             def runner_with_code(argv, _cwd):
-                if argv[:3] == ["git", "branch", "--list"]:
+                if "branch" in argv and "--list" in argv:
                     return "  stead/42-add-docs-spec\n"
-                if argv[:3] == ["git", "rev-list", "--count"]:
+                if "rev-list" in argv:
                     return "1\n"
-                if argv[:3] == ["git", "diff", "--name-only"]:
+                if "diff" in argv and "--name-only" in argv:
                     return "docs/spec.md\nctx/app.py\n"
                 raise AssertionError(f"unexpected call: {argv}")
 
             with self.assertRaises(publish.PublishError) as ctx_err:
-                publish.publish(root, "contribution-demo-issue-42", runner=runner_with_code, code=code)
+                publish.publish(root, "contribution-acme-demo-issue-42", runner=runner_with_code, code=code)
             self.assertIn("ctx/app.py", str(ctx_err.exception))
 
             pushed = []
 
             def runner_docs_only(argv, _cwd):
                 pushed.append(argv)
-                if argv[:3] == ["git", "branch", "--list"]:
+                if "branch" in argv and "--list" in argv:
                     return "  stead/42-add-docs-spec\n"
-                if argv[:3] == ["git", "rev-list", "--count"]:
+                if "rev-list" in argv:
                     return "1\n"
-                if argv[:3] == ["git", "diff", "--name-only"]:
+                if "diff" in argv and "--name-only" in argv:
                     return ".stead/specs/42.md\ndocs/plan.md\n"
-                if argv[:2] == ["git", "push"]:
+                if "push" in argv:
                     return ""
                 if argv[:3] == ["gh", "pr", "create"]:
                     return "https://github.com/acme/demo/pull/99\n"
                 return ""
 
-            res = publish.publish(root, "contribution-demo-issue-42", runner=runner_docs_only, code=code)
+            res = publish.publish(root, "contribution-acme-demo-issue-42", runner=runner_docs_only, code=code)
             self.assertEqual(res["url"], "https://github.com/acme/demo/pull/99")
 
 
