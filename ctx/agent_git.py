@@ -29,20 +29,20 @@ def _agent():
     return agent
 
 
-def lock_path(code: Path) -> Path:
-    # Canonicalize so one checkout always maps to one lock: Windows 8.3 short
-    # names (C:\Users\RUNNER~1\...) and the long form are the same directory but
-    # hash differently as raw strings, which would let a second build slip past
-    # a held lock (and leave a "dead" lock unreclaimed).
+def lock_path(code: Path, branch: str = "") -> Path:
+    # Canonicalize so one checkout (and optional worktree branch) always maps to
+    # one lock: Windows 8.3 short names and the long form hash identically.
     key = os.path.normcase(str(Path(code).resolve()))
+    if branch:
+        key = f"{key}::{branch}"
     digest = hashlib.sha1(key.encode("utf-8")).hexdigest()[:16]
     return Path(tempfile.gettempdir()) / f"stead-build-{digest}.lock"
 
 
-def _lock(code: Path) -> Path:
-    """Take the per-checkout lock. Reclaims it when the owner is gone."""
+def _lock(code: Path, branch: str = "") -> Path:
+    """Take the per-checkout (or per-worktree branch) lock. Reclaims it when the owner is gone."""
     BuildError = _agent().BuildError
-    path = lock_path(code)
+    path = lock_path(code, branch)
     for attempt in range(2):
         try:
             fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
