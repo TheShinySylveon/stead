@@ -584,12 +584,27 @@ def detect_checks(code: Path) -> dict:
         if "pytest" in text:
             return {"detected": True, "command": "pytest", "stack": "python",
                     "reason": "found pytest in pyproject.toml"}
-        if (code / "tests").is_dir():
-            return {"detected": True, "command": "python -m unittest discover -s tests -b",
-                    "stack": "python", "reason": "found pyproject.toml and tests/"}
-    if (code / "tests").is_dir() and any((code / "tests").glob("test_*.py")):
-        return {"detected": True, "command": "python -m unittest discover -s tests -b",
-                "stack": "python", "reason": "found tests/test_*.py"}
+    tests_dir = code / "tests"
+    if tests_dir.is_dir():
+        py_tests = sorted(tests_dir.glob("test_*.py"))[:10]
+        if py_tests:
+            saw_pytest = False
+            saw_unittest = False
+            for tfile in py_tests:
+                try:
+                    src = tfile.read_text(encoding="utf-8", errors="ignore")
+                except OSError:
+                    continue
+                if "import pytest" in src or "from pytest" in src or "@pytest." in src:
+                    saw_pytest = True
+                if "import unittest" in src or "from unittest" in src:
+                    saw_unittest = True
+            if saw_pytest:
+                return {"detected": True, "command": "pytest", "stack": "python",
+                        "reason": "found pytest imports in tests/test_*.py"}
+            if saw_unittest:
+                return {"detected": True, "command": "python -m unittest discover -s tests -b",
+                        "stack": "python", "reason": "found unittest imports in tests/test_*.py"}
     makefile = code / "Makefile"
     if makefile.is_file():
         try:

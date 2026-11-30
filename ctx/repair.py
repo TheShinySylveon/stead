@@ -109,8 +109,13 @@ def repair_ci(root: Path, contribution_ref: str, *, push: bool = True,
     from ctx import agent
     if progress:
         progress(f"found {len(ci_info['failed_checks'])} failing check(s); starting repair build")
+    repair_ctx = (
+        f"Failed checks: {', '.join(ci_info['failed_checks'])}\n\n"
+        + (ci_info["log"] or "CI failed with no log output.")
+    )
     result = agent.build(
         root, spec["id"], resume=True, publish=push, progress=progress,
+        repair_context=repair_ctx,
     )
     return {
         "ok": True,

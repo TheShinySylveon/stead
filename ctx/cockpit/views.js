@@ -443,6 +443,9 @@ function renderRepos() {
     const approveAndBuildBtn = c.stage === "drafted" && !state.snap.shared_server
       ? `<button type="button" class="quiet" data-approve-and-build="${esc(c.act_id)}" data-title="${esc(c.title)}">Approve &amp; Build</button>`
       : "";
+    const repairCiBtn = c.ci === "fail" && !state.snap.shared_server
+      ? `<button type="button" class="quiet" data-repair-ci="${esc(c.act_id)}" data-title="${esc(c.title)}">Repair CI</button>`
+      : "";
     const r = c.readiness;
     let readinessHtml = "";
     if (r && !r.ready && r.hint) {
@@ -481,6 +484,7 @@ function renderRepos() {
       <div style="margin-top:8px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
         ${buttons}
         ${approveAndBuildBtn}
+        ${repairCiBtn}
         <span class="activity" data-activity="${esc(c.act_id)}">${esc(actText)}</span>
         ${String(c.url || "").startsWith("https://") ? `<a href="${esc(c.url)}" target="_blank" rel="noopener">GitHub</a>` : ""}
       </div>

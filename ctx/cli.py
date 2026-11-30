@@ -408,6 +408,8 @@ def build_parser() -> argparse.ArgumentParser:
     rs.add_argument("--trigger", choices=("on-demand", "watch"))
     rs.add_argument("--reach", choices=("ghost", "shadow", "draft-pr", "pr", "merge"))
     rs.add_argument("--path", help="local checkout for this repo. Not this Stead directory.")
+    rs.add_argument("--detect-checks", action="store_true",
+                    help="auto-detect a test command from the repo's local checkout and save it to checks:")
     rs.add_argument("--set", action="append", default=[], metavar="KEY=VALUE",
                     help="set any repo field, e.g. checks_isolation=docker. "
                          "true/false become booleans; commas become lists")

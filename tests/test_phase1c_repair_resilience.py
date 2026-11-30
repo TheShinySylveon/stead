@@ -45,6 +45,24 @@ class DetectChecksTests(unittest.TestCase):
             empty.mkdir()
             self.assertFalse(safety.detect_checks(empty)["detected"])
 
+            # Ambiguous Python tests (plain functions with no pytest/unittest import) stay undetected
+            ambig = base / "ambig"
+            (ambig / "tests").mkdir(parents=True)
+            (ambig / "tests" / "test_foo.py").write_text("def test_x():\n    assert 1 == 1\n", encoding="utf-8")
+            self.assertFalse(safety.detect_checks(ambig)["detected"])
+
+            # Explicit unittest import -> unittest
+            ut = base / "ut"
+            (ut / "tests").mkdir(parents=True)
+            (ut / "tests" / "test_bar.py").write_text("import unittest\n", encoding="utf-8")
+            self.assertEqual(safety.detect_checks(ut)["command"], "python -m unittest discover -s tests -b")
+
+            # Explicit pytest import -> pytest
+            pt = base / "pt"
+            (pt / "tests").mkdir(parents=True)
+            (pt / "tests" / "test_baz.py").write_text("import pytest\n", encoding="utf-8")
+            self.assertEqual(safety.detect_checks(pt)["command"], "pytest")
+
 
 class ModelResilienceTests(unittest.TestCase):
     def test_anthropic_prompt_caching_and_custom_max_tokens(self) -> None:
@@ -61,6 +79,25 @@ class ModelResilienceTests(unittest.TestCase):
         self.assertEqual(body["max_tokens"], 16384)
         self.assertIsInstance(body["messages"][0]["content"], list)
         self.assertEqual(body["messages"][0]["content"][0]["cache_control"], {"type": "ephemeral"})
+
+    def test_resolve_carries_max_tokens_and_prompt_caching_from_saved_profile(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            from ctx import config
+            config.save_model(root, {
+                "provider": "anthropic",
+                "base_url": "https://api.anthropic.com/v1",
+                "name": "claude-3-7-sonnet",
+                "api_key": "sk-test",
+                "max_tokens": 12000,
+                "prompt_caching": True,
+            })
+            resolved = models.resolve(root, "build")
+            self.assertEqual(resolved["max_tokens"], 12000)
+            self.assertTrue(resolved["prompt_caching"])
+            _url, headers, body = models._request(resolved, "hi", 0.0)
+            self.assertEqual(body["max_tokens"], 12000)
+            self.assertEqual(headers["anthropic-beta"], "prompt-caching-2024-07-31")
 
     def test_post_retries_transient_503_and_succeeds(self) -> None:
         calls = {"n": 0}
@@ -116,6 +153,7 @@ class RepairCiTests(unittest.TestCase):
         self.assertIn("/api/repo/detect-checks", ui_server.ADMIN_ONLY_PATHS)
         html = ui.render_page()
         self.assertIn("data-detect-checks", html)
+        self.assertIn("data-repair-ci", html)
 
 
 if __name__ == "__main__":

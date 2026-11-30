@@ -45,6 +45,17 @@ def _handle_repo(args, root: Path) -> int:
                     extra[key] = [part.strip() for part in raw.split(",") if part.strip()]
                 else:
                     extra[key] = raw
+            if getattr(args, "detect_checks", False):
+                from ctx import safety as _safety
+                found_r = objects.find(root, "repo", args.id)
+                raw_code = args.path or (found_r[1].get("code_path") if found_r else "") or ""
+                if not raw_code:
+                    raise AutonomyError("set --path or code_path on the repo before --detect-checks")
+                det = _safety.detect_checks(Path(raw_code).expanduser())
+                if not det["detected"]:
+                    raise AutonomyError(f"could not auto-detect checks: {det['reason']}")
+                extra["checks"] = det["command"]
+                print(f"detected {det['stack']} checks ({det['reason']}): {det['command']}")
             policy = set_repo(root, args.id, trigger=args.trigger, reach=args.reach,
                               code_path=args.path, extra=extra)
         except AutonomyError as exc:

@@ -122,6 +122,8 @@ def public_model(root: Path, block: str = "model") -> dict:
         "output_price_per_mtok": _price(raw.get("output_price_per_mtok")),
         "call_timeout": _call_timeout(raw.get("call_timeout")),
         "context": _context(raw.get("context")),
+        "max_tokens": _max_tokens(raw.get("max_tokens")),
+        "prompt_caching": bool(raw.get("prompt_caching")),
     }
 
 
@@ -344,12 +346,22 @@ def resolve(root: Path, role: str = "build") -> dict:
         "output_price_per_mtok": _price(raw.get("output_price_per_mtok")),
         "call_timeout": _call_timeout(raw.get("call_timeout")),
         "context": _context(raw.get("context")),
+        "max_tokens": _max_tokens(raw.get("max_tokens")),
+        "prompt_caching": bool(raw.get("prompt_caching")),
     }
     if _needs_key(settings) and not key:
         raise ModelError(
             f"this model needs an API key. Set {key_env}, or save a key in "
             "Settings. The key is not written into context/.")
     return settings
+
+
+def _max_tokens(value) -> int:
+    try:
+        n = int(value)
+        return n if n > 0 else ANTHROPIC_MAX_TOKENS
+    except (TypeError, ValueError):
+        return ANTHROPIC_MAX_TOKENS
 
 
 def _price(value) -> float:
