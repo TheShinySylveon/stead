@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.1.1 — 2026-11-30
+
+- **The first release with a wheel.** The post-MVP roadmap and the v2 phases
+  (#254–#272) are in; [MVP status and roadmap](docs/mvp.md) lists them. Install
+  the wheel from the GitHub Release (`pipx install ./stead-0.1.1-py3-none-any.whl`)
+  and check it against `SHA256SUMS.txt`.
 - **MVP met: the full loop ran end to end on a model draft.** A fresh issue
   (`contribution list --count`, #111) went draft → approve → build → PR → merge
   with a `qwen3.8-flash` draft and an autonomous Arete 27B build (0 repair

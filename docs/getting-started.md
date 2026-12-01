@@ -34,9 +34,9 @@ You can install Stead from a **GitHub Release wheel** (shipped factories are bun
 Download `stead-*.whl` from [GitHub Releases](https://github.com/TheShinySylveon/stead/releases) (verify with `SHA256SUMS.txt` if desired) and install with zero third-party dependencies:
 
 ```bash
-pipx install ./stead-0.1.0-py3-none-any.whl
-# or: uv tool install ./stead-0.1.0-py3-none-any.whl
-# or: python3 -m pip install --no-deps ./stead-0.1.0-py3-none-any.whl
+pipx install ./stead-0.1.1-py3-none-any.whl
+# or: uv tool install ./stead-0.1.1-py3-none-any.whl
+# or: python3 -m pip install --no-deps ./stead-0.1.1-py3-none-any.whl
 
 mkdir -p "$HOME/Stead Workspace"
 stead --root "$HOME/Stead Workspace" init
