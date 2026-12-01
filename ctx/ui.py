@@ -1569,7 +1569,7 @@ def dispatch(root: Path, method: str, path: str, query: dict,
             if shared_server(root):
                 raise UiError(
                     "on a shared server, factory defaults are read-only: they "
-                    "set the trigger and reach ceiling for every repo without "
+                    "set the trigger and autonomy ceiling for every repo without "
                     "explicit values, and a scheduled build on this host would "
                     "execute under them. Set them on the machine that runs builds.")
             from ctx.autonomy import AutonomyError, set_defaults
