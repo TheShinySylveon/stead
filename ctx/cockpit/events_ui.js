@@ -564,6 +564,22 @@ async function handleUiClick(event) {
     } catch (err) { toast(err.message); }
     return true;
   }
+  const upgPrev = event.target.closest("[data-upgrade-preview]");
+  const upgApply = event.target.closest("[data-upgrade-apply]");
+  if (upgPrev || upgApply) {
+    try {
+      const dryRun = !!upgPrev;
+      const res = await api("/api/upgrade", {method: "POST", body: JSON.stringify({dry_run: dryRun})});
+      const out = document.getElementById("upgrade-result");
+      const msg = res.in_place
+        ? "Workspace factories/ is already the bundled source checkout."
+        : `${dryRun ? "Preview" : "Applied"}: ${(res.added || []).length} added, ${(res.updated || []).length} updated, ${(res.unchanged || []).length} unchanged.`;
+      if (out) out.textContent = msg;
+      toast(msg);
+      if (!dryRun) await load();
+    } catch (err) { toast(err.message); }
+    return true;
+  }
   const nav = event.target.closest("[data-nav]");
   if (nav) {
     if (nav.dataset.settingsJump) state.settingsTab = nav.dataset.settingsJump;

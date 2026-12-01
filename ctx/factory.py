@@ -43,6 +43,109 @@ def _bundled_factories_source(pkg_dir: Path | None = None) -> Path | None:
     return None
 
 
+def _bundled_definition_files(factory_dir: Path) -> list[Path]:
+    """Return shipped definition files (FACTORY.md, prompts/v*.md, evals/*.json)."""
+    files: list[Path] = []
+    fmd = factory_dir / "FACTORY.md"
+    if fmd.is_file():
+        files.append(fmd)
+    pdir = factory_dir / "prompts"
+    if pdir.is_dir():
+        files.extend(sorted(p for p in pdir.glob("v*.md") if p.is_file()))
+    edir = factory_dir / "evals"
+    if edir.is_dir():
+        files.extend(sorted(p for p in edir.glob("*.json") if p.is_file()))
+        p_edir = edir / "pipeline"
+        if p_edir.is_dir():
+            files.extend(sorted(p for p in p_edir.glob("*.json") if p.is_file()))
+    return files
+
+
+def upgrade_factories(
+    root: Path,
+    *,
+    apply: bool = True,
+    source: Path | None = None,
+) -> dict:
+    """Safely pull newly shipped factory definitions, prompts, and evals into ``root``.
+
+    Never touches ``runs/``, ``results/``, ``pipeline-runs/``, custom user
+    factories, or custom prompt files not shipped in the bundle. Re-indexes
+    newly discovered prompts and evals in ``state.db`` when ``apply=True``.
+    """
+    src = source if source is not None else _bundled_factories_source()
+    if src is None or not src.is_dir():
+        return {
+            "ok": True,
+            "dry_run": not apply,
+            "in_place": False,
+            "added": [],
+            "updated": [],
+            "unchanged": [],
+            "factories": [],
+        }
+    dest = root / "factories"
+    try:
+        same = src.resolve() == dest.resolve()
+    except OSError:
+        same = False
+    if same:
+        return {
+            "ok": True,
+            "dry_run": not apply,
+            "in_place": True,
+            "added": [],
+            "updated": [],
+            "unchanged": [],
+            "factories": [],
+        }
+
+    added: list[str] = []
+    updated: list[str] = []
+    unchanged: list[str] = []
+    touched_factories: list[str] = []
+
+    for fdir in sorted(src.iterdir()):
+        if not fdir.is_dir() or not (fdir / "FACTORY.md").is_file():
+            continue
+        touched = False
+        for src_file in _bundled_definition_files(fdir):
+            rel = src_file.relative_to(src)
+            dst_file = dest / rel
+            rel_posix = (Path("factories") / rel).as_posix()
+            src_bytes = src_file.read_bytes()
+            if not dst_file.exists():
+                added.append(rel_posix)
+                touched = True
+                if apply:
+                    dst_file.parent.mkdir(parents=True, exist_ok=True)
+                    dst_file.write_bytes(src_bytes)
+            else:
+                dst_bytes = dst_file.read_bytes()
+                if dst_bytes == src_bytes:
+                    unchanged.append(rel_posix)
+                else:
+                    updated.append(rel_posix)
+                    touched = True
+                    if apply:
+                        dst_file.write_bytes(src_bytes)
+        if touched:
+            touched_factories.append(fdir.name)
+
+    if apply and (added or updated) and db.db_path(root).is_file():
+        db.init_db(root, reset=False)
+
+    return {
+        "ok": True,
+        "dry_run": not apply,
+        "in_place": False,
+        "added": added,
+        "updated": updated,
+        "unchanged": unchanged,
+        "factories": touched_factories,
+    }
+
+
 def seed_builtin_factories(root: Path) -> int:
     """Copy the built-in factory *definitions* into a fresh store.
 
