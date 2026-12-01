@@ -1069,6 +1069,7 @@ def watch_specs(root: Path, *, build: bool = False, publish: bool = False,
     (at most one build per repo at a time) under a shared daily build counter.
     """
     import concurrent.futures
+    import queue
     import threading
     from ctx import safety
     from ctx.autonomy import effective, factory_defaults
@@ -1146,7 +1147,8 @@ def watch_specs(root: Path, *, build: bool = False, publish: bool = False,
                 result = build_spec(root, meta["id"], publish=publish, merge=merge,
                                     max_minutes=int(defaults.get("build_minutes") or 240),
                                     max_tokens=int(defaults.get("max_tokens_per_build") or 0),
-                                    max_cost=float(defaults.get("max_cost_per_build_usd") or 0))
+                                    max_cost=float(defaults.get("max_cost_per_build_usd") or 0),
+                                    worker_slot=0)
             except (BuildError, ModelError, TimeoutError) as exc:
                 reason = getattr(exc, "reason", "build")
                 if reason not in ("precondition", "infrastructure"):
@@ -1184,6 +1186,9 @@ def watch_specs(root: Path, *, build: bool = False, publish: bool = False,
         from ctx.models import ModelError
         lock = threading.Lock()
         shared_built = [built]
+        slot_pool: queue.Queue[int] = queue.Queue()
+        for slot_idx in range(worker_count):
+            slot_pool.put(slot_idx)
 
         def _run_repo_queue(items: list[tuple[dict, dict]]) -> None:
             for meta, policy in items:
@@ -1196,6 +1201,7 @@ def watch_specs(root: Path, *, build: bool = False, publish: bool = False,
                         continue
                     # Reserve a slot up front so concurrent workers cannot exceed budget.
                     shared_built[0] += 1
+                slot = slot_pool.get()
                 try:
                     result = build_spec(
                         root, meta["id"], publish=publish, merge=merge,
@@ -1203,6 +1209,7 @@ def watch_specs(root: Path, *, build: bool = False, publish: bool = False,
                         max_tokens=int(defaults.get("max_tokens_per_build") or 0),
                         max_cost=float(defaults.get("max_cost_per_build_usd") or 0),
                         parallel_worktree=True,
+                        worker_slot=slot,
                     )
                 except (BuildError, ModelError, TimeoutError) as exc:
                     reason = getattr(exc, "reason", "build")
@@ -1211,6 +1218,8 @@ def watch_specs(root: Path, *, build: bool = False, publish: bool = False,
                             shared_built[0] = max(0, shared_built[0] - 1)
                         skipped.append({"id": meta.get("id"), "reason": str(exc)})
                     continue
+                finally:
+                    slot_pool.put(slot)
                 with lock:
                     ran.append({
                         "id": meta.get("id"),

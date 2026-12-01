@@ -237,7 +237,7 @@ def secret_by(path: str) -> str | None:
 
 
 def runner_configs(command: str) -> list[str]:
-    """Config files a check command is likely to execute transitively."""
+    """Config files and lockfiles a check or setup command is likely to execute/read."""
     cmd = (command or "").lower()
     found: list[str] = []
     if re.search(r"\bmake\b", cmd):
@@ -246,32 +246,46 @@ def runner_configs(command: str) -> list[str]:
         found += ["package.json", "vitest.config.ts", "vitest.config.js",
                   "vitest.config.mjs", "jest.config.js", "jest.config.ts",
                   "jest.config.cjs", "jest.config.mjs"]
+    if re.search(r"\bpnpm\b", cmd):
+        found += ["pnpm-lock.yaml"]
+    if re.search(r"\bnpm\b", cmd):
+        found += ["package-lock.json"]
+    if re.search(r"\byarn\b", cmd):
+        found += ["yarn.lock"]
+    if re.search(r"\buv\b", cmd):
+        found += ["uv.lock", "pyproject.toml"]
+    if re.search(r"\bpoetry\b", cmd):
+        found += ["poetry.lock", "pyproject.toml"]
     if re.search(r"\bpytest\b|\bunittest\b|\btox\b|\bnox\b", cmd):
         found += ["conftest.py", "pyproject.toml", "setup.py", "tox.ini",
                   "noxfile.py", "setup.cfg", "pytest.ini"]
     if re.search(r"\bcargo\b", cmd):
-        found += ["Cargo.toml"]
-    if re.search(r"\bgo\s+test\b", cmd):
-        found += ["go.mod"]
+        found += ["Cargo.toml", "Cargo.lock"]
+    if re.search(r"\bgo\s+(?:test|mod|build|run)\b", cmd):
+        found += ["go.mod", "go.sum"]
     if re.search(r"\b(gradle|gradlew|mvn)\b", cmd):
         found += ["build.gradle", "build.gradle.kts", "pom.xml"]
-    return found
+    return list(dict.fromkeys(found))
 
 
 def runner_warnings(code: Path, repo_meta: dict) -> list[str]:
-    """Warn when a check runner's config is writable by the model."""
-    command = str(repo_meta.get("checks") or "")
-    if not command:
-        return []
-    warnings = []
-    for name in runner_configs(command):
-        if not (code / name).is_file():
+    """Warn when a check or worktree_setup runner's config/lockfile is writable by the model."""
+    warnings: list[str] = []
+    seen: set[str] = set()
+    for field in ("checks", "worktree_setup"):
+        command = str(repo_meta.get(field) or "").strip()
+        if not command:
             continue
-        if protected_by(name, repo_meta) is None:
-            warnings.append(
-                f"checks runs `{command.split()[0]}` but {name} is not protected. "
-                f"The model could edit it to change what checks do. Add it to "
-                f"protected_paths, or allow it deliberately.")
+        prog = command.split()[0]
+        for name in runner_configs(command):
+            if name in seen or not (code / name).is_file():
+                continue
+            if protected_by(name, repo_meta) is None:
+                seen.add(name)
+                warnings.append(
+                    f"{field} runs `{prog}` but {name} is not protected. "
+                    f"The model could edit it to change what {field} does. Add it to "
+                    f"protected_paths, or allow it deliberately.")
     return warnings
 
 
@@ -509,17 +523,22 @@ def check_isolation_preflight(repo_meta: dict) -> dict:
 
 
 def run_checks(code: Path, command: str, repo_meta: dict, *,
-               timeout: int = DOCKER_TIMEOUT) -> tuple[bool, str, str]:
+               timeout: int = DOCKER_TIMEOUT,
+               extra_env: dict[str, str] | None = None) -> tuple[bool, str, str]:
     """Run the repo check command via the configured IsolationAdapter. Returns (ok, output, mode)."""
     from ctx.isolation import IsolationError, adapter_for_isolation
     isolation = str(repo_meta.get("checks_isolation") or "host").strip().lower()
     try:
         adapter = adapter_for_isolation(isolation)
         env = environment(repo_meta)
+        merged_extra = _env_pairs(repo_meta.get("checks_env"))
+        if extra_env:
+            for key, value in extra_env.items():
+                merged_extra[str(key)] = str(value)
         return adapter.run(
             code, command, repo_meta,
             timeout=timeout, env=env,
-            extra_env=_env_pairs(repo_meta.get("checks_env")),
+            extra_env=merged_extra,
         )
     except IsolationError as exc:
         raise SafetyError(str(exc)) from exc
@@ -539,14 +558,38 @@ def _docker_command(code: Path, command: str, image: str, repo_meta: dict,
     return argv
 
 
+def _suggested_worktree_setup(code: Path) -> str:
+    """Suggest a read-only worktree_setup command from lockfiles in ``code``."""
+    lockfile_cmds = (
+        ("uv.lock", "uv sync --frozen"),
+        ("poetry.lock", "poetry install"),
+        ("pnpm-lock.yaml", "pnpm install --frozen-lockfile"),
+        ("package-lock.json", "npm ci"),
+        ("yarn.lock", "yarn install --frozen-lockfile"),
+        ("Cargo.lock", "cargo fetch --locked"),
+        ("go.sum", "go mod download"),
+    )
+    for filename, cmd in lockfile_cmds:
+        if (code / filename).is_file():
+            return cmd
+    return ""
+
+
 def detect_checks(code: Path) -> dict:
     """Heuristically suggest a test command for a local checkout (read-only)."""
     if not code.is_dir():
         return {"detected": False, "command": "", "stack": "", "reason": "checkout directory not found"}
+    suggested = _suggested_worktree_setup(code)
+
+    def _with_setup(result: dict) -> dict:
+        if suggested:
+            result["suggested_worktree_setup"] = suggested
+        return result
+
     if (code / "Cargo.toml").is_file():
-        return {"detected": True, "command": "cargo test", "stack": "rust", "reason": "found Cargo.toml"}
+        return _with_setup({"detected": True, "command": "cargo test", "stack": "rust", "reason": "found Cargo.toml"})
     if (code / "go.mod").is_file():
-        return {"detected": True, "command": "go test ./...", "stack": "go", "reason": "found go.mod"}
+        return _with_setup({"detected": True, "command": "go test ./...", "stack": "go", "reason": "found go.mod"})
     pkg_json = code / "package.json"
     if pkg_json.is_file():
         try:
@@ -555,10 +598,10 @@ def detect_checks(code: Path) -> dict:
             pkg = {}
         scripts = pkg.get("scripts") if isinstance(pkg, dict) else None
         if isinstance(scripts, dict) and scripts.get("test"):
-            return {"detected": True, "command": "npm test", "stack": "node",
-                    "reason": "found package.json with scripts.test"}
+            return _with_setup({"detected": True, "command": "npm test", "stack": "node",
+                                "reason": "found package.json with scripts.test"})
     if (code / "pytest.ini").is_file() or (code / "conftest.py").is_file():
-        return {"detected": True, "command": "pytest", "stack": "python", "reason": "found pytest config"}
+        return _with_setup({"detected": True, "command": "pytest", "stack": "python", "reason": "found pytest config"})
     pyproject = code / "pyproject.toml"
     if pyproject.is_file():
         try:
@@ -566,8 +609,8 @@ def detect_checks(code: Path) -> dict:
         except OSError:
             text = ""
         if "pytest" in text:
-            return {"detected": True, "command": "pytest", "stack": "python",
-                    "reason": "found pytest in pyproject.toml"}
+            return _with_setup({"detected": True, "command": "pytest", "stack": "python",
+                                "reason": "found pytest in pyproject.toml"})
     tests_dir = code / "tests"
     if tests_dir.is_dir():
         py_tests = sorted(tests_dir.glob("test_*.py"))[:10]
@@ -584,11 +627,11 @@ def detect_checks(code: Path) -> dict:
                 if "import unittest" in src or "from unittest" in src:
                     saw_unittest = True
             if saw_pytest:
-                return {"detected": True, "command": "pytest", "stack": "python",
-                        "reason": "found pytest imports in tests/test_*.py"}
+                return _with_setup({"detected": True, "command": "pytest", "stack": "python",
+                                    "reason": "found pytest imports in tests/test_*.py"})
             if saw_unittest:
-                return {"detected": True, "command": "python -m unittest discover -s tests -b",
-                        "stack": "python", "reason": "found unittest imports in tests/test_*.py"}
+                return _with_setup({"detected": True, "command": "python -m unittest discover -s tests -b",
+                                    "stack": "python", "reason": "found unittest imports in tests/test_*.py"})
     makefile = code / "Makefile"
     if makefile.is_file():
         try:
@@ -596,9 +639,9 @@ def detect_checks(code: Path) -> dict:
         except OSError:
             mtext = ""
         if any(line.startswith("test:") for line in mtext.splitlines()):
-            return {"detected": True, "command": "make test", "stack": "make",
-                    "reason": "found test: target in Makefile"}
-    return {"detected": False, "command": "", "stack": "", "reason": "no standard test runner detected"}
+            return _with_setup({"detected": True, "command": "make test", "stack": "make",
+                                "reason": "found test: target in Makefile"})
+    return _with_setup({"detected": False, "command": "", "stack": "", "reason": "no standard test runner detected"})
 
 
 def write_note(path: Path, result: dict) -> None:

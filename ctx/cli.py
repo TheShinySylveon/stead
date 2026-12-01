@@ -495,7 +495,9 @@ def build_parser() -> argparse.ArgumentParser:
     rs.add_argument("--detect-checks", action="store_true",
                     help="auto-detect a test command from the repo's local checkout and save it to checks:")
     rs.add_argument("--set", action="append", default=[], metavar="KEY=VALUE",
-                    help="set any repo field, e.g. checks_isolation=docker. "
+                    help="set any repo field, e.g. checks_isolation=docker, "
+                         "worktree_setup='uv sync --frozen', or "
+                         "checks_cache_volumes=stead-uv:/root/.cache/uv. "
                          "true/false become booleans; commas become lists")
 
     contrib = sub.add_parser("contribution", help="manage issues/PRs you're involved with").add_subparsers(dest="sub", required=True)

@@ -39,7 +39,9 @@ def _handle_repo(args, root: Path) -> int:
                 if not key or not _sep:
                     raise AutonomyError(f"--set needs KEY=VALUE, got {item!r}")
                 raw = value.strip()
-                if raw.lower() in {"true", "false"}:
+                if key == "worktree_setup":
+                    extra[key] = raw
+                elif raw.lower() in {"true", "false"}:
                     extra[key] = raw.lower() == "true"
                 elif "," in raw:
                     extra[key] = [part.strip() for part in raw.split(",") if part.strip()]
@@ -56,6 +58,8 @@ def _handle_repo(args, root: Path) -> int:
                     raise AutonomyError(f"could not auto-detect checks: {det['reason']}")
                 extra["checks"] = det["command"]
                 print(f"detected {det['stack']} checks ({det['reason']}): {det['command']}")
+                if det.get("suggested_worktree_setup"):
+                    print(f"suggested worktree_setup: {det['suggested_worktree_setup']}")
             policy = set_repo(root, args.id, trigger=args.trigger, reach=args.reach,
                               code_path=args.path, extra=extra)
         except AutonomyError as exc:

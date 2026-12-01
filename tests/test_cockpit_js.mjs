@@ -1177,3 +1177,16 @@ test("63. handleUiClick loads cross-repo graph on data-load-graph", async () => 
   assert.equal(urls[0], "/api/context/graph?id=doc-1&depth=2");
   assert.equal(ctx.state.readerGraph.cross_repo, true);
 });
+
+test("64. repoSafetyFields renders worktree_setup and checks_cache_volumes", () => {
+  const ctx = loadCockpit();
+  const html = ctx.repoSafetyFields({
+    id: "r-1",
+    worktree_setup: "uv sync --frozen",
+    checks_cache_volumes: ["stead-uv:/root/.cache/uv", "stead-npm:/root/.npm"],
+  });
+  assert.match(html, /data-field="worktree_setup"/);
+  assert.match(html, /value="uv sync --frozen"/);
+  assert.match(html, /data-field="checks_cache_volumes"/);
+  assert.match(html, /value="stead-uv:\/root\/\.cache\/uv, stead-npm:\/root\/\.npm"/);
+});

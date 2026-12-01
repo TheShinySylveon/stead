@@ -109,9 +109,11 @@ function repoSafetyFields(repo) {
   const toggle = (key, label) => select(key, label, ["off", "on"], repo[key] ? "on" : "off");
   return `<div class="settings-grid">
     ${input("checks", "Checks command")}
+    ${input("worktree_setup", "Worktree setup command", repo.worktree_setup || "", "e.g. uv sync --frozen")}
     ${select("checks_isolation", "Checks isolation", ["host", "docker", "vm", "podman"], repo.checks_isolation || "host")}
     ${input("checks_runtime", "VM runtime", repo.checks_runtime || "", "runsc (for vm)")}
     ${input("checks_image", "Checks Docker image")}
+    ${input("checks_cache_volumes", "Container cache volumes (comma-separated)", Array.isArray(repo.checks_cache_volumes) ? repo.checks_cache_volumes.join(", ") : (repo.checks_cache_volumes || ""), "e.g. stead-uv:/root/.cache/uv")}
     ${input("protected_paths", "Protected paths (comma-separated)", Array.isArray(repo.protected_paths) ? repo.protected_paths.join(", ") : repo.protected_paths)}
     ${select("trust_checks", "Trust host checks for merge", ["off", "host"], repo.trust_checks || "off")}
     ${select("executor", "Build executor", ["builtin", "cli"], repo.executor || "builtin")}

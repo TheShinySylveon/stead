@@ -454,9 +454,10 @@ async function handlePipelineClick(event) {
       detectChecks.disabled = true;
       const res = await api("/api/repo/detect-checks", {method: "POST", body: JSON.stringify({repo: repoId})});
       if (!res.detected) { toast("No standard test runner detected: " + (res.reason || "")); return true; }
+      const setupHint = res.suggested_worktree_setup ? `\nSuggested worktree_setup: ${res.suggested_worktree_setup}` : "";
       if (await confirmDialog({
         title: "Apply detected check command?",
-        message: `Detected ${res.stack} (${res.reason}): ${res.command}`,
+        message: `Detected ${res.stack} (${res.reason}): ${res.command}${setupHint}`,
         confirmLabel: "Save checks",
       })) {
         await api("/api/repo", {method: "POST", body: JSON.stringify({id: repoId, checks: res.command})});

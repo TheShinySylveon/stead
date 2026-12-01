@@ -265,6 +265,16 @@ def set_repo(root: Path, repo_id: str, *, trigger: str | None = None,
             if norm not in REACHES:
                 raise AutonomyError(f"invalid reach {value!r}")
             value = norm
+        if key_s == "checks_cache_volumes":
+            from ctx import isolation
+            try:
+                parsed_cv = isolation.validate_cache_volumes(value)
+            except isolation.IsolationError as exc:
+                raise AutonomyError(str(exc)) from exc
+            value = [f"{v}:{d}" for v, d in parsed_cv] if parsed_cv else None
+        if key_s == "worktree_setup":
+            val_s = "" if value is None else str(value).strip()
+            value = val_s or None
         if value is None:
             meta.pop(key_s, None)
         else:

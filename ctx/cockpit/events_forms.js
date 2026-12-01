@@ -87,7 +87,10 @@ async function handleChange(event) {
     } else if (event.target.closest("[data-set-repo-text]")) {
       const repo = event.target.closest("[data-set-repo-text]");
       await api("/api/repo", {method: "POST", body: JSON.stringify({id: repo.dataset.id, [repo.dataset.field]: repo.value})});
-      const labels = {code_path: "Code path", default_branch: "Default branch", url: "Repo URL", notes: "Notes"};
+      const labels = {
+        code_path: "Code path", default_branch: "Default branch", url: "Repo URL",
+        notes: "Notes", worktree_setup: "Worktree setup", checks_cache_volumes: "Cache volumes",
+      };
       toast((labels[repo.dataset.field] || "Repo") + " saved");
       await load();
     } else if (event.target.closest("[data-model-role]")) {

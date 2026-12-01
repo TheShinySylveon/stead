@@ -320,6 +320,8 @@ def _commit_build_changes(
     repo_meta: dict,
     expected: set[str],
     progress_log,
+    *,
+    ignored_untracked: set[str] | None = None,
 ) -> tuple[str, list[str], list[str], list[str]]:
     """Verify containment, clean untracked leftovers, stage expected files, and commit."""
     # Checks execute model-written code. They must not commit for themselves or
@@ -330,7 +332,8 @@ def _commit_build_changes(
             "the branch HEAD moved during the build (checks may "
             "have committed). Refusing to commit on top.",
             reason="tamper")
-    fatal, leftovers = _side_effects(run, code, expected, repo_meta)
+    fatal, leftovers = _side_effects(
+        run, code, expected, repo_meta, ignored_untracked=ignored_untracked)
     if fatal:
         bad = [p for p in fatal
                if safety.protected_by(p, repo_meta) or safety.secret_by(p)]
@@ -424,6 +427,78 @@ def _post_build_publish(
         raise BuildError("--merge needs --publish; nothing was pushed")
 
 
+def _filter_executor_entries(
+    entries: list[tuple[str, str]],
+    repo_meta: dict,
+    setup_untracked: set[str],
+) -> list[tuple[str, str]]:
+    """Drop ignored build/dependency caches created by worktree_setup from CLI executor staging."""
+    filtered: list[tuple[str, str]] = []
+    for path, status in entries:
+        parts = Path(path).parts
+        if any(p.casefold() in IGNORE_DIRS or p.casefold() == LOCK_NAME for p in parts):
+            continue
+        if status == "??" and path in setup_untracked:
+            if not (safety.protected_by(path, repo_meta) or safety.secret_by(path)):
+                continue
+        filtered.append((path, status))
+    return filtered
+
+
+def _run_worktree_setup(
+    run,
+    code: Path,
+    commit_base: str,
+    exec_repo_meta: dict,
+    deadline: float,
+    progress_log,
+) -> set[str]:
+    """Run ``worktree_setup`` once inside the fresh worktree before base checks."""
+    worktree_setup = str(exec_repo_meta.get("worktree_setup") or "").strip()
+    if not worktree_setup:
+        return set()
+    progress_log("running worktree_setup")
+    setup_before = safety.git_state_snapshot(code)
+    remaining = int(max(30, deadline - time.monotonic()))
+    try:
+        setup_ok, setup_out, _setup_mode = safety.run_checks(
+            code, worktree_setup, exec_repo_meta, timeout=remaining,
+        )
+    except safety.SafetyError as exc:
+        raise BuildError(f"worktree_setup failed: {exc}", reason="infrastructure") from exc
+    setup_after = safety.git_state_snapshot(code)
+    setup_git_changed = safety.git_state_changes(setup_before, setup_after)
+    if setup_git_changed:
+        safety.git_state_restore(code, setup_before, setup_after)
+        raise BuildError(
+            "worktree_setup changed .git (" + ", ".join(
+                k.rsplit("/", 2)[-1] if "/hooks/" not in k
+                else "hooks/" + k.rsplit("/", 1)[-1]
+                for k in setup_git_changed
+            ) + "). Refusing to continue.",
+            reason="tamper",
+        )
+    if _git(run, code, ["rev-parse", "HEAD"]).strip() != commit_base:
+        raise BuildError(
+            "worktree_setup moved HEAD; refusing to continue.",
+            reason="tamper",
+        )
+    if not setup_ok:
+        detail = (setup_out or "").strip()[-1000:]
+        raise BuildError(
+            "worktree_setup failed: " + (detail or "non-zero exit"),
+            reason="infrastructure",
+        )
+    if _tracked_status(run, code):
+        raise BuildError(
+            "worktree_setup modified tracked files; setup may only populate "
+            "untracked caches/dependencies",
+            reason="tamper",
+        )
+    progress_log("worktree_setup completed")
+    return {path for path, st in _porcelain(run, code) if st == "??"}
+
+
 def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
           publish: bool = False, merge: bool = False, resume: bool = False,
           retry: bool = False, wait: bool = False, wait_minutes: int = 30,
@@ -433,7 +508,8 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
           max_cost: float | None = None,
           progress=None,
           repair_context: str = "",
-          parallel_worktree: bool = False) -> dict:
+          parallel_worktree: bool = False,
+          worker_slot: int | None = None) -> dict:
     """Plan and implement one authored feature spec. Raises BuildError.
 
     Progress is written live to a log under the runs folder (and passed to
@@ -459,7 +535,15 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
     branch = ctx_in["branch"]
     token_budget = ctx_in["token_budget"]
     cost_budget = ctx_in["cost_budget"]
-    from ctx import spend as spend_ledger
+    from ctx import isolation, spend as spend_ledger
+    slot_env = isolation.worker_slot_env(worker_slot)
+    if slot_env:
+        exec_repo_meta = dict(repo_meta)
+        merged_env = dict(safety._env_pairs(repo_meta.get("checks_env")))
+        merged_env.update(slot_env)
+        exec_repo_meta["checks_env"] = merged_env
+    else:
+        exec_repo_meta = repo_meta
     base_run = runner or _git_run
     started = time.monotonic()
     deadline = started + max(1, max_minutes) * 60
@@ -572,12 +656,16 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
         git_before = safety.git_state_snapshot(code)
         spec_only = reach == "spec"
         require_tests = (not spec_only) and safety.truthy(repo_meta.get("require_tests", "true"))
+        setup_untracked: set[str] = set()
+        if not ghost:
+            setup_untracked = _run_worktree_setup(
+                run, code, commit_base, exec_repo_meta, deadline, progress_log)
         if checks and not ghost and require_tests and not resume:
             # (a) The base alone must pass before the model runs: a pre-existing
             # red suite cannot satisfy "fails before", and it is a harness
             # problem, not the model's.
             progress_log("running the base suite (it must pass before the model starts)")
-            ok, _output, _mode = _run_checks(code, checks, repo_meta, deadline)
+            ok, _output, _mode = _run_checks(code, checks, exec_repo_meta, deadline)
             progress_log("base suite " + ("passed" if ok else "FAILED"))
             if not ok:
                 raise BuildError(
@@ -678,7 +766,7 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
             cli_ran = True
             remaining = max(30, int(deadline - time.monotonic()))
             ok, exec_out, exec_mode = exec_mod.run_cli_executor(
-                code, prompt, repo_meta, timeout=remaining)
+                code, prompt, exec_repo_meta, timeout=remaining)
             try:
                 spend_ledger.record_spend(
                     root,
@@ -704,7 +792,7 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
                 raise BuildError("CLI executor moved HEAD; refusing to commit", reason="tamper")
             # Clear any index entries staged by the external CLI so only verified paths are committed.
             _git(run, code, ["reset", "HEAD"])
-            entries = _porcelain(run, code)
+            entries = _filter_executor_entries(_porcelain(run, code), repo_meta, setup_untracked)
             try:
                 exec_changed, exec_deleted = exec_mod.verify_executor_changes(
                     entries, base_tracked_cf, repo_meta, ghost=ghost, spec_only=spec_only)
@@ -745,12 +833,12 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
                         progress_log("fail-before gate: running the new test without the change")
                         if not _require_fail_before(
                                 run, anchor, code, default, new_exec_tests, fb_exec_files,
-                                checks, repo_meta, deadline):
+                                checks, exec_repo_meta, deadline):
                             raise BuildError(
                                 "the new test passes without the code change. "
                                 "A test that does not fail before the change proves nothing.",
                                 reason="gate")
-                ok_chk, chk_out, checks_mode = _run_checks(code, checks, repo_meta, deadline)
+                ok_chk, chk_out, checks_mode = _run_checks(code, checks, exec_repo_meta, deadline)
                 _verify_git_hygiene(code, git_before)
                 if _git(run, code, ["rev-parse", "HEAD"]).strip() != commit_base:
                     raise BuildError("checks moved HEAD; refusing to commit", reason="tamper")
@@ -760,7 +848,7 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
                         reason="checks")
                 # Re-verify working tree after checks in case checks modified protected files.
                 _git(run, code, ["reset", "HEAD"])
-                post_entries = _porcelain(run, code)
+                post_entries = _filter_executor_entries(_porcelain(run, code), repo_meta, setup_untracked)
                 try:
                     exec_changed, exec_deleted = exec_mod.verify_executor_changes(
                         post_entries, base_tracked_cf, repo_meta, ghost=ghost, spec_only=spec_only)
@@ -769,7 +857,7 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
             acceptance_cmd = str(spec.get("acceptance") or "").strip()
             if acceptance_cmd and not ghost and not spec_only:
                 progress_log("running per-spec acceptance command")
-                acc_ok, acc_out, _acc_mode = _run_checks(code, acceptance_cmd, repo_meta, deadline)
+                acc_ok, acc_out, _acc_mode = _run_checks(code, acceptance_cmd, exec_repo_meta, deadline)
                 _verify_git_hygiene(code, git_before)
                 if _git(run, code, ["rev-parse", "HEAD"]).strip() != commit_base:
                     raise BuildError("acceptance command moved HEAD; refusing to commit", reason="tamper")
@@ -779,7 +867,7 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
                         + (acc_out or "").strip()[-1000:],
                         reason="acceptance")
                 _git(run, code, ["reset", "HEAD"])
-                acc_entries = _porcelain(run, code)
+                acc_entries = _filter_executor_entries(_porcelain(run, code), repo_meta, setup_untracked)
                 try:
                     exec_changed, exec_deleted = exec_mod.verify_executor_changes(
                         acc_entries, base_tracked_cf, repo_meta, ghost=ghost, spec_only=spec_only)
@@ -1118,7 +1206,7 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
                 if not checks:
                     transcript.append("check: no checks command is configured on this repo")
                     continue
-                ok, output, checks_mode = _run_checks(code, checks, repo_meta, deadline)
+                ok, output, checks_mode = _run_checks(code, checks, exec_repo_meta, deadline)
                 progress_log("checks " + ("passed" if ok else "failed"))
                 actions.append({"action": "check", "ok": ok})
                 if ok:
@@ -1156,7 +1244,7 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
                 if not plan:
                     raise BuildError("the model finished without a plan",
                                      reason="protocol")
-                dirty = _dirty_paths(run, code)
+                dirty = _dirty_paths(run, code, ignored_untracked=setup_untracked)
                 changed = bool(files or deleted or (resume and dirty))
                 if not changed and not ghost:
                     raise BuildError("the model finished without changing a file",
@@ -1223,7 +1311,7 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
                             progress_log("fail-before gate: running the new test without the change")
                         if new_tests and not _require_fail_before(
                                 run, anchor, code, default, new_tests, fb_files,
-                                checks, repo_meta, deadline):
+                                checks, exec_repo_meta, deadline):
                             progress_log("fail-before gate: the new test passes without the change")
                             no_test += 1
                             if no_test > repair_rounds:
@@ -1240,7 +1328,7 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
                                 "and finish again. Do not finish yet.")
                             continue
                     progress_log("running the final checks")
-                    ok, output, checks_mode = _run_checks(code, checks, repo_meta, deadline)
+                    ok, output, checks_mode = _run_checks(code, checks, exec_repo_meta, deadline)
                     _remain_running(root, deadline)
                     progress_log("final checks " + ("passed" if ok else
                                             f"failed (repair round {failures + 1})"))
@@ -1260,7 +1348,7 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
                 acceptance_cmd = str(spec.get("acceptance") or "").strip()
                 if acceptance_cmd and not ghost:
                     progress_log("running per-spec acceptance command")
-                    acc_ok, acc_out, _acc_mode = _run_checks(code, acceptance_cmd, repo_meta, deadline)
+                    acc_ok, acc_out, _acc_mode = _run_checks(code, acceptance_cmd, exec_repo_meta, deadline)
                     _remain_running(root, deadline)
                     progress_log("acceptance command " + ("passed" if acc_ok else
                                                           f"failed (repair round {failures + 1})"))
@@ -1287,7 +1375,7 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
                     expected = set(files) | set(deleted) | initial_dirty
                     commit, changed_actual, deleted_actual, leftovers = _commit_build_changes(
                         run, code, commit_base, branch, spec, repo_meta,
-                        expected, progress_log)
+                        expected, progress_log, ignored_untracked=setup_untracked)
                 record_changed = changed_actual
                 record_deleted = deleted_actual
                 if resume:
@@ -1898,6 +1986,7 @@ from ctx.agent_git import (  # noqa: E402, F401
     _side_effects,
     _staged_changes,
     _tracked_files,
+    _tracked_status,
     _unlock,
     _write_started,
     branch_for,

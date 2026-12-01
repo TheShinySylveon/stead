@@ -381,21 +381,30 @@ def _porcelain_paths(run, code: Path) -> list[str]:
     return [path for path, _status in _porcelain(run, code)]
 
 
-def _dirty_paths(run, code: Path) -> list[str]:
-    """Changed paths that matter for a clean-checkout check. Build caches and
-    the Stead lock are ignored, as they are at the commit step."""
+def _tracked_status(run, code: Path) -> str:
+    """Return porcelain status for tracked files only (ignores untracked paths)."""
+    return _git(run, code, ["status", "--porcelain", "--untracked-files=no"]).strip()
+
+
+def _dirty_paths(run, code: Path, *,
+                 ignored_untracked: set[str] | None = None) -> list[str]:
+    """Changed paths that matter for a clean-checkout check. Build caches,
+    setup-created untracked paths, and the Stead lock are ignored."""
     ignore_dirs = _agent().IGNORE_DIRS
     dirty: list[str] = []
-    for path in _porcelain_paths(run, code):
+    for path, status in _porcelain(run, code):
         parts = Path(path).parts
         if any(p.casefold() in ignore_dirs or p.casefold() == LOCK_NAME for p in parts):
+            continue
+        if status == "??" and ignored_untracked and path in ignored_untracked:
             continue
         dirty.append(path)
     return dirty
 
 
 def _side_effects(run, code: Path, expected: set[str],
-                  repo_meta: dict) -> tuple[list[str], list[str]]:
+                  repo_meta: dict, *,
+                  ignored_untracked: set[str] | None = None) -> tuple[list[str], list[str]]:
     """Changes beyond the model's own writes. Returns (fatal, untracked
     leftovers). A tracked change, or any change to a protected/secret path, is
     fatal. An untracked leftover (a coverage file, say) is not work: the
@@ -409,6 +418,9 @@ def _side_effects(run, code: Path, expected: set[str],
         parts = Path(path).parts
         if any(p.casefold() in ignore_dirs or p.casefold() == LOCK_NAME for p in parts):
             continue
+        if status == "??" and ignored_untracked and path in ignored_untracked:
+            if not (safety.protected_by(path, repo_meta) or safety.secret_by(path)):
+                continue
         if status == "??" and not (safety.protected_by(path, repo_meta)
                                    or safety.secret_by(path)):
             leftovers.append(path)

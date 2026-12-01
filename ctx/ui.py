@@ -61,10 +61,10 @@ REPO_SAFETY_BOOLEANS = (
     "require_independent_reviewer",
 )
 REPO_SAFETY_TEXT = (
-    "checks", "checks_isolation", "checks_image", "checks_runtime", "trust_checks", "forge",
-    "executor", "executor_command",
+    "checks", "worktree_setup", "checks_isolation", "checks_image", "checks_runtime",
+    "trust_checks", "forge", "executor", "executor_command",
 )
-REPO_SAFETY_FIELDS = (*REPO_SAFETY_BOOLEANS, *REPO_SAFETY_TEXT, "protected_paths")
+REPO_SAFETY_FIELDS = (*REPO_SAFETY_BOOLEANS, *REPO_SAFETY_TEXT, "protected_paths", "checks_cache_volumes")
 PROJECT_STATUSES = ("active", "paused", "done")
 
 # What a shadow assemble needs. Unknown factories ask for a project.
@@ -634,6 +634,17 @@ def set_repo(root: Path, repo_id: str, payload: dict) -> dict:
             meta["protected_paths"] = items
         else:
             meta.pop("protected_paths", None)
+        changed = True
+    if "checks_cache_volumes" in payload:
+        from ctx import isolation
+        try:
+            parsed_cv = isolation.validate_cache_volumes(payload.get("checks_cache_volumes"))
+        except isolation.IsolationError as exc:
+            raise UiError(str(exc)) from exc
+        if parsed_cv:
+            meta["checks_cache_volumes"] = [f"{v}:{d}" for v, d in parsed_cv]
+        else:
+            meta.pop("checks_cache_volumes", None)
         changed = True
     if not changed:
         raise UiError("nothing to set")
