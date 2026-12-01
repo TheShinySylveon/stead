@@ -77,8 +77,19 @@ def _is_opted_in_doc(meta: dict, repo_id: str, project_id: str) -> bool:
     )
 
 
+def _check_dlp(label: str, text: str) -> None:
+    from ctx import safety
+    hits = safety.scan_secrets(text)
+    if hits:
+        rules = ", ".join(sorted({h["rule"] for h in hits}))
+        raise SteadPublishError(
+            f"refusing to publish {label} to .stead/: detected secret pattern ({rules})"
+        )
+
+
 def publish_stead_dir(root: Path, repo_ref: str, *,
-                      target_dir: Path | None = None) -> dict:
+                      target_dir: Path | None = None,
+                      dry_run: bool = False) -> dict:
     """Export a repo's opted-in public context into ``<code_path>/.stead/``."""
     found = objects.find(root, "repo", repo_ref)
     if found is None:
@@ -91,7 +102,8 @@ def publish_stead_dir(root: Path, repo_ref: str, *,
         raw_dest = Path(target_dir)
         if raw_dest.is_symlink():
             raise SteadPublishError(f"refusing to publish into symbolic link: {raw_dest}")
-        raw_dest.mkdir(parents=True, exist_ok=True)
+        if not dry_run:
+            raw_dest.mkdir(parents=True, exist_ok=True)
         dest = raw_dest.resolve()
     else:
         code = Path(repo_meta.get("code_path") or "")
@@ -102,15 +114,17 @@ def publish_stead_dir(root: Path, repo_ref: str, *,
         raw_dest = code_resolved / ".stead"
         if raw_dest.is_symlink():
             raise SteadPublishError(f"refusing to publish into symbolic link: {raw_dest}")
-        raw_dest.mkdir(parents=True, exist_ok=True)
+        if not dry_run:
+            raw_dest.mkdir(parents=True, exist_ok=True)
         dest = raw_dest.resolve()
         if not dest.is_relative_to(code_resolved):
             raise SteadPublishError(f".stead directory escapes repo checkout: {raw_dest}")
 
     specs_dir = dest / "specs"
     docs_dir = dest / "docs"
-    _ensure_safe_dir(specs_dir, dest)
-    _ensure_safe_dir(docs_dir, dest)
+    if not dry_run:
+        _ensure_safe_dir(specs_dir, dest)
+        _ensure_safe_dir(docs_dir, dest)
 
     # Load prior export manifest so removed/un-opted-in files are pruned safely.
     manifest_path = dest / MANIFEST_NAME
@@ -141,7 +155,10 @@ def publish_stead_dir(root: Path, repo_ref: str, *,
                 k: meta[k] for k in ("id", "type", "title", "kind", "number", "state", "url", "updated")
                 if k in meta
             }
-            _safe_write(out, frontmatter.dumps(pub_meta, body), dest)
+            payload_text = frontmatter.dumps(pub_meta, body)
+            _check_dlp(f"specs/{name}", payload_text)
+            if not dry_run:
+                _safe_write(out, payload_text, dest)
             exported_specs.append({
                 "id": str(meta.get("id") or path.stem),
                 "title": str(meta.get("title") or path.stem),
@@ -165,7 +182,10 @@ def publish_stead_dir(root: Path, repo_ref: str, *,
                 if k in meta
             }
             pub_meta["visibility"] = "public"
-            _safe_write(out, frontmatter.dumps(pub_meta, body), dest)
+            payload_text = frontmatter.dumps(pub_meta, body)
+            _check_dlp(f"docs/{name}", payload_text)
+            if not dry_run:
+                _safe_write(out, payload_text, dest)
             exported_docs.append({
                 "id": str(meta.get("id") or path.stem),
                 "title": str(meta.get("title") or path.stem),
@@ -183,7 +203,10 @@ def publish_stead_dir(root: Path, repo_ref: str, *,
             repo_md_lines.append(f"- {rk}: `{repo_meta[rk]}`")
     if repo_meta.get("notes"):
         repo_md_lines += ["", str(repo_meta["notes"]).strip()]
-    _safe_write(dest / "repo.md", "\n".join(repo_md_lines) + "\n", dest)
+    repo_md_text = "\n".join(repo_md_lines) + "\n"
+    _check_dlp("repo.md", repo_md_text)
+    if not dry_run:
+        _safe_write(dest / "repo.md", repo_md_text, dest)
 
     extra_exported: list[str] = ["repo.md"]
     for doc_path, dmeta, dbody in objects.iter_objects(root, "document"):
@@ -193,7 +216,10 @@ def publish_stead_dir(root: Path, repo_ref: str, *,
             continue
         if not _is_opted_in_doc(dmeta, repo_id, project_id):
             continue
-        _safe_write(dest / "glossary.md", dbody.strip() + "\n", dest)
+        glossary_text = dbody.strip() + "\n"
+        _check_dlp("glossary.md", glossary_text)
+        if not dry_run:
+            _safe_write(dest / "glossary.md", glossary_text, dest)
         extra_exported.append("glossary.md")
         break
 
@@ -203,9 +229,11 @@ def publish_stead_dir(root: Path, repo_ref: str, *,
         if str(ev.get("repo") or "").strip() == repo_id
     ]
     if pub_events:
-        _ensure_safe_dir(dest / "history", dest)
         ev_text = "\n".join(json.dumps(ev, ensure_ascii=False) for ev in pub_events) + "\n"
-        _safe_write(dest / "history" / "events.jsonl", ev_text, dest)
+        _check_dlp("history/events.jsonl", ev_text)
+        if not dry_run:
+            _ensure_safe_dir(dest / "history", dest)
+            _safe_write(dest / "history" / "events.jsonl", ev_text, dest)
         extra_exported.append("history/events.jsonl")
 
     current_managed = (
@@ -214,22 +242,23 @@ def publish_stead_dir(root: Path, repo_ref: str, *,
         | set(extra_exported)
     )
     _CLEANABLE_EXACT = {"repo.md", "glossary.md", "history/events.jsonl"}
-    for stale_rel in prior_files - current_managed:
-        if not stale_rel.startswith(("specs/", "docs/")) and stale_rel not in _CLEANABLE_EXACT:
-            continue
-        stale_path = dest / stale_rel
-        if stale_path.is_file() and not stale_path.is_symlink():
-            if stale_path.resolve().is_relative_to(dest):
-                try:
-                    stale_path.unlink()
-                except OSError:
-                    pass  # best-effort removal of previously exported file
+    if not dry_run:
+        for stale_rel in prior_files - current_managed:
+            if not stale_rel.startswith(("specs/", "docs/")) and stale_rel not in _CLEANABLE_EXACT:
+                continue
+            stale_path = dest / stale_rel
+            if stale_path.is_file() and not stale_path.is_symlink():
+                if stale_path.resolve().is_relative_to(dest):
+                    try:
+                        stale_path.unlink()
+                    except OSError:
+                        pass  # best-effort removal of previously exported file
 
-    _safe_write(
-        manifest_path,
-        json.dumps({"repo": repo_id, "files": sorted(current_managed)}, indent=2) + "\n",
-        dest,
-    )
+        _safe_write(
+            manifest_path,
+            json.dumps({"repo": repo_id, "files": sorted(current_managed)}, indent=2) + "\n",
+            dest,
+        )
 
     today = date.today().isoformat()
     index_lines = [
@@ -251,10 +280,12 @@ def publish_stead_dir(root: Path, repo_ref: str, *,
             index_lines.append(f"- [{item['title']}]({item['path']})")
     else:
         index_lines.append("- _(none)_")
-    _safe_write(dest / "README.md", "\n".join(index_lines) + "\n", dest)
+    if not dry_run:
+        _safe_write(dest / "README.md", "\n".join(index_lines) + "\n", dest)
 
     return {
-        "published": True,
+        "published": not dry_run,
+        "dry_run": bool(dry_run),
         "repo": repo_id,
         "dir": str(dest),
         "specs": len(exported_specs),

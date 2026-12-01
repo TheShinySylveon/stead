@@ -107,6 +107,10 @@ def run(root: Path) -> dict:
                 preflight = safety.check_isolation_preflight(meta)
                 for msg in preflight["issues"]:
                     warnings.append(_issue(relative, msg))
+                raw_code = str(meta.get("code_path") or "").strip()
+                if raw_code and Path(raw_code).is_dir():
+                    for msg in safety.runner_warnings(Path(raw_code), meta):
+                        warnings.append(_issue(relative, msg))
     return {"checked": checked, "errors": errors, "warnings": warnings}
 
 
