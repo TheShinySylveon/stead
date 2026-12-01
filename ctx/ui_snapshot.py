@@ -69,7 +69,8 @@ def _summary(root: Path, otype: str, path: Path, meta: dict) -> dict:
     }
     for key in ("status", "project", "repo", "kind", "url", "role", "state",
                 "ci", "review", "method", "number", "trigger", "reach",
-                "code_path", "default_branch", "drafted_from", "spec_sha", "checks_runtime", "forge",
+                "code_path", "default_branch", "drafted_from", "parent_spec",
+                "spec_sha", "checks_runtime", "forge",
                 "auto_publish", "require_tests", "slop_gate"):
         if meta.get(key) not in (None, ""):
             item[key] = meta[key]
@@ -330,10 +331,16 @@ def _flow_for(root: Path, meta: dict, body: str, drafts: dict,
     cid = str(meta.get("id") or "")
 
     def _with_readiness(flow: dict, target_meta: dict, target_body: str) -> dict:
+        from ctx import plan_paths
         flow["readiness"] = _readiness(
             root, flow["stage"], target_meta, target_body,
             shared=shared, model_cache=model_cache,
         )
+        deps = plan_paths.normalize_depends_on(target_meta.get("depends_on") or meta.get("depends_on"))
+        unmet = plan_paths.unmet_dependencies(root, {"depends_on": deps})
+        flow["depends_on"] = deps
+        flow["unmet_dependencies"] = unmet
+        flow["ready"] = not unmet
         return flow
 
     if meta.get("drafted_from"):

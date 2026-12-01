@@ -1081,7 +1081,7 @@ def watch_specs(root: Path, *, build: bool = False, publish: bool = False,
     import concurrent.futures
     import queue
     import threading
-    from ctx import safety
+    from ctx import plan_paths, safety
     from ctx.autonomy import effective, factory_defaults
     if safety.stopped(root):
         return {"ran": [], "skipped": [], "stopped": True,
@@ -1092,8 +1092,9 @@ def watch_specs(root: Path, *, build: bool = False, publish: bool = False,
     built = _builds_today(root) if build and budget else 0
     ran: list[dict] = []
     skipped: list[dict] = []
-    # Collect eligible build jobs grouped by repo when running with >1 worker.
-    build_queues: dict[str, list[tuple[dict, dict]]] = {}
+    # Collect eligible build jobs grouped by repo + planned-file overlap when workers > 1.
+    eligible_items: list[tuple[dict, dict, set[str]]] = []
+    overlap_serialized = 0
     for _path, meta, body in objects.iter_objects(root, "contribution"):
         if safety.stopped(root):
             break
@@ -1112,10 +1113,18 @@ def watch_specs(root: Path, *, build: bool = False, publish: bool = False,
         policy = effective(root, repo[1])
         if policy["trigger"] != "watch":
             continue
+        plan_text = spec_plan(body)
         description, criteria = split_spec(body)
-        flags = spec_flags(description, criteria, plan=spec_plan(body))
+        flags = spec_flags(description, criteria, plan=plan_text)
         if flags:
             skipped.append({"id": meta.get("id"), "reason": ", ".join(flags)})
+            continue
+        unmet = plan_paths.unmet_dependencies(root, meta)
+        if unmet:
+            skipped.append({
+                "id": meta.get("id"),
+                "reason": "blocked by dependency: " + ", ".join(unmet),
+            })
             continue
         if build:
             from ctx import spec as spec_approval
@@ -1148,8 +1157,8 @@ def watch_specs(root: Path, *, build: bool = False, publish: bool = False,
                     skipped.append({"id": meta.get("id"), "reason": reason})
                     continue
             if worker_count > 1:
-                # Per-worktree locking allows independent specs in the same repo to build concurrently.
-                build_queues.setdefault(str(meta.get("id") or ""), []).append((meta, policy))
+                planned = plan_paths.extract_planned_paths(plan_text, body)
+                eligible_items.append((meta, policy, planned))
                 continue
             from ctx.agent import BuildError, build as build_spec
             from ctx.models import ModelError
@@ -1191,7 +1200,8 @@ def watch_specs(root: Path, *, build: bool = False, publish: bool = False,
             "ceiling": info.get("ceiling"),
             "remote": info.get("remote"),
         })
-    if build and worker_count > 1 and build_queues:
+    if build and worker_count > 1 and eligible_items:
+        queues_list, overlap_serialized = plan_paths.group_non_overlapping_queues(eligible_items)
         from ctx.agent import BuildError, build as build_spec
         from ctx.models import ModelError
         lock = threading.Lock()
@@ -1244,7 +1254,12 @@ def watch_specs(root: Path, *, build: bool = False, publish: bool = False,
                     })
 
         with concurrent.futures.ThreadPoolExecutor(max_workers=worker_count) as pool:
-            futs = [pool.submit(_run_repo_queue, items) for items in build_queues.values()]
+            futs = [pool.submit(_run_repo_queue, items) for items in queues_list]
             for fut in concurrent.futures.as_completed(futs):
                 fut.result()
-    return {"ran": ran, "skipped": skipped, "workers": worker_count}
+    return {
+        "ran": ran,
+        "skipped": skipped,
+        "workers": worker_count,
+        "overlap_serialized": overlap_serialized,
+    }

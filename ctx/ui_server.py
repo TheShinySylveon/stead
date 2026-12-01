@@ -146,6 +146,7 @@ ADMIN_ONLY_PATHS = frozenset({
     "/api/spec/draft-all",
     "/api/spec/approve",
     "/api/spec/reject",
+    "/api/spec/split",
     "/api/spec/acceptance",
     "/api/build",
     "/api/build/lock/remove",

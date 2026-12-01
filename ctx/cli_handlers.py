@@ -92,11 +92,13 @@ def _handle_contribution(args, root: Path) -> int:
                                     args.method)
     if args.sub == "list":
         return _cli().cmd_contribution_list(root, args.repo, args.kind, args.role, args.state,
-                                            json=bool(args.json), count=bool(args.count))
+                                            json=bool(args.json), count=bool(args.count),
+                                            ready=bool(getattr(args, "ready", False)))
     if args.sub == "set":
         return cmd_contribution_set(root, args.id, args.state, args.ci,
                                     args.review, args.role, args.method,
-                                    acceptance=args.acceptance)
+                                    acceptance=args.acceptance,
+                                    depends_on=getattr(args, "depends_on", None))
     if args.sub == "file":
         from ctx.issue_file import IssueFileError, file_issue
         try:
@@ -556,6 +558,25 @@ def _handle_spec(args, root: Path) -> int:
             return 0
         print(f"rejected {rejected['contribution']}")
         print(f"dead-end memory -> {rejected['path']} ({rejected['document_id']})")
+        return 0
+    if args.sub == "split":
+        from ctx.spec_split import split_spec_into_slices
+        try:
+            res = split_spec_into_slices(
+                root,
+                args.contribution,
+                max_slices=args.max_slices,
+                deterministic=bool(args.deterministic),
+            )
+        except ValueError as exc:
+            raise SystemExit(str(exc)) from exc
+        if getattr(args, "json", False):
+            print(json.dumps(res, indent=2))
+            return 0
+        print(f"split {res['parent']} into {len(res['slices'])} slice(s):")
+        for item in res["slices"]:
+            deps = f" (depends_on: {', '.join(item['depends_on'])})" if item.get("depends_on") else ""
+            print(f"  - {item['id']}: {item['title']}{deps}")
         return 0
     if args.sub == "approve":
         from ctx.spec import SpecError, approve, source_changed_note

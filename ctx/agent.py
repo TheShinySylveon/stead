@@ -744,6 +744,7 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
         failures = 0
         no_test = 0
         slop_hits = 0
+        diff_cap_hits = 0
         nudged: set[int] = set()
         read_counts: dict[str, int] = {}
         search_counts: dict[str, int] = {}
@@ -894,6 +895,17 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
                 _git(run, code, ["add", "--", rel_p])
             for rel_p in exec_deleted:
                 _git(run, code, ["rm", "-f", "--", rel_p])
+            try:
+                diff_cap = max(0, int(repo_meta.get("max_diff_lines") or 0))
+            except (TypeError, ValueError):
+                diff_cap = 0
+            if diff_cap > 0 and not ghost:
+                diff_lines = _working_diff_line_count(run, code, commit_base, {p: "" for p in exec_changed})
+                if diff_lines > diff_cap:
+                    raise BuildError(
+                        f"diff size ({diff_lines} lines) exceeds repo max_diff_lines ({diff_cap})",
+                        reason="gate",
+                    )
             staged_changed, staged_deleted = _staged_changes(run, code)
             commit_msg = f"stead: {spec.get('title') or contribution_ref} (cli executor)"
             _git(run, code, ["commit", "-m", commit_msg])
@@ -1333,6 +1345,25 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
                             "are deterministic patterns that almost never belong "
                             "in committed code. Fix them (or, if truly intentional, "
                             "say so in your summary and finish again):\n" + lines)
+                        continue
+                try:
+                    diff_cap = max(0, int(repo_meta.get("max_diff_lines") or 0))
+                except (TypeError, ValueError):
+                    diff_cap = 0
+                if diff_cap > 0 and not ghost:
+                    diff_lines = _working_diff_line_count(run, code, commit_base, files)
+                    if diff_lines > diff_cap:
+                        diff_cap_hits += 1
+                        if diff_cap_hits > repair_rounds:
+                            raise BuildError(
+                                f"diff size ({diff_lines} lines) exceeds repo max_diff_lines ({diff_cap})",
+                                reason="gate",
+                            )
+                        transcript.append(
+                            f"Your diff size ({diff_lines} lines) exceeds the repo max_diff_lines cap "
+                            f"({diff_cap} lines). Reduce your diff below the cap (revert unnecessary "
+                            "edits or keep changes minimal) and finish again."
+                        )
                         continue
                 if checks and not ghost:
                     # (b) Fail-before: the new test must fail against the base
@@ -1866,6 +1897,36 @@ def _wait_for_checks(code: Path, number, minutes: int) -> None:
         if remaining <= 0:
             raise BuildError("timed out waiting for PR checks")
         time.sleep(min(15, remaining))
+
+
+def _working_diff_line_count(run, code: Path, base_ref: str, files: dict[str, str]) -> int:
+    """Count added + removed lines in the working tree against ``base_ref``."""
+    total = 0
+    try:
+        raw = _git(run, code, ["diff", "--numstat", base_ref])
+    except BuildError:
+        raw = ""
+    for line in (raw or "").splitlines():
+        parts = line.split("\t")
+        if len(parts) < 2:
+            continue
+        for cell in parts[:2]:
+            if cell.isdigit():
+                total += int(cell)
+    try:
+        base_files = set(
+            _git(run, code, ["-c", "core.quotePath=false",
+                             "ls-tree", "-r", "--name-only", base_ref]).splitlines()
+        )
+    except BuildError:
+        base_files = set()
+    for rel in files:
+        if rel in base_files:
+            continue
+        target = code / rel
+        if target.is_file():
+            total += len(target.read_text(encoding="utf-8", errors="replace").splitlines())
+    return total
 
 
 def _diff_line_count(run, code: Path, base_ref: str, head_ref: str = "HEAD") -> int:

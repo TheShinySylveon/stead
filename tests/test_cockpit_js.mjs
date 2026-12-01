@@ -1695,3 +1695,63 @@ test("76. renderSettings maintenance renders Anti-Slop Rules card, #add-slop-rul
   assert.equal(ctx.state.slopCheckResult.hard_count, 1);
   assert.match(ctx.renderSettings(), /no-exec/);
 });
+
+test("77. Phase 21B: pipeline Blocked by chip, max_diff_lines in repoSafetyFields, depends_on field, and data-spec-split", async () => {
+  const ctx = loadCockpit();
+  ctx.state.snap = makeBaseSnap({
+    repos: [{ id: "repo-org-stead", title: "Stead", kind: "own", status: "active", factory_reach: "shadow", max_diff_lines: "250" }],
+    pipeline: [
+      {
+        id: "c-slice-2",
+        act_id: "c-slice-2",
+        title: "Slice 2",
+        kind: "issue",
+        number: 0,
+        repo: "repo-org-stead",
+        stage: "drafted",
+        updated: "2026-12-01",
+        depends_on: ["c-slice-1"],
+        unmet_dependencies: ["c-slice-1"],
+        ready: false,
+        actions: [{ key: "approve", label: "Approve spec", tone: "primary" }],
+      },
+    ],
+  });
+
+  // 1. Blocked by chip on pipeline card
+  const pipelineHtml = ctx.renderRepos();
+  assert.match(pipelineHtml, /Blocked by c-slice-1/);
+
+  // 2. max_diff_lines in repoSafetyFields
+  const safetyHtml = ctx.repoSafetyFields(ctx.state.snap.repos[0]);
+  assert.match(safetyHtml, /data-field="max_diff_lines"/);
+  assert.match(safetyHtml, /value="250"/);
+
+  // 3. contributionDetail renders Depends on input and Split into slices button
+  const detailHtml = ctx.contributionDetail({
+    id: "c-big",
+    body: "# Big\n\nBody text",
+    meta: { kind: "issue", repo: "repo-org-stead", depends_on: ["c-slice-1"] },
+    flow: { stage: "drafted", act_id: "c-big", unmet_dependencies: ["c-slice-1"], actions: [{ key: "approve", label: "Approve", tone: "primary" }] },
+    spec_summary: { criteria_count: 10, gate_warnings: ["large-spec"], approved: false, stale_approval: false },
+  }, "Big", "c-big");
+  assert.match(detailHtml, /data-field="depends_on"/);
+  assert.match(detailHtml, /value="c-slice-1"/);
+  assert.match(detailHtml, /data-spec-split="c-big"/);
+  assert.match(detailHtml, /Split into slices/);
+
+  // 4. Clicking data-spec-split posts to /api/spec/split
+  const calls = [];
+  ctx.promptDialog = async () => "3";
+  ctx.api = async (url, opts) => {
+    calls.push([url, JSON.parse(opts.body)]);
+    return { ok: true, parent: "c-big", slices: [{ id: "c-big-slice-1" }, { id: "c-big-slice-2" }, { id: "c-big-slice-3" }] };
+  };
+  ctx.load = async () => {};
+  const splitBtn = makeMockEl({
+    dataset: { specSplit: "c-big", title: "Big" },
+    closest: (s) => (s === "[data-spec-split]" ? splitBtn : null),
+  });
+  assert.equal(await ctx.handlePipelineClick({ target: splitBtn }), true);
+  assert.deepEqual(plain(calls[0]), ["/api/spec/split", { contribution: "c-big", max_slices: 3 }]);
+});

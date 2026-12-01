@@ -226,9 +226,12 @@ def cmd_contribution_add(root: Path, title: str, repo: str, kind: str, number: i
 def cmd_contribution_set(root: Path, contrib_id: str, state: str | None = None,
                          ci: str | None = None, review: str | None = None,
                          role: str | None = None, method: str | None = None,
-                         acceptance: str | None = None) -> int:
+                         acceptance: str | None = None,
+                         depends_on: str | list[str] | None = None) -> int:
+    from ctx import plan_paths
+
     db.require_db(root)
-    updates = {}
+    updates: dict = {}
     for label, value, allowed in (("state", state, CONTRIB_STATES),
                                   ("ci", ci, CONTRIB_CI),
                                   ("review", review, CONTRIB_REVIEW),
@@ -240,16 +243,31 @@ def cmd_contribution_set(root: Path, contrib_id: str, state: str | None = None,
             updates[label] = value
     if acceptance is not None:
         updates["acceptance"] = acceptance.strip()
+    if depends_on is not None:
+        updates["depends_on"] = plan_paths.normalize_depends_on(depends_on)
     if not updates:
         raise SystemExit("nothing to set — pass at least one of "
-                         "--state/--ci/--review/--role/--method/--acceptance")
+                         "--state/--ci/--review/--role/--method/--acceptance/--depends-on")
     found = objects.find(root, "contribution", contrib_id)
     if found is None:
         raise SystemExit(f"contribution not found: {contrib_id!r}")
     path, meta, body = found
+    if "depends_on" in updates:
+        cid = str(meta.get("id") or path.stem)
+        edges: dict[str, list[str]] = {}
+        for _op, ometa, _obody in objects.iter_objects(root, "contribution"):
+            oid = str(ometa.get("id") or "")
+            if oid:
+                edges[oid] = plan_paths.normalize_depends_on(ometa.get("depends_on"))
+        edges[cid] = list(updates["depends_on"])
+        cycle = plan_paths.detect_dependency_cycle(edges)
+        if cycle is not None:
+            raise SystemExit(f"dependency cycle in depends_on: {' -> '.join(cycle)}")
     for k, v in updates.items():
         if k == "acceptance" and v == "":
             meta.pop("acceptance", None)
+        elif k == "depends_on" and not v:
+            meta.pop("depends_on", None)
         else:
             meta[k] = v
     meta["updated"] = date.today().isoformat()
@@ -263,7 +281,10 @@ def cmd_contribution_set(root: Path, contrib_id: str, state: str | None = None,
         conn.commit()
     finally:
         conn.close()
-    changed = ", ".join(f"{k}={v}" for k, v in updates.items())
+    changed = ", ".join(
+        f"{k}={','.join(v) if isinstance(v, list) else v}"
+        for k, v in updates.items()
+    )
     print(f"{meta['id']} -> {changed} (file + index updated)")
     return 0
 

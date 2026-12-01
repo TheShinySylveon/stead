@@ -118,7 +118,10 @@ def cmd_repo_list(root: Path, kind: str | None = None, json: bool = False) -> in
 
 def cmd_contribution_list(root: Path, repo: str | None = None, kind: str | None = None,
                           role: str | None = None, state: str | None = None,
-                          json: bool = False, count: bool = False) -> int:
+                          json: bool = False, count: bool = False,
+                          ready: bool = False) -> int:
+    from ctx import plan_paths
+
     db.require_db(root)
     query = "SELECT id, repo, kind, number, role, state, ci, title FROM contributions"
     clauses, params = [], []
@@ -132,7 +135,7 @@ def cmd_contribution_list(root: Path, repo: str | None = None, kind: str | None 
             params.append(value)
     if clauses:
         query += " WHERE " + " AND ".join(clauses)
-    if count:
+    if count and not ready:
         count_query = "SELECT COUNT(*) AS n FROM contributions"
         if clauses:
             count_query += " WHERE " + " AND ".join(clauses)
@@ -153,6 +156,21 @@ def cmd_contribution_list(root: Path, repo: str | None = None, kind: str | None 
         rows = conn.execute(query, params).fetchall()
     finally:
         conn.close()
+    if ready:
+        filtered = []
+        for r in rows:
+            found_c = objects.find(root, "contribution", r["id"])
+            if found_c is None or plan_paths.is_ready_spec(root, found_c[1]):
+                filtered.append(r)
+        rows = filtered
+    if count:
+        n = len(rows)
+        if json:
+            import json as _json
+            print(_json.dumps(n))
+        else:
+            print(n)
+        return 0
     if not rows:
         if json:
             print("[]")
@@ -527,6 +545,8 @@ def build_parser() -> argparse.ArgumentParser:
     cl.add_argument("--json", action="store_true", help="machine-readable list")
     cl.add_argument("--count", action="store_true",
                     help="print only the number of matching contributions")
+    cl.add_argument("--ready", action="store_true",
+                    help="only show contributions whose depends_on dependencies are all merged")
     cs = contrib.add_parser("set", help="update contribution fields (file + index)")
     cs.add_argument("id")
     cs.add_argument("--state", choices=CONTRIB_STATES)
@@ -535,6 +555,8 @@ def build_parser() -> argparse.ArgumentParser:
     cs.add_argument("--role", choices=CONTRIB_ROLES)
     cs.add_argument("--method", choices=CONTRIB_METHODS)
     cs.add_argument("--acceptance", help="per-spec acceptance check command (blank clears)")
+    cs.add_argument("--depends-on", dest="depends_on", default=None,
+                    help="comma-separated dependency contribution IDs (empty or 'none' clears)")
     cf = contrib.add_parser("file", help="file a local-only issue upstream on GitHub (opt-in per repo)")
     cf.add_argument("--contribution", required=True)
     cf.add_argument("--label", action="append", default=[], help="optional GitHub label(s)")
@@ -850,6 +872,13 @@ def build_parser() -> argparse.ArgumentParser:
     spr.add_argument("--contribution", required=True)
     spr.add_argument("--reason", required=True, help="why this spec/approach was rejected")
     spr.add_argument("--json", action="store_true", help="emit machine-readable JSON")
+    sps = sp.add_parser("split", help="split a large feature spec into dependency-linked slice specs")
+    sps.add_argument("--contribution", required=True)
+    sps.add_argument("--max-slices", type=int, default=4,
+                     help="maximum number of child slices to create (2..6, default 4)")
+    sps.add_argument("--deterministic", action="store_true",
+                     help="use deterministic vertical slicer without calling a model")
+    sps.add_argument("--json", action="store_true", help="emit machine-readable JSON")
 
     sy = sub.add_parser("sync", help="sync external context or git-sync local context").add_subparsers(dest="sub", required=True)
     sg = sy.add_parser("github", help="cache your GitHub PRs/reviews/issues via gh (READ-ONLY)")

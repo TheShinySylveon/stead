@@ -75,7 +75,7 @@ def _load_markdown_graph(root: Path) -> tuple[dict[str, dict], list[tuple[str, s
                 "visibility": str(meta.get("visibility") or ("public" if otype in ("repo", "contribution") else "private")),
                 "path": rel,
             }
-            for rel_type in ("project", "repo", "contribution", "related", "drafted_from"):
+            for rel_type in ("project", "repo", "contribution", "related", "drafted_from", "superseded_by", "depends_on", "parent_spec"):
                 val = meta.get(rel_type)
                 targets = val if isinstance(val, list) else ([val] if val else [])
                 for dst in targets:

@@ -118,6 +118,7 @@ function repoSafetyFields(repo) {
     ${select("trust_checks", "Trust host checks for merge", ["off", "host"], repo.trust_checks || "off")}
     ${select("executor", "Build executor", ["builtin", "cli"], repo.executor || "builtin")}
     ${input("executor_command", "Executor CLI command (e.g. codex exec --prompt-file {prompt_file})")}
+    ${field("Max diff lines (0 = off)", `<input type="number" min="0" step="1" data-set-repo-text data-id="${id}" data-field="max_diff_lines" value="${esc(repo.max_diff_lines ?? "")}" placeholder="0">`)}
     ${toggle("allow_comment", "Allow issue comments")}
     ${toggle("allow_issue_file", "Allow filing issues upstream")}
     ${toggle("allow_test_edits", "Allow test edits")}
@@ -243,6 +244,10 @@ function renderRepos() {
       readinessHtml = `<div class="readiness-line" data-readiness-hint>${chip("Not ready", "doing")}<span class="meta">${esc(r.hint)}</span>${fixBtn}</div>`;
     }
     const ciTone = c.ci === "pass" ? "pass" : c.ci === "fail" ? "fail" : "";
+    const unmetDeps = Array.isArray(c.unmet_dependencies) ? c.unmet_dependencies : [];
+    const blockedChip = unmetDeps.length
+      ? chip("Blocked by " + unmetDeps.join(", "), "fail")
+      : "";
     const unresolved = Number(c.unresolved_comments || 0);
     const unresolvedBadge = unresolved > 0
       ? `<span class="chip fail" data-unresolved-comments="${esc(unresolved)}">${esc(unresolved)} ${unresolved === 1 ? "comment" : "comments"}</span>`
@@ -264,7 +269,7 @@ function renderRepos() {
           <strong>${esc(c.title)}</strong>
           <span class="meta" style="display:block">${esc(c.kind)} #${esc(c.number)} · ${esc(repoName(c.repo))} · ${esc(ago(c.updated))}</span>
         </span>
-        <span class="chips">${c.ci && c.ci !== "none" ? chip("ci " + c.ci, ciTone) : ""}${c.review && c.review !== "none" ? chip(c.review, "review") : ""}${unresolvedBadge}</span>
+        <span class="chips">${blockedChip}${c.ci && c.ci !== "none" ? chip("ci " + c.ci, ciTone) : ""}${c.review && c.review !== "none" ? chip(c.review, "review") : ""}${unresolvedBadge}</span>
         <span class="chev" aria-hidden="true"></span>
       </button>
       ${flowTrack(c)}
@@ -395,6 +400,9 @@ function contributionDetail(data, title, id) {
     ? `<button type="button" class="quiet" data-test-quality="${esc(actId)}">Test quality</button>` : "";
   const redraft = metaFields.kind === "issue" && stage && !done
     ? `<button type="button" class="quiet" data-action="redraft" data-id="${esc(sourceId)}" data-title="${esc(title)}">Redraft</button>` : "";
+  const hasLargeSpec = Boolean(ss && Array.isArray(ss.gate_warnings) && ss.gate_warnings.includes("large-spec"));
+  const splitSpecBtn = metaFields.kind === "issue" && !done && !isViewer()
+    ? `<button type="button" class="${hasLargeSpec ? "primary" : "quiet"}" data-spec-split="${esc(actId)}" data-title="${esc(title)}">Split into slices</button>` : "";
   const rejectSpec = metaFields.kind === "issue" && !done && !isViewer()
     ? `<button type="button" class="danger" data-spec-reject="${esc(targetId)}" data-title="${esc(title)}">Reject &amp; remember dead-end</button>` : "";
   const fileUpstream = metaFields.kind === "issue" && !metaFields.url
@@ -413,6 +421,13 @@ function contributionDetail(data, title, id) {
   const ceiling = repoCeiling(repoId);
   const failureHtml = failureRecoveryBanner(flow.last_failure || data.last_failure, actId, repoId, title);
   const choices = state.snap.choices || {};
+  const dependsVal = Array.isArray(metaFields.depends_on)
+    ? metaFields.depends_on.join(", ")
+    : (metaFields.depends_on || "");
+  const flowBlocked = Array.isArray(flow.unmet_dependencies) ? flow.unmet_dependencies : [];
+  const blockedDetailChip = flowBlocked.length
+    ? chip("Blocked by " + flowBlocked.join(", "), "fail")
+    : "";
   const contribFields = `
     <details style="margin-top:10px">
       <summary class="meta">Fields</summary>
@@ -422,6 +437,9 @@ function contributionDetail(data, title, id) {
         <label class="meta">Review <select data-set-contrib data-id="${esc(targetId)}" data-field="review">${options(choices.contrib_review || ["none", "requested", "approved", "changes"], metaFields.review || "none")}</select></label>
         <label class="meta">Role <select data-set-contrib data-id="${esc(targetId)}" data-field="role">${options(choices.contrib_role || ["author", "assignee", "reviewer"], metaFields.role || "author")}</select></label>
         <label class="meta">Method <select data-set-contrib data-id="${esc(targetId)}" data-field="method">${options(choices.method || ["spec-kit", "builtin"], metaFields.method || "spec-kit")}</select></label>
+      </div>
+      <div class="inline fields" style="margin-top:8px;margin-bottom:0">
+        ${field("Depends on <span class=\"meta\">comma-separated IDs</span>", `<input type="text" data-set-contrib data-id="${esc(targetId)}" data-field="depends_on" value="${esc(dependsVal)}" placeholder="contribution-..." style="min-width:260px">`)}
       </div>
       ${state.snap.shared_server ? "" : `<div class="inline fields" style="margin-top:8px;margin-bottom:0">
         ${field("Acceptance command <span class=\"meta\">optional</span>", `<input type="text" data-set-contrib data-id="${esc(targetId)}" data-field="acceptance" value="${esc(metaFields.acceptance || "")}" placeholder="e.g. python -m unittest tests.test_feature" style="min-width:260px">`)}
@@ -467,6 +485,7 @@ function contributionDetail(data, title, id) {
       <div class="panel" style="padding:12px 14px;margin-top:12px">
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
           ${chip(flow.stage_label || "Ready to draft", done ? "done" : "doing")}
+          ${blockedDetailChip}
           ${proofChip}
           ${primary}
           ${includeProofCtl}
@@ -475,6 +494,7 @@ function contributionDetail(data, title, id) {
           ${testQuality}
           ${review}
           ${redraft}
+          ${splitSpecBtn}
           ${rejectSpec}
           ${fileUpstream}
         </div>

@@ -65,7 +65,8 @@ REPO_SAFETY_TEXT = (
     "checks", "worktree_setup", "checks_isolation", "checks_image", "checks_runtime",
     "trust_checks", "forge", "executor", "executor_command",
 )
-REPO_SAFETY_FIELDS = (*REPO_SAFETY_BOOLEANS, *REPO_SAFETY_TEXT, "protected_paths", "checks_cache_volumes")
+REPO_SAFETY_NUMBERS = ("max_diff_lines",)
+REPO_SAFETY_FIELDS = (*REPO_SAFETY_BOOLEANS, *REPO_SAFETY_TEXT, *REPO_SAFETY_NUMBERS, "protected_paths", "checks_cache_volumes")
 PROJECT_STATUSES = ("active", "paused", "done")
 
 # What a shadow assemble needs. Unknown factories ask for a project.
@@ -625,6 +626,17 @@ def set_repo(root: Path, repo_id: str, payload: dict) -> dict:
             else:
                 meta.pop(text_field, None)
             changed = True
+    if "max_diff_lines" in payload:
+        from ctx import autonomy
+        try:
+            parsed_mdl = autonomy.validate_max_diff_lines(payload.get("max_diff_lines"))
+        except autonomy.AutonomyError as exc:
+            raise UiError(str(exc)) from exc
+        if parsed_mdl is not None:
+            meta["max_diff_lines"] = str(parsed_mdl)
+        else:
+            meta.pop("max_diff_lines", None)
+        changed = True
     if "protected_paths" in payload:
         raw_pp = payload.get("protected_paths")
         if isinstance(raw_pp, list):
@@ -1319,7 +1331,8 @@ def set_contribution(root: Path, payload: dict) -> dict:
     fields = ("state", "ci", "review", "role", "method")
     updates = {key: payload[key] for key in fields if payload.get(key)}
     has_acceptance = "acceptance" in payload
-    if not updates and not has_acceptance:
+    has_depends_on = "depends_on" in payload
+    if not updates and not has_acceptance and not has_depends_on:
         raise UiError("nothing to set")
     if shared_server(root) and ("role" in updates or has_acceptance):
         raise UiError(
@@ -1328,7 +1341,8 @@ def set_contribution(root: Path, payload: dict) -> dict:
     _call(commands.cmd_contribution_set, root, ref,
           updates.get("state"), updates.get("ci"), updates.get("review"),
           updates.get("role"), updates.get("method"),
-          acceptance=str(payload["acceptance"]) if has_acceptance else None)
+          acceptance=str(payload["acceptance"]) if has_acceptance else None,
+          depends_on=payload["depends_on"] if has_depends_on else None)
     return {"ok": True}
 
 

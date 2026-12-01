@@ -13,7 +13,7 @@ from pathlib import Path
 import re
 import sqlite3
 
-from ctx import frontmatter
+from ctx import frontmatter, plan_paths
 from ctx.objects import TYPE_DIRS
 
 REQUIRED = ("id", "type", "title", "created", "updated")
@@ -34,6 +34,8 @@ def run(root: Path, *, drift: bool = False, repo: str | None = None) -> dict:
     ids: dict[str, Path] = {}
     known: dict[str, Path] = {}
     id_cache: dict[str, set[str]] = {}
+    contrib_edges: dict[str, list[str]] = {}
+    contrib_paths: dict[str, str] = {}
     checked = 0
     for otype, folder_name in TYPE_DIRS.items():
         folder = root / "context" / folder_name
@@ -104,6 +106,20 @@ def run(root: Path, *, drift: bool = False, repo: str | None = None) -> dict:
                     elif spec_sha != _body_hash(body, str(meta.get("acceptance") or "")):
                         warnings.append(_issue(
                             relative, "body changed (spec_sha mismatch)", otype, identifier))
+                deps = plan_paths.normalize_depends_on(meta.get("depends_on"))
+                if deps:
+                    known_contribs = id_cache.setdefault("contribution", _all_ids(root, "contribution"))
+                    for dep_id in deps:
+                        if dep_id not in known_contribs:
+                            errors.append(_issue(
+                                relative,
+                                f"depends_on points at missing contribution {dep_id!r}",
+                                otype,
+                                identifier,
+                            ))
+                    if identifier:
+                        contrib_edges[identifier] = deps
+                        contrib_paths[identifier] = relative
             if otype == "repo":
                 from ctx import safety
                 preflight = safety.check_isolation_preflight(meta)
@@ -113,6 +129,24 @@ def run(root: Path, *, drift: bool = False, repo: str | None = None) -> dict:
                 if raw_code and Path(raw_code).is_dir():
                     for msg in safety.runner_warnings(Path(raw_code), meta):
                         warnings.append(_issue(relative, msg, otype, identifier))
+    remaining_edges = {k: list(v) for k, v in contrib_edges.items()}
+    while remaining_edges:
+        cycle = plan_paths.detect_dependency_cycle(remaining_edges)
+        if cycle is None:
+            break
+        anchor = cycle[0]
+        errors.append(_issue(
+            contrib_paths.get(anchor, "context/contributions"),
+            f"dependency cycle in depends_on: {' -> '.join(cycle)}",
+            "contribution",
+            anchor,
+        ))
+        cycle_nodes = set(cycle)
+        remaining_edges = {
+            k: [d for d in v if d not in cycle_nodes]
+            for k, v in remaining_edges.items()
+            if k not in cycle_nodes
+        }
     report: dict = {"checked": checked, "errors": errors, "warnings": warnings}
     if drift:
         from ctx import drift as drift_mod

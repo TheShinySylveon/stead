@@ -415,6 +415,46 @@ async function handlePipelineClick(event) {
     }
     return true;
   }
+  const splitSpecBtn = event.target.closest("[data-spec-split]");
+  if (splitSpecBtn) {
+    const cid = splitSpecBtn.dataset.specSplit;
+    const title = splitSpecBtn.dataset.title || cid;
+    const rawMax = await promptDialog({
+      title: "Split spec into slices",
+      message: `Split "${title}" into sequential dependency-linked slices (2-6).`,
+      value: "4",
+      confirmLabel: "Split into slices",
+    });
+    if (rawMax === null) return true;
+    const maxSlices = Number(String(rawMax || "4").trim());
+    if (!Number.isInteger(maxSlices) || maxSlices < 2 || maxSlices > 6) {
+      toast("Max slices must be an integer from 2 to 6");
+      return true;
+    }
+    try {
+      splitSpecBtn.disabled = true;
+      const res = await api("/api/spec/split", {
+        method: "POST",
+        body: JSON.stringify({contribution: cid, max_slices: maxSlices}),
+      });
+      const count = Array.isArray(res.slices) ? res.slices.length : 0;
+      state.results[cid] = {
+        ok: true,
+        text: `Split into ${count} slice(s): ` + (res.slices || []).map(s => s.id).join(", "),
+      };
+      toast(`Split into ${count} slices`);
+      await load();
+      const reader = document.getElementById("reader");
+      if (reader && reader.open && state.readerObj && state.readerObj.type === "contribution") {
+        await openReader("contribution", cid);
+      }
+    } catch (err) {
+      toast(err.message);
+    } finally {
+      splitSpecBtn.disabled = false;
+    }
+    return true;
+  }
   const approveBuild = event.target.closest("[data-approve-and-build]");
   if (approveBuild) {
     const id = approveBuild.dataset.approveAndBuild;

@@ -956,6 +956,26 @@ def _post_spec_reject(ctx: RequestContext) -> dict:
         ctx.root, p.get("contribution") or "", p.get("reason") or "")
 
 
+def _post_spec_split(ctx: RequestContext) -> dict:
+    ui = _ui()
+    p = ctx.payload
+    contribution = str(p.get("contribution") or "").strip()
+    if not contribution:
+        raise ui.UiError("contribution is required")
+    max_slices = ui._opt_int(p, "max_slices")
+    deterministic = bool(p.get("deterministic"))
+    from ctx.spec_split import split_spec_into_slices
+    try:
+        return split_spec_into_slices(
+            ctx.root,
+            contribution,
+            max_slices=max_slices if max_slices is not None else 4,
+            deterministic=deterministic,
+        )
+    except ValueError as exc:
+        raise ui.UiError(str(exc)) from exc
+
+
 def _post_spec_draft(ctx: RequestContext) -> dict:
     p = ctx.payload
     return _ui().draft_spec_task(ctx.root, p.get("contribution") or "", bool(p.get("redraft")), ctx.tasks)
@@ -1510,6 +1530,7 @@ POST_ROUTES: dict[str, Callable[[RequestContext], dict]] = {
     "/api/task/cancel": _post_task_cancel,
     "/api/spec/approve": _post_spec_approve,
     "/api/spec/reject": _post_spec_reject,
+    "/api/spec/split": _post_spec_split,
     "/api/spec/acceptance": _post_spec_acceptance,
     "/api/spec/draft": _post_spec_draft,
     "/api/spec/draft-all": _post_spec_draft_all,

@@ -90,6 +90,7 @@ async function handleChange(event) {
       const labels = {
         code_path: "Code path", default_branch: "Default branch", url: "Repo URL",
         notes: "Notes", worktree_setup: "Worktree setup", checks_cache_volumes: "Cache volumes",
+        max_diff_lines: "Max diff lines",
       };
       toast((labels[repo.dataset.field] || "Repo") + " saved");
       await load();
