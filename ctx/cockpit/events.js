@@ -15,6 +15,8 @@ function buildPayloadFrom(el, id, overrides = {}) {
     // 0 means "off" for tokens/cost and must reach the server; only an empty field is omitted.
     const mt = opt("max_tokens"); if (mt !== undefined) payload.max_tokens = mt;
     const mc = opt("max_cost"); if (mc !== undefined) payload.max_cost = mc;
+    const reachEl = detail.querySelector('[data-build-options] [name="reach"]');
+    if (reachEl && reachEl.value) payload.reach = reachEl.value;
     if (chk("resume")) payload.resume = true;
     if (chk("retry")) payload.retry = true;
     if (chk("wait")) payload.wait = true;
@@ -567,11 +569,9 @@ document.body.addEventListener("click", async (event) => {
     }))) return;
     try {
       approveBuild.disabled = true;
-      const approved = await api("/api/spec/approve", {method: "POST", body: JSON.stringify({contribution: id})});
-      toast(approved && approved.sha
-        ? "Spec approved (" + approved.sha.slice(0, 12) + "…) — starting build"
-        : "Spec approved — starting build");
-      const result = await awaitTask("/api/build", {contribution: id}, "Build", logFor(approveBuild));
+      const payload = buildPayloadFrom(approveBuild, id, {build: true});
+      if (payload.publish || payload.merge) payload.confirm = true;
+      const result = await awaitTask("/api/spec/approve", payload, "Approve & Build", logFor(approveBuild));
       const where = result && result.branch ? "Built on " + result.branch : "Build finished";
       if (result && result.published) {
         state.results[id] = { ok: true, text: where + ". Pull request opened" + (result.pr_url ? ": " + result.pr_url : ".") };
@@ -646,7 +646,7 @@ document.body.addEventListener("click", async (event) => {
           message: "Reads the PR review comments, fixes the code, commits, and pushes to the PR branch.",
           confirmLabel: "Address review",
         }))) return;
-        const result = await awaitTask("/api/review/address", {contribution: id}, "Address review", logFor(actionBtn));
+        const result = await awaitTask("/api/review/address", {contribution: id, confirm: true}, "Address review", logFor(actionBtn));
         const where = result && result.branch ? "Committed on " + result.branch : "Review addressed";
         state.results[id] = {
           ok: true,
@@ -831,7 +831,7 @@ document.body.addEventListener("click", async (event) => {
         message: `Detected ${res.stack} (${res.reason}): ${res.command}`,
         confirmLabel: "Save checks",
       })) {
-        await api("/api/repo/field", {method: "POST", body: JSON.stringify({id: repoId, field: "checks", value: res.command})});
+        await api("/api/repo", {method: "POST", body: JSON.stringify({id: repoId, checks: res.command})});
         toast("Saved checks: " + res.command);
         await load();
       }
@@ -1120,6 +1120,10 @@ document.body.addEventListener("click", async (event) => {
       form.querySelector('[name="api_key_env"]').value = p.key_env || "";
       form.querySelector('[name="call_timeout"]').value = p.call_timeout || "";
       form.querySelector('[name="context"]').value = p.context || "";
+      const ip = form.querySelector('[name="input_price"]');
+      if (ip) ip.value = p.input_price_per_mtok != null ? String(p.input_price_per_mtok) : "";
+      const op = form.querySelector('[name="output_price"]');
+      if (op) op.value = p.output_price_per_mtok != null ? String(p.output_price_per_mtok) : "";
       form.querySelector('[name="api_key"]').value = "";
       form.querySelector('[name="name"]').focus();
     }
@@ -1361,6 +1365,7 @@ document.body.addEventListener("click", async (event) => {
         rule,
       })});
       toast("Verdict recorded" + (rule ? " + rule proposed" : ""));
+      await loadMetrics();
     } catch (err) { toast(err.message); }
     return;
   }

@@ -363,12 +363,19 @@ def create_contribution(root: Path, payload: dict) -> dict:
     kind = payload.get("kind") or "issue"
     method = payload.get("method") or "spec-kit"
     role = payload.get("role") or ("assignee" if shared_server(root) else "author")
-    _call(commands.cmd_contribution_add, root, title, repo, kind, number, None,
-          role, "open", "none", "none", method)
     found_repo = objects.find(root, "repo", repo)
     if found_repo is None:
         raise UiError(f"repo not found: {repo}")
-    ref = f"contribution-{found_repo[1]['id'].removeprefix('repo-')}-{kind}-{number}"
+    repo_stem = found_repo[1]["id"].removeprefix("repo-")
+    if number == 0:
+        n = 1
+        while (root / "context" / "contributions" / f"{repo_stem}-{kind}-local-{n}.md").exists():
+            n += 1
+        ref = f"contribution-{repo_stem}-{kind}-local-{n}"
+    else:
+        ref = f"contribution-{repo_stem}-{kind}-{number}"
+    _call(commands.cmd_contribution_add, root, title, repo, kind, number, None,
+          role, "open", "none", "none", method)
     description = payload.get("description") or ""
     criteria = payload.get("criteria") or ""
     if description.strip() or criteria.strip():
@@ -460,10 +467,11 @@ def set_repo(root: Path, repo_id: str, payload: dict) -> dict:
         meta["trigger"] = payload["trigger"]
         changed = True
     if payload.get("reach"):
-        from ctx.autonomy import REACHES
-        if payload["reach"] not in REACHES:
+        from ctx.autonomy import REACHES, normalize_reach
+        canonical_reach = normalize_reach(str(payload["reach"]))
+        if canonical_reach not in REACHES:
             raise UiError(f"invalid reach {payload['reach']!r}")
-        meta["reach"] = payload["reach"]
+        meta["reach"] = canonical_reach
         changed = True
     if "auto_publish" in payload:
         from ctx import safety
@@ -852,14 +860,18 @@ def build_task(root: Path, contribution: str, max_minutes: int | None,
                resume: bool = False, retry: bool = False,
                publish: bool | None = None, merge: bool = False,
                wait: bool = False, wait_minutes: int | None = None,
-               repair_rounds: int | None = None) -> dict:
+               repair_rounds: int | None = None,
+               reach: str | None = None) -> dict:
     """Build off the request; poll /api/task. The repo's auto_publish setting
     opens a PR after a successful build when its reach allows it."""
     require_local_execution(root)
     from ctx.agent import BUILD_TIMEOUT_FALLBACK, BuildError, build
+    from ctx.autonomy import normalize_reach
     from ctx.models import ModelError
 
     do_publish = _repo_auto_publish(root, contribution) if publish is None else bool(publish)
+    if reach and normalize_reach(reach) in ("ghost", "shadow"):
+        do_publish = False
 
     def run(progress):
         kwargs = {
@@ -1536,8 +1548,11 @@ def dispatch(root: Path, method: str, path: str, query: dict,
                 raise UiError(str(exc)) from exc
         elif path == "/api/improve/reject":
             from ctx import writeback
-            result = writeback.reject_improvement(root, payload.get("name") or "",
-                                                  payload.get("reason") or "")
+            try:
+                result = writeback.reject_improvement(root, payload.get("name") or "",
+                                                      payload.get("reason") or "")
+            except writeback.WritebackError as exc:
+                raise UiError(str(exc)) from exc
         elif path == "/api/improve/edit":
             from ctx import writeback
             try:
@@ -1833,6 +1848,7 @@ def dispatch(root: Path, method: str, path: str, query: dict,
                     wait=bool(payload.get("wait")),
                     wait_minutes=build_opts[4],
                     repair_rounds=build_opts[5],
+                    reach=payload.get("reach") or None,
                 )
                 result = {**result, **started}
         elif path == "/api/spec/acceptance":
@@ -1858,6 +1874,7 @@ def dispatch(root: Path, method: str, path: str, query: dict,
                 wait=bool(payload.get("wait")),
                 wait_minutes=_opt_int(payload, "wait_minutes"),
                 repair_rounds=_opt_int(payload, "repair_rounds"),
+                reach=payload.get("reach") or None,
             )
         elif path == "/api/repo/detect-checks":
             require_local_execution(root)
@@ -1975,8 +1992,12 @@ def dispatch(root: Path, method: str, path: str, query: dict,
             result = review_task(root, payload.get("contribution") or "", tasks,
                                  require_independent=bool(payload.get("require_independent")))
         elif path == "/api/review/address":
+            push = not bool(payload.get("no_push"))
+            if push:
+                _refuse_shared_remote(root, "address review push")
+                _require_confirm(payload, "address review push")
             result = address_review_task(root, payload.get("contribution") or "",
-                                         not bool(payload.get("no_push")), tasks)
+                                         push, tasks)
         elif path == "/api/metrics/mark":
             result = metrics_mark(root, payload.get("record") or "",
                                   str(payload.get("correct")).lower() == "true",
