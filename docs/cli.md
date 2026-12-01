@@ -40,10 +40,7 @@ the container. It does not open the port on this computer.
 `init` rebuilds `state.db`. If there are no projects, it prints the welcome
 commands.
 
-`python -m stead doctor` lints the markdown store without touching it: broken
-frontmatter, missing required fields, duplicate ids, dates that are not dates,
-and `project:` / `repo:` relations that point at nothing. It exits 1 when there
-are errors. Add `--json` for a machine-readable report.
+`python -m stead doctor [--fix] [--drift]` lints the markdown store without touching it (unless `--fix` repairs mechanical frontmatter drift): broken frontmatter, missing required fields, duplicate ids, dates that are not dates, `project:` / `repo:` relations that point at nothing, and with `--drift`, dead local code paths, missing symbols, or broken supersession chains. It exits 1 when there are errors. Add `--json` for a machine-readable report.
 
 Full project plus constitution, optional `specify init`:
 
@@ -94,26 +91,33 @@ contributions — deleting a contribution also removes the spec drafted from it.
 A project with linked objects, or a repo with cached contributions, is refused
 unless `--force`.
 
-## Context search, bundles, publish, timeline & compaction
+## Context search, bundles, publish, mounts, timeline & compaction
 
 ```bash
-python -m stead context search QUERY [--repo ID] [--json]
+python -m stead context search QUERY [--repo ID] [--repos R1,R2] [--global] [--json]
+python -m stead context graph ID [--depth N] [--json]
 python -m stead context bundle --contribution ID [--budget CHARS] [--include-private] [--json]
 python -m stead context publish --repo ID [--dir PATH]
-python -m stead context timeline [--since YYYY-MM-DD] [--repo ID] [--kind TYPE] [--limit N] [--json]
+python -m stead context mount --repo ID --path DIR [--json]
+python -m stead context unmount --repo ID [--json]
+python -m stead context mounts [--json]
+python -m stead context timeline [--since YYYY-MM-DD] [--repo ID] [--repos R1,R2] [--kind TYPE] [--limit N] [--global] [--json]
 python -m stead context compact --quarter YYYY-QN [--apply] [--include-private]
 ```
 
 `context search` is read-only: when `state.db` exists, it ranks matches via
 SQLite FTS5 BM25 (kept incrementally up to date on writes) and merges exact
-substring matches; without `state.db` it falls back to a markdown scan.
+substring matches; without `state.db` it falls back to a markdown scan. Pass
+`--repos` for federated multi-repo queries and `--global` to include mounted
+peer `.stead/` directories (`context mount` / `unmount` / `mounts`).
 `context bundle` assembles a two-tier, character-budgeted (`--budget CHARS`), provenance- and
 staleness-tagged slice (mandatory spec/repo/glossary + FTS5-ranked related docs).
 `context publish` exports public specs, opted-in docs, `repo.md`, public
 `glossary.md`, and repo-filtered public `history/events.jsonl` into `.stead/`
 with manifest-based pruning. `context timeline` merges context objects, factory
-runs, and `history/events.jsonl`; `context compact` summarizes one quarter's
-events into `history/YYYY-QN.md` (dry-run by default).
+runs, `history/events.jsonl`, and (with `--global`) mounted peer `.stead/`
+events; `context compact` summarizes one quarter's events into `history/YYYY-QN.md`
+(dry-run by default).
 
 ## People, status, and GitHub
 
@@ -130,11 +134,15 @@ python -m stead sync github [--author @me] [--limit N] [--digest]
 python -m stead sync github --repo OWNER/NAME [--repo ...] [--remember]
 python -m stead sync github --all-repos [--remember]
 python -m stead sync github --offline
+python -m stead sync tracker [--repo ID] [--limit N] [--json]
+python -m stead sync context [--push] [--message TEXT] [--json]
 ```
 
 `sync github` is read-only. It uses `gh`. `--offline` only re-indexes files
 already on disk. `--digest` assembles the digest only when the cache changed.
-It still does not post.
+It still does not post. `sync tracker` performs read-only issue sync for repos
+configured with `tracker: linear` or `tracker: jira` (reading credentials from
+env vars `STEAD_LINEAR_API_KEY` / `STEAD_JIRA_TOKEN`, never from config).
 
 Sync also reconciles cached state against live GitHub: a merged or closed PR
 stops showing as open; a cached issue that was closed upstream is dropped from
@@ -263,12 +271,21 @@ before turning on an hourly task.
 python -m stead spec draft --contribution ID [--redraft]
 python -m stead spec draft --all
 python -m stead spec approve --contribution ID
+python -m stead spec reject --contribution ID --reason TEXT
+python -m stead spec split --contribution ID [--max-slices N] [--deterministic]
 python -m stead factory publish --contribution ID
 python -m stead factory merge --contribution ID
 python -m stead factory comment --contribution ID --pr-url URL
 python -m stead build --contribution ID [--publish] [--merge] [--resume] [--retry] \
     [--wait] [--steps N] [--repair-rounds N] [--max-minutes N] \
-    [--max-tokens N] [--max-cost USD]
+    [--max-tokens N] [--max-cost USD] [--steer TEXT]
+python -m stead steer --contribution ID --note TEXT [--resume]
+python -m stead review --contribution ID [--require-independent]
+python -m stead review-note add --contribution ID --body TEXT [--path FILE --line N]
+python -m stead address --contribution ID [--local] [--no-push] [--json]
+python -m stead slop check --contribution ID|--path FILE
+python -m stead slop rules [--repo ID]
+python -m stead mcp [serve|config|check] [--public-only] [--allow-writes]
 ```
 
 `spec draft` turns a raw issue into a buildable spec: a new

@@ -129,10 +129,14 @@ def _get_doctor(ctx: RequestContext) -> tuple[int, bytes, str]:
 def _get_search(ctx: RequestContext) -> tuple[int, bytes, str]:
     ui = _ui()
     repos_raw = ctx.query.get("repos", "")
-    if repos_raw:
+    global_flag = ctx.query.get("global", "").strip().lower() in ("1", "true", "yes")
+    if repos_raw or global_flag:
         from ctx import graph
+        target_repos = repos_raw or ctx.query.get("repo", "") or None
         try:
-            hits = graph.federated_search(ctx.root, ctx.query.get("q", ""), repos=repos_raw)
+            hits = graph.federated_search(
+                ctx.root, ctx.query.get("q", ""), repos=target_repos, include_mounts=global_flag,
+            )
         except ValueError as exc:
             raise ui.UiError(str(exc)) from exc
         if ctx.allowed_repos is not None:
@@ -140,6 +144,10 @@ def _get_search(ctx: RequestContext) -> tuple[int, bytes, str]:
             proj_repos = ui_snapshot._project_repo_map(ctx.root)
             filtered = []
             for h in hits:
+                if h.get("mounted"):
+                    if str(h.get("repo") or "") in ctx.allowed_repos:
+                        filtered.append(h)
+                    continue
                 otype = str(h.get("type") or "")
                 oid = str(h.get("id") or "")
                 found = objects.find(ctx.root, otype, oid) if otype in objects.TYPE_DIRS else None
@@ -180,13 +188,16 @@ def _get_context_timeline(ctx: RequestContext) -> tuple[int, bytes, str]:
     except ValueError:
         lim = 50
     repos_raw = ctx.query.get("repos", "")
-    if repos_raw:
+    global_flag = ctx.query.get("global", "").strip().lower() in ("1", "true", "yes")
+    if repos_raw or global_flag:
+        target_repos = repos_raw or ctx.query.get("repo", "") or None
         entries = graph.federated_timeline(
             ctx.root,
             since=ctx.query.get("since", ""),
-            repos=repos_raw,
+            repos=target_repos,
             kind=ctx.query.get("kind", ""),
             limit=lim,
+            include_mounts=global_flag,
         )
     else:
         entries = build_timeline(
@@ -199,6 +210,17 @@ def _get_context_timeline(ctx: RequestContext) -> tuple[int, bytes, str]:
     if ctx.allowed_repos is not None:
         entries = [e for e in entries if str(e.get("repo") or "") in ctx.allowed_repos]
     return _json_resp(_ui(), entries)
+
+
+def _get_context_mounts(ctx: RequestContext) -> tuple[int, bytes, str]:
+    ui = _ui()
+    if ui.shared_server(ctx.root):
+        return _json_resp(ui, {"ok": True, "mounts": []})
+    from ctx import federation
+    mounts = federation.list_mounts(ctx.root)
+    if ctx.allowed_repos is not None:
+        mounts = [m for m in mounts if m.get("repo") in ctx.allowed_repos]
+    return _json_resp(ui, {"ok": True, "mounts": mounts})
 
 
 def _get_context_graph(ctx: RequestContext) -> tuple[int, bytes, str]:
@@ -350,6 +372,7 @@ GET_ROUTES: dict[str, Callable[[RequestContext], tuple[int, bytes, str]]] = {
     "/api/context/bundle": _get_context_bundle,
     "/api/context/timeline": _get_context_timeline,
     "/api/context/graph": _get_context_graph,
+    "/api/context/mounts": _get_context_mounts,
     "/api/model/profiles": _get_model_profiles,
     "/api/tasks": _get_tasks,
     "/api/schedule/status": _get_schedule_status,
@@ -581,6 +604,44 @@ def _post_sync_context(ctx: RequestContext) -> dict:
         return sync_context(ctx.root, push=push, message=str(p.get("message") or ""))
     except ContextSyncError as exc:
         raise ui.UiError(str(exc)) from exc
+
+
+def _post_sync_tracker(ctx: RequestContext) -> dict:
+    ui = _ui()
+    p = ctx.payload
+    try:
+        limit = int(p.get("limit") or 50)
+    except (TypeError, ValueError) as exc:
+        raise ui.UiError("limit must be an integer") from exc
+    return ui.sync_tracker(ctx.root, repo=str(p.get("repo") or ""), limit=limit)
+
+
+def _post_context_mount(ctx: RequestContext) -> dict:
+    ui = _ui()
+    ui.require_local_execution(ctx.root)
+    p = ctx.payload
+    from ctx.federation import FederationError, mount_stead
+    try:
+        return mount_stead(
+            ctx.root,
+            str(p.get("repo") or p.get("repo_id") or ""),
+            str(p.get("path") or ""),
+        )
+    except FederationError as exc:
+        raise ui.UiError(str(exc)) from exc
+
+
+def _post_context_unmount(ctx: RequestContext) -> dict:
+    ui = _ui()
+    ui.require_local_execution(ctx.root)
+    p = ctx.payload
+    from ctx.federation import FederationError, unmount_stead
+    rid = str(p.get("repo") or p.get("repo_id") or "")
+    try:
+        removed = unmount_stead(ctx.root, rid)
+    except FederationError as exc:
+        raise ui.UiError(str(exc)) from exc
+    return {"ok": True, "removed": removed, "repo": rid}
 
 
 def _model_common_kwargs(ui, p: dict) -> dict:
@@ -1546,6 +1607,9 @@ POST_ROUTES: dict[str, Callable[[RequestContext], dict]] = {
     "/api/onboard": _post_onboard,
     "/api/sync": _post_sync,
     "/api/sync/context": _post_sync_context,
+    "/api/sync/tracker": _post_sync_tracker,
+    "/api/context/mount": _post_context_mount,
+    "/api/context/unmount": _post_context_unmount,
     "/api/model": _post_model,
     "/api/model/test": _post_model_test,
     "/api/model/bench": _post_model_bench,

@@ -52,13 +52,18 @@ function renderWiki() {
     </div>
     <form class="inline" id="wiki-search" style="margin:8px 0 6px">
       <input type="search" name="q" value="${esc(state.wikiSearchQ || "")}" placeholder="Search ${esc(data.repo.title)}…" aria-label="Search this repo wiki" style="flex:1;min-width:180px">
+      <label class="meta" style="display:inline-flex;gap:4px;align-items:center"><input type="checkbox" name="global" id="wiki-search-global"${state.wikiSearchGlobal ? " checked" : ""}> Global (.stead/ mounts)</label>
       <button type="submit" class="quiet">Search wiki</button>
       ${state.wikiSearchResults !== null ? `<button type="button" class="quiet" data-wiki-search-clear>Clear</button>` : ""}
     </form>
     ${state.wikiSearchResults !== null ? `<div class="panel" style="padding:10px 12px;margin-bottom:10px" data-wiki-search-results>
       <div class="meta" style="margin-bottom:6px">Wiki search “${esc(state.wikiSearchQ)}”: ${state.wikiSearchResults.length} match${state.wikiSearchResults.length === 1 ? "" : "es"}</div>
-      ${state.wikiSearchResults.length ? `<div class="list">${state.wikiSearchResults.map(r => `
-        <button type="button" class="row" data-open data-type="${esc(r.type)}" data-id="${esc(r.id)}">
+      ${state.wikiSearchResults.length ? `<div class="list">${state.wikiSearchResults.map(r => r.mounted
+        ? `<div class="row" style="cursor:default">
+          <span><strong>${esc(r.title || r.id)}</strong><br><small>${esc(r.snippet || "")}</small></span>
+          <span class="chips">${chip("mounted · " + (r.repo || ""))}${chip(TYPE_LABEL[r.type] || r.type)}</span>
+        </div>`
+        : `<button type="button" class="row" data-open data-type="${esc(r.type)}" data-id="${esc(r.id)}">
           <span><strong>${esc(r.title || objectTitle(r.type, r.id))}</strong><br><small>${esc(r.snippet || "")}</small></span>
           ${chip(TYPE_LABEL[r.type] || r.type)}
         </button>`).join("")}</div>` : `<div class="empty">No matches in this repo.</div>`}
@@ -668,6 +673,31 @@ function renderSettings() {
         <button type="button" class="quiet" data-sync-context="1">Sync &amp; push</button>
       </div>
       <div class="meta" id="context-sync-result" style="margin-top:8px"></div>
+    </div>
+    <div class="section-title">External <code>.stead/</code> Mounts</div>
+    <div class="panel" style="padding:14px 16px;margin-bottom:16px" id="mounts-card">
+      ${(() => {
+        const mounts = Array.isArray(state.mounts) ? state.mounts : (state.snap.mounts || []);
+        const ro = isViewer() ? ' disabled title="Viewer role is read-only"' : "";
+        const rows = mounts.length
+          ? `<div class="list" style="margin:10px 0">${mounts.map(m => `<div class="row">
+              <span><strong>${esc(m.repo)}</strong> ${chip(m.auto ? "auto" : "mounted")}${m.exists === false ? ` ${chip("missing", "blocked")}` : ""}<br><small><code>${esc(m.path)}</code></small></span>
+              ${m.auto ? "" : `<button type="button" class="danger" data-mount-remove="${esc(m.repo)}"${ro}>Unmount</button>`}
+            </div>`).join("")}</div>`
+          : `<div class="meta" style="margin:8px 0">No mounted or auto-discovered peer <code>.stead/</code> directories yet.</div>`;
+        return `
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+            <strong>External .stead/ Mounts</strong>
+            <button type="button" class="quiet" data-mounts-refresh>Refresh</button>
+          </div>
+          <p class="meta">Mount read-only peer <code>.stead/</code> directories in <code>context/mounts.json</code> for <code>--global</code> federated search and timeline.</p>
+          ${rows}
+          <form class="inline fields" id="add-mount" style="margin:0">
+            ${field("Peer repo ID", `<input type="text" name="repo" placeholder="e.g. repo-peer-app" required pattern="[a-z0-9][a-z0-9_-]{1,80}">`)}
+            ${field("Path to checkout or .stead/", `<input type="text" name="path" placeholder="/path/to/repo" required style="min-width:220px">`)}
+            <button type="submit" class="primary"${ro}>Mount .stead/</button>
+          </form>`;
+      })()}
     </div>
     <div class="section-title">Run-log retention (GC)</div>
     <div class="panel" style="padding:14px 16px;margin-bottom:16px">

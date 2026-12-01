@@ -4,6 +4,7 @@ async function fetchTimeline() {
   if (state.timelineKind) qs.set("kind", state.timelineKind);
   if (state.timelineRepo) qs.set("repo", state.timelineRepo);
   if (state.timelineSince) qs.set("since", state.timelineSince);
+  if (state.timelineGlobal) qs.set("global", "1");
   if (!qs.toString()) {
     state.timelineItems = null;
     render();
@@ -30,6 +31,15 @@ async function handleChange(event) {
   if (event.target.id === "timeline-since") {
     state.timelineSince = event.target.value;
     await fetchTimeline();
+    return;
+  }
+  if (event.target.id === "timeline-global") {
+    state.timelineGlobal = !!event.target.checked;
+    await fetchTimeline();
+    return;
+  }
+  if (event.target.id === "wiki-search-global") {
+    state.wikiSearchGlobal = !!event.target.checked;
     return;
   }
   const roleSel = event.target.closest("[data-account-role]");
@@ -288,16 +298,32 @@ async function handleSubmit(event) {
       await load();
     } else if (form.id === "wiki-search") {
       const q = String(data.q || "").trim();
+      const globalEl = form.querySelector("#wiki-search-global");
+      const globalFlag = globalEl ? !!globalEl.checked : !!state.wikiSearchGlobal;
+      state.wikiSearchGlobal = globalFlag;
       state.wikiSearchQ = q;
       if (!q) {
         state.wikiSearchResults = null;
       } else {
         state.wikiSearchResults = await api(
-          "/api/search?q=" + encodeURIComponent(q) + "&repo=" + encodeURIComponent(state.wikiRepo || ""),
+          "/api/search?q=" + encodeURIComponent(q)
+            + "&repo=" + encodeURIComponent(state.wikiRepo || "")
+            + (globalFlag ? "&global=1" : ""),
         );
       }
       render();
       return;
+    } else if (form.id === "add-mount") {
+      const res = await api("/api/context/mount", {
+        method: "POST",
+        body: JSON.stringify({repo: String(data.repo || "").trim(), path: String(data.path || "").trim()}),
+      });
+      toast(`Mounted ${res.repo}`);
+      try {
+        const listed = await api("/api/context/mounts");
+        state.mounts = listed.mounts || [];
+      } catch {}
+      form.reset();
     } else if (form.id === "wiki-request") {
       const result = await api("/api/wiki/action", {method: "POST", body: JSON.stringify({
         action: "request", repo: form.dataset.repo, page: form.dataset.page,

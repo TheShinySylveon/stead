@@ -118,6 +118,9 @@ function repoSafetyFields(repo) {
     ${select("trust_checks", "Trust host checks for merge", ["off", "host"], repo.trust_checks || "off")}
     ${select("executor", "Build executor", ["builtin", "cli"], repo.executor || "builtin")}
     ${input("executor_command", "Executor CLI command (e.g. codex exec --prompt-file {prompt_file})")}
+    ${select("tracker", "Issue tracker", ["none", "linear", "jira"], repo.tracker || "none")}
+    ${input("tracker_url", "Tracker URL (Jira base)", repo.tracker_url || "", "https://acme.atlassian.net")}
+    ${input("tracker_project", "Tracker project/team key", repo.tracker_project || "", "ENG")}
     ${field("Max diff lines (0 = off)", `<input type="number" min="0" step="1" data-set-repo-text data-id="${id}" data-field="max_diff_lines" value="${esc(repo.max_diff_lines ?? "")}" placeholder="0">`)}
     ${toggle("allow_comment", "Allow issue comments")}
     ${toggle("allow_issue_file", "Allow filing issues upstream")}
@@ -329,6 +332,7 @@ function renderRepos() {
     <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px">
       <button type="button" class="quiet" data-sync="0"${isViewer() ? ' disabled title="Viewer role is read-only"' : ""}>Sync GitHub</button>
       <button type="button" class="quiet" data-sync="1"${isViewer() ? ' disabled title="Viewer role is read-only"' : ""}>Re-index offline</button>
+      <button type="button" class="quiet" data-sync-tracker${isViewer() ? ' disabled title="Viewer role is read-only"' : ""}>Sync Tracker</button>
       <label class="meta" style="display:inline-flex;gap:4px;align-items:center"><input type="checkbox" id="sync-digest"> Digest</label>
       <button type="button" class="quiet" data-draft-all ${state.draftAllBusy || isViewer() ? "disabled" : ""}>Draft all specs</button>
       <input type="text" id="sync-scope" placeholder="Scope: owner/name (optional)" aria-label="Sync scope" style="min-width:220px;max-width:300px;flex:1">

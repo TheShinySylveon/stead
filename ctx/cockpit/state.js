@@ -23,8 +23,8 @@ const state = { snap: null, view: "home", q: "", onboardResult: null,
   logs: {}, results: {},
   wikiRepo: "", wiki: null, wikiPath: "", wikiPageData: null,
   wikiArrange: false, wikiRequestForm: false, detailId: null, detail: null,
-  wikiSearchQ: "", wikiSearchResults: null,
-  timelineKind: "", timelineRepo: "", timelineSince: "", timelineItems: null,
+  wikiSearchQ: "", wikiSearchResults: null, wikiSearchGlobal: false,
+  timelineKind: "", timelineRepo: "", timelineSince: "", timelineGlobal: false, timelineItems: null,
   inboxKind: "", lastFocus: null, attachedTasks: new Set(),
   activity: null,
   settingsTab: "models", reposTab: "pipeline", taskProject: "", pipelineRepo: "",
@@ -34,7 +34,7 @@ const state = { snap: null, view: "home", q: "", onboardResult: null,
   uiTheme: "", readerGraph: null,
   mcpClient: "claude-code", mcpPublicOnly: false, mcpAllowWrites: false,
   mcpConfig: null, mcpCheckResult: null,
-  slopRules: null, slopCheckResult: null };
+  slopRules: null, slopCheckResult: null, mounts: null };
 
 function currentTheme() {
   if (state.uiTheme) return state.uiTheme;

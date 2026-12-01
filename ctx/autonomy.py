@@ -296,6 +296,32 @@ def set_repo(root: Path, repo_id: str, *, trigger: str | None = None,
         if key_s == "max_diff_lines":
             parsed_mdl = validate_max_diff_lines(value)
             value = str(parsed_mdl) if parsed_mdl is not None else None
+        if key_s == "tracker":
+            from ctx.tracker import TRACKER_KINDS
+            val_s = "" if value is None else str(value).strip().lower()
+            if val_s not in TRACKER_KINDS:
+                raise AutonomyError(f"invalid tracker {value!r} (expected linear, jira, or none)")
+            value = None if val_s in ("", "none") else val_s
+        if key_s == "tracker_url":
+            from ctx.tracker import TrackerError, validate_tracker_url
+            val_s = "" if value is None else str(value).strip()
+            if not val_s:
+                value = None
+            else:
+                try:
+                    value = validate_tracker_url(val_s)
+                except TrackerError as exc:
+                    raise AutonomyError(str(exc)) from exc
+        if key_s == "tracker_project":
+            from ctx.tracker import TrackerError, validate_tracker_project
+            val_s = "" if value is None else str(value).strip()
+            if not val_s:
+                value = None
+            else:
+                try:
+                    value = validate_tracker_project(val_s)
+                except TrackerError as exc:
+                    raise AutonomyError(str(exc)) from exc
         if value is None:
             meta.pop(key_s, None)
         else:

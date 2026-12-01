@@ -866,6 +866,8 @@ def snapshot(root: Path, port: int | None = None, session_actor: str = "", *,
             if str(e.get("repo") or "") in allowed_repos
         ]
 
+    from ctx import federation
+    mounts = [] if shared else federation.list_mounts(root)
     attention = _attention(tasks, contribs, inbox)
     open_tasks = sum(1 for t in tasks if t.get("status") != "done")
     pending = sum(1 for r in runs if r["verdict"] == "pending")
@@ -914,6 +916,7 @@ def snapshot(root: Path, port: int | None = None, session_actor: str = "", *,
         "inbox": inbox,
         "improvements": improvements,
         "slop_rules": slop_rules,
+        "mounts": mounts,
         "factories": factories,
         "runs": runs,
         "schedule_health": _schedule_health(root),
