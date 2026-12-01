@@ -13,6 +13,7 @@ import shutil
 import socket
 import subprocess
 import tempfile
+import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -22,6 +23,20 @@ from ctx import factory, objects, safety
 STALE_LOCK_SECONDS = 6 * 3600
 LOCK_NAME = ".stead-build.lock"
 DIFF_MAX_BYTES = 200 * 1024
+
+_GIT_MUTEX_GUARD = threading.Lock()
+_GIT_MUTEXES: dict[str, threading.Lock] = {}
+
+
+def _repo_git_mutex(anchor: Path) -> threading.Lock:
+    """Process-local mutex serializing git worktree metadata writes on one repo."""
+    key = os.path.normcase(str(Path(anchor).resolve()))
+    with _GIT_MUTEX_GUARD:
+        lock = _GIT_MUTEXES.get(key)
+        if lock is None:
+            lock = threading.Lock()
+            _GIT_MUTEXES[key] = lock
+        return lock
 
 
 def _agent():
@@ -131,9 +146,7 @@ def _unlock(path: Path) -> None:
         pass  # lock file already removed or inaccessible during best-effort unlock
 
 
-def lock_info(code: Path) -> dict:
-    """Describe the per-checkout build lock, if any, without touching it."""
-    path = lock_path(code)
+def _read_lock_file(path: Path) -> dict:
     info = {"exists": False, "path": str(path)}
     if not path.exists():
         return info
@@ -155,40 +168,66 @@ def lock_info(code: Path) -> dict:
     return info
 
 
-def clear_lock(code: Path, *, force: bool = False) -> dict:
-    """Remove the per-checkout build lock.
+def lock_info(code: Path, branch: str = "") -> dict:
+    """Describe the per-checkout (and optional per-branch) build lock without touching it."""
+    repo_info = _read_lock_file(lock_path(code))
+    if not branch:
+        return repo_info
+    branch_info = _read_lock_file(lock_path(code, branch))
+    if repo_info["exists"]:
+        if branch_info["exists"]:
+            repo_info["branch_lock"] = branch_info
+        return repo_info
+    if branch_info["exists"]:
+        branch_info["branch"] = branch
+        return branch_info
+    return repo_info
 
-    Refuses without ``force`` when the lock looks like a live build on this
-    host, so a person must confirm no build is running before clearing it.
+
+def clear_lock(code: Path, *, force: bool = False, branch: str = "") -> dict:
+    """Remove the per-checkout (and optional per-branch) build lock.
+
+    Refuses without ``force`` when any target lock looks like a live build on
+    this host, so a person must confirm no build is running before clearing it.
     Reports a failed removal instead of pretending it succeeded: only an
     already-missing lock file is harmless."""
     BuildError = _agent().BuildError
-    path = lock_path(code)
-    info = lock_info(code)
-    if not info["exists"]:
+    targets = [lock_path(code)]
+    if branch:
+        bpath = lock_path(code, branch)
+        if bpath not in targets:
+            targets.append(bpath)
+    existing = [(p, _read_lock_file(p)) for p in targets]
+    existing = [(p, info) for p, info in existing if info["exists"]]
+    if not existing:
+        info = lock_info(code, branch)
         info["removed"] = False
         return info
-    if not force and not info["reclaimable"]:
-        raise BuildError(
-            f"a build appears to be running on this checkout (pid "
-            f"{info.get('pid')}, host {info.get('host')}). If no build is "
-            "running, remove the lock anyway.")
-    try:
-        path.unlink()
-    except FileNotFoundError:
-        pass  # already gone — harmless
-    except OSError as exc:
-        raise BuildError(
-            f"could not remove the build lock ({path}): {exc}",
-            reason="infrastructure") from exc
-    info["removed"] = True
-    return info
+    for _p, info in existing:
+        if not force and not info["reclaimable"]:
+            raise BuildError(
+                f"a build appears to be running on this checkout (pid "
+                f"{info.get('pid')}, host {info.get('host')}). If no build is "
+                "running, remove the lock anyway.")
+    for path, _info in existing:
+        try:
+            path.unlink()
+        except FileNotFoundError:
+            pass  # already gone — harmless
+        except OSError as exc:
+            raise BuildError(
+                f"could not remove the build lock ({path}): {exc}",
+                reason="infrastructure") from exc
+    primary = dict(existing[0][1])
+    primary["removed"] = True
+    primary["removed_count"] = len(existing)
+    return primary
 
 
 def recover_checkout(root: Path, contribution_ref: str, *,
                      force: bool = False, runner=None) -> dict:
-    """Clear a stale per-checkout lock and reclaim what a killed build of the
-    same contribution left behind (the started marker and its worktree).
+    """Clear a stale per-checkout/branch lock and reclaim what a killed build of
+    the same contribution left behind (the started marker and its worktree).
 
     ``force`` confirms no build is running, so a live-looking PID — possibly
     reused by an unrelated process after the build was killed — does not block
@@ -209,8 +248,9 @@ def recover_checkout(root: Path, contribution_ref: str, *,
         raise BuildError("set the repo code_path to a local checkout before "
                          "building", reason="precondition")
     anchor = code.resolve()
+    branch = factory.branch_for(spec)
     base_run = runner or _git_run
-    result = clear_lock(anchor, force=force)
+    result = clear_lock(anchor, force=force, branch=branch)
     _reclaim_stale_started(safety.safe_runner(base_run), anchor, root, spec,
                            body, force=force)
     return result
@@ -229,9 +269,9 @@ def _retired_branch(run, anchor: Path, branch: str) -> str:
     return candidate
 
 
-def _marker_path(root: Path, body: str) -> Path:
+def _marker_path(root: Path, body: str, acceptance: str = "") -> Path:
     from ctx import spec as spec_approval
-    digest = spec_approval.body_hash(body)
+    digest = spec_approval.content_hash(body, acceptance) if acceptance else spec_approval.body_hash(body)
     folder = root / "factories" / "feature-builder" / "runs"
     return folder / f".build-started-{digest[:16]}.json"
 
@@ -242,7 +282,7 @@ def _write_started(root: Path, spec: dict, body: str, *, worktree: str = "") -> 
     behind; the next run reclaims it as an infrastructure failure record and
     removes the worktree it records."""
     try:
-        path = _marker_path(root, body)
+        path = _marker_path(root, body, str(spec.get("acceptance") or ""))
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps({
             "pid": os.getpid(),
@@ -255,11 +295,12 @@ def _write_started(root: Path, spec: dict, body: str, *, worktree: str = "") -> 
         pass  # a missing marker only means a hard kill cannot be detected
 
 
-def _clear_started(root: Path, body: str) -> None:
-    try:
-        _marker_path(root, body).unlink()
-    except OSError:
-        pass  # marker already removed or missing
+def _clear_started(root: Path, body: str, acceptance: str = "") -> None:
+    for acc in ({acceptance, ""} if acceptance else {""}):
+        try:
+            _marker_path(root, body, acc).unlink()
+        except OSError:
+            pass  # marker already removed or missing
 
 
 def _reclaim_stale_started(run, anchor: Path, root: Path, spec: dict,
@@ -273,17 +314,29 @@ def _reclaim_stale_started(run, anchor: Path, root: Path, spec: dict,
     marker is left alone, unless ``force`` (a person has confirmed no build is
     running, so an alive PID is a reused one)."""
     BuildError = _agent().BuildError
-    path = _marker_path(root, body)
+    acceptance = str(spec.get("acceptance") or "")
+    path = _marker_path(root, body, acceptance)
+    if not path.is_file() and acceptance:
+        path = _marker_path(root, body)
     if not path.is_file():
         return
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
         pid = int(data.get("pid") or 0)
     except (OSError, json.JSONDecodeError, ValueError):
-        _clear_started(root, body)
+        _clear_started(root, body, acceptance)
         return
-    if not force and _pid_alive(pid):
-        return
+    if not force:
+        host = str(data.get("host") or "")
+        if host and host != socket.gethostname():
+            try:
+                age = time.time() - path.stat().st_mtime
+            except OSError:
+                age = 0.0
+            if age <= STALE_LOCK_SECONDS:
+                return
+        elif _pid_alive(pid):
+            return
     wt = data.get("worktree")
     if wt:
         try:
@@ -302,7 +355,7 @@ def _reclaim_stale_started(run, anchor: Path, root: Path, spec: dict,
             branch=branch_for(spec), reason="infrastructure")
     except writeback.WritebackError:
         pass  # the reclaim still clears the stale lock
-    _clear_started(root, body)
+    _clear_started(root, body, acceptance)
 
 
 def _porcelain(run, code: Path) -> list[tuple[str, str]]:

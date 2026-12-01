@@ -29,7 +29,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from ctx import factory, objects, safety, slop
-from ctx.autonomy import (AutonomyError, effective, factory_defaults, permit)
+from ctx.autonomy import (
+    AutonomyError, effective, factory_defaults, is_docs_only_path, permit,
+)
 
 IGNORE_DIRS = {".git", "node_modules", ".venv", "venv", "__pycache__",
                ".specify", "dist", "build", ".next", "target"}
@@ -517,6 +519,7 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
     recorded_in = 0
     recorded_out = 0
     recorded_provider_cost = 0.0
+    cli_ran = False
     progress_log = _Progress(root, spec, echo=progress)
     progress_log(f"build started: {spec.get('title') or contribution_ref}")
     try:
@@ -524,29 +527,30 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
         # never touched: no "must be on default", no "must be clean", and no
         # `git clean`. The branch lives in the shared repo; the worktree is
         # discarded when the build ends.
-        if resume:
-            if not _git(run, anchor, ["branch", "--list", branch]).strip():
-                raise BuildError(
-                    f"--resume needs the build branch ({branch}); it does not exist.",
-                    reason="precondition")
-            wt = Path(tempfile.mkdtemp(prefix="stead-wt-"))
-            _git(run, anchor, ["worktree", "add", str(wt), branch])
-        else:
-            if _git(run, anchor, ["branch", "--list", branch]).strip():
-                # A failed attempt left its branch behind. A fresh attempt
-                # (--retry or a re-approved hash) moves it aside and starts clean.
-                from ctx import writeback
-                rec = writeback.record_for_branch(
-                    root, str(repo_meta.get("id") or ""), branch)
-                if rec is not None and str(rec.get("outcome") or "") == "failed":
-                    retired = _retired_branch(run, anchor, branch)
-                    _git(run, anchor, ["branch", "-m", branch, retired])
-                else:
+        with _repo_git_mutex(anchor):
+            if resume:
+                if not _git(run, anchor, ["branch", "--list", branch]).strip():
                     raise BuildError(
-                        f"branch {branch} already exists. Use --resume or remove it.",
+                        f"--resume needs the build branch ({branch}); it does not exist.",
                         reason="precondition")
-            wt = Path(tempfile.mkdtemp(prefix="stead-wt-"))
-            _git(run, anchor, ["worktree", "add", "-b", branch, str(wt), default])
+                wt = Path(tempfile.mkdtemp(prefix="stead-wt-"))
+                _git(run, anchor, ["worktree", "add", str(wt), branch])
+            else:
+                if _git(run, anchor, ["branch", "--list", branch]).strip():
+                    # A failed attempt left its branch behind. A fresh attempt
+                    # (--retry or a re-approved hash) moves it aside and starts clean.
+                    from ctx import writeback
+                    rec = writeback.record_for_branch(
+                        root, str(repo_meta.get("id") or ""), branch)
+                    if rec is not None and str(rec.get("outcome") or "") == "failed":
+                        retired = _retired_branch(run, anchor, branch)
+                        _git(run, anchor, ["branch", "-m", branch, retired])
+                    else:
+                        raise BuildError(
+                            f"branch {branch} already exists. Use --resume or remove it.",
+                            reason="precondition")
+                wt = Path(tempfile.mkdtemp(prefix="stead-wt-"))
+                _git(run, anchor, ["worktree", "add", "-b", branch, str(wt), default])
         code = wt
         on_branch = True
         progress_log(f"worktree ready on {branch}")
@@ -663,6 +667,7 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
                     "--max-tokens and --max-cost are not supported with executor=cli.",
                     reason="precondition")
             progress_log("running pluggable CLI executor")
+            cli_ran = True
             remaining = max(30, int(deadline - time.monotonic()))
             ok, exec_out, exec_mode = exec_mod.run_cli_executor(
                 code, prompt, repo_meta, timeout=remaining)
@@ -704,6 +709,24 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
                                 f"anti-slop gate blocked {rel_p}: {hard_slop[0]['message']}",
                                 reason="checks")
             if checks and not ghost:
+                if req_tests and criteria:
+                    new_exec_tests = [
+                        p for p in exec_changed
+                        if safety.is_test_path(p) and p.casefold() not in base_tracked_cf
+                    ]
+                    if new_exec_tests:
+                        fb_exec_files = {
+                            rel_p: (code / rel_p).read_text(encoding="utf-8", errors="replace")
+                            for rel_p in new_exec_tests if (code / rel_p).is_file()
+                        }
+                        progress_log("fail-before gate: running the new test without the change")
+                        if not _require_fail_before(
+                                run, anchor, code, default, new_exec_tests, fb_exec_files,
+                                checks, repo_meta, deadline):
+                            raise BuildError(
+                                "the new test passes without the code change. "
+                                "A test that does not fail before the change proves nothing.",
+                                reason="gate")
                 ok_chk, chk_out, checks_mode = _run_checks(code, checks, repo_meta, deadline)
                 _verify_git_hygiene(code, git_before)
                 if _git(run, code, ["rev-parse", "HEAD"]).strip() != commit_base:
@@ -743,19 +766,34 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
                 _git(run, code, ["add", "--", rel_p])
             for rel_p in exec_deleted:
                 _git(run, code, ["rm", "-f", "--", rel_p])
+            staged_changed, staged_deleted = _staged_changes(run, code)
             commit_msg = f"stead: {spec.get('title') or contribution_ref} (cli executor)"
             _git(run, code, ["commit", "-m", commit_msg])
             commit_sha = _git(run, code, ["rev-parse", "HEAD"]).strip()
+            range_changed, range_deleted = _range_changes(run, code, commit_base)
+            if (set(range_changed) | set(range_deleted)
+                    != set(staged_changed) | set(staged_deleted)):
+                raise BuildError(
+                    "the committed range does not match what was staged. "
+                    "Refusing to record this build.", reason="tamper")
+            if resume:
+                range_changed, range_deleted = _range_changes(run, code, default)
+            tests_touched = [p for p in range_changed if safety.is_test_path(p)]
             result = {
+                "ok": True,
+                "reach": reach,
                 "contribution": spec.get("id") or contribution_ref,
                 "branch": branch,
                 "commit": commit_sha,
-                "files": exec_changed,
-                "deleted": exec_deleted,
-                "tests": test_files,
+                "files": range_changed,
+                "deleted": range_deleted,
+                "tests": tests_touched,
+                "tests_touched": tests_touched,
+                "tests_deleted": [p for p in range_deleted if safety.is_test_path(p)],
+                "ci_touched": [p for p in range_changed + range_deleted if safety.is_ci_path(p)],
                 "checks": checks,
                 "plan": "Executed by pluggable CLI executor.",
-                "summary": f"CLI executor ({exec_mode}) updated {len(exec_changed)} file(s).",
+                "summary": f"CLI executor ({exec_mode}) updated {len(range_changed)} file(s).",
                 "checks_mode": checks_mode,
                 "executor": "cli",
                 "steps": 1,
@@ -770,12 +808,20 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
             run_id = _record_run(root, spec, result, mode="live" if publish else "shadow",
                                  transcript=[exec_out[-2000:] if exec_out else ""], replies=[])
             progress_log.finish(root / result["run_dir"])
-            from ctx import writeback
+            from ctx import events as events_mod, writeback
             try:
                 record = writeback.record_delivery(root, contribution_ref, result, run_id)
                 result["record"] = record["id"]
             except writeback.WritebackError:
                 pass  # commit succeeded; a ledger write error does not fail the build
+            try:
+                events_mod.record_event(
+                    root, "build_finished", target=str(spec.get("id") or contribution_ref),
+                    repo=str(spec.get("repo") or ""),
+                    summary=f"CLI executor build committed on {branch}",
+                )
+            except OSError:
+                pass  # best-effort event log; build already succeeded
             if result.get("pr_checks_error"):
                 raise PublishedChecksError(
                     f"PR already opened: {result['pr_url']}. "
@@ -1003,6 +1049,11 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
                         f"ghost writes the plan and spec/doc changes only: refusing {rel}. "
                         "Zero code. Only markdown (.md, .markdown, .mdx) may change.",
                         reason="gate")
+                if spec_only and not is_docs_only_path(rel):
+                    raise BuildError(
+                        f"spec rung allows documentation/spec changes only (.stead/, docs/, *.md): "
+                        f"refusing {rel}. Raise repo ceiling to build/pr to edit code.",
+                        reason="gate")
                 text = action.get("content") if kind == "write" else ""
                 if not isinstance(text, str):
                     transcript.append("write: content must be a string")
@@ -1112,6 +1163,11 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
                     raise BuildError(
                         f"ghost writes the plan and spec/doc changes only: refusing to delete {rel}. "
                         "Zero code. Only markdown (.md, .markdown, .mdx) may change.",
+                        reason="gate")
+                if spec_only and not is_docs_only_path(rel):
+                    raise BuildError(
+                        f"spec rung allows documentation/spec changes only (.stead/, docs/, *.md): "
+                        f"refusing to delete {rel}. Raise repo ceiling to build/pr to edit code.",
                         reason="gate")
                 target = code / rel
                 if _ignored(target, code) or not target.is_file():
@@ -1392,7 +1448,7 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
         raise
     except Exception as exc:
         reason = _failure_reason(exc)
-        model_worked = bool(replies)
+        model_worked = bool(replies) or cli_ran
         # Only a build that actually reached the model is a build attempt: it
         # gets a record and spends the budget. A precondition failure (no
         # approval, missing repo) or an unreachable model does not, and its
@@ -1418,10 +1474,11 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
                 pass  # a failed failure-record is not the failure itself
         raise
     finally:
-        _clear_started(root, body)
+        _clear_started(root, body, str(spec.get("acceptance") or ""))
         try:
             if wt is not None:
-                _git(run, anchor, ["worktree", "remove", "--force", str(wt)])
+                with _repo_git_mutex(anchor):
+                    _git(run, anchor, ["worktree", "remove", "--force", str(wt)])
         except (BuildError, OSError):
             pass  # teardown must not mask the real failure
         _unlock(lock)
@@ -1560,8 +1617,9 @@ def _require_fail_before(run, anchor: Path, code: Path, default: str,
     try:
         # Detached at the default branch tip: a branch worktree would collide
         # with the anchor's own checkout of the default branch.
-        base_sha = _git(run, anchor, ["rev-parse", default]).strip()
-        _git(run, anchor, ["worktree", "add", "--detach", str(wt), base_sha])
+        with _repo_git_mutex(anchor):
+            base_sha = _git(run, anchor, ["rev-parse", default]).strip()
+            _git(run, anchor, ["worktree", "add", "--detach", str(wt), base_sha])
     except Exception as exc:
         raise BuildError(f"could not create a fail-before worktree: {exc}",
                          reason="infrastructure") from exc
@@ -1577,7 +1635,8 @@ def _require_fail_before(run, anchor: Path, code: Path, default: str,
         return not ok
     finally:
         try:
-            _git(run, anchor, ["worktree", "remove", "--force", str(wt)])
+            with _repo_git_mutex(anchor):
+                _git(run, anchor, ["worktree", "remove", "--force", str(wt)])
         except (BuildError, OSError):
             pass  # teardown must not mask the fail-before verdict
 
@@ -1898,6 +1957,7 @@ from ctx.agent_git import (  # noqa: E402, F401
     _reclaim_stale_started,
     _reclaimable,
     _remove_path,
+    _repo_git_mutex,
     _resolved_rel,
     _retired_branch,
     _side_effects,

@@ -930,7 +930,9 @@ def _contribution_checkout(root: Path, contribution: str) -> Path:
 
 def build_lock(root: Path, contribution: str) -> dict:
     from ctx.agent import lock_info
-    return {"ok": True, **lock_info(_contribution_checkout(root, contribution))}
+    found = objects.find(root, "contribution", contribution)
+    branch = factory.branch_for(found[1]) if found is not None else ""
+    return {"ok": True, **lock_info(_contribution_checkout(root, contribution), branch=branch)}
 
 
 def build_diff(root: Path, contribution: str) -> dict:

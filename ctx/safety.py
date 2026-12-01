@@ -45,14 +45,26 @@ TEST_GLOBS = (
     "spec/**",
     "**/tests/**",
     "**/test/**",
+    "**/__tests__/**",
     "**/conftest.py",
     "**/test_*.py",
     "**/*_test.py",
     "**/*_test.go",
+    "**/*_test.rs",
+    "**/*Test.java",
+    "**/*Tests.java",
+    "**/*_spec.rb",
+    "**/*_test.rb",
     "**/*.test.js",
+    "**/*.test.jsx",
+    "**/*.test.mjs",
     "**/*.test.ts",
+    "**/*.test.tsx",
     "**/*.spec.js",
+    "**/*.spec.jsx",
+    "**/*.spec.mjs",
     "**/*.spec.ts",
+    "**/*.spec.tsx",
 )
 
 # A model that reads a key can send it to a provider. Hide the usual secrets
@@ -203,13 +215,19 @@ def runner_configs(command: str) -> list[str]:
     found: list[str] = []
     if re.search(r"\bmake\b", cmd):
         found += ["Makefile", "makefile", "GNUmakefile"]
-    if re.search(r"\b(npm|yarn|pnpm)\b", cmd):
-        found += ["package.json"]
+    if re.search(r"\b(npm|yarn|pnpm|vitest|jest|node)\b", cmd):
+        found += ["package.json", "vitest.config.ts", "vitest.config.js",
+                  "vitest.config.mjs", "jest.config.js", "jest.config.ts",
+                  "jest.config.cjs", "jest.config.mjs"]
     if re.search(r"\bpytest\b|\bunittest\b|\btox\b|\bnox\b", cmd):
-        found += ["conftest.py", "pyproject.toml", "tox.ini", "noxfile.py",
-                  "setup.cfg", "pytest.ini"]
+        found += ["conftest.py", "pyproject.toml", "setup.py", "tox.ini",
+                  "noxfile.py", "setup.cfg", "pytest.ini"]
     if re.search(r"\bcargo\b", cmd):
         found += ["Cargo.toml"]
+    if re.search(r"\bgo\s+test\b", cmd):
+        found += ["go.mod"]
+    if re.search(r"\b(gradle|gradlew|mvn)\b", cmd):
+        found += ["build.gradle", "build.gradle.kts", "pom.xml"]
     return found
 
 
