@@ -26,7 +26,7 @@ const state = { snap: null, view: "home", q: "", onboardResult: null,
   activity: null,
   settingsTab: "models", reposTab: "pipeline", taskProject: "", pipelineRepo: "",
   readerMode: "read", readerEditTab: "write", readerObj: null, openDetails: new Set(),
-  wikiFocus: false, paletteQ: "", paletteIdx: 0,
+  wikiFocus: false, paletteQ: "", paletteIdx: 0, benchHistory: null,
   globalActivity: "", draftAllBusy: false, watchBuildBusy: false };
 
 const VALID_VIEWS = new Set(VIEWS.map(([id]) => id));

@@ -740,6 +740,8 @@ def build_parser() -> argparse.ArgumentParser:
     mb = model.add_parser("bench", help="run readiness self-tests against the configured model")
     mb.add_argument("--role", default="build", choices=MODEL_ROLES,
                     help="model role to test (default: build)")
+    mb.add_argument("--suite", default="", choices=("", "core", "role", "all"),
+                    help="check suite: core (default), role (role-specific contracts), or all")
     mb.add_argument("--timeout", type=int, default=None,
                     help="per-check timeout in seconds")
     mb.add_argument("--history", action="store_true",
@@ -791,6 +793,8 @@ def build_parser() -> argparse.ArgumentParser:
     ep.add_argument("--factory", default="feature-builder")
     ep.add_argument("--case", default="", help="optional single pipeline eval case id")
     ep.add_argument("--live", action="store_true", help="run the configured model against fixture specs")
+    ep.add_argument("--mode", default="auto", choices=("auto", "agent", "single-shot"),
+                    help="with --live, execution mode (auto=real agent.build when spec is present)")
     ep.add_argument("--role", default="build", choices=MODEL_ROLES, help="with --live, model role to evaluate")
     ep.add_argument("--json", action="store_true", help="emit machine-readable JSON")
 
@@ -1041,7 +1045,10 @@ def main(argv: list[str] | None = None) -> int:
                             print(f"  {r.get('timestamp')} [{v}] {r.get('role')} {r.get('model')} "
                                   f"({r.get('passed')}/{r.get('total')})")
                     return 0
-                result = bench.bench_model(root, role=args.role, timeout=args.timeout)
+                bench_kwargs: dict = {"role": args.role, "timeout": args.timeout}
+                if getattr(args, "suite", ""):
+                    bench_kwargs["suite"] = args.suite
+                result = bench.bench_model(root, **bench_kwargs)
                 if args.json:
                     print(json.dumps(result, indent=2))
                 else:

@@ -1080,13 +1080,9 @@ document.body.addEventListener("click", async (event) => {
     benchHist.disabled = true;
     try {
       const r = await api("/api/model/bench/history");
-      const rows = r.comparison || [];
-      if (!rows.length) {
-        toast("No model benchmark history yet");
-      } else {
-        const lines = rows.map(x => `${x.ready ? "READY" : "NOT READY"} · ${x.role} · ${x.profile || x.provider} ${x.model} (${x.passed}/${x.total}, ${x.total_ms}ms)`);
-        toast(lines.slice(0, 3).join(" | "));
-      }
+      state.benchHistory = r;
+      render();
+      if (!(r.comparison || []).length) toast("No model benchmark history yet");
     } catch (err) { toast(err.message); }
     finally { benchHist.disabled = false; }
     return;
@@ -1095,22 +1091,32 @@ document.body.addEventListener("click", async (event) => {
   if (modelBench) {
     const out = document.getElementById("model-test-result");
     if (out) out.textContent = "Benchmarking model readiness…";
+    modelBench.disabled = true;
     try {
       const roleEl = document.getElementById("model-bench-role");
+      const suiteEl = document.getElementById("model-bench-suite");
       const timeoutEl = document.getElementById("model-bench-timeout");
-      const body = {role: (roleEl && roleEl.value) || "build"};
+      const body = {
+        role: (roleEl && roleEl.value) || "build",
+        suite: (suiteEl && suiteEl.value) || "all",
+        async: true,
+      };
       const rawTimeout = timeoutEl ? timeoutEl.value.trim() : "";
       if (rawTimeout) body.timeout = rawTimeout;
-      const r = await api("/api/model/bench", {method: "POST", body: JSON.stringify(body)});
-      if (out) {
+      const r = await awaitTask("/api/model/bench", body, "Model benchmark");
+      try { state.benchHistory = await api("/api/model/bench/history"); } catch {}
+      render();
+      const outNow = document.getElementById("model-test-result");
+      if (outNow && r) {
         const verdict = r.ready ? "READY" : "NOT READY";
         const rows = (r.checks || []).map(c =>
           `<div style="margin-top:2px"><strong>${c.passed ? "PASS" : "FAIL"}</strong> · ${esc(c.label || c.id)} (${c.ms} ms) — ${esc(c.detail || "")}</div>`
         ).join("");
-        out.innerHTML = `<div><strong>${verdict}</strong> · ${esc(r.model || r.role)} (${r.passed}/${r.total} passed)</div>${rows}`;
+        outNow.innerHTML = `<div><strong>${verdict}</strong> · ${esc(r.model || r.role)} (${r.passed}/${r.total} passed)</div>${rows}`;
       }
-      toast(r.ready ? "Model is ready for builds" : "Model failed readiness checks");
+      toast(r && r.ready ? "Model is ready for builds" : "Model failed readiness checks");
     } catch (err) { if (out) out.textContent = err.message; toast(err.message); }
+    finally { modelBench.disabled = false; }
     return;
   }
   const modelList = event.target.closest("[data-model-list]");
@@ -1183,7 +1189,9 @@ document.body.addEventListener("click", async (event) => {
       const factory = evalReplay.dataset.evalReplay;
       const live = !!(document.getElementById("eval-replay-live") && document.getElementById("eval-replay-live").checked);
       const role = (document.getElementById("eval-replay-role") && document.getElementById("eval-replay-role").value) || "build";
-      const result = await api("/api/eval/replay", {method: "POST", body: JSON.stringify({factory, live, role})});
+      const result = live
+        ? await awaitTask("/api/eval/replay", {factory, live, role, async: true}, "Live pipeline replay")
+        : await api("/api/eval/replay", {method: "POST", body: JSON.stringify({factory, live, role})});
       if (state.evals[factory]) state.evals[factory].pipeline = result;
       toast(`Pipeline evals: ${result.passed}/${result.total} passed`);
       render();
@@ -1679,9 +1687,9 @@ document.body.addEventListener("submit", async (event) => {
     button.disabled = true;
     button.textContent = "Judging…";
     try {
-      const result = await api(form.action, {method: "POST", body: JSON.stringify({
-        factory, case: caseId, version, runs,
-      })});
+      const result = await awaitTask(form.action, {
+        factory, case: caseId, version, runs, async: true,
+      }, "Eval judge");
       toast(result.verdict + ": " + result.reason);
     } catch (err) { toast(err.message); }
     try {

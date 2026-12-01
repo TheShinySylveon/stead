@@ -142,11 +142,14 @@ def _handle_eval(args, root: Path) -> int:
     if args.sub == "replay":
         from ctx.pipeline_eval import PipelineEvalError, run_pipeline_evals
         try:
-            report = run_pipeline_evals(
-                root, args.factory, case_id=args.case,
-                live=bool(getattr(args, "live", False)),
-                role=str(getattr(args, "role", "build") or "build"),
-            )
+            replay_kwargs: dict = {
+                "case_id": args.case,
+                "live": bool(getattr(args, "live", False)),
+                "role": str(getattr(args, "role", "build") or "build"),
+            }
+            if getattr(args, "mode", "auto") != "auto":
+                replay_kwargs["mode"] = args.mode
+            report = run_pipeline_evals(root, args.factory, **replay_kwargs)
         except PipelineEvalError as exc:
             raise SystemExit(str(exc)) from exc
         if args.json:

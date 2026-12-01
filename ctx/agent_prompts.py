@@ -18,6 +18,7 @@ __all__ = [
     "_line_number",
     "_read_view",
     "_system_prompt",
+    "load_production_prompt",
 ]
 
 # Escalating reminders for a model that has a plan but never edits a file. Each
@@ -157,8 +158,64 @@ def _check_summary(output: str) -> str:
     return "\n".join(lines)
 
 
+_MAX_FACTORY_PROMPT_CHARS = 4000
+
+
+def load_production_prompt(root, factory_name: str = "feature-builder") -> tuple[str, str]:
+    """Load the active production prompt version and bounded guidance text for ``factory_name``.
+
+    Reads ``prompt_versions`` from ``state.db`` when available, falling back to the
+    highest ``vN.md`` under ``factories/<factory_name>/prompts/``. Returns ``("", "")``
+    when the store has no prompts directory (e.g. minimal unit-test workspaces).
+    """
+    from pathlib import Path
+    r = Path(root)
+    fdir = r / "factories" / factory_name
+    pdir = fdir / "prompts"
+    if not pdir.is_dir():
+        return "", ""
+    version = ""
+    prompt_path: Path | None = None
+    try:
+        from ctx import db
+        if db.db_path(r).is_file():
+            conn = db.connect(r)
+            try:
+                row = conn.execute(
+                    "SELECT version, path FROM prompt_versions "
+                    "WHERE factory = ? AND status = 'production' LIMIT 1",
+                    (factory_name,),
+                ).fetchone()
+                if row:
+                    version = str(row["version"] or "").strip()
+                    rel = str(row["path"] or "").strip()
+                    if rel:
+                        cand = r / rel
+                        if cand.is_file():
+                            prompt_path = cand
+            finally:
+                conn.close()
+    except Exception:
+        prompt_path = None  # fall back to filesystem lookup when state.db is absent/locked
+    if prompt_path is None:
+        versions = [p for p in pdir.glob("v*.md") if p.stem[1:].isdigit()]
+        if not versions:
+            return "", ""
+        versions.sort(key=lambda p: int(p.stem[1:]))
+        prompt_path = versions[-1]
+        version = prompt_path.stem
+    try:
+        text = prompt_path.read_text(encoding="utf-8", errors="replace").strip()
+    except OSError:
+        return version, ""
+    if len(text) > _MAX_FACTORY_PROMPT_CHARS:
+        text = text[:_MAX_FACTORY_PROMPT_CHARS].rstrip() + "\n[...]"
+    return version, text
+
+
 def _system_prompt(spec: dict, criteria: list[str], tree: str, has_checks: bool,
-                   repo_meta: dict, *, ghost: bool = False, context: str = "") -> str:
+                   repo_meta: dict, *, ghost: bool = False, context: str = "",
+                   factory_prompt: str = "", prompt_version: str = "") -> str:
     if ghost:
         check_line = "No checks run in ghost mode. "
     else:
@@ -231,6 +288,8 @@ def _system_prompt(spec: dict, criteria: list[str], tree: str, has_checks: bool,
         "measured value, compute it for real, or return None / \"not measured\" "
         "and say so — a build that prints an invented number fails review. "
         "Match the repo's existing style and tests. Finish when the spec is met.\n\n"
+        + (f"Promoted factory prompt ({prompt_version or 'production'}):\n{factory_prompt.strip()}\n\n"
+           if (factory_prompt or "").strip() else "")
         + (context + "\n\n" if context else "")
         + f"Feature: {spec.get('title')}\n"
         "Acceptance criteria:\n"

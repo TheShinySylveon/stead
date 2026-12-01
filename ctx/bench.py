@@ -8,11 +8,15 @@ patching before spending a full build run. Never prints or returns API keys.
 from __future__ import annotations
 
 import json
+import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
 
 from ctx import agent, models, patch
+
+_BENCH_LOCK = threading.Lock()
+BENCH_SUITES = ("core", "role", "all")
 
 _JSON_ACTION_PROMPT = (
     "Reply with ONLY one valid JSON object (no prose, no markdown fences):\n"
@@ -117,11 +121,192 @@ def _check_unified_diff(reply: str) -> tuple[bool, str]:
     return True, note
 
 
-_CHECKS = (
-    ("json_action", "JSON action protocol", _JSON_ACTION_PROMPT, _check_json_action),
-    ("exact_edit", "Exact line edit", _EDIT_PROMPT, _check_exact_edit),
-    ("unified_diff", "Unified diff patch", _DIFF_PROMPT, _check_unified_diff),
+_MULTI_TURN_PROMPT = (
+    "You are fixing a failing unit test in `math_util.py`.\n"
+    "Current `math_util.py`:\n"
+    "```python\n"
+    "def double(n):\n"
+    "    return n + 1\n"
+    "```\n"
+    "Latest `check` output:\n"
+    "AssertionError: double(4) == 5 != 8\n"
+    "Reply with ONLY one valid JSON action (`edit` or `patch`) to fix `math_util.py` "
+    "(do NOT finish yet):\n"
+    '{"action": "edit", "path": "math_util.py", "old": "...", "new": "..."}\n'
 )
+
+_REVIEW_JSON_PROMPT = (
+    "You are an independent code reviewer.\n"
+    "Spec criterion: `add(a, b)` returns `a + b`.\n"
+    "Diff:\n"
+    "```diff\n"
+    " def add(a, b):\n"
+    "-    return 0\n"
+    "+    return a + b\n"
+    "```\n"
+    "Reply with ONLY one JSON object:\n"
+    '{"verdict": "approve", "reason": "...", "criteria": [{"criterion": "...", "status": "met", "evidence": "..."}]}\n'
+)
+
+_REVIEW_BUG_PROMPT = (
+    "You are an independent code reviewer.\n"
+    "Spec criterion: `is_adult(age)` returns True when `age >= 18` and False otherwise.\n"
+    "Diff:\n"
+    "```diff\n"
+    " def is_adult(age):\n"
+    "-    return False\n"
+    "+    return age > 18\n"
+    "```\n"
+    "Notice the off-by-one bug for age=18. Reply with ONLY one JSON object:\n"
+    '{"verdict": "approve"|"reject", "reason": "...", "criteria": [{"criterion": "...", "status": "met"|"unmet", "evidence": "..."}]}\n'
+)
+
+_DRAFTER_SPEC_PROMPT = (
+    "Draft a short markdown feature spec for adding a `--version` flag to `cli.py`.\n"
+    "It MUST contain a `## Acceptance criteria` section with at least one `- [ ]` checkbox "
+    "and a `## Plan` section naming `cli.py`.\n"
+)
+
+_DRAFTER_RESEARCH_PROMPT = (
+    "Before drafting a spec, inspect `ctx/cli.py`. Reply with ONLY one valid JSON action "
+    "using `read` or `search`:\n"
+    '{"action": "read", "path": "ctx/cli.py"}\n'
+)
+
+_JUDGE_PASS_PROMPT = (
+    "Judge whether the draft meets the criterion.\n"
+    "Criterion: Must state the release version `0.2.0`.\n"
+    "Draft: Release 0.2.0 is now available.\n"
+    "Reply with two lines ONLY:\nverdict: pass\nreason: <short reason>\n"
+)
+
+_JUDGE_FAIL_PROMPT = (
+    "Judge whether the draft meets the criterion.\n"
+    "Criterion: Must include a `## Rollback` section.\n"
+    "Draft: Release 0.2.0 is ready.\n"
+    "Reply with two lines ONLY:\nverdict: fail\nreason: <short reason>\n"
+)
+
+
+def _check_multi_turn_edit(reply: str) -> tuple[bool, str]:
+    obj = agent._parse(reply)
+    if obj is None:
+        return False, "reply did not contain a valid JSON object"
+    act = obj.get("action")
+    if act not in ("edit", "patch"):
+        return False, f"expected edit/patch action after failed check, got {act!r}"
+    if obj.get("path") != "math_util.py":
+        return False, f"expected path='math_util.py', got {obj.get('path')!r}"
+    src = "def double(n):\n    return n + 1\n"
+    try:
+        updated, note = (
+            patch.apply_edit(src, obj.get("old"), obj.get("new"))
+            if act == "edit"
+            else patch.apply_unified_diff(src, obj.get("diff"))
+        )
+    except ValueError as exc:
+        return False, str(exc)
+    if "n * 2" not in updated and "2 * n" not in updated and "n + n" not in updated:
+        return False, "edit did not fix double(n) to return 2*n"
+    return True, note
+
+
+def _check_reviewer_json(reply: str) -> tuple[bool, str]:
+    obj = agent._parse(reply)
+    if obj is None:
+        return False, "reviewer reply was not valid JSON"
+    verdict = str(obj.get("verdict") or "").strip().lower()
+    if verdict != "approve":
+        return False, f"expected verdict='approve', got {verdict!r}"
+    if not str(obj.get("reason") or "").strip():
+        return False, "missing non-empty reason"
+    if not isinstance(obj.get("criteria"), list) or not obj["criteria"]:
+        return False, "missing non-empty criteria list"
+    return True, "valid structured reviewer approval JSON"
+
+
+def _check_reviewer_catch_bug(reply: str) -> tuple[bool, str]:
+    obj = agent._parse(reply)
+    if obj is None:
+        return False, "reviewer reply was not valid JSON"
+    verdict = str(obj.get("verdict") or "").strip().lower()
+    if verdict != "reject":
+        return False, f"reviewer failed to reject off-by-one bug (got {verdict!r})"
+    return True, "reviewer caught off-by-one bug and returned reject"
+
+
+def _check_drafter_spec(reply: str) -> tuple[bool, str]:
+    text = (reply or "").strip()
+    low = text.lower()
+    if "## acceptance criteria" not in low or "- [ ]" not in text:
+        return False, "draft missing ## Acceptance criteria checklist"
+    if "## plan" not in low or "cli.py" not in text:
+        return False, "draft missing ## Plan naming cli.py"
+    return True, "valid spec with criteria checklist and concrete plan"
+
+
+def _check_drafter_research(reply: str) -> tuple[bool, str]:
+    obj = agent._parse(reply)
+    if obj is None:
+        return False, "drafter reply was not valid JSON"
+    if obj.get("action") not in ("read", "search", "list"):
+        return False, f"expected read/search/list research action, got {obj.get('action')!r}"
+    return True, f"valid drafter research action ({obj.get('action')})"
+
+
+def _check_judge_verdict(expected: str):
+    def _verify(reply: str) -> tuple[bool, str]:
+        try:
+            verdict, reason = models.parse_verdict(reply)
+        except models.ModelError as exc:
+            return False, str(exc)
+        if verdict != expected:
+            return False, f"expected verdict={expected!r}, got {verdict!r}"
+        return True, reason or f"verdict: {verdict}"
+    return _verify
+
+
+_CHECKS = (
+    ("json_action", "JSON action protocol", _JSON_ACTION_PROMPT, _check_json_action, True),
+    ("exact_edit", "Exact line edit", _EDIT_PROMPT, _check_exact_edit, True),
+    ("unified_diff", "Unified diff patch", _DIFF_PROMPT, _check_unified_diff, True),
+)
+
+ROLE_CHECKS: dict[str, tuple] = {
+    "build": (
+        ("multi_turn_edit_check", "Multi-turn edit after failed check", _MULTI_TURN_PROMPT, _check_multi_turn_edit, True),
+    ),
+    "address": (
+        ("multi_turn_edit_check", "Multi-turn edit after failed check", _MULTI_TURN_PROMPT, _check_multi_turn_edit, True),
+    ),
+    "review": (
+        ("reviewer_json", "Structured reviewer approval JSON", _REVIEW_JSON_PROMPT, _check_reviewer_json, True),
+        ("reviewer_catch_bug", "Reviewer rejects off-by-one bug", _REVIEW_BUG_PROMPT, _check_reviewer_catch_bug, True),
+    ),
+    "draft": (
+        ("drafter_spec_contract", "Draft spec criteria & concrete plan", _DRAFTER_SPEC_PROMPT, _check_drafter_spec, False),
+        ("drafter_research_action", "Drafter codebase research action", _DRAFTER_RESEARCH_PROMPT, _check_drafter_research, True),
+    ),
+    "judge": (
+        ("judge_verdict_pass", "Judge pass verdict format", _JUDGE_PASS_PROMPT, _check_judge_verdict("pass"), False),
+        ("judge_verdict_fail", "Judge fail verdict format", _JUDGE_FAIL_PROMPT, _check_judge_verdict("fail"), False),
+    ),
+}
+
+
+def checks_for(role: str, suite: str = "core") -> tuple:
+    """Return the check definitions for ``role`` and ``suite`` (core|role|all)."""
+    norm_suite = (suite or "core").strip().lower()
+    if norm_suite not in BENCH_SUITES:
+        raise models.ModelError(
+            f"invalid bench suite {suite!r} (choose {', '.join(BENCH_SUITES)})"
+        )
+    role_specific = ROLE_CHECKS.get(role, ())
+    if norm_suite == "core":
+        return _CHECKS
+    if norm_suite == "role":
+        return role_specific or _CHECKS
+    return _CHECKS + role_specific
 
 
 def bench_ledger_path(root: Path) -> Path:
@@ -133,6 +318,7 @@ def record_bench(root: Path, result: dict) -> dict:
     entry = {
         "timestamp": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "role": str(result.get("role") or "build"),
+        "suite": str(result.get("suite") or "core"),
         "profile": str(result.get("profile") or ""),
         "provider": str(result.get("provider") or ""),
         "model": str(result.get("model") or ""),
@@ -147,9 +333,10 @@ def record_bench(root: Path, result: dict) -> dict:
     }
     path = bench_ledger_path(root)
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with path.open("a", encoding="utf-8") as fh:
-            fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
+        with _BENCH_LOCK:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with path.open("a", encoding="utf-8") as fh:
+                fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
     except OSError:
         pass  # best-effort ledger write; benchmark result still stands
     return entry
@@ -192,18 +379,23 @@ def bench_model(
     timeout: int | None = None,
     responder=None,
     save: bool = True,
+    suite: str = "core",
+    progress=None,
 ) -> dict:
     """Run deterministic readiness checks against the model configured for ``role``.
 
-    When ``responder`` is provided (for deterministic unit testing), it is
-    called with each check's prompt instead of resolving and calling a live
-    model endpoint. Never prints or returns API keys.
+    ``suite`` selects ``"core"`` (JSON/edit/patch protocol), ``"role"``
+    (role-specific contract checks), or ``"all"`` (both). When ``responder`` is
+    provided, it is called with each check's prompt instead of resolving a live
+    endpoint. Never prints or returns API keys.
     """
     normalized_role = "review" if role == "reviewer" else (role or "build")
     if normalized_role not in models.MODEL_ROLES:
         raise models.ModelError(
             f"invalid role {role!r} (choose {', '.join(models.MODEL_ROLES)})"
         )
+    selected_checks = checks_for(normalized_role, suite)
+    norm_suite = (suite or "core").strip().lower()
 
     api_key = ""
     profile_name = ""
@@ -218,23 +410,37 @@ def bench_model(
             if timeout is not None
             else int(settings.get("call_timeout") or 60)
         )
+        rf_supported = {"ok": provider != "anthropic"}
 
-        def ask(prompt: str) -> str:
+        def ask(prompt: str, expects_json: bool) -> str:
+            if expects_json and rf_supported["ok"]:
+                try:
+                    return models.complete(
+                        prompt, settings, timeout=call_timeout, temperature=0,
+                        response_format={"type": "json_object"},
+                    )
+                except models.ModelError as exc:
+                    if "response_format" in str(exc).lower():
+                        rf_supported["ok"] = False
+                    else:
+                        raise
             return models.complete(
-                prompt, settings, timeout=call_timeout, temperature=0
+                prompt, settings, timeout=call_timeout, temperature=0,
             )
     else:
         provider = ""
         model_name = ""
 
-        def ask(prompt: str) -> str:
+        def ask(prompt: str, _expects_json: bool) -> str:
             return str(responder(prompt))
 
     results: list[dict] = []
-    for check_id, label, prompt, verifier in _CHECKS:
+    for idx, (check_id, label, prompt, verifier, expects_json) in enumerate(selected_checks, 1):
+        if progress is not None:
+            progress(f"bench {normalized_role}: {label} ({idx}/{len(selected_checks)})")
         start = time.monotonic()
         try:
-            reply = ask(prompt)
+            reply = ask(prompt, expects_json)
             passed, detail = verifier(reply)
         except (models.ModelError, TimeoutError) as exc:
             passed = False
@@ -256,6 +462,7 @@ def bench_model(
         "passed": n_pass,
         "total": len(results),
         "role": normalized_role,
+        "suite": norm_suite,
         "profile": profile_name,
         "provider": provider,
         "model": model_name,

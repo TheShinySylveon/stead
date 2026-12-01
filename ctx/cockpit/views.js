@@ -777,7 +777,7 @@ function renderInbox() {
 }
 function renderImprovements() {
   const items = (state.snap.improvements || []).filter(match);
-  const typeLabel = t => ({ "eval-case": "Eval case", "prompt": "Prompt", "code": "Code" }[t] || t);
+  const typeLabel = t => ({ "eval-case": "Eval case", "pipeline-eval": "Pipeline eval", "prompt": "Prompt", "code": "Code" }[t] || t);
   const typeTone = t => ({ "eval-case": "done", "prompt": "review", "code": "doing" }[t] || "");
   return `
     <p class="meta">The model proposes a concrete change (an eval case, a prompt, or a code fix). Accept applies the data types directly and files a task for code; reject dismisses; edit rewrites the change before you accept.</p>
@@ -858,7 +858,7 @@ function renderFactories() {
       ${report.pipeline ? `<div class="list" style="margin:8px 0">
         <div class="meta"><strong>Code-pipeline replay:</strong> ${report.pipeline.passed}/${report.pipeline.total} passed</div>
         ${(report.pipeline.cases || []).map(c => `<div class="row">
-          <span><strong>${esc(c.title)}</strong><br><small>${esc(c.id)} · checks ${c.checks_passed ? "pass" : "fail"} · diff ${c.diff_lines}/${c.max_diff_lines} lines · ${esc(c.human_acceptance)}</small></span>
+          <span><strong>${esc(c.title)}</strong><br><small>${esc(c.id)}${c.source ? " · " + esc(c.source) : ""}${c.prompt_version ? " · " + esc(c.prompt_version) : ""} · checks ${c.checks_passed ? "pass" : "fail"} · diff ${c.diff_lines}/${c.max_diff_lines} lines${c.elapsed_ms ? " · " + c.elapsed_ms + " ms" : ""} · ${esc(c.human_acceptance)}</small>${c.check_excerpt && !c.passed ? `<br><small class="meta">${esc(c.check_excerpt.slice(0, 180))}</small>` : ""}</span>
           ${chip(c.passed ? "pass" : "fail", c.passed ? "done" : "blocked")}
         </div>`).join("")}
       </div>` : ""}
@@ -991,11 +991,29 @@ function renderSettings() {
           <select id="model-bench-role" aria-label="Bench role" style="width:auto">
             ${(Object.keys(pv.roles || {}).length ? Object.keys(pv.roles) : ["build", "draft", "review", "address", "judge"]).map(r => `<option value="${esc(r)}">${esc(r)}</option>`).join("")}
           </select>
+          <select id="model-bench-suite" aria-label="Bench suite" style="width:auto">
+            <option value="all">all checks</option>
+            <option value="core">core protocol</option>
+            <option value="role">role contracts</option>
+          </select>
           <input type="number" id="model-bench-timeout" min="1" placeholder="timeout s" aria-label="Bench timeout seconds" style="width:96px">
           <button type="button" class="quiet" data-model-list>List models</button>
         </div>
       </form>
       <div class="meta" id="model-test-result" style="margin-top:6px"></div>
+      ${state.benchHistory ? (() => {
+        const comp = state.benchHistory.comparison || [];
+        const hist = (state.benchHistory.history || []).slice(0, 10);
+        const compTable = comp.length ? `<div style="margin-top:10px"><strong>Profile comparison</strong>
+          <table class="metrics-table" style="margin-top:4px"><thead><tr><th>Role</th><th>Profile / Provider</th><th>Model</th><th>Score</th><th>Latency</th><th>Status</th></tr></thead><tbody>
+          ${comp.map(x => `<tr><td>${esc(x.role)}</td><td>${esc(x.profile || x.provider || "default")}</td><td>${esc(x.model || "—")}</td><td>${x.passed}/${x.total}</td><td>${x.total_ms || 0} ms</td><td>${chip(x.ready ? "READY" : "NOT READY", x.ready ? "done" : "fail")}</td></tr>`).join("")}
+          </tbody></table></div>` : `<p class="meta" style="margin-top:8px">No benchmark comparisons recorded yet.</p>`;
+        const histTable = hist.length ? `<div style="margin-top:10px"><strong>Recent benchmark runs</strong>
+          <table class="metrics-table" style="margin-top:4px"><thead><tr><th>When</th><th>Role</th><th>Suite</th><th>Model</th><th>Score</th><th>Status</th></tr></thead><tbody>
+          ${hist.map(x => `<tr><td>${esc(when(x.timestamp || ""))}</td><td>${esc(x.role)}</td><td>${esc(x.suite || "core")}</td><td>${esc(x.model || "—")}</td><td>${x.passed}/${x.total}</td><td>${chip(x.ready ? "READY" : "NOT READY", x.ready ? "done" : "fail")}</td></tr>`).join("")}
+          </tbody></table></div>` : "";
+        return compTable + histTable;
+      })() : ""}
     </div>
     <div class="section-title">Model profiles &amp; role bindings</div>
     <div class="panel" style="padding:14px 16px;margin-bottom:16px">

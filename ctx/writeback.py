@@ -109,6 +109,7 @@ def record_delivery(root: Path, contribution_ref: str, result: dict,
         "tokens_in": str(result.get("tokens_in") or 0),
         "tokens_out": str(result.get("tokens_out") or 0),
         "cost_usd": str(result.get("cost_usd") or 0),
+        "diff_lines": str(result.get("diff_lines") or 0),
         "files": list(result.get("files") or []),
         "leftovers": list(result.get("leftovers") or []),
         "tests_touched": list(result.get("tests_touched") or []),
@@ -118,6 +119,8 @@ def record_delivery(root: Path, contribution_ref: str, result: dict,
         meta["branch"] = result["branch"]
     if result.get("commit"):
         meta["commit"] = result["commit"]
+    if result.get("prompt_version"):
+        meta["prompt_version"] = str(result["prompt_version"])
     if result.get("pr_url"):
         meta["pr_url"] = result["pr_url"]
     if result.get("pr_checks_error"):
@@ -875,7 +878,7 @@ def propose_note(root: Path, kind: str, title: str, text: str,
 # goes through the normal build/PR containment. Nothing is applied without a
 # person.
 
-IMPROVEMENT_TYPES = ("eval-case", "prompt", "code")
+IMPROVEMENT_TYPES = ("eval-case", "pipeline-eval", "prompt", "code")
 
 
 def _safe_component(value: str, label: str) -> str:
@@ -989,8 +992,14 @@ def accept_improvement(root: Path, name: str) -> dict:
     change = _improvement_section(body, "change")
     factory = _safe_component(meta.get("factory") or "feature-builder", "factory")
     result: dict = {"name": name, "improvement_type": itype, "title": title}
-    if itype == "eval-case":
-        result["path"] = _write_eval_case(root, factory, title, rationale, change)
+    if itype == "pipeline-eval":
+        result["path"] = _write_pipeline_eval(root, factory, title, rationale, change)
+    elif itype == "eval-case":
+        pipeline_payload = _parse_pipeline_eval_json(change)
+        if pipeline_payload is not None:
+            result["path"] = _write_pipeline_eval(root, factory, title, rationale, change)
+        else:
+            result["path"] = _write_eval_case(root, factory, title, rationale, change)
     elif itype == "prompt":
         result["path"] = _write_prompt(root, factory, change)
         from ctx import models as models_mod
@@ -1002,15 +1011,37 @@ def accept_improvement(root: Path, name: str) -> dict:
         result["path"] = _file_improvement_task(root, title, rationale, change,
                                                 meta.get("source") or "")
     path.unlink()
+    try:
+        from ctx import events as events_mod
+        events_mod.record_event(
+            root, "improvement_accepted",
+            target=str(result.get("path") or name),
+            summary=f"accepted {itype} improvement: {title}",
+            visibility="private",
+        )
+    except OSError:
+        pass  # best-effort event log; improvement already applied
     return result
 
 
 def reject_improvement(root: Path, name: str, reason: str = "") -> dict:
     """Dismiss a proposal. The reason is recorded in the return for the UI."""
-    path, _meta, _body = _load_improvement(root, name)
+    path, meta, _body = _load_improvement(root, name)
+    title = str(meta.get("title") or path.stem)
+    itype = str(meta.get("improvement_type") or "code")
+    clean_reason = (reason or "").strip()[:500]
     path.unlink()
-    return {"name": name, "rejected": True,
-            "reason": (reason or "").strip()[:500]}
+    try:
+        from ctx import events as events_mod
+        events_mod.record_event(
+            root, "improvement_rejected",
+            target=name,
+            summary=f"rejected {itype} improvement: {title}" + (f" ({clean_reason})" if clean_reason else ""),
+            visibility="private",
+        )
+    except OSError:
+        pass  # best-effort event log; proposal already removed
+    return {"name": name, "rejected": True, "reason": clean_reason}
 
 
 def edit_improvement(root: Path, name: str, change: str) -> dict:
@@ -1022,6 +1053,56 @@ def edit_improvement(root: Path, name: str, change: str) -> dict:
                 f"## Change\n\n{(change or '').strip()}\n")
     path.write_text(frontmatter.dumps(meta, new_body), encoding="utf-8")
     return {"name": name, "change": (change or "").strip()}
+
+
+def _parse_pipeline_eval_json(change: str) -> dict | None:
+    text = (change or "").strip()
+    if text.startswith("```"):
+        lines = text.splitlines()
+        if len(lines) >= 3 and lines[-1].strip() == "```":
+            text = "\n".join(lines[1:-1]).strip()
+    if not text.startswith("{"):
+        return None
+    try:
+        parsed = json.loads(text)
+    except json.JSONDecodeError:
+        return None
+    if isinstance(parsed, dict) and isinstance(parsed.get("files"), dict) and "checks" in parsed:
+        return parsed
+    return None
+
+
+def _write_pipeline_eval(root: Path, factory: str, title: str, rationale: str,
+                         change: str) -> str:
+    payload = _parse_pipeline_eval_json(change)
+    if payload is None:
+        raise WritebackError(
+            "pipeline-eval change must be a JSON object with 'files' (dict) and 'checks' (str)"
+        )
+    slug = _safe_component(
+        re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-") or "case", "title")
+    pdir = root / "factories" / factory / "evals" / "pipeline"
+    pdir.mkdir(parents=True, exist_ok=True)
+    path = pdir / f"pipeline-{slug}.json"
+    n = 2
+    while path.exists():
+        path = pdir / f"pipeline-{slug}-{n}.json"
+        n += 1
+    case = {
+        "id": path.stem,
+        "title": str(payload.get("title") or title),
+        "spec": str(payload.get("spec") or rationale or title),
+        "checks": str(payload.get("checks") or ""),
+        "max_diff_lines": int(payload.get("max_diff_lines") or 80),
+        "expected_checks": bool(payload.get("expected_checks", True)),
+        "human_accepted": payload.get("human_accepted", True),
+        "files": payload.get("files") or {},
+        "candidate_files": payload.get("candidate_files") or {},
+    }
+    if isinstance(payload.get("eval_tests"), dict):
+        case["eval_tests"] = payload["eval_tests"]
+    path.write_text(json.dumps(case, indent=2) + "\n", encoding="utf-8")
+    return path.relative_to(root).as_posix()
 
 
 def _write_eval_case(root: Path, factory: str, title: str, rationale: str,
@@ -1039,7 +1120,17 @@ def _write_eval_case(root: Path, factory: str, title: str, rationale: str,
             "input": rationale or title, "pass_criteria": change}
     path.write_text(json.dumps(case, indent=2) + "\n", encoding="utf-8")
     if db.db_path(root).is_file():
-        db.init_db(root)
+        conn = db.connect(root)
+        try:
+            conn.execute(
+                "INSERT OR REPLACE INTO evals (id, factory, title, input, pass_criteria, path) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                (case["id"], factory, case["title"], case["input"], case["pass_criteria"],
+                 path.relative_to(root).as_posix()),
+            )
+            conn.commit()
+        finally:
+            conn.close()
     return path.relative_to(root).as_posix()
 
 
@@ -1054,7 +1145,21 @@ def _write_prompt(root: Path, factory: str, change: str) -> str:
     path = pdir / f"v{best + 1}.md"
     path.write_text(change.strip() + "\n", encoding="utf-8")
     if db.db_path(root).is_file():
-        db.init_db(root)
+        conn = db.connect(root)
+        try:
+            has_prod = conn.execute(
+                "SELECT 1 FROM prompt_versions WHERE factory = ? AND status = 'production' LIMIT 1",
+                (factory,),
+            ).fetchone()
+            status = "retired" if has_prod else "production"
+            conn.execute(
+                "INSERT OR REPLACE INTO prompt_versions (factory, version, status, path, created) "
+                "VALUES (?, ?, ?, ?, ?)",
+                (factory, path.stem, status, path.relative_to(root).as_posix(), date.today().isoformat()),
+            )
+            conn.commit()
+        finally:
+            conn.close()
     return path.relative_to(root).as_posix()
 
 
