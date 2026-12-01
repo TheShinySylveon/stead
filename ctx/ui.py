@@ -537,7 +537,7 @@ def set_repo(root: Path, repo_id: str, payload: dict) -> dict:
     for text_field in REPO_SAFETY_TEXT:
         if text_field in payload:
             val = (payload.get(text_field) or "").strip()
-            if text_field == "checks_isolation" and val and val not in ("host", "docker", "vm"):
+            if text_field == "checks_isolation" and val and val not in ("host", "docker", "vm", "podman"):
                 raise UiError(f"invalid checks_isolation {val!r}")
             if text_field == "forge" and val:
                 from ctx.forge import FORGES
@@ -1819,8 +1819,10 @@ def dispatch(root: Path, method: str, path: str, query: dict,
             raw_dir = str(payload.get("dir") or "").strip()
             target_dir = Path(raw_dir) if raw_dir else None
             try:
-                result = publish_stead_dir(root, payload.get("repo") or "",
-                                           target_dir=target_dir)
+                pub_kwargs: dict = {"target_dir": target_dir}
+                if payload.get("dry_run"):
+                    pub_kwargs["dry_run"] = True
+                result = publish_stead_dir(root, payload.get("repo") or "", **pub_kwargs)
             except SteadPublishError as exc:
                 raise UiError(str(exc)) from exc
         elif path == "/api/eval/run":

@@ -239,10 +239,14 @@ def _handle_context(args, root: Path) -> int:
     if args.sub == "publish":
         from ctx.stead_publish import SteadPublishError, publish_stead_dir
         try:
-            res = publish_stead_dir(root, args.repo, target_dir=args.target_dir)
+            pub_kwargs: dict = {"target_dir": args.target_dir}
+            if getattr(args, "dry_run", False):
+                pub_kwargs["dry_run"] = True
+            res = publish_stead_dir(root, args.repo, **pub_kwargs)
         except SteadPublishError as exc:
             raise SystemExit(str(exc)) from exc
-        print(f"published .stead/ to {res['dir']} ({res['specs']} specs, {res['docs']} opted-in docs)")
+        prefix = "[dry-run] would publish" if res.get("dry_run") else "published"
+        print(f"{prefix} .stead/ to {res['dir']} ({res['specs']} specs, {res['docs']} opted-in docs)")
         return 0
     if args.sub == "timeline":
         from ctx.stead_publish import timeline as build_timeline

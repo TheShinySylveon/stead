@@ -1,0 +1,363 @@
+"""Pluggable isolation adapters for running repo checks and CLI executors.
+
+Provides a clean ``IsolationAdapter`` contract across:
+- ``host``: scrubbed environment + process-group/tree kill on timeout
+- ``docker``: read-only rootfs, ``--network none``, dropped caps, Windows/POSIX worktree ``.git`` translation
+- ``vm``: Docker with gVisor/Kata runtime (default ``runsc``)
+- ``podman``: rootless Podman container isolation
+
+Also includes an opt-in loopback HTTP/CONNECT allowlist proxy so sandboxed CLI
+executors can contact explicitly allowlisted LLM API hosts without broad egress.
+"""
+
+from __future__ import annotations
+
+import os
+import select
+import shutil
+import socket
+import subprocess
+import tempfile
+import threading
+import uuid
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Protocol
+
+ISOLATION_MODES = ("host", "docker", "vm", "podman")
+
+
+class IsolationError(Exception):
+    """Raised when an isolation adapter fails preflight, validation, or execution."""
+
+
+_CONTAINER_CLI_ENV = (
+    "DOCKER_HOST", "DOCKER_CONFIG", "DOCKER_CERT_PATH",
+    "DOCKER_TLS_VERIFY", "DOCKER_CONTEXT",
+    "CONTAINER_HOST", "XDG_RUNTIME_DIR", "APPDATA", "LOCALAPPDATA",
+)
+
+
+class IsolationAdapter(Protocol):
+    kind: str
+
+    def preflight(self, repo_meta: dict) -> list[str]:
+        """Return diagnostic issues when host prerequisites are missing."""
+
+    def run(self, code: Path, command: str, repo_meta: dict, *,
+            timeout: int, env: dict[str, str],
+            extra_env: dict[str, str] | None = None) -> tuple[bool, str, str]:
+        """Execute ``command`` against ``code``. Returns ``(ok, output, mode)``."""
+
+
+def _kill_process_tree(proc: subprocess.Popen) -> None:
+    """Terminate a timed-out host process and all of its descendants."""
+    try:
+        if os.name == "nt":
+            subprocess.run(
+                ["taskkill", "/PID", str(proc.pid), "/T", "/F"],
+                capture_output=True, timeout=15, check=False,
+            )
+        else:
+            import signal
+            os.killpg(proc.pid, signal.SIGKILL)
+    except (OSError, subprocess.SubprocessError):
+        try:
+            proc.kill()
+        except OSError:
+            pass  # process may have already exited
+
+
+class HostIsolationAdapter:
+    kind = "host"
+
+    def preflight(self, repo_meta: dict) -> list[str]:
+        return []
+
+    def run(self, code: Path, command: str, repo_meta: dict, *,
+            timeout: int, env: dict[str, str],
+            extra_env: dict[str, str] | None = None) -> tuple[bool, str, str]:
+        effective_timeout = max(30, int(timeout))
+        popen_kwargs: dict = {
+            "cwd": code,
+            "shell": True,
+            "stdout": subprocess.PIPE,
+            "stderr": subprocess.PIPE,
+            "text": True,
+            "encoding": "utf-8",
+            "errors": "replace",
+            "env": env,
+        }
+        if os.name == "nt":
+            popen_kwargs["creationflags"] = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+        else:
+            popen_kwargs["start_new_session"] = True
+        try:
+            proc = subprocess.Popen(command, **popen_kwargs)
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise IsolationError(f"could not run checks: {exc}") from exc
+        try:
+            stdout, stderr = proc.communicate(timeout=effective_timeout)
+        except subprocess.TimeoutExpired as exc:
+            _kill_process_tree(proc)
+            try:
+                proc.communicate(timeout=5)
+            except (OSError, subprocess.SubprocessError):
+                pass  # drain pipes best-effort after force kill
+            raise IsolationError(f"checks timed out after {effective_timeout}s") from exc
+        output = ((stdout or "") + (stderr or "")).strip()
+        return proc.returncode == 0, output, "host"
+
+
+def _worktree_git_mounts(code: Path, is_posix: bool) -> tuple[list[str], list[Path]]:
+    """Build read-only ``.git`` mount flags (translating worktree pointers on Windows)."""
+    mounts: list[str] = []
+    temp_files: list[Path] = []
+    git_entry = code / ".git"
+    if not git_entry.exists():
+        return mounts, temp_files
+    if git_entry.is_dir():
+        mounts += ["-v", f"{git_entry}:/src/.git:ro"]
+        return mounts, temp_files
+    # Worktree pointer file: `gitdir: <path>`
+    try:
+        raw_git = git_entry.read_text(encoding="utf-8").strip()
+    except OSError:
+        raw_git = ""
+    if not raw_git.startswith("gitdir:"):
+        mounts += ["-v", f"{git_entry}:/src/.git:ro"]
+        return mounts, temp_files
+    raw_target = raw_git.split(":", 1)[1].strip()
+    gitdir = Path(raw_target)
+    gitdir = (code / gitdir).resolve() if not gitdir.is_absolute() else gitdir.resolve()
+    if is_posix:
+        mounts += ["-v", f"{git_entry}:/src/.git:ro"]
+        if gitdir.is_dir():
+            mounts += ["-v", f"{gitdir}:{gitdir}:ro"]
+            commondir_file = gitdir / "commondir"
+            if commondir_file.is_file():
+                try:
+                    rel_common = commondir_file.read_text(encoding="utf-8").strip()
+                    common = (gitdir / rel_common).resolve()
+                    if common.is_dir() and common != gitdir:
+                        mounts += ["-v", f"{common}:{common}:ro"]
+                except OSError:
+                    pass  # commondir unreadable; fall back to mounting gitdir only
+        return mounts, temp_files
+
+    # Windows/non-POSIX container translation: host drive paths (C:/...) are
+    # unreadable inside Linux containers. Mount gitdir at /stead-gitdir:ro and
+    # override /src/.git with a container-relative pointer file.
+    if gitdir.is_dir():
+        ptr_dir = Path(tempfile.mkdtemp(prefix="stead-gitptr-"))
+        ptr_file = ptr_dir / "gitptr"
+        ptr_file.write_text("gitdir: /stead-gitdir\n", encoding="utf-8", newline="\n")
+        temp_files.append(ptr_dir)
+        mounts += ["-v", f"{ptr_file}:/src/.git:ro"]
+        mounts += ["-v", f"{gitdir}:/stead-gitdir:ro"]
+        commondir_file = gitdir / "commondir"
+        if commondir_file.is_file():
+            try:
+                rel_common = commondir_file.read_text(encoding="utf-8").strip()
+                common = (gitdir / rel_common).resolve()
+                if common.is_dir() and common != gitdir:
+                    mounts += ["-v", f"{common}:/stead-commondir:ro"]
+            except OSError:
+                pass  # commondir unreadable; continue with primary gitdir mount
+    else:
+        mounts += ["-v", f"{git_entry}:/src/.git:ro"]
+    return mounts, temp_files
+
+
+class ContainerIsolationAdapter:
+    def __init__(self, kind: str, binary: str):
+        self.kind = kind
+        self.binary = binary
+
+    def preflight(self, repo_meta: dict) -> list[str]:
+        issues: list[str] = []
+        if not shutil.which(self.binary):
+            issues.append(f"checks_isolation is {self.kind!r}, but `{self.binary}` was not found on PATH")
+            return issues
+        try:
+            args = [self.binary, "info", "--format", "{{json .Runtimes}}"] if self.binary == "docker" else [self.binary, "info"]
+            proc = subprocess.run(args, capture_output=True, text=True, timeout=5, check=False)
+            if proc.returncode != 0:
+                issues.append(
+                    f"checks_isolation is {self.kind!r}, but `{self.binary} info` failed (is daemon running?)"
+                )
+            elif self.kind == "vm":
+                runtime = str(repo_meta.get("checks_runtime") or "runsc").strip() or "runsc"
+                if runtime not in (proc.stdout or ""):
+                    issues.append(
+                        f"checks_isolation is 'vm' with runtime {runtime!r}, "
+                        f"but Docker did not report runtime {runtime!r}"
+                    )
+        except (OSError, subprocess.SubprocessError):
+            issues.append(f"checks_isolation is {self.kind!r}, but `{self.binary} info` could not be queried")
+        return issues
+
+    def build_command(self, code: Path, command: str, image: str, repo_meta: dict,
+                      name: str, *, runtime: str = "", is_posix: bool | None = None,
+                      extra_env: dict[str, str] | None = None) -> tuple[list[str], list[Path]]:
+        posix = (os.name != "nt") if is_posix is None else bool(is_posix)
+        argv = [
+            self.binary, "run", "--rm", "--name", name, "--network", "none",
+            "--read-only", "--tmpfs", "/tmp:rw,noexec,nosuid,size=256m",
+            "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+            "--pids-limit", "256", "--memory", "2g", "--cpus", "2",
+        ]
+        if runtime:
+            argv += ["--runtime", runtime]
+        if posix and self.binary == "docker":
+            argv += ["--user", f"{os.getuid()}:{os.getgid()}"]
+        for key, value in (extra_env or {}).items():
+            argv += ["-e", f"{key}={value}"]
+        argv += ["-v", f"{code}:/src"]
+        git_mounts, temp_dirs = _worktree_git_mounts(code, posix)
+        argv += git_mounts
+        argv += ["-w", "/src", image, "sh", "-lc", command]
+        return argv, temp_dirs
+
+    def run(self, code: Path, command: str, repo_meta: dict, *,
+            timeout: int, env: dict[str, str],
+            extra_env: dict[str, str] | None = None) -> tuple[bool, str, str]:
+        image = str(repo_meta.get("checks_image") or "").strip()
+        if not image:
+            raise IsolationError(
+                f"checks_isolation is {self.kind} but checks_image is empty. "
+                "Set checks_image on the repo, for example python:3.12-slim."
+            )
+        name = f"stead-checks-{uuid.uuid4().hex[:12]}"
+        runtime = str(repo_meta.get("checks_runtime") or ("runsc" if self.kind == "vm" else "")).strip()
+        argv, temp_dirs = self.build_command(
+            code, command, image, repo_meta, name, runtime=runtime, extra_env=extra_env
+        )
+        run_env = dict(env)
+        for key in _CONTAINER_CLI_ENV:
+            if key in os.environ and key not in run_env:
+                run_env[key] = os.environ[key]
+        effective_timeout = max(30, int(timeout))
+        try:
+            done = subprocess.run(
+                argv, cwd=code, shell=False,
+                capture_output=True, text=True, encoding="utf-8", errors="replace",
+                timeout=effective_timeout, env=run_env,
+            )
+        except subprocess.TimeoutExpired as exc:
+            try:
+                subprocess.run([self.binary, "kill", name], capture_output=True, timeout=30, check=False)
+            except (OSError, subprocess.SubprocessError):
+                pass  # container may already have exited
+            raise IsolationError(f"checks timed out after {effective_timeout}s") from exc
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise IsolationError(f"could not run checks: {exc}") from exc
+        finally:
+            for d in temp_dirs:
+                shutil.rmtree(d, ignore_errors=True)
+        output = ((done.stdout or "") + (done.stderr or "")).strip()
+        return done.returncode == 0, output, self.kind
+
+
+_ADAPTERS: dict[str, IsolationAdapter] = {
+    "host": HostIsolationAdapter(),
+    "docker": ContainerIsolationAdapter("docker", "docker"),
+    "vm": ContainerIsolationAdapter("vm", "docker"),
+    "podman": ContainerIsolationAdapter("podman", "podman"),
+}
+
+
+def adapter_for_isolation(mode: str) -> IsolationAdapter:
+    norm = (mode or "host").strip().lower()
+    adapter = _ADAPTERS.get(norm)
+    if adapter is None:
+        raise IsolationError(f"invalid checks_isolation {norm!r}")
+    return adapter
+
+
+class LocalEgressProxy:
+    """Loopback HTTP CONNECT allowlist proxy for sandboxed CLI executors.
+
+    Permits outbound tunnels ONLY to explicitly allowlisted hostnames (such as
+    ``api.openai.com`` or ``api.anthropic.com``) and denies all other targets.
+    """
+
+    def __init__(self, allowed_hosts: set[str] | list[str]):
+        self.allowed_hosts = frozenset(h.strip().lower() for h in allowed_hosts if h and h.strip())
+        self._httpd: ThreadingHTTPServer | None = None
+        self._thread: threading.Thread | None = None
+
+    @property
+    def url(self) -> str:
+        if self._httpd is None:
+            return ""
+        host, port = self._httpd.server_address[:2]
+        return f"http://{host}:{port}"
+
+    def is_allowed(self, host: str) -> bool:
+        h = (host or "").strip().lower().rstrip(".")
+        return h in self.allowed_hosts
+
+    def start(self) -> str:
+        proxy = self
+
+        class _ProxyHandler(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def log_message(self, format: str, *args) -> None:
+                return
+
+            def do_CONNECT(self) -> None:
+                target_host, _, port_str = (self.path or "").partition(":")
+                try:
+                    port = int(port_str or "443")
+                except ValueError:
+                    self.send_error(400, "invalid port")
+                    return
+                if not proxy.is_allowed(target_host):
+                    self.send_error(403, f"egress host {target_host!r} is not allowlisted")
+                    return
+                try:
+                    upstream = socket.create_connection((target_host, port), timeout=15)
+                except OSError as exc:
+                    self.send_error(502, f"upstream connect failed: {exc}")
+                    return
+                self.send_response(200, "Connection Established")
+                self.end_headers()
+                client = self.connection
+                try:
+                    sockets = [client, upstream]
+                    while True:
+                        readable, _, _ = select.select(sockets, [], [], 30)
+                        if not readable:
+                            break
+                        for sock in readable:
+                            data = sock.recv(8192)
+                            if not data:
+                                return
+                            peer = upstream if sock is client else client
+                            peer.sendall(data)
+                except OSError:
+                    pass  # tunnel closed by either peer
+                finally:
+                    upstream.close()
+
+        httpd = ThreadingHTTPServer(("127.0.0.1", 0), _ProxyHandler)
+        httpd.daemon_threads = True
+        self._httpd = httpd
+        self._thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+        self._thread.start()
+        return self.url
+
+    def stop(self) -> None:
+        if self._httpd is not None:
+            self._httpd.shutdown()
+            self._httpd.server_close()
+            self._httpd = None
+
+    def __enter__(self) -> LocalEgressProxy:
+        self.start()
+        return self
+
+    def __exit__(self, *_exc) -> None:
+        self.stop()

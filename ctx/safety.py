@@ -72,11 +72,39 @@ TEST_GLOBS = (
 SECRET_GLOBS = (
     ".env", "**/.env", ".env.*", "**/.env.*",
     "*.pem", "**/*.pem", "*.key", "**/*.key",
+    "*.p12", "**/*.p12", "*.pfx", "**/*.pfx", "*.jks", "**/*.jks",
     "id_rsa", "**/id_rsa", "id_ed25519", "**/id_ed25519",
+    ".netrc", "**/.netrc", "_netrc", "**/_netrc",
+    ".aws/**", "**/.aws/**", ".ssh/**", "**/.ssh/**", ".kube/**", "**/.kube/**",
+    ".docker/config.json", "**/.docker/config.json",
+    "*.tfvars", "**/*.tfvars", "terraform.tfstate", "**/terraform.tfstate*",
     "**/credentials.json", "**/.npmrc", "**/.pypirc",
+    "stead.json", "private/**",
 )
 SECRET_NAMES = {".env.example", ".env.sample", ".env.template",
                 "example.env", "sample.env"}
+
+_SECRET_CONTENT_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("private-key-pem", re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----")),
+    ("aws-access-key", re.compile(r"\bAKIA[0-9A-Z]{16}\b")),
+    ("github-token", re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,})\b")),
+    ("gitlab-token", re.compile(r"\bglpat-[A-Za-z0-9_-]{16,}\b")),
+    ("anthropic-key", re.compile(r"\bsk-ant-[A-Za-z0-9_-]{16,}\b")),
+    ("openai-key", re.compile(r"\bsk-(?:proj-)?[A-Za-z0-9_-]{24,}\b")),
+    ("slack-token", re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{16,}\b")),
+)
+
+
+def scan_secrets(text: str) -> list[dict]:
+    """Content-level DLP scan returning matched secret rules (never echoes the secret value)."""
+    if not text:
+        return []
+    hits: list[dict] = []
+    for lineno, line in enumerate(text.splitlines(), 1):
+        for rule, pattern in _SECRET_CONTENT_PATTERNS:
+            if pattern.search(line):
+                hits.append({"rule": rule, "line": lineno})
+    return hits
 
 # Enough to run a compiler or interpreter. Everything else is dropped so a
 # model-written test cannot read the model key, GH_TOKEN, cloud credentials, or
@@ -249,8 +277,8 @@ def runner_warnings(code: Path, repo_meta: dict) -> list[str]:
 
 
 def checks_trusted(repo_meta: dict) -> bool:
-    """True when the checks run is isolated (docker/vm), or the repo says trust the host."""
-    return (str(repo_meta.get("checks_isolation") or "").strip().lower() in {"docker", "vm"}
+    """True when the checks run is isolated (docker/vm/podman), or the repo says trust the host."""
+    return (str(repo_meta.get("checks_isolation") or "").strip().lower() in {"docker", "vm", "podman"}
             or str(repo_meta.get("trust_checks") or "").strip().lower() == "host")
 
 
@@ -469,88 +497,33 @@ def environment(repo_meta: dict) -> dict:
     return env
 
 
-_DOCKER_CLI_ENV = (
-    "DOCKER_HOST", "DOCKER_CONFIG", "DOCKER_CERT_PATH",
-    "DOCKER_TLS_VERIFY", "DOCKER_CONTEXT",
-    "XDG_RUNTIME_DIR", "APPDATA", "LOCALAPPDATA",
-)
-
-
 def check_isolation_preflight(repo_meta: dict) -> dict:
     """Verify host prerequisites for a repo's configured ``checks_isolation`` mode."""
+    from ctx.isolation import IsolationError, adapter_for_isolation
     iso = str(repo_meta.get("checks_isolation") or "host").strip().lower()
-    issues: list[str] = []
-    if iso in ("docker", "vm"):
-        if not shutil.which("docker"):
-            issues.append(f"checks_isolation is {iso!r}, but `docker` was not found on PATH")
-        else:
-            try:
-                proc = subprocess.run(
-                    ["docker", "info", "--format", "{{json .Runtimes}}"],
-                    capture_output=True, text=True, timeout=5, check=False,
-                )
-                if proc.returncode != 0:
-                    issues.append(
-                        f"checks_isolation is {iso!r}, but `docker info` failed (is Docker daemon running?)"
-                    )
-                elif iso == "vm":
-                    runtime = str(repo_meta.get("checks_runtime") or "runsc").strip() or "runsc"
-                    if runtime not in (proc.stdout or ""):
-                        issues.append(
-                            f"checks_isolation is 'vm' with runtime {runtime!r}, "
-                            f"but Docker did not report runtime {runtime!r}"
-                        )
-            except (OSError, subprocess.SubprocessError):
-                issues.append(f"checks_isolation is {iso!r}, but `docker info` could not be queried")
+    try:
+        adapter = adapter_for_isolation(iso)
+    except IsolationError as exc:
+        return {"ok": False, "isolation": iso, "issues": [str(exc)]}
+    issues = adapter.preflight(repo_meta)
     return {"ok": not issues, "isolation": iso, "issues": issues}
 
 
 def run_checks(code: Path, command: str, repo_meta: dict, *,
                timeout: int = DOCKER_TIMEOUT) -> tuple[bool, str, str]:
-    """Run the repo check command. Returns (ok, output, mode)."""
+    """Run the repo check command via the configured IsolationAdapter. Returns (ok, output, mode)."""
+    from ctx.isolation import IsolationError, adapter_for_isolation
     isolation = str(repo_meta.get("checks_isolation") or "host").strip().lower()
-    if isolation not in {"host", "docker", "vm"}:
-        raise SafetyError(f"invalid checks_isolation {isolation!r}")
-    name = ""
-    env = environment(repo_meta)
-    if isolation in {"docker", "vm"}:
-        image = str(repo_meta.get("checks_image") or "").strip()
-        if not image:
-            raise SafetyError(
-                f"checks_isolation is {isolation} but checks_image is empty. "
-                "Set checks_image on the repo, for example python:3.12-slim.")
-        name = f"stead-checks-{uuid.uuid4().hex[:12]}"
-        runtime = str(repo_meta.get("checks_runtime") or ("runsc" if isolation == "vm" else "")).strip()
-        argv = _docker_command(code, command, image, repo_meta, name, runtime=runtime)
-        mode = isolation
-        # Preserve Docker client connection vars for the host `docker` CLI;
-        # the container itself only receives explicit `checks_env` via `-e`.
-        for key in _DOCKER_CLI_ENV:
-            if key in os.environ and key not in env:
-                env[key] = os.environ[key]
-    else:
-        argv = command
-        mode = "host"
     try:
-        done = subprocess.run(
-            argv, cwd=code, shell=(isolation == "host"),
-            capture_output=True, text=True, encoding="utf-8", errors="replace",
-            timeout=max(30, timeout), env=env,
+        adapter = adapter_for_isolation(isolation)
+        env = environment(repo_meta)
+        return adapter.run(
+            code, command, repo_meta,
+            timeout=timeout, env=env,
+            extra_env=_env_pairs(repo_meta.get("checks_env")),
         )
-    except subprocess.TimeoutExpired as exc:
-        if name:
-            # Killing the docker client does not stop the container. Name it
-            # and kill it explicitly, or it keeps running after the timeout.
-            try:
-                subprocess.run(["docker", "kill", name], capture_output=True,
-                               timeout=30)
-            except (OSError, subprocess.SubprocessError):
-                pass
-        raise SafetyError(f"checks timed out after {max(30, timeout)}s") from exc
-    except (OSError, subprocess.SubprocessError) as exc:
-        raise SafetyError(f"could not run checks: {exc}") from exc
-    output = ((done.stdout or "") + (done.stderr or "")).strip()
-    return done.returncode == 0, output, mode
+    except IsolationError as exc:
+        raise SafetyError(str(exc)) from exc
 
 
 def _is_posix() -> bool:
@@ -559,49 +532,11 @@ def _is_posix() -> bool:
 
 def _docker_command(code: Path, command: str, image: str, repo_meta: dict,
                     name: str, *, runtime: str = "") -> list[str]:
-    argv = [
-        "docker", "run", "--rm", "--name", name, "--network", "none",
-        "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
-        "--pids-limit", "256", "--memory", "2g", "--cpus", "2",
-    ]
-    if runtime:
-        argv += ["--runtime", runtime]
-    if _is_posix():
-        argv += ["--user", f"{os.getuid()}:{os.getgid()}"]
-    for key, value in _env_pairs(repo_meta.get("checks_env")).items():
-        argv += ["-e", f"{key}={value}"]
-    argv += ["-v", f"{code}:/src"]
-    # The checkout is read-write so checks can build, but .git is read-only:
-    # code in the container must not plant hooks or rewrite git config that
-    # the host would later execute. For git worktrees, .git is a pointer file
-    # whose gitdir target lives outside the checkout; mount the resolved gitdir
-    # (and its common dir on POSIX) read-only so read-only git commands work
-    # inside the container without exposing write access.
-    git_entry = code / ".git"
-    if git_entry.exists():
-        argv += ["-v", f"{git_entry}:/src/.git:ro"]
-        if git_entry.is_file() and _is_posix():
-            try:
-                raw_git = git_entry.read_text(encoding="utf-8").strip()
-            except OSError:
-                raw_git = ""
-            if raw_git.startswith("gitdir:"):
-                raw_target = raw_git.split(":", 1)[1].strip()
-                gitdir = Path(raw_target)
-                gitdir = (code / gitdir).resolve() if not gitdir.is_absolute() else gitdir.resolve()
-                if gitdir.is_dir():
-                    argv += ["-v", f"{gitdir}:{gitdir}:ro"]
-                    commondir_file = gitdir / "commondir"
-                    if commondir_file.is_file():
-                        try:
-                            rel_common = commondir_file.read_text(encoding="utf-8").strip()
-                            common = (gitdir / rel_common).resolve()
-                            if common.is_dir() and common != gitdir:
-                                argv += ["-v", f"{common}:{common}:ro"]
-                        except OSError:
-                            # ignore unreadable commondir; /src/.git and worktree gitdir are already mounted
-                            pass
-    argv += ["-w", "/src", image, "sh", "-lc", command]
+    from ctx.isolation import ContainerIsolationAdapter
+    argv, _temps = ContainerIsolationAdapter("docker", "docker").build_command(
+        code, command, image, repo_meta, name, runtime=runtime,
+        is_posix=_is_posix(), extra_env=_env_pairs(repo_meta.get("checks_env")),
+    )
     return argv
 
 

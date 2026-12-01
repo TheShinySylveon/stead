@@ -47,10 +47,19 @@ def validate_executor(repo_meta: dict) -> tuple[str, str]:
     if not safety.checks_trusted(repo_meta):
         raise ExecutorError(
             "refusing to run a pluggable CLI executor on an untrusted host. Set "
-            "`checks_isolation: docker` and `checks_image` on the repo, or set "
+            "`checks_isolation: docker` (or `vm`/`podman`) and `checks_image` on the repo, or set "
             "`trust_checks: host` to explicitly accept host execution."
         )
     return "cli", command
+
+
+def _egress_allowlist(repo_meta: dict) -> list[str]:
+    raw = repo_meta.get("executor_egress_allowlist")
+    if isinstance(raw, list):
+        return [str(h).strip() for h in raw if str(h).strip()]
+    if isinstance(raw, str):
+        return [h.strip() for h in raw.split(",") if h.strip()]
+    return []
 
 
 def run_cli_executor(code: Path, prompt_text: str, repo_meta: dict, *,
@@ -77,9 +86,27 @@ def run_cli_executor(code: Path, prompt_text: str, repo_meta: dict, *,
     except OSError as exc:
         raise ExecutorError(f"could not create executor prompt file: {exc}") from exc
     command = template.replace("{prompt_file}", PROMPT_FILENAME)
+    allowlist = _egress_allowlist(repo_meta)
+    proxy = None
+    effective_meta = repo_meta
+    if allowlist:
+        from ctx.isolation import LocalEgressProxy
+        proxy = LocalEgressProxy(allowlist)
+        proxy_url = proxy.start()
+        merged_env = dict(safety._env_pairs(repo_meta.get("checks_env")))
+        merged_env.update({
+            "HTTP_PROXY": proxy_url,
+            "HTTPS_PROXY": proxy_url,
+            "http_proxy": proxy_url,
+            "https_proxy": proxy_url,
+        })
+        effective_meta = dict(repo_meta)
+        effective_meta["checks_env"] = merged_env
     try:
-        return safety.run_checks(code, command, repo_meta, timeout=timeout)
+        return safety.run_checks(code, command, effective_meta, timeout=timeout)
     finally:
+        if proxy is not None:
+            proxy.stop()
         try:
             if not prompt_path.is_symlink():
                 prompt_path.unlink()
