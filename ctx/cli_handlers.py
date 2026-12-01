@@ -210,11 +210,13 @@ def _handle_context(args, root: Path) -> int:
     if args.sub == "compact":
         from ctx.events import EventError, compact_quarter
         try:
-            res = compact_quarter(
-                root, args.quarter,
-                dry_run=not bool(args.apply),
-                include_private=bool(args.include_private),
-            )
+            comp_kwargs: dict = {
+                "dry_run": not bool(args.apply),
+                "include_private": bool(args.include_private),
+            }
+            if getattr(args, "generate", False):
+                comp_kwargs["generate"] = True
+            res = compact_quarter(root, args.quarter, **comp_kwargs)
         except EventError as exc:
             raise SystemExit(str(exc)) from exc
         if args.json:
@@ -224,6 +226,17 @@ def _handle_context(args, root: Path) -> int:
             print(f"{verb} {res['path']} ({res['event_count']} event(s))")
             if res["dry_run"]:
                 print(res["markdown"])
+        return 0
+    if args.sub == "hydrate":
+        from ctx.stead_publish import SteadPublishError, hydrate_stead_dir
+        try:
+            res = hydrate_stead_dir(root, getattr(args, "repo", "") or "")
+        except SteadPublishError as exc:
+            raise SystemExit(str(exc)) from exc
+        if args.json:
+            print(json.dumps(res, indent=2))
+        else:
+            print(f"hydrated {res['imported_count']} object(s) from .stead/ ({res['skipped']} skipped)")
         return 0
     if args.sub == "search":
         from ctx import search

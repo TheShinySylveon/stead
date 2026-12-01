@@ -50,8 +50,9 @@ _ACTION_RESPONSE_FORMAT = {
             "type": "object",
             "properties": {
                 "action": {"type": "string", "enum": [
-                    "plan", "list", "read", "search", "context_search", "context_timeline",
+                    "plan", "list", "read", "search", "context_search", "context_read", "context_timeline",
                     "write", "edit", "patch", "delete", "check", "propose", "finish"]},
+                "id": {"type": "string"},
                 "path": {"type": "string"},
                 "content": {"type": "string"},
                 "summary": {"type": "string"},
@@ -77,7 +78,7 @@ _ACTION_RESPONSE_FORMAT = {
 
 # The fields the build loop reads from an action object. A test asserts each is
 # declared in the schema above, so a strict server never drops one.
-_ACTION_FIELDS = {"action", "path", "content", "summary", "query", "since", "kind", "title", "text",
+_ACTION_FIELDS = {"action", "id", "path", "content", "summary", "query", "since", "kind", "title", "text",
                   "start", "end", "old", "new", "diff", "improvement_type", "rationale", "change"}
 
 _FAIL_HEAD = re.compile(r"^(?:ERROR|FAIL):\s*(\S+)", re.MULTILINE)
@@ -242,6 +243,7 @@ def _system_prompt(spec: dict, criteria: list[str], tree: str, has_checks: bool,
         '{"action":"read","path":"a.py","start":120,"end":220}, '
         '{"action":"search","query":"name"}, '
         '{"action":"context_search","query":"topic"}, '
+        '{"action":"context_read","id":"doc-id"}, '
         '{"action":"context_timeline","since":"YYYY-MM-DD"}, '
         '{"action":"edit","path":"a.py","old":"exact existing text","new":"replacement"}, '
         '{"action":"patch","path":"a.py","diff":"@@ -10,2 +10,2 @@\\n context\\n-old\\n+new"}, '

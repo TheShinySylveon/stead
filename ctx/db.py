@@ -192,6 +192,12 @@ def init_db(root: Path, *, reset: bool = False) -> dict[str, int]:
     newly discovered prompt files. Pass ``reset=True`` to drop and recreate all
     tables from schema.sql."""
     existed = db_path(root).exists()
+    # Best-effort offline hydration of any local repo's `.stead/` before rebuilding index.
+    try:
+        import importlib
+        importlib.import_module("ctx.stead_publish").hydrate_stead_dir(root)
+    except Exception:
+        pass  # hydration must never block rebuilding state.db
     conn = connect(root)
     try:
         preserve = existed and not reset and _has_tables(conn)

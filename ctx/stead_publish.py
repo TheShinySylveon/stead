@@ -192,7 +192,7 @@ def publish_stead_dir(root: Path, repo_ref: str, *,
                 "path": f"docs/{name}",
             })
 
-    # Export public repo.md summary, opted-in glossary.md (if any), and public repo events.
+    # Export public repo.md summary, autonomy.toml, opted-in decisions/, roadmap.md, glossary.md, and public repo events.
     repo_md_lines = [
         f"# {repo_meta.get('title') or repo_id}",
         "",
@@ -208,20 +208,71 @@ def publish_stead_dir(root: Path, repo_ref: str, *,
     if not dry_run:
         _safe_write(dest / "repo.md", repo_md_text, dest)
 
-    extra_exported: list[str] = ["repo.md"]
-    for doc_path, dmeta, dbody in objects.iter_objects(root, "document"):
-        tags = [str(t).strip().lower() for t in (dmeta.get("tags") or [])]
-        title_l = str(dmeta.get("title") or "").lower()
-        if "glossary" not in tags and "glossary" not in title_l:
-            continue
+    def _toml_val(val) -> str:
+        if isinstance(val, bool):
+            return "true" if val else "false"
+        s = str(val or "").replace("\\", "\\\\").replace('"', '\\"')
+        return f'"{s}"'
+
+    autonomy_lines = [
+        "# Public autonomy policy exported by Stead (no secrets or local host paths).",
+        f"repo = {_toml_val(repo_id)}",
+        f"trigger = {_toml_val(repo_meta.get('trigger') or 'on-demand')}",
+        f"reach = {_toml_val(repo_meta.get('reach') or 'observe')}",
+        f"forge = {_toml_val(repo_meta.get('forge') or 'github')}",
+        f"checks_isolation = {_toml_val(repo_meta.get('checks_isolation') or 'host')}",
+        f"require_tests = {_toml_val(str(repo_meta.get('require_tests') or 'true').lower() in ('1', 'true', 'yes', 'on'))}",
+        f"allow_test_edits = {_toml_val(str(repo_meta.get('allow_test_edits') or '').lower() in ('1', 'true', 'yes', 'on'))}",
+        f"allow_ci_edits = {_toml_val(str(repo_meta.get('allow_ci_edits') or '').lower() in ('1', 'true', 'yes', 'on'))}",
+    ]
+    autonomy_text = "\n".join(autonomy_lines) + "\n"
+    _check_dlp("autonomy.toml", autonomy_text)
+    if not dry_run:
+        _safe_write(dest / "autonomy.toml", autonomy_text, dest)
+
+    extra_exported: list[str] = ["repo.md", "autonomy.toml"]
+    exported_decisions: list[dict] = []
+    decisions_dir = dest / "decisions"
+    wrote_glossary = False
+    wrote_roadmap = False
+    for _doc_path, dmeta, dbody in objects.iter_objects(root, "document"):
         if not _is_opted_in_doc(dmeta, repo_id, project_id):
             continue
-        glossary_text = dbody.strip() + "\n"
-        _check_dlp("glossary.md", glossary_text)
-        if not dry_run:
-            _safe_write(dest / "glossary.md", glossary_text, dest)
-        extra_exported.append("glossary.md")
-        break
+        tags = [str(t).strip().lower() for t in (dmeta.get("tags") or [])]
+        title_l = str(dmeta.get("title") or "").lower()
+        if not wrote_glossary and ("glossary" in tags or "glossary" in title_l):
+            glossary_text = dbody.strip() + "\n"
+            _check_dlp("glossary.md", glossary_text)
+            if not dry_run:
+                _safe_write(dest / "glossary.md", glossary_text, dest)
+            extra_exported.append("glossary.md")
+            wrote_glossary = True
+        if not wrote_roadmap and ("roadmap" in tags or "roadmap" in title_l):
+            roadmap_text = dbody.strip() + "\n"
+            _check_dlp("roadmap.md", roadmap_text)
+            if not dry_run:
+                _safe_write(dest / "roadmap.md", roadmap_text, dest)
+            extra_exported.append("roadmap.md")
+            wrote_roadmap = True
+        if "decision" in tags or "adr" in tags:
+            dname = f"{_slug(str(dmeta.get('id') or _doc_path.stem))}.md"
+            pub_dmeta = {
+                k: dmeta[k] for k in ("id", "type", "title", "status", "updated", "tags")
+                if k in dmeta
+            }
+            pub_dmeta["visibility"] = "public"
+            dec_text = frontmatter.dumps(pub_dmeta, dbody)
+            _check_dlp(f"decisions/{dname}", dec_text)
+            if not dry_run:
+                _ensure_safe_dir(decisions_dir, dest)
+                _safe_write(decisions_dir / dname, dec_text, dest)
+            rel_dec = f"decisions/{dname}"
+            extra_exported.append(rel_dec)
+            exported_decisions.append({
+                "id": str(dmeta.get("id") or _doc_path.stem),
+                "title": str(dmeta.get("title") or _doc_path.stem),
+                "path": rel_dec,
+            })
 
     from ctx import events as events_mod
     pub_events = [
@@ -241,10 +292,10 @@ def publish_stead_dir(root: Path, repo_ref: str, *,
         | {d["path"] for d in exported_docs}
         | set(extra_exported)
     )
-    _CLEANABLE_EXACT = {"repo.md", "glossary.md", "history/events.jsonl"}
+    _CLEANABLE_EXACT = {"repo.md", "autonomy.toml", "glossary.md", "roadmap.md", "history/events.jsonl"}
     if not dry_run:
         for stale_rel in prior_files - current_managed:
-            if not stale_rel.startswith(("specs/", "docs/")) and stale_rel not in _CLEANABLE_EXACT:
+            if not stale_rel.startswith(("specs/", "docs/", "decisions/")) and stale_rel not in _CLEANABLE_EXACT:
                 continue
             stale_path = dest / stale_rel
             if stale_path.is_file() and not stale_path.is_symlink():
@@ -290,9 +341,85 @@ def publish_stead_dir(root: Path, repo_ref: str, *,
         "dir": str(dest),
         "specs": len(exported_specs),
         "docs": len(exported_docs),
+        "decisions": len(exported_decisions),
         "events": len(pub_events),
         "files": ["README.md"] + extra_exported + [s["path"] for s in exported_specs] + [d["path"] for d in exported_docs],
     }
+
+
+def hydrate_stead_dir(root: Path, repo_ref: str = "") -> dict:
+    """Offline non-destructive hydration of ``<code_path>/.stead/`` files into ``context/``.
+
+    Imports public specs (``specs/*.md``), docs (``docs/*.md``), and decisions
+    (``decisions/*.md``) that are not already present in ``context/``. Never
+    overwrites existing local context objects and never touches the network.
+    """
+    repos: list[tuple[Path, dict, str]] = []
+    if repo_ref:
+        found = objects.find(root, "repo", repo_ref)
+        if found is None:
+            raise SteadPublishError(f"repo not found: {repo_ref}")
+        repos.append(found)
+    else:
+        repos.extend(objects.iter_objects(root, "repo"))
+
+    imported: list[str] = []
+    skipped = 0
+    today = date.today().isoformat()
+    for _rpath, rmeta, _rbody in repos:
+        repo_id = str(rmeta.get("id") or "").strip()
+        raw_code = str(rmeta.get("code_path") or "").strip()
+        if not repo_id or not raw_code:
+            continue
+        stead_dir = Path(raw_code) / ".stead"
+        if not stead_dir.is_dir() or stead_dir.is_symlink():
+            continue
+        resolved_stead = stead_dir.resolve()
+        sources = (
+            (resolved_stead / "specs", "contribution", root / "context" / "contributions"),
+            (resolved_stead / "docs", "document", root / "context" / "documents"),
+            (resolved_stead / "decisions", "document", root / "context" / "documents"),
+        )
+        for src_dir, otype, dst_dir in sources:
+            if not src_dir.is_dir() or src_dir.is_symlink():
+                continue
+            for md_file in sorted(src_dir.glob("*.md")):
+                if md_file.is_symlink() or not md_file.resolve().is_relative_to(resolved_stead):
+                    continue
+                try:
+                    meta, body = frontmatter.parse(md_file.read_text(encoding="utf-8"))
+                except (OSError, ValueError):
+                    continue
+                obj_id = str(meta.get("id") or md_file.stem).strip()
+                if not obj_id or objects.find(root, otype, obj_id) is not None:
+                    skipped += 1
+                    continue
+                new_meta = dict(meta)
+                new_meta["id"] = obj_id
+                new_meta["type"] = otype
+                new_meta["title"] = str(new_meta.get("title") or obj_id)
+                new_meta["repo"] = repo_id
+                new_meta["visibility"] = "public"
+                new_meta.setdefault("created", str(new_meta.get("updated") or today))
+                new_meta.setdefault("updated", today)
+                new_meta["hydrated_from"] = ".stead"
+                if otype == "contribution":
+                    new_meta.setdefault("kind", "issue")
+                    new_meta.setdefault("state", "open")
+                elif src_dir.name == "decisions":
+                    tags = list(new_meta.get("tags") or [])
+                    if "decision" not in [str(t).lower() for t in tags]:
+                        tags.append("decision")
+                    new_meta["tags"] = tags
+                dst_dir.mkdir(parents=True, exist_ok=True)
+                stem = _slug(obj_id)
+                out_path = dst_dir / f"{stem}.md"
+                if out_path.exists():
+                    skipped += 1
+                    continue
+                objects.write_object(root, otype, out_path, new_meta, body)
+                imported.append(obj_id)
+    return {"ok": True, "imported": imported, "imported_count": len(imported), "skipped": skipped}
 
 
 _CONTEXT_FOLDERS = (
@@ -322,7 +449,8 @@ def _repo_for_run(root: Path, task_ref: str, project_id: str,
 
 
 def timeline(root: Path, *, since: str = "", repo: str = "",
-             kind: str = "", limit: int = 50) -> list[dict]:
+             kind: str = "", limit: int = 50,
+             include_private: bool = True) -> list[dict]:
     """Chronological timeline across all context objects and factory runs (newest first)."""
     since = (since or "").strip()
     repo = (repo or "").strip()
@@ -349,6 +477,10 @@ def timeline(root: Path, *, since: str = "", repo: str = "",
                 contrib_repos[obj_id] = obj_repo
             elif obj_type == "repo" and obj_id and obj_proj:
                 repo_projects[obj_id] = obj_proj
+            default_vis = "public" if obj_type in ("repo", "contribution") else "private"
+            vis = str(meta.get("visibility") or default_vis).strip().lower()
+            if not include_private and vis != "public":
+                continue
             if kind and kind != obj_type:
                 continue
             if repo:
@@ -366,9 +498,10 @@ def timeline(root: Path, *, since: str = "", repo: str = "",
                 "status": str(meta.get("status") or meta.get("state") or ""),
                 "repo": obj_repo,
                 "project": obj_proj,
+                "visibility": vis,
             })
 
-    if not kind or kind == "run":
+    if (not kind or kind == "run") and include_private:
         conn = None
         try:
             if (root / "state.db").is_file():
@@ -409,7 +542,8 @@ def timeline(root: Path, *, since: str = "", repo: str = "",
 
     if not kind or kind == "event":
         from ctx import events as events_mod
-        for idx, ev in enumerate(events_mod.read_events(root)):
+        ev_vis = None if include_private else "public"
+        for idx, ev in enumerate(events_mod.read_events(root, visibility=ev_vis)):
             when = str(ev.get("timestamp") or "")
             if since and when[:10] < since:
                 continue

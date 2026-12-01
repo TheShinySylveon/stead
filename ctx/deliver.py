@@ -83,6 +83,15 @@ def file_run(root: Path, run_id: object, title: str | None = None) -> dict:
             f"Filed from run {rid} ({run['factory']} {run['prompt_version']}). "
             "Local only. Nothing was posted, pushed, or merged.\n")
     objects.write_object(root, "document", path, meta, body)
+    try:
+        from ctx import events as events_mod
+        events_mod.record_event(
+            root, "run_filed", target=document_id,
+            summary=f"Filed run #{rid} ({run['factory']}) as {document_id}",
+            visibility="private",
+        )
+    except OSError:
+        pass  # best-effort event log; filed document is already written
     return {"ok": True, "run_id": rid, "id": document_id, "path": path,
             "project": run["project"]}
 
