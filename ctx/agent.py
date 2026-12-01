@@ -89,6 +89,14 @@ _FAILURE_GUIDANCE: dict[str, tuple[str, list[str]]] = {
         "Repo checks failed — inspect output and resume or retry.",
         ["resume", "retry"],
     ),
+    "acceptance": (
+        "Per-spec acceptance command failed — inspect output and resume or retry.",
+        ["resume", "retry"],
+    ),
+    "cancelled": (
+        "Build cancelled by user — resume from the branch or start a fresh retry.",
+        ["resume", "retry"],
+    ),
     "infrastructure": (
         "Build interrupted or lock left behind — clear stale lock and retry.",
         ["clear-lock", "retry"],
@@ -132,7 +140,7 @@ def failure_hint(reason: str, contribution: str = "") -> str:
         return guidance
     if key == "timeout":
         return f"{guidance} Next: `python -m stead build --contribution {cid} --retry`"
-    if key == "checks":
+    if key in ("checks", "acceptance", "cancelled"):
         return (
             f"{guidance} Next: `python -m stead build --contribution {cid} --resume` "
             f"(or `--retry`)"
@@ -548,6 +556,10 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
         # HEAD must still be commit_base, and the committed range must be the
         # model's own write set.
         commit_base = _git(run, code, ["rev-parse", "HEAD"]).strip()
+        prior_changed: list[str] = []
+        prior_deleted: list[str] = []
+        if resume:
+            prior_changed, prior_deleted = _range_changes(run, code, default)
         base_tracked_cf = {line.casefold() for line in
                            _git(run, code, ["-c", "core.quotePath=false",
                                             "ls-tree", "-r", "--name-only", default]).splitlines()
@@ -556,7 +568,7 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
         git_before = safety.git_state_snapshot(code)
         spec_only = reach == "spec"
         require_tests = (not spec_only) and safety.truthy(repo_meta.get("require_tests", "true"))
-        if checks and not ghost and require_tests:
+        if checks and not ghost and require_tests and not resume:
             # (a) The base alone must pass before the model runs: a pre-existing
             # red suite cannot satisfy "fails before", and it is a harness
             # problem, not the model's.
@@ -1177,8 +1189,9 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
                 if not changed and not ghost:
                     raise BuildError("the model finished without changing a file",
                                      reason="protocol")
+                branch_files = set(files) | (set(prior_changed) if resume else set())
                 if criteria and not ghost and require_tests:
-                    touched_tests = [p for p in files if safety.is_test_path(p)]
+                    touched_tests = [p for p in sorted(branch_files) if safety.is_test_path(p)]
                     if not touched_tests:
                         no_test += 1
                         if no_test > repair_rounds:
@@ -1226,13 +1239,18 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
                     # anyway proves nothing, so feed it back like a missing test
                     # and fail only when the repair rounds run out.
                     if require_tests and criteria:
-                        new_tests = [p for p in list(files)
+                        new_tests = [p for p in sorted(branch_files)
                                      if safety.is_test_path(p)
                                      and p.casefold() not in base_tracked_cf]
+                        fb_files = dict(files)
+                        for rel in new_tests:
+                            if rel not in fb_files and (code / rel).is_file():
+                                fb_files[rel] = (code / rel).read_text(
+                                    encoding="utf-8", errors="replace")
                         if new_tests:
                             progress_log("fail-before gate: running the new test without the change")
                         if new_tests and not _require_fail_before(
-                                run, anchor, code, default, new_tests, files,
+                                run, anchor, code, default, new_tests, fb_files,
                                 checks, repo_meta, deadline):
                             progress_log("fail-before gate: the new test passes without the change")
                             no_test += 1
@@ -1298,20 +1316,24 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
                     commit, changed_actual, deleted_actual, leftovers = _commit_build_changes(
                         run, code, commit_base, branch, spec, repo_meta,
                         expected, progress_log)
+                record_changed = changed_actual
+                record_deleted = deleted_actual
+                if resume:
+                    record_changed, record_deleted = _range_changes(run, code, default)
                 result = {
                     "ok": True,
                     "reach": reach,
                     "branch": branch,
-                    "files": changed_actual,
-                    "deleted": deleted_actual,
+                    "files": record_changed,
+                    "deleted": record_deleted,
                     "leftovers": sorted(leftovers),
                     "plan": plan,
                     "summary": summary,
                     "checks": checks,
                     "checks_mode": checks_mode,
-                    "tests_touched": [p for p in changed_actual if safety.is_test_path(p)],
-                    "tests_deleted": [p for p in deleted_actual if safety.is_test_path(p)],
-                    "ci_touched": [p for p in changed_actual + deleted_actual
+                    "tests_touched": [p for p in record_changed if safety.is_test_path(p)],
+                    "tests_deleted": [p for p in record_deleted if safety.is_test_path(p)],
+                    "ci_touched": [p for p in record_changed + record_deleted
                                    if safety.is_ci_path(p)],
                     "commit": commit,
                     "steps": len(actions),
@@ -1375,7 +1397,10 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
         # gets a record and spends the budget. A precondition failure (no
         # approval, missing repo) or an unreachable model does not, and its
         # empty branch is removed so the spec stays eligible.
-        progress_log(f"failed ({reason}): {str(exc).splitlines()[0][:200] if str(exc) else type(exc).__name__}")
+        progress_log(
+            f"failed ({reason}): {str(exc).splitlines()[0][:200] if str(exc) else type(exc).__name__}",
+            allow_cancel=False,
+        )
         folder = None
         if model_worked:
             folder = _record_failure(root, spec, replies, transcript, actions, exc, reason)
@@ -1424,7 +1449,8 @@ class _Progress:
         self.echo = echo
         self.started = time.monotonic()
 
-    def __call__(self, text: str, *, metrics: dict | None = None) -> None:
+    def __call__(self, text: str, *, metrics: dict | None = None,
+                 allow_cancel: bool = True) -> None:
         elapsed = int(time.monotonic() - self.started)
         line = f"[{elapsed // 60:02d}:{elapsed % 60:02d}] {text}"
         try:
@@ -1434,6 +1460,7 @@ class _Progress:
         except OSError:
             pass  # best-effort local progress log write
         if self.echo is not None:
+            from ctx.tasks import TaskCancelledError
             try:
                 if metrics is not None:
                     try:
@@ -1442,6 +1469,9 @@ class _Progress:
                         self.echo(line)
                 else:
                     self.echo(line)
+            except TaskCancelledError:
+                if allow_cancel:
+                    raise
             except Exception:
                 pass  # a progress echo must never fail the build
 
@@ -1593,6 +1623,12 @@ def _failure_reason(exc) -> str:
     a timeout is its own class (a small local model can exceed the call timeout
     without being unreachable); anything else came from the model transport (or
     a bug), which is infrastructure."""
+    from ctx.models import QuotaExceededError
+    from ctx.tasks import TaskCancelledError
+    if isinstance(exc, TaskCancelledError):
+        return "cancelled"
+    if isinstance(exc, QuotaExceededError):
+        return "budget"
     if isinstance(exc, BuildError):
         return exc.reason or "build"
     if isinstance(exc, (TimeoutError, subprocess.TimeoutExpired)):
@@ -1635,6 +1671,20 @@ def _search(code: Path, query: str) -> list[str]:
 from ctx.patch import apply_edit as _apply_edit, apply_unified_diff as _apply_unified_diff
 
 
+_TRANSIENT_CHECK_ERRORS = (
+    "502 bad gateway",
+    "503 service unavailable",
+    "504 gateway timeout",
+    "rate limit",
+    "secondary rate limit",
+    "connection reset",
+    "timed out",
+    "unexpected eof",
+    "tls handshake timeout",
+    "temporary failure",
+)
+
+
 def _wait_for_checks(code: Path, number, minutes: int) -> None:
     if not number:
         return
@@ -1649,11 +1699,14 @@ def _wait_for_checks(code: Path, number, minutes: int) -> None:
         if done.returncode == 0:
             return
         detail = ((done.stdout or "") + (done.stderr or "")).strip()
+        lower = detail.lower()
         # New PRs can have no check runs yet; gh uses exit 1 for that as well
-        # as genuine failures. Only this diagnostic should be retried.
-        not_reported = done.returncode == 1 and re.fullmatch(
-            r"no checks reported on the '[^\r\n]+' branch", detail)
-        if done.returncode != 8 and not not_reported:
+        # as genuine failures. Also retry transient HTTP 5xx/rate-limit/network
+        # diagnostics so extra CLI warnings or brief API hiccups do not abort --wait.
+        not_reported = done.returncode == 1 and bool(re.search(
+            r"no checks reported on the '[^\r\n]+' branch", detail, re.IGNORECASE))
+        transient = any(tok in lower for tok in _TRANSIENT_CHECK_ERRORS)
+        if done.returncode != 8 and not not_reported and not transient:
             raise BuildError("PR checks are not green:\n" + detail[-4000:])
         remaining = deadline - time.monotonic()
         if remaining <= 0:
