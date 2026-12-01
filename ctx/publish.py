@@ -86,6 +86,20 @@ def publish(root: Path, contribution_ref: str, *, runner=None,
                 f"non-doc file(s): {', '.join(bad[:5])}. Raise ceiling to `build`/`pr` to publish code."
             )
     _git(run, code, ["push", "-u", "origin", f"{branch}:{branch}"])
+    from ctx import writeback
+    existing_url = writeback.contribution_pr_url(root, contribution_ref)
+    if existing_url:
+        reused = _existing_open_pr_url(adapter, code, branch, run)
+        if reused:
+            return {
+                "reach": reach,
+                "repo": str(repo_meta.get("id") or ""),
+                "branch": branch,
+                "base": default,
+                "url": reused,
+                "merged": False,
+                "updated": True,
+            }
     number = spec.get("number")
     title = spec.get("title") or branch
     link = f"Tracks #{number}." if number else "No issue number on the spec."
@@ -122,22 +136,32 @@ def publish(root: Path, contribution_ref: str, *, runner=None,
     if ci:
         body += ("\n\nThis branch touches CI config (the repo allows it):\n"
                  + "\n".join(f"- {path}" for path in ci[:20]))
+    reused_existing = False
     try:
         url = adapter.create_pr(
             code, base=default, head=branch, title=title, body=body,
             draft=(reach == "draft-pr"), runner=run,
         )
-    except ForgeError as exc:
-        raise PublishError(str(exc)) from exc
-    try:
-        from ctx import events
-        events.record_event(
-            root, "pr_opened", target=str(spec.get("id") or ""),
-            repo=str(repo_meta.get("id") or ""),
-            summary=f"Opened PR on {branch}",
-        )
-    except Exception:
-        pass  # best-effort event log; PR is already opened
+    except (ForgeError, PublishError) as exc:
+        if _is_existing_pr_error(str(exc)):
+            reused = _existing_open_pr_url(adapter, code, branch, run)
+            if reused:
+                url = reused
+                reused_existing = True
+            else:
+                raise PublishError(str(exc)) from exc
+        else:
+            raise PublishError(str(exc)) from exc
+    if not reused_existing:
+        try:
+            from ctx import events
+            events.record_event(
+                root, "pr_opened", target=str(spec.get("id") or ""),
+                repo=str(repo_meta.get("id") or ""),
+                summary=f"Opened PR on {branch}",
+            )
+        except Exception:
+            pass  # best-effort event log; PR is already opened
     return {
         "reach": reach,
         "repo": str(repo_meta.get("id") or ""),
@@ -145,7 +169,35 @@ def publish(root: Path, contribution_ref: str, *, runner=None,
         "base": default,
         "url": url,
         "merged": False,
+        "updated": reused_existing,
     }
+
+
+_EXISTING_PR_MARKERS = (
+    "already exists",
+    "already open",
+    "a pull request for branch",
+    "another open merge request",
+)
+
+
+def _is_existing_pr_error(message: str) -> bool:
+    low = (message or "").lower()
+    return any(marker in low for marker in _EXISTING_PR_MARKERS)
+
+
+def _existing_open_pr_url(adapter, code: Path, branch: str, run) -> str:
+    try:
+        pr = adapter.view_pr(code, branch=branch, runner=run)
+    except Exception:
+        return ""
+    if not isinstance(pr, dict):
+        return ""
+    state = str(pr.get("state") or "").strip().upper()
+    url = str(pr.get("url") or "").strip()
+    if state in ("OPEN", "OPENED") and url:
+        return url
+    return ""
 
 
 def _git(run, code: Path, args: list[str]) -> str:
