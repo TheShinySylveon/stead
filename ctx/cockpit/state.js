@@ -291,7 +291,8 @@ async function loadMetrics() {
       <button type="button" class="quiet" data-mark="${esc(rec.id)}" data-correct="true">Correct</button>
       <button type="button" class="danger" data-mark="${esc(rec.id)}" data-correct="false">Incorrect</button></span>
     </div>`).join("");
-    out.innerHTML = `<p class="meta">${r.builds} builds · ${r.outcomes.merged} merged · ${r.correct} correct · ${r.incorrect} incorrect · failure rate ${Math.round((r.failure_rate || 0) * 100)}%</p>
+    const flakyPart = r.flaky_quarantined ? ` · ${r.flaky_quarantined} flaky quarantined` : "";
+    out.innerHTML = `<p class="meta">${r.builds} builds · ${r.outcomes.merged} merged · ${r.correct} correct · ${r.incorrect} incorrect · failure rate ${Math.round((r.failure_rate || 0) * 100)}%${flakyPart}</p>
       <div class="list">${rows || '<div class="empty">No build records.</div>'}</div>`;
   } catch (err) {
     out.innerHTML = `<p class="meta">${esc(err.message)}</p>`;

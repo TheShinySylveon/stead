@@ -962,14 +962,19 @@ def _post_repair(ctx: RequestContext) -> dict:
         ui._require_confirm(p, "CI repair push")
         ui._refuse_shared_remote(ctx.root)
     contribution = p.get("contribution") or ""
+    flaky_opt = ui._opt_int(p, "flaky_retries")
+    flaky_retries = 1 if flaky_opt is None else max(0, flaky_opt)
     from ctx.repair import RepairError, repair_ci
     if ctx.tasks is not None:
         def _run_repair(progress):
-            return repair_ci(ctx.root, contribution, push=push, progress=progress)
+            return repair_ci(
+                ctx.root, contribution, push=push,
+                flaky_retries=flaky_retries, progress=progress,
+            )
         tid = ctx.tasks.start("repair", contribution, _run_repair)
         return {"ok": True, "task": tid}
     try:
-        return repair_ci(ctx.root, contribution, push=push)
+        return repair_ci(ctx.root, contribution, push=push, flaky_retries=flaky_retries)
     except RepairError as exc:
         raise ui.UiError(str(exc)) from exc
 
