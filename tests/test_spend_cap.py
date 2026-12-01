@@ -7,7 +7,7 @@ import tempfile
 import unittest
 import unittest.mock
 import urllib.error
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from pathlib import Path
 
 from ctx import autonomy, models, spend
@@ -18,7 +18,7 @@ class TestSpendCapAndQuota(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             autonomy.set_defaults(root, max_spend_per_day_usd=1.0, max_spend_per_month_usd=5.0)
-            now = datetime(2026, 11, 29, 12, 0, tzinfo=timezone.utc)
+            now = datetime(2026, 11, 29, 12, 0, tzinfo=UTC)
             spend.record_spend(root, provider="openrouter", model="m1",
                                prompt_tokens=1000, completion_tokens=500,
                                cost_usd=0.60, provider_reported=True, now=now)
@@ -34,7 +34,7 @@ class TestSpendCapAndQuota(unittest.TestCase):
             self.assertIn("daily spend cap reached", str(ctx_err.exception))
 
             # Next day still counts toward monthly cap.
-            next_day = datetime(2026, 11, 30, 12, 0, tzinfo=timezone.utc)
+            next_day = datetime(2026, 11, 30, 12, 0, tzinfo=UTC)
             autonomy.set_defaults(root, max_spend_per_day_usd=0.0, max_spend_per_month_usd=1.0)
             with self.assertRaises(spend.SpendCapError) as ctx_err2:
                 spend.check_spend_caps(root, now=next_day)

@@ -86,7 +86,7 @@ class TestPhase7AGlobalSpendAndParity(unittest.TestCase):
                                               {"build": True, "workers": 2, "async": True},
                                               token_ok=True, tasks=runner)
                 import json
-                res = json.loads(body) if isinstance(body, (bytes, str)) else body
+                res = json.loads(body) if isinstance(body, bytes | str) else body
                 self.assertEqual(status, 200)
                 self.assertTrue(res.get("async"))
                 self.assertTrue(res.get("task"))

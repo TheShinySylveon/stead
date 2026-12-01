@@ -18,7 +18,7 @@ from __future__ import annotations
 import json
 import re
 import subprocess
-from datetime import date, datetime, timezone
+from datetime import date, datetime, UTC
 from pathlib import Path
 
 from ctx import db, frontmatter, objects
@@ -73,7 +73,7 @@ def record_delivery(root: Path, contribution_ref: str, result: dict,
     if merged:
         updated = _apply_merged(root, contribution_ref)
 
-    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     slug = re.sub(r"[^a-z0-9]+", "-",
                   (contrib.get("title") or contribution_ref).lower()).strip("-") or "build"
     folder = root / "context" / "documents"
@@ -184,7 +184,7 @@ def record_failure(root: Path, contribution_ref: str, error, *,
     contrib, repo_meta = _repo_of(root, contribution_ref)
     repo_id = str(repo_meta.get("id") or contrib.get("repo") or "repo")
     today = date.today().isoformat()
-    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     slug = re.sub(r"[^a-z0-9]+", "-",
                   (contrib.get("title") or contribution_ref).lower()).strip("-") or "build"
     folder = root / "context" / "documents"
@@ -231,7 +231,7 @@ def record_review(root: Path, contribution_ref: str, result: dict) -> dict:
     contrib, repo_meta = _repo_of(root, contribution_ref)
     repo_id = str(repo_meta.get("id") or contrib.get("repo") or "repo")
     today = date.today().isoformat()
-    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     slug = re.sub(r"[^a-z0-9]+", "-",
                   (contrib.get("title") or contribution_ref).lower()).strip("-") or "review"
     folder = root / "context" / "documents"
@@ -857,7 +857,7 @@ def propose_note(root: Path, kind: str, title: str, text: str,
     folder = root / "inbox"
     folder.mkdir(parents=True, exist_ok=True)
     slug = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-") or kind
-    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     path = folder / f"propose-{kind}-{slug[:40]}-{stamp}.md"
     n = 2
     while path.exists():
@@ -910,7 +910,7 @@ def propose_improvement(root: Path, improvement_type: str, title: str,
     folder = root / "inbox"
     folder.mkdir(parents=True, exist_ok=True)
     slug = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-") or "improvement"
-    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     path = folder / f"propose-improvement-{slug[:40]}-{stamp}.md"
     n = 2
     while path.exists():

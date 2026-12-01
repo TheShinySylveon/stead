@@ -7,41 +7,234 @@ import vm from "node:vm";
 
 const root = path.resolve(import.meta.dirname, "..");
 
-function loadCockpit() {
+const COCKPIT_SCRIPTS = [
+  "ctx/cockpit/state.js",
+  "ctx/cockpit/palette.js",
+  "ctx/cockpit/views_core.js",
+  "ctx/cockpit/views_pipeline.js",
+  "ctx/cockpit/views_spaces.js",
+  "ctx/cockpit/events_pipeline.js",
+  "ctx/cockpit/events_ui.js",
+  "ctx/cockpit/events_forms.js",
+];
+
+function makeMockEl(overrides = {}) {
+  const attrs = new Map(Object.entries(overrides.attrs || {}));
+  const classes = new Set(overrides.classes || []);
+  const el = {
+    id: overrides.id || "",
+    tagName: (overrides.tagName || "DIV").toUpperCase(),
+    dataset: { ...(overrides.dataset || {}) },
+    value: overrides.value ?? "",
+    checked: Boolean(overrides.checked),
+    hidden: Boolean(overrides.hidden),
+    disabled: Boolean(overrides.disabled),
+    open: Boolean(overrides.open),
+    textContent: overrides.textContent || "",
+    innerHTML: overrides.innerHTML || "",
+    isConnected: overrides.isConnected !== false,
+    _focused: false,
+    _closed: false,
+    _shownModal: false,
+    _listeners: new Map(),
+    setAttribute(k, v) { attrs.set(k, String(v)); },
+    getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
+    hasAttribute(k) { return attrs.has(k) || Boolean(overrides.hasAttr && overrides.hasAttr.includes(k)); },
+    classList: {
+      add: (c) => classes.add(c),
+      remove: (c) => classes.delete(c),
+      toggle: (c, force) => (force === undefined ? (classes.has(c) ? classes.delete(c) : classes.add(c)) : (force ? classes.add(c) : classes.delete(c))),
+      contains: (c) => classes.has(c),
+    },
+    addEventListener(type, fn) {
+      if (!el._listeners.has(type)) el._listeners.set(type, []);
+      el._listeners.get(type).push(fn);
+    },
+    removeEventListener(type, fn) {
+      const list = el._listeners.get(type) || [];
+      el._listeners.set(type, list.filter(x => x !== fn));
+    },
+    focus() { el._focused = true; },
+    blur() { el._focused = false; },
+    click() { el._clicked = true; },
+    remove() { el._removed = true; },
+    reset() { el._reset = true; },
+    showModal() { el.open = true; el._shownModal = true; },
+    close() { el.open = false; el._closed = true; },
+    matches(sel) { return Boolean(overrides.matches && overrides.matches(sel)); },
+    closest(sel) {
+      if (overrides.closest) return overrides.closest(sel);
+      if (overrides.matchSelectors && overrides.matchSelectors.includes(sel)) return el;
+      return null;
+    },
+    querySelector(sel) {
+      return (overrides.children && overrides.children[sel]) || null;
+    },
+    querySelectorAll(sel) {
+      return (overrides.childrenAll && overrides.childrenAll[sel]) || [];
+    },
+    ...overrides,
+  };
+  return el;
+}
+
+function makeBaseSnap(overrides = {}) {
+  return {
+    version: "0.1.1",
+    ui_mode: "advanced",
+    shared_server: false,
+    session_role: "admin",
+    deployment: { deployment: "single", bind: "127.0.0.1", port: 8765, token_set: false },
+    model: { configured: true, provider: "openai", name: "gpt-4.1", base_url: "https://api.openai.com/v1", key_set: true, key_from: "env", key_env: "STEAD_MODEL_API_KEY" },
+    model_profiles: { profiles: { fast: { provider: "openai", name: "gpt-4.1-mini" } }, roles: { build: "fast", draft: "", review: "", address: "", judge: "" } },
+    factory: { trigger: "on-demand", reach: "shadow", build_minutes: 240, max_builds_per_day: 3 },
+    projects: [{ id: "project-stead", title: "Stead", status: "active", counts: { "to-do": 1, doing: 1, done: 0, blocked: 0 } }],
+    tasks: [{ id: "task-1", title: "Ship parity", project: "project-stead", status: "to-do" }],
+    documents: [{ id: "document-adr-1", title: "Auth ADR", project: "project-stead", updated: "2026-12-01" }],
+    meetings: [{ id: "meeting-sync-1", title: "Weekly Sync", project: "project-stead", updated: "2026-12-01" }],
+    repos: [{ id: "repo-org-stead", title: "stead", kind: "own", status: "active", url: "https://github.com/org/stead", factory_reach: "pr", factory_trigger: "on-demand" }],
+    contributions: [],
+    pipeline: [{
+      act_id: "contribution-org-stead-issue-1",
+      id: "contribution-org-stead-issue-1",
+      title: "Add feature",
+      repo: "repo-org-stead",
+      kind: "issue",
+      number: 1,
+      stage: "approved",
+      ci: "pass",
+      review: "none",
+      updated: "2026-12-01",
+      actions: [{ key: "build", label: "Build", tone: "primary" }],
+    }],
+    inbox: [
+      { name: "2026-12-01-adr.md", kind: "decision", title: "Use SQLite", preview: "Fast index", updated: "2026-12-01", bytes: 120 },
+      { name: "2026-12-01-note.md", kind: "note", title: "Random thought", preview: "Remember this", updated: "2026-12-01", bytes: 64 },
+    ],
+    improvements: [{ name: "imp-1.md", improvement_type: "prompt", title: "Clarify plan step", rationale: "Reduces retries", change: "Plan first." }],
+    factories: [{ name: "feature-builder", needs: "contribution", shipped: true, prompts: [{ version: "v2", status: "production" }], evals: 3, recent_runs: [] }],
+    runs: [],
+    attention: [],
+    timeline: [{ type: "document", id: "document-adr-1", title: "Auth ADR", when: "2026-12-01", repo: "repo-org-stead" }],
+    actors: [{ id: "actor-alex", title: "Alex", kind: "human" }],
+    accounts: [{ name: "alex", actor: "actor-alex", role: "admin" }],
+    counts: { attention: 0, pending_runs: 0, open_tasks: 1, inbox: 2, improvements: 1 },
+    schedule: { platform: "windows" },
+    schedule_health: { jobs: {}, healthy: true },
+    hook: { set: false },
+    choices: {
+      task_status: ["to-do", "doing", "blocked", "done"],
+      contrib_state: ["open", "closed", "merged"],
+      contrib_ci: ["none", "pending", "pass", "fail"],
+      contrib_review: ["none", "requested", "approved", "changes"],
+      contrib_role: ["author", "assignee", "reviewer"],
+      method: ["spec-kit", "builtin"],
+      contrib_kind: ["issue", "pr"],
+      project_status: ["active", "paused", "done"],
+      repo_kind: ["own", "oss"],
+      repo_status: ["active", "paused", "archived"],
+      factory_trigger: ["on-demand", "watch"],
+      factory_reach: ["ghost", "shadow", "spec", "draft-pr", "pr", "merge"],
+      factory_reach_install: ["ghost", "shadow", "spec", "draft-pr", "pr"],
+      model_provider: [{ id: "openai", label: "OpenAI" }, { id: "anthropic", label: "Anthropic" }],
+    },
+    ...overrides,
+  };
+}
+
+function loadCockpit(extra = {}) {
+  const byId = new Map(Object.entries(extra.elements || {}));
+  if (!byId.has("toast")) byId.set("toast", makeMockEl({ id: "toast", hidden: true }));
+  if (!byId.has("toast-text")) byId.set("toast-text", makeMockEl({ id: "toast-text" }));
+  if (!byId.has("toast-undo")) byId.set("toast-undo", makeMockEl({ id: "toast-undo", hidden: true }));
+  if (!byId.has("reader")) byId.set("reader", makeMockEl({ id: "reader" }));
+  if (!byId.has("modal")) byId.set("modal", makeMockEl({ id: "modal" }));
+  if (!byId.has("palette")) byId.set("palette", makeMockEl({ id: "palette" }));
+  if (!byId.has("nav")) byId.set("nav", makeMockEl({ id: "nav" }));
+  if (!byId.has("title")) byId.set("title", makeMockEl({ id: "title" }));
+  if (!byId.has("subtitle")) byId.set("subtitle", makeMockEl({ id: "subtitle" }));
+  if (!byId.has("main")) byId.set("main", makeMockEl({ id: "main" }));
+  if (!byId.has("q")) byId.set("q", makeMockEl({ id: "q" }));
+  if (!byId.has("search-result")) byId.set("search-result", makeMockEl({ id: "search-result", hidden: true }));
+  if (!byId.has("role-badge")) byId.set("role-badge", makeMockEl({ id: "role-badge", hidden: true }));
+
+  const bodyEl = makeMockEl({ tagName: "BODY" });
+  bodyEl.appendChild = () => {};
+
+  const doc = {
+    body: bodyEl,
+    activeElement: extra.activeElement || bodyEl,
+    title: "",
+    querySelector: (sel) => {
+      if (sel === 'meta[name="ctx-token"]') return { content: "test-token" };
+      if (extra.querySelector) {
+        const hit = extra.querySelector(sel);
+        if (hit) return hit;
+      }
+      return null;
+    },
+    querySelectorAll: (sel) => (extra.querySelectorAll ? extra.querySelectorAll(sel) : []),
+    getElementById: (id) => byId.get(id) || null,
+    createElement: (tag) => makeMockEl({ tagName: tag }),
+    addEventListener: () => {},
+  };
+
+  class MockFormData {
+    constructor(form) {
+      this._entries = form && form._entries ? Object.entries(form._entries) : [];
+    }
+    entries() { return this._entries; }
+  }
+
   const sandbox = {
+    __STEAD_NO_AUTO_LOAD: true,
     console,
     URLSearchParams,
-    setTimeout,
-    clearTimeout,
-    document: {
-      querySelector: () => ({ content: "test-token" }),
-      querySelectorAll: () => [],
-      getElementById: () => null,
-    },
+    Blob: globalThis.Blob,
+    URL: { createObjectURL: () => "blob:mock", revokeObjectURL: () => {} },
+    FormData: MockFormData,
+    CSS: { escape: (s) => String(s) },
+    setTimeout: extra.setTimeout || setTimeout,
+    clearTimeout: extra.clearTimeout || clearTimeout,
+    document: doc,
+    location: { hash: "", protocol: "http:" },
+    history: { replaceState: () => {} },
     window: {
-      location: { hash: "" },
+      location: { hash: "", reload: () => {} },
       scrollY: 0,
       scrollTo: () => {},
+      addEventListener: () => {},
     },
     localStorage: {
       getItem: () => null,
       setItem: () => {},
     },
+    navigator: { clipboard: { writeText: async () => {} } },
+    ...(extra.globals || {}),
   };
+  sandbox.globalThis = sandbox;
   vm.createContext(sandbox);
-  for (const rel of ["ctx/cockpit/state.js", "ctx/cockpit/palette.js", "ctx/cockpit/views.js"]) {
+  for (const rel of COCKPIT_SCRIPTS) {
     const src = fs.readFileSync(path.join(root, rel), "utf8");
     vm.runInContext(src, sandbox, { filename: rel });
   }
+  sandbox.state = vm.runInContext("state", sandbox);
+  sandbox._byId = byId;
   return sandbox;
 }
 
-test("esc escapes HTML entities safely", () => {
+const plain = (v) => JSON.parse(JSON.stringify(v));
+
+// =========================================================================
+// 1. Core utilities, Markdown, Navigation & Palette
+// =========================================================================
+
+test("01. esc escapes HTML entities safely", () => {
   const ctx = loadCockpit();
-  assert.equal(ctx.esc('<script>"&</script>'), "&lt;script&gt;&quot;&amp;&lt;/script&gt;");
+  assert.equal(ctx.esc('<script>"&\'</script>'), "&lt;script&gt;&quot;&amp;&#39;&lt;/script&gt;");
 });
 
-test("renderMarkdown renders GFM tables, strikethrough, checklists, and escapes XSS", () => {
+test("02. renderMarkdown renders GFM tables, strikethrough, checklists, and escapes XSS", () => {
   const ctx = loadCockpit();
   const md = [
     "# Title",
@@ -68,37 +261,33 @@ test("renderMarkdown renders GFM tables, strikethrough, checklists, and escapes 
   assert.match(html, /<ul class="checklist">/);
 });
 
-test("renderMarkdown preserves escaped pipes in table cells and does not swallow trailing text", () => {
+test("03. renderMarkdown preserves escaped pipes in table cells and trailing paragraphs", () => {
   const ctx = loadCockpit();
-  const md = [
-    "| Field | Values |",
-    "| --- | --- |",
-    "| status | to-do\\|doing\\|done |",
-    "Following paragraph without blank line.",
-  ].join("\n");
+  const md = "| Field | Values |\n| --- | --- |\n| status | to-do\\|doing\\|done |\nFollowing paragraph without blank line.";
   const html = ctx.renderMarkdown(md);
   assert.match(html, /<td>to-do\|doing\|done<\/td>/);
   assert.match(html, /<\/table><p>Following paragraph without blank line\.<\/p>/);
 });
 
-test("visibleNavGroups filters to core views in simplified mode and exposes all in advanced mode", () => {
+test("04. renderMarkdown renders fenced code blocks, blockquotes, ordered lists, and hr", () => {
+  const ctx = loadCockpit();
+  const md = "```js\nconst a = <b>1</b>;\n```\n\n> quoted line\n\n---\n\n2. Second\n3. Third";
+  const html = ctx.renderMarkdown(md);
+  assert.match(html, /<pre><code>const a = &lt;b&gt;1&lt;\/b&gt;;<\/code><\/pre>/);
+  assert.match(html, /<blockquote>quoted line<\/blockquote>/);
+  assert.match(html, /<hr>/);
+  assert.match(html, /<ol start="2"><li>Second<\/li><li>Third<\/li><\/ol>/);
+});
+
+test("05. visibleNavGroups filters to core views in simplified mode and exposes all in advanced mode", () => {
   const ctx = loadCockpit();
   const simp = ctx.visibleNavGroups("simplified").flatMap(g => g.items.map(([id]) => id));
   const adv = ctx.visibleNavGroups("advanced").flatMap(g => g.items.map(([id]) => id));
-  assert.ok(simp.includes("repos"));
-  assert.ok(simp.includes("wiki"));
-  assert.ok(simp.includes("inbox"));
-  assert.ok(simp.includes("factories"));
-  assert.ok(simp.includes("settings"));
-  assert.ok(!simp.includes("tasks"));
-  assert.ok(!simp.includes("projects"));
-  assert.ok(adv.length > simp.length);
-  assert.ok(adv.includes("tasks"));
-  assert.ok(adv.includes("projects"));
-  assert.ok(adv.includes("home"));
+  assert.deepEqual(plain(simp), ["inbox", "repos", "wiki", "factories", "settings"]);
+  assert.ok(adv.length > simp.length && adv.includes("home") && adv.includes("tasks") && adv.includes("projects"));
 });
 
-test("scorePaletteMatch ranks exact > prefix > substring > fuzzy > miss", () => {
+test("06. scorePaletteMatch ranks exact > prefix > substring > fuzzy > miss", () => {
   const ctx = loadCockpit();
   const exact = ctx.scorePaletteMatch("settings", "Settings", "", "View");
   const prefix = ctx.scorePaletteMatch("set", "Settings", "", "View");
@@ -109,12 +298,12 @@ test("scorePaletteMatch ranks exact > prefix > substring > fuzzy > miss", () => 
   assert.equal(miss, 0);
 });
 
-test("paletteItems ranks matches and merges FTS5 body hits without duplicates", () => {
+test("07. paletteItems ranks matches and merges FTS5 body hits without duplicates", () => {
   const ctx = loadCockpit();
-  vm.runInContext('state.snap = { ui_mode: "advanced", repos: [], projects: [], tasks: [], documents: [{ id: "doc-1", title: "Alpha Spec", project: "" }], meetings: [], pipeline: [], inbox: [] };', ctx);
+  ctx.state.snap = makeBaseSnap({ documents: [{ id: "doc-1", title: "Alpha Spec", project: "" }] });
   const items = ctx.paletteItems("alpha", [
-    { id: "doc-1", type: "document", title: "Alpha Spec", snippet: "duplicate should be skipped" },
-    { id: "doc-2", type: "document", title: "Beta Notes", snippet: "mentions alpha in body" },
+    { id: "doc-1", type: "document", title: "Alpha Spec", snippet: "dup" },
+    { id: "doc-2", type: "document", title: "Beta Notes", snippet: "mentions alpha" },
   ]);
   const labels = items.map(it => it.label);
   assert.equal(labels.filter(l => l === "Alpha Spec").length, 1);
@@ -122,69 +311,56 @@ test("paletteItems ranks matches and merges FTS5 body hits without duplicates", 
   assert.equal(items[0].label, "Alpha Spec");
 });
 
-test("formatTaskMetrics and formatBytes format telemetry cleanly", () => {
+test("08. paletteItems hides non-core views in simplified mode", () => {
   const ctx = loadCockpit();
-  assert.equal(ctx.formatBytes(512), "512 B");
-  assert.equal(ctx.formatBytes(2048), "2.0 KB");
-  const m = ctx.formatTaskMetrics({ metrics: { step: 3, max_steps: 20, tokens: 1500, cost_usd: 0.0123 } });
-  assert.match(m, /step 3\/20/);
-  assert.match(m, /1,500|1\.5k|1500/);
-  assert.match(m, /\$0\.01/);
-});
-
-test("schedulePaletteSearch handles array response from /api/search", async () => {
-  const ctx = loadCockpit();
-  let rendered = 0;
-  vm.runInContext(`
-    state.paletteQ = "cache";
-    api = async () => [{ id: "doc-9", type: "document", title: "Cache Guide", snippet: "LRU cache details" }];
-    renderPaletteList = () => { globalThis.__rendered = (globalThis.__rendered || 0) + 1; };
-    setTimeout = (fn) => { fn(); return 1; };
-    clearTimeout = () => {};
-  `, ctx);
-  ctx.schedulePaletteSearch("cache");
-  await new Promise(r => setImmediate(r));
-  rendered = vm.runInContext("globalThis.__rendered || 0", ctx);
-  const hitsLen = vm.runInContext("(state._paletteFtsHits || []).length", ctx);
-  assert.equal(rendered, 1);
-  assert.equal(hitsLen, 1);
-});
-
-test("parseHash parses wiki repo/page routes and wikiToc uses non-hash buttons", () => {
-  const ctx = loadCockpit();
-  const w = ctx.parseHash("#wiki/repo-demo/specs/feat-1");
-  assert.equal(w.view, "wiki");
-  assert.equal(w.wikiRepo, "repo-demo");
-  assert.equal(w.wikiPath, "specs/feat-1");
-  const r = ctx.parseHash("#repos");
-  assert.equal(r.view, "repos");
-  assert.equal(r.wikiRepo, "");
-  const toc = ctx.wikiToc("## Overview\n\n### Details\n");
-  assert.match(toc, /data-wiki-heading="/);
-  assert.doesNotMatch(toc, /<a href="#/);
-});
-
-test("paletteItems hides non-core views in simplified mode", () => {
-  const ctx = loadCockpit();
-  vm.runInContext('state.snap = { ui_mode: "simplified", repos: [], projects: [], tasks: [], documents: [], meetings: [], pipeline: [], inbox: [] };', ctx);
+  ctx.state.snap = makeBaseSnap({ ui_mode: "simplified" });
   const labels = ctx.paletteItems("").map(it => it.label);
   assert.ok(labels.includes("Pipeline & Repos"));
   assert.ok(!labels.includes("Tasks"));
   assert.ok(!labels.includes("Add a new task"));
 });
 
-test("renderWelcome and renderWelcomeNextSteps render 3-step onboarding safely", () => {
+test("09. schedulePaletteSearch handles array response from /api/search", async () => {
   const ctx = loadCockpit();
-  const w = ctx.renderWelcome();
-  assert.match(w, /3-step setup/);
-  const next = ctx.renderWelcomeNextSteps("<App & Co>");
-  assert.match(next, /&lt;App &amp; Co&gt;/);
-  assert.match(next, /id="welcome-continue"/);
-  assert.match(next, /id="welcome-go-repos"/);
-  assert.match(next, /id="welcome-go-settings"/);
+  vm.runInContext(`
+    state.paletteQ = "cache";
+    api = async () => [{ id: "doc-9", type: "document", title: "Cache Guide", snippet: "LRU" }];
+    renderPaletteList = () => { globalThis.__rendered = (globalThis.__rendered || 0) + 1; };
+    setTimeout = (fn) => { fn(); return 1; };
+    clearTimeout = () => {};
+  `, ctx);
+  ctx.schedulePaletteSearch("cache");
+  await new Promise(r => setImmediate(r));
+  assert.equal(vm.runInContext("globalThis.__rendered", ctx), 1);
+  assert.equal(vm.runInContext("state._paletteFtsHits.length", ctx), 1);
 });
 
-test("reachLabel, reachChip, and reachOptions display universal Observe/Spec/Build/Deliver names", () => {
+test("10. formatTaskMetrics and formatBytes format telemetry cleanly", () => {
+  const ctx = loadCockpit();
+  assert.equal(ctx.formatBytes(512), "512 B");
+  assert.equal(ctx.formatBytes(2048), "2.0 KB");
+  assert.equal(ctx.formatBytes(2 * 1024 * 1024), "2.0 MB");
+  const m = ctx.formatTaskMetrics({ elapsed: 12, metrics: { step: 3, max_steps: 20, tokens: 1500, max_tokens: 1000000, cost_usd: 0.0123, max_cost: 1.5 } });
+  assert.match(m, /step 3\/20/);
+  assert.match(m, /1\.5k\/1\.0M tok/);
+  assert.match(m, /\$0\.01\/\$1\.50/);
+  assert.match(m, /12s/);
+});
+
+test("11. parseHash parses wiki repo/page routes and wikiToc uses non-hash buttons", () => {
+  const ctx = loadCockpit();
+  const w = ctx.parseHash("#wiki/repo-demo/specs/feat-1");
+  assert.equal(w.view, "wiki");
+  assert.equal(w.wikiRepo, "repo-demo");
+  assert.equal(w.wikiPath, "specs/feat-1");
+  assert.equal(ctx.parseHash("#repos").view, "repos");
+  assert.equal(ctx.parseHash("").view, "home");
+  const toc = ctx.wikiToc("## Overview\n\n### Details\n");
+  assert.match(toc, /data-wiki-heading="/);
+  assert.doesNotMatch(toc, /<a href="#/);
+});
+
+test("12. reachLabel, reachChip, and reachOptions display universal Observe/Spec/Build/Deliver names", () => {
   const ctx = loadCockpit();
   assert.equal(ctx.reachChip("shadow"), "observe");
   assert.equal(ctx.reachChip("spec"), "spec");
@@ -192,22 +368,681 @@ test("reachLabel, reachChip, and reachOptions display universal Observe/Spec/Bui
   assert.equal(ctx.reachChip("pr"), "build");
   assert.equal(ctx.reachChip("merge"), "deliver");
   const html = ctx.reachOptions(["ghost", "shadow", "spec", "draft-pr", "pr", "merge"], "draft-pr");
-  assert.match(html, /<option value="shadow">Observe · Local build \(shadow\)<\/option>/);
-  assert.match(html, /<option value="spec">Spec · Docs PR<\/option>/);
-  assert.match(html, /<option value="draft-pr" selected>Build · Draft PR<\/option>/);
-  assert.match(html, /<option value="merge">Deliver · Auto-merge<\/option>/);
+  assert.match(html, /Observe · Local build \(shadow\)/);
+  assert.match(html, /Spec · Docs PR/);
+  assert.match(html, /value="draft-pr" selected>Build · Draft PR/);
+  assert.match(html, /Deliver · Auto-merge/);
 });
 
-test("repoSafetyFields and flowTrack render without errors and use universal autonomy chips", () => {
+test("13. ago and when handle dates and invalid inputs safely", () => {
+  const ctx = loadCockpit();
+  assert.equal(ctx.ago(""), "");
+  assert.equal(ctx.ago("not-a-date"), "not-a-date");
+  assert.equal(ctx.when(""), "");
+  assert.equal(ctx.when("invalid"), "invalid");
+});
+
+// =========================================================================
+// 2. View Renderers, Accessibility, & RBAC Guards
+// =========================================================================
+
+test("14. renderWelcome and renderWelcomeNextSteps escape titles and render 3-step onboarding", () => {
+  const ctx = loadCockpit();
+  assert.match(ctx.renderWelcome(), /3-step setup/);
+  const next = ctx.renderWelcomeNextSteps("<App & Co>");
+  assert.match(next, /&lt;App &amp; Co&gt;/);
+  assert.match(next, /id="welcome-continue"/);
+  assert.match(next, /id="welcome-go-repos"/);
+  assert.match(next, /id="welcome-go-settings"/);
+});
+
+test("15. repoSafetyFields and flowTrack render universal autonomy chips", () => {
   const ctx = loadCockpit();
   const safetyHtml = ctx.repoSafetyFields({ id: "r-1", checks_isolation: "vm", checks_runtime: "runsc" });
   assert.match(safetyHtml, /data-field="checks_runtime"/);
-  assert.match(safetyHtml, /placeholder="runsc \(for vm\)"/);
-  vm.runInContext('state.snap = { repos: [{ id: "r-1", factory_reach: "shadow" }, { id: "r-2", factory_reach: "merge" }], factory: { reach: "shadow" } };', ctx);
+  ctx.state.snap = makeBaseSnap({
+    repos: [{ id: "r-1", factory_reach: "shadow" }, { id: "r-2", factory_reach: "merge" }],
+  });
   const trackObs = ctx.flowTrack({ repo: "r-1", stage: "approved" });
   assert.match(trackObs, /autonomy · observe/);
   assert.match(trackObs, /class="beyond"/);
   const trackDel = ctx.flowTrack({ repo: "r-2", stage: "built" });
   assert.match(trackDel, /autonomy · deliver/);
   assert.doesNotMatch(trackDel, /class="beyond"/);
+});
+
+test("16. renderRepos shows inline Cancel button on active pipeline card", () => {
+  const ctx = loadCockpit();
+  ctx.state.snap = makeBaseSnap();
+  ctx.state.tasksList = [{ id: "tsk-42", kind: "build", target: "contribution-org-stead-issue-1", status: "running" }];
+  const html = ctx.renderRepos();
+  assert.match(html, /data-cancel-task="tsk-42"/);
+  assert.match(html, /id="sync-digest"/);
+});
+
+test("17. renderRepos disables local actions on shared server with Copy CLI button", () => {
+  const ctx = loadCockpit();
+  ctx.state.snap = makeBaseSnap({ shared_server: true });
+  const html = ctx.renderRepos();
+  assert.match(html, /data-copy-cli="python -m stead build --contribution contribution-org-stead-issue-1"/);
+  assert.match(html, /Copy CLI/);
+});
+
+test("18. renderActionButton and renderTasks enforce viewer read-only disabled state", () => {
+  const ctx = loadCockpit();
+  ctx.state.snap = makeBaseSnap({ shared_server: true, session_role: "viewer" });
+  assert.equal(ctx.isViewer(), true);
+  const btn = ctx.renderActionButton({ key: "approve", label: "Approve", tone: "primary" }, "c-1", "T");
+  assert.match(btn, /disabled title="Viewer role is read-only"/);
+  const tasksHtml = ctx.renderTasks();
+  assert.match(tasksHtml, /draggable="false"/);
+  assert.match(tasksHtml, /Add task<\/button>/);
+  assert.match(tasksHtml, /disabled title="Viewer role is read-only"/);
+});
+
+test("19. renderHome uses live state.timelineItems when populated", () => {
+  const ctx = loadCockpit();
+  ctx.state.snap = makeBaseSnap();
+  ctx.state.timelineItems = [{ type: "event", id: "ev-1", title: "Live Build Merged", when: "2026-12-01", target: "contribution-1", summary: "ok" }];
+  const html = ctx.renderHome();
+  assert.match(html, /Live Build Merged/);
+  assert.doesNotMatch(html, /Auth ADR/);
+});
+
+test("20. renderInbox renders kind filter pills and filters items by state.inboxKind", () => {
+  const ctx = loadCockpit();
+  ctx.state.snap = makeBaseSnap();
+  const allHtml = ctx.renderInbox();
+  assert.match(allHtml, /data-inbox-kind="decision"/);
+  assert.match(allHtml, /Use SQLite/);
+  assert.match(allHtml, /Random thought/);
+  ctx.state.inboxKind = "decision";
+  const decHtml = ctx.renderInbox();
+  assert.match(decHtml, /Use SQLite/);
+  assert.doesNotMatch(decHtml, /Random thought/);
+});
+
+test("21. renderWiki renders repo-scoped search form, search results, and Edit source button", () => {
+  const ctx = loadCockpit();
+  ctx.state.snap = makeBaseSnap();
+  ctx.state.wikiRepo = "repo-org-stead";
+  ctx.state.wiki = { repo: { id: "repo-org-stead", title: "stead", kind: "own", status: "active" }, tree: [], pinned: [] };
+  ctx.state.wikiPageData = {
+    page: {
+      path: "decisions/document-adr-1", title: "Auth ADR", markdown: "## Choice\nCookies",
+      breadcrumb: [], labels: ["decision"], source_type: "document", source_id: "document-adr-1",
+    },
+  };
+  ctx.state.wikiSearchQ = "cookies";
+  ctx.state.wikiSearchResults = [{ type: "document", id: "document-adr-1", title: "Auth ADR", snippet: "Cookies" }];
+  const html = ctx.renderWiki();
+  assert.match(html, /id="wiki-search"/);
+  assert.match(html, /data-wiki-search-clear/);
+  assert.match(html, /data-wiki-edit-source data-type="document" data-id="document-adr-1"/);
+});
+
+test("22. renderProjects exposes --no-specify checkbox in onboard form", () => {
+  const ctx = loadCockpit();
+  ctx.state.snap = makeBaseSnap();
+  const html = ctx.renderProjects();
+  assert.match(html, /name="no_specify"/);
+});
+
+test("23. renderFactories exposes watch publish/merge checkboxes and background job cancel", () => {
+  const ctx = loadCockpit();
+  ctx.state.snap = makeBaseSnap();
+  ctx.state.tasksList = [{ id: "job-1", kind: "watch", target: "workers=2", status: "running", elapsed: 5 }];
+  const html = ctx.renderFactories();
+  assert.match(html, /id="watch-publish"/);
+  assert.match(html, /id="watch-merge"/);
+  assert.match(html, /data-cancel-task="job-1"/);
+});
+
+test("24. renderSettings renders all 5 tabs including schedule watch/merge and monitor merge", () => {
+  const ctx = loadCockpit();
+  ctx.state.snap = makeBaseSnap();
+  for (const tab of ["models", "factory", "metrics", "server", "maintenance"]) {
+    ctx.state.settingsTab = tab;
+    const html = ctx.renderSettings();
+    assert.ok(html.length > 100, `tab ${tab} rendered empty`);
+    if (tab === "factory") {
+      assert.match(html, /id="schedule-watch"/);
+      assert.match(html, /id="schedule-merge"/);
+      assert.match(html, /id="monitor-merge"/);
+    }
+    if (tab === "models") {
+      assert.match(html, /name="max_tokens"/);
+      assert.match(html, /name="prompt_caching"/);
+    }
+    if (tab === "maintenance") {
+      assert.match(html, /id="compact-generate"/);
+    }
+  }
+});
+
+test("25. contributionDetail exposes wait_minutes, repair_rounds, no_push, and require_independent", () => {
+  const ctx = loadCockpit();
+  ctx.state.snap = makeBaseSnap();
+  const html = ctx.contributionDetail({
+    id: "contribution-org-stead-issue-1",
+    body: "# Add feature\n\nDetails",
+    meta: { kind: "issue", repo: "repo-org-stead" },
+    flow: { stage: "built", act_id: "contribution-org-stead-issue-1", actions: [] },
+  }, "Add feature", "contribution-org-stead-issue-1");
+  assert.match(html, /name="wait_minutes"/);
+  assert.match(html, /name="repair_rounds"/);
+  assert.match(html, /data-no-push/);
+  assert.match(html, /data-review-independent/);
+});
+
+test("26. renderDiffPanel renders collapsible details, line numbers, refresh, copy, and truncation", () => {
+  const ctx = loadCockpit();
+  const host = makeMockEl();
+  ctx.renderDiffPanel(host, {
+    branch: "stead/feat-1", base: "main", stat: "a.py | 2 +-",
+    diff: "diff --git a/a.py b/a.py\n@@ -1 +1 @@\n-old\n+new\n",
+    truncated: true,
+  }, "contribution-1");
+  assert.match(host.innerHTML, /<details class="diff-details" open>/);
+  assert.match(host.innerHTML, /data-diff-refresh="contribution-1"/);
+  assert.match(host.innerHTML, /data-copy-label="Diff"/);
+  assert.match(host.innerHTML, /class="diff-ln"[^>]*>1<\/span>/);
+  assert.match(host.innerHTML, /class="diff-line diff-add"/);
+  assert.match(host.innerHTML, /class="diff-line diff-del"/);
+  assert.match(host.innerHTML, /Truncated/);
+});
+
+test("27. renderDoctorReport renders structured errors, warnings, clickable links, and clean state", () => {
+  const ctx = loadCockpit();
+  const cleanHtml = ctx.renderDoctorReport({ checked: 5, errors: [], warnings: [] });
+  assert.match(cleanHtml, /No problems found \(5 checked\)/);
+  const badHtml = ctx.renderDoctorReport({
+    checked: 3,
+    errors: [{ path: "context/tasks/t1.md", message: "missing project", type: "task", id: "task-t1" }],
+    warnings: [{ path: "context/documents/d1.md", message: "empty body" }],
+  }, { fixed: [{ path: "context/tasks/t1.md", changes: ["updated"] }], dryRun: false, reindexed: true });
+  assert.match(badHtml, /Fixed 1 file\(s\)/);
+  assert.match(badHtml, /Index rebuilt/);
+  assert.match(badHtml, /data-open data-type="task" data-id="task-t1"/);
+  assert.match(badHtml, /data-open data-type="document" data-id="document-d1"/);
+});
+
+test("28. toast sets assertive role=alert on error messages and polite role=status on info", () => {
+  const ctx = loadCockpit();
+  ctx.toast("Saved successfully");
+  const el = ctx._byId.get("toast");
+  assert.equal(el.getAttribute("role"), "status");
+  assert.equal(el.getAttribute("aria-live"), "polite");
+  assert.equal(el.classList.contains("toast-error"), false);
+
+  ctx.toast("Build failed: missing key");
+  assert.equal(el.getAttribute("role"), "alert");
+  assert.equal(el.getAttribute("aria-live"), "assertive");
+  assert.equal(el.classList.contains("toast-error"), true);
+  ctx.hideToast();
+});
+
+test("29. showReaderPanel saves activeElement and closeReader restores focus", async () => {
+  const opener = makeMockEl({ id: "open-btn", tagName: "BUTTON" });
+  const ctx = loadCockpit({ activeElement: opener });
+  ctx.showReaderPanel("Note");
+  assert.equal(ctx.state.lastFocus, opener);
+  assert.equal(ctx._byId.get("reader").open, true);
+  const ok = await ctx.closeReader(true);
+  assert.equal(ok, true);
+  assert.equal(opener._focused, true);
+  assert.equal(ctx.state.lastFocus, null);
+});
+
+test("30. failureRecoveryBanner renders local buttons vs shared Copy CLI vs viewer disabled", () => {
+  const ctx = loadCockpit();
+  ctx.state.snap = makeBaseSnap();
+  const f = { reason: "timeout", guidance: "Raise timeout", recovery_actions: ["retry", "resume", "clear-lock", "settings-model"] };
+  const localHtml = ctx.failureRecoveryBanner(f, "c-1", "r-1", "Fix");
+  assert.match(localHtml, /data-recovery-retry="c-1"/);
+  assert.match(localHtml, /data-recovery-resume="c-1"/);
+  assert.match(localHtml, /data-recovery-clear-lock="c-1"/);
+  assert.match(localHtml, /data-recovery-settings="models"/);
+
+  ctx.state.snap = makeBaseSnap({ shared_server: true });
+  const sharedHtml = ctx.failureRecoveryBanner(f, "c-1", "r-1", "Fix");
+  assert.match(sharedHtml, /Copy CLI/);
+
+  ctx.state.snap = makeBaseSnap({ shared_server: false, session_role: "viewer" });
+  const viewerHtml = ctx.failureRecoveryBanner(f, "c-1", "r-1", "Fix");
+  assert.match(viewerHtml, /Viewer role is read-only/);
+});
+
+test("31. renderAddressSummary renders commit, files, resolved count, and Copy JSON", () => {
+  const ctx = loadCockpit();
+  const html = ctx.renderAddressSummary({
+    commit: "abcdef1234567890", pushed: true, resolved: 2, files: ["ctx/a.py"],
+    addressed_comments: [{ path: "ctx/a.py", line: 10, summary: "Fix edge case" }],
+  });
+  assert.match(html, /abcdef123456/);
+  assert.match(html, /2 threads resolved/);
+  assert.match(html, /ctx\/a\.py:10/);
+  assert.match(html, /data-copy-address-json/);
+});
+
+// =========================================================================
+// 3. SSE Streaming, Reconnect, Polling Fallback, & Reattach
+// =========================================================================
+
+test("32. attachToTask streams SSE progress and resolves on done event", async () => {
+  const instances = [];
+  class MockES {
+    constructor(url) {
+      this.url = url;
+      this.listeners = new Map();
+      this.closed = false;
+      instances.push(this);
+      setImmediate(() => {
+        this.emit("progress", { lastEventId: "1", data: JSON.stringify({ status: "running", progress: ["step 1"], progress_total: 1, metrics: { step: 1 } }) });
+        this.emit("done", { lastEventId: "2", data: JSON.stringify({ status: "done", progress: ["step 1", "done"], progress_total: 2, result: { branch: "stead/ok" } }) });
+      });
+    }
+    addEventListener(ev, fn) { this.listeners.set(ev, fn); }
+    emit(ev, payload) { const fn = this.listeners.get(ev); if (fn) fn(payload); }
+    close() { this.closed = true; }
+  }
+  const ctx = loadCockpit({ globals: { EventSource: MockES } });
+  const res = await ctx.attachToTask("t-1", "c-1", "Build", null);
+  assert.equal(res.branch, "stead/ok");
+  assert.equal(instances.length, 1);
+  assert.equal(instances[0].closed, true);
+  assert.ok(ctx.state.logs["c-1"].some(l => l.includes("step 1")));
+  assert.equal(ctx.state.attachedTasks.has("t-1"), false);
+});
+
+test("33. attachToTask reconnects SSE with last_event_id after transient error", async () => {
+  const urls = [];
+  let attempt = 0;
+  class ReconnectES {
+    constructor(url) {
+      urls.push(url);
+      this.listeners = new Map();
+      const myAttempt = ++attempt;
+      setImmediate(() => {
+        if (myAttempt === 1) {
+          this.listeners.get("progress")({ lastEventId: "7", data: JSON.stringify({ status: "running", progress: ["first"], progress_total: 1 }) });
+          this.onerror();
+        } else {
+          this.listeners.get("done")({ lastEventId: "8", data: JSON.stringify({ status: "done", progress: ["first", "second"], progress_total: 2, result: { ok: true } }) });
+        }
+      });
+    }
+    addEventListener(ev, fn) { this.listeners.set(ev, fn); }
+    close() {}
+  }
+  const ctx = loadCockpit({
+    globals: { EventSource: ReconnectES },
+    setTimeout: (fn) => { setImmediate(fn); return 1; },
+  });
+  const res = await ctx.attachToTask("t-reconnect", "c-2", "Build", null);
+  assert.equal(res.ok, true);
+  assert.equal(urls.length, 2);
+  assert.match(urls[1], /last_event_id=7/);
+});
+
+test("34. attachToTask falls back to /api/task polling when EventSource is unavailable", async () => {
+  const ctx = loadCockpit({ setTimeout: (fn) => { setImmediate(fn); return 1; } });
+  let polls = 0;
+  ctx.api = async (url) => {
+    assert.match(url, /^\/api\/task\?id=t-poll$/);
+    polls += 1;
+    if (polls === 1) return { status: "running", progress: ["working"], progress_total: 1 };
+    return { status: "done", progress: ["working", "finished"], progress_total: 2, result: { polled: true } };
+  };
+  const res = await ctx.attachToTask("t-poll", "c-3", "Review", null);
+  assert.equal(res.polled, true);
+  assert.equal(polls, 2);
+});
+
+test("35. attachToTask rejects cleanly on cancelled or failed status", async () => {
+  const ctx = loadCockpit({ setTimeout: (fn) => { setImmediate(fn); return 1; } });
+  ctx.api = async () => ({ status: "cancelled", error: "cancelled by user", progress: [] });
+  await assert.rejects(() => ctx.attachToTask("t-cancel", "c-4", "Build", null), /cancelled by user/);
+  assert.equal(ctx.state.attachedTasks.has("t-cancel"), false);
+});
+
+test("36. reattachActiveTasks attaches only running tasks and avoids duplicates", () => {
+  const ctx = loadCockpit();
+  const attached = [];
+  ctx.attachToTask = (id, contrib, verb, _log, opts) => {
+    attached.push({ id, contrib, verb, reattach: opts && opts.reattach });
+    ctx.state.attachedTasks.add(id);
+    return new Promise(() => {});
+  };
+  ctx.state.tasksList = [
+    { id: "r-1", status: "running", kind: "build", target: "contribution-a" },
+    { id: "r-2", status: "done", kind: "build", target: "contribution-b" },
+    { id: "r-3", status: "running", kind: "watch", target: "workers=2" },
+  ];
+  ctx.reattachActiveTasks();
+  ctx.reattachActiveTasks(); // second call must not duplicate
+  assert.equal(attached.length, 2);
+  assert.equal(attached[0].id, "r-1");
+  assert.equal(attached[0].contrib, "contribution-a");
+  assert.equal(attached[0].reattach, true);
+  assert.equal(attached[1].id, "r-3");
+  assert.equal(attached[1].contrib, "");
+});
+
+// =========================================================================
+// 4. buildPayloadFrom & Event Handlers (events_pipeline, events_ui, events_forms)
+// =========================================================================
+
+test("37. buildPayloadFrom extracts all numeric options, preserves zero caps, and reads checkboxes", () => {
+  const ctx = loadCockpit();
+  const fields = {
+    '[data-build-options] [name="max_minutes"]': { value: "45" },
+    '[data-build-options] [name="max_steps"]': { value: "12" },
+    '[data-build-options] [name="max_tokens"]': { value: "0" },
+    '[data-build-options] [name="max_cost"]': { value: "0" },
+    '[data-build-options] [name="wait_minutes"]': { value: "15" },
+    '[data-build-options] [name="repair_rounds"]': { value: "0" },
+    '[data-build-options] [name="reach"]': { value: "spec" },
+    '[data-build-options] [name="resume"]': { checked: true },
+    '[data-build-options] [name="retry"]': { checked: false },
+    '[data-build-options] [name="wait"]': { checked: true },
+  };
+  const detail = makeMockEl({ children: fields });
+  const btn = makeMockEl({ closest: (sel) => (sel === ".contrib-detail" ? detail : null) });
+  const payload = ctx.buildPayloadFrom(btn, "contribution-x", { build: true });
+  assert.deepEqual(plain(payload), {
+    contribution: "contribution-x",
+    max_minutes: 45,
+    max_steps: 12,
+    max_tokens: 0,
+    max_cost: 0,
+    wait_minutes: 15,
+    repair_rounds: 0,
+    reach: "spec",
+    resume: true,
+    wait: true,
+    build: true,
+  });
+});
+
+test("38. handleUiClick switches inbox kind pills and re-renders", async () => {
+  const ctx = loadCockpit();
+  let rendered = 0;
+  ctx.render = () => { rendered += 1; };
+  const pill = makeMockEl({ dataset: { inboxKind: "rule" }, matchSelectors: ["[data-inbox-kind]"] });
+  const handled = await ctx.handleUiClick({ target: pill });
+  assert.equal(handled, true);
+  assert.equal(ctx.state.inboxKind, "rule");
+  assert.equal(rendered, 1);
+});
+
+test("39. handleUiClick clears wiki search state on data-wiki-search-clear", async () => {
+  const ctx = loadCockpit();
+  ctx.state.wikiSearchQ = "auth";
+  ctx.state.wikiSearchResults = [{ id: "d1" }];
+  let rendered = 0;
+  ctx.render = () => { rendered += 1; };
+  const btn = makeMockEl({ matchSelectors: ["[data-wiki-search-clear]"] });
+  assert.equal(await ctx.handleUiClick({ target: btn }), true);
+  assert.equal(ctx.state.wikiSearchQ, "");
+  assert.equal(ctx.state.wikiSearchResults, null);
+  assert.equal(rendered, 1);
+});
+
+test("40. handleUiClick opens editable source in edit mode on data-wiki-edit-source", async () => {
+  const ctx = loadCockpit();
+  ctx.state.snap = makeBaseSnap();
+  let opened = null;
+  let renderedObj = 0;
+  ctx.openReader = async (t, id) => { opened = [t, id]; };
+  ctx.renderReaderObject = () => { renderedObj += 1; };
+  const btn = makeMockEl({ dataset: { type: "document", id: "document-adr-1" }, matchSelectors: ["[data-wiki-edit-source]"] });
+  assert.equal(await ctx.handleUiClick({ target: btn }), true);
+  assert.deepEqual(opened, ["document", "document-adr-1"]);
+  assert.equal(ctx.state.readerMode, "edit");
+  assert.equal(renderedObj, 1);
+});
+
+test("41. handleUiClick passes ?project= filter on data-export-tasks", async () => {
+  const ctx = loadCockpit();
+  ctx.state.taskProject = "project-stead";
+  const calls = [];
+  ctx.api = async (url) => { calls.push(url); return []; };
+  const btn = makeMockEl({ matchSelectors: ["[data-export-tasks]"] });
+  assert.equal(await ctx.handleUiClick({ target: btn }), true);
+  assert.equal(calls[0], "/api/tasks/export?project=project-stead");
+});
+
+test("42. handleUiClick renders structured HTML report on data-doctor", async () => {
+  const out = makeMockEl({ id: "doctor-result" });
+  const ctx = loadCockpit({ elements: { "doctor-result": out } });
+  ctx.api = async () => ({
+    checked: 2,
+    errors: [{ path: "context/tasks/a.md", message: "missing project", type: "task", id: "task-a" }],
+    warnings: [],
+  });
+  const btn = makeMockEl({ matchSelectors: ["[data-doctor]"] });
+  assert.equal(await ctx.handleUiClick({ target: btn }), true);
+  assert.match(out.innerHTML, /data-doctor-list/);
+  assert.match(out.innerHTML, /data-id="task-a"/);
+});
+
+test("43. handleUiClick prompts for optional reason on data-improve-reject", async () => {
+  const ctx = loadCockpit();
+  const calls = [];
+  ctx.promptDialog = async () => "Already covered by v2";
+  ctx.api = async (url, opts) => { calls.push([url, JSON.parse(opts.body)]); return { ok: true }; };
+  ctx.load = async () => {};
+  const btn = makeMockEl({ dataset: { improveReject: "imp-1.md" }, matchSelectors: ["[data-improve-reject]"] });
+  assert.equal(await ctx.handleUiClick({ target: btn }), true);
+  assert.deepEqual(calls[0], ["/api/improve/reject", { name: "imp-1.md", reason: "Already covered by v2" }]);
+});
+
+test("44. handleUiClick sends watch and merge flags on data-schedule and data-monitor", async () => {
+  const ctx = loadCockpit({
+    elements: {
+      "schedule-project": makeMockEl({ value: "project-stead" }),
+      "schedule-watch": makeMockEl({ checked: true }),
+      "schedule-merge": makeMockEl({ checked: true }),
+      "schedule-interval": makeMockEl({ value: "hourly" }),
+      "monitor-merge": makeMockEl({ checked: true }),
+    },
+  });
+  const calls = [];
+  ctx.api = async (url, opts) => { calls.push([url, JSON.parse(opts.body)]); return { text: "cron" }; };
+  ctx.render = () => {};
+  const schedBtn = makeMockEl({ dataset: { schedule: "show" }, matchSelectors: ["[data-schedule]"] });
+  assert.equal(await ctx.handleUiClick({ target: schedBtn }), true);
+  assert.deepEqual(calls[0], ["/api/schedule", { project: "project-stead", watch: true, merge: true }]);
+
+  const monBtn = makeMockEl({ dataset: { monitor: "show" }, matchSelectors: ["[data-monitor]"] });
+  assert.equal(await ctx.handleUiClick({ target: monBtn }), true);
+  assert.deepEqual(calls[1], ["/api/schedule", { interval: "hourly", watch: true, merge: true, install: false }]);
+});
+
+test("45. handleUiClick cancels a background task on data-cancel-task", async () => {
+  const ctx = loadCockpit();
+  const calls = [];
+  ctx.api = async (url, opts) => { calls.push([url, JSON.parse(opts.body)]); return { ok: true }; };
+  ctx.loadTasks = async () => {};
+  ctx.render = () => {};
+  const btn = makeMockEl({ dataset: { cancelTask: "tsk-99" }, matchSelectors: ["[data-cancel-task]"] });
+  assert.equal(await ctx.handleUiClick({ target: btn }), true);
+  assert.deepEqual(calls[0], ["/api/task/cancel", { id: "tsk-99" }]);
+});
+
+test("46. handlePipelineClick refreshes diff panel on data-diff-refresh without toggling details", async () => {
+  const ctx = loadCockpit();
+  const panel = makeMockEl({ dataset: {} });
+  let prevented = false;
+  let stopped = false;
+  ctx.api = async (url) => {
+    assert.equal(url, "/api/build/diff?contribution=c-9");
+    return { branch: "b", base: "main", stat: "1 file", diff: "+ok\n" };
+  };
+  const btn = makeMockEl({
+    dataset: { diffRefresh: "c-9" },
+    closest: (sel) => (sel === "[data-diff-refresh]" ? btn : sel === "[data-diff-panel]" ? panel : null),
+  });
+  const handled = await ctx.handlePipelineClick({
+    target: btn,
+    preventDefault() { prevented = true; },
+    stopPropagation() { stopped = true; },
+  });
+  assert.equal(handled, true);
+  assert.equal(prevented, true);
+  assert.equal(stopped, true);
+  assert.equal(panel.dataset.loaded, "1");
+  assert.match(panel.innerHTML, /\+ok/);
+});
+
+test("47. handlePipelineClick sends digest:true on data-sync when #sync-digest is checked", async () => {
+  const ctx = loadCockpit({
+    elements: {
+      "sync-scope": makeMockEl({ value: "org/stead" }),
+      "sync-digest": makeMockEl({ checked: true }),
+    },
+  });
+  const calls = [];
+  ctx.api = async (url, opts) => { calls.push([url, JSON.parse(opts.body)]); return { ok: true }; };
+  ctx.load = async () => {};
+  const btn = makeMockEl({ dataset: { sync: "0" }, matchSelectors: ["[data-sync]"] });
+  assert.equal(await ctx.handlePipelineClick({ target: btn }), true);
+  assert.deepEqual(calls[0], ["/api/sync", { offline: false, digest: true, repos: ["org/stead"], remember: true }]);
+});
+
+test("48. handlePipelineClick sends require_independent:true on data-review when checked", async () => {
+  const ctx = loadCockpit();
+  const calls = [];
+  ctx.awaitTask = async (url, payload) => { calls.push([url, payload]); return { verdict: "pass", reason: "Clean" }; };
+  const detail = makeMockEl({ children: { "[data-review-independent]": makeMockEl({ checked: true }) } });
+  const btn = makeMockEl({
+    dataset: { review: "c-7" },
+    closest: (sel) => (sel === "[data-review]" ? btn : sel === ".contrib-detail" ? detail : null),
+  });
+  assert.equal(await ctx.handlePipelineClick({ target: btn }), true);
+  assert.deepEqual(plain(calls[0]), ["/api/review", { contribution: "c-7", require_independent: true }]);
+});
+
+test("49. handlePipelineClick sends no_push:true on address and repair when data-no-push is checked", async () => {
+  const ctx = loadCockpit();
+  const calls = [];
+  ctx.confirmDialog = async () => true;
+  ctx.awaitTask = async (url, payload) => { calls.push([url, payload]); return { branch: "b", pushed: false }; };
+  ctx.load = async () => {};
+  ctx.closeReader = async () => true;
+  const detail = makeMockEl({ children: { "[data-no-push]": makeMockEl({ checked: true }) } });
+  const addrBtn = makeMockEl({
+    dataset: { action: "address", id: "c-8", title: "Fix" },
+    closest: (sel) => (sel === "[data-action]" ? addrBtn : sel === ".contrib-detail" ? detail : null),
+  });
+  assert.equal(await ctx.handlePipelineClick({ target: addrBtn }), true);
+  assert.deepEqual(plain(calls[0]), ["/api/review/address", { contribution: "c-8", no_push: true }]);
+
+  const repBtn = makeMockEl({
+    dataset: { repairCi: "c-8" },
+    closest: (sel) => (sel === "[data-repair-ci]" ? repBtn : sel === ".contrib-detail" ? detail : null),
+  });
+  assert.equal(await ctx.handlePipelineClick({ target: repBtn }), true);
+  assert.deepEqual(plain(calls[1]), ["/api/repair", { contribution: "c-8", no_push: true }]);
+});
+
+test("50. handlePipelineClick sends publish, merge, and confirm on data-watch-build", async () => {
+  const ctx = loadCockpit({
+    elements: {
+      "watch-workers": makeMockEl({ value: "3" }),
+      "watch-publish": makeMockEl({ checked: true }),
+      "watch-merge": makeMockEl({ checked: true }),
+    },
+  });
+  const calls = [];
+  ctx.confirmDialog = async () => true;
+  ctx.render = () => {};
+  ctx.load = async () => {};
+  ctx.awaitTask = async (url, payload) => { calls.push([url, payload]); return { ran: [], skipped: [] }; };
+  const btn = makeMockEl({ matchSelectors: ["[data-watch-build]"] });
+  assert.equal(await ctx.handlePipelineClick({ target: btn }), true);
+  assert.deepEqual(plain(calls[0]), ["/api/factory/watch", { build: true, workers: 3, async: true, publish: true, merge: true, confirm: true }]);
+});
+
+test("51. dead legacy click selectors are removed and not handled", async () => {
+  const ctx = loadCockpit();
+  for (const sel of ["[data-draft-spec]", "[data-publish]", "[data-merge]", "[data-comment]"]) {
+    const btn = makeMockEl({ matchSelectors: [sel] });
+    assert.equal(await ctx.handleUiClick({ target: btn }), false, `legacy ${sel} should be removed from handleUiClick`);
+    assert.equal(await ctx.handlePipelineClick({ target: btn }), false, `legacy ${sel} should be removed from handlePipelineClick`);
+  }
+});
+
+test("52. handleChange calls live /api/context/timeline on timeline filter changes", async () => {
+  const ctx = loadCockpit();
+  const urls = [];
+  ctx.api = async (url) => { urls.push(url); return [{ type: "task", id: "task-1", title: "Live" }]; };
+  ctx.render = () => {};
+  await ctx.handleChange({ target: makeMockEl({ id: "timeline-kind", value: "task" }) });
+  assert.equal(urls[0], "/api/context/timeline?kind=task");
+  assert.equal(ctx.state.timelineItems.length, 1);
+
+  await ctx.handleChange({ target: makeMockEl({ id: "timeline-since", value: "2026-12-01" }) });
+  assert.equal(urls[1], "/api/context/timeline?kind=task&since=2026-12-01");
+
+  await ctx.handleChange({ target: makeMockEl({ id: "timeline-kind", value: "" }) });
+  await ctx.handleChange({ target: makeMockEl({ id: "timeline-since", value: "" }) });
+  assert.equal(ctx.state.timelineItems, null);
+});
+
+test("53. handleSubmit executes repo-scoped /api/search on #wiki-search", async () => {
+  const ctx = loadCockpit();
+  ctx.state.wikiRepo = "repo-org-stead";
+  const urls = [];
+  ctx.api = async (url) => { urls.push(url); return [{ type: "document", id: "doc-1", title: "Hit" }]; };
+  ctx.render = () => {};
+  const form = makeMockEl({ id: "wiki-search", _entries: { q: "auth" } });
+  let prevented = false;
+  await ctx.handleSubmit({ target: form, preventDefault() { prevented = true; } });
+  assert.equal(prevented, true);
+  assert.equal(urls[0], "/api/search?q=auth&repo=repo-org-stead");
+  assert.equal(ctx.state.wikiSearchResults.length, 1);
+});
+
+test("54. handleSubmit sends no_specify:true on #onboard when checkbox is checked", async () => {
+  const ctx = loadCockpit();
+  const calls = [];
+  ctx.api = async (url, opts) => { calls.push([url, JSON.parse(opts.body)]); return { project: "project-x" }; };
+  ctx.load = async () => {};
+  const form = makeMockEl({
+    id: "onboard",
+    _entries: { title: "X", kind: "own", url: "", path: "", method: "builtin", integration: "claude", no_specify: "1" },
+  });
+  await ctx.handleSubmit({ target: form, preventDefault() {} });
+  assert.equal(calls[0][0], "/api/onboard");
+  assert.equal(calls[0][1].no_specify, true);
+});
+
+test("55. handleSubmit ignores dead legacy save-title and save-body forms", async () => {
+  const ctx = loadCockpit();
+  let called = false;
+  ctx.api = async () => { called = true; return {}; };
+  for (const fid of ["save-title", "save-body"]) {
+    let prevented = false;
+    await ctx.handleSubmit({ target: makeMockEl({ id: fid }), preventDefault() { prevented = true; } });
+    assert.equal(prevented, false, `dead legacy form #${fid} should not be handled`);
+  }
+  assert.equal(called, false);
+});
+
+test("56. handleSubmit posts max_tokens and prompt_caching on #set-model", async () => {
+  const ctx = loadCockpit();
+  const calls = [];
+  ctx.api = async (url, opts) => { calls.push([url, JSON.parse(opts.body)]); return { ok: true }; };
+  ctx.load = async () => {};
+  const form = makeMockEl({
+    id: "set-model",
+    _entries: { provider: "anthropic", name: "claude-sonnet", base_url: "", max_tokens: "16384", prompt_caching: "1" },
+    children: { '[name="prompt_caching"]': makeMockEl({ checked: true }) },
+  });
+  await ctx.handleSubmit({ target: form, preventDefault() {} });
+  assert.equal(calls[0][0], "/api/model");
+  assert.equal(calls[0][1].max_tokens, 16384);
+  assert.equal(calls[0][1].prompt_caching, true);
 });

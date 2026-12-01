@@ -25,7 +25,7 @@ import subprocess
 import tempfile
 import time
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from pathlib import Path
 
 from ctx import factory, objects, safety, slop
@@ -948,159 +948,54 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
                     'Send exactly one action object per reply, not an {"actions": [...]} '
                     "array. Pick the single next action and send it alone.")
                 continue
+            from ctx import agent_tools
             if kind == "list":
-                rel = _safe_rel(action.get("path") or ".")
-                target = code / rel
-                if not target.is_dir() or (rel != "." and _ignored(target, code)):
-                    transcript.append(f"list: not a directory: {rel}")
-                    continue
-                try:
-                    _resolved_rel(target, code)
-                except BuildError:
-                    transcript.append(f"list: not a directory: {rel}")
-                    continue
-                names = []
-                for p in sorted(target.iterdir()):
-                    if p.name in IGNORE_DIRS or p.name == LOCK_NAME:
-                        continue
-                    try:
-                        p_rel = _resolved_rel(p, code)
-                    except BuildError:
-                        continue
-                    if safety.secret_by(p.relative_to(code).as_posix()) or safety.secret_by(p_rel):
-                        continue
-                    names.append(p.name + ("/" if p.is_dir() else ""))
-                transcript.append(f"list {rel}:\n" + "\n".join(names[:200]))
-                actions.append({"action": "list", "path": rel})
+                line, rel = agent_tools.tool_list(code, action)
+                transcript.append(line)
+                if rel is not None:
+                    actions.append({"action": "list", "path": rel})
                 continue
             if kind == "read":
-                rel = _safe_rel(action.get("path") or "")
-                target = code / rel
-                if not target.is_file() or _ignored(target, code):
-                    transcript.append(f"read: no readable file at {rel}")
-                    continue
-                if safety.secret_by(rel) or safety.secret_by(_resolved_rel(target, code)):
-                    transcript.append(f"read: {rel} looks like a secret; refused")
-                    continue
-                text = target.read_text(encoding="utf-8", errors="replace")
-                actions.append({"action": "read", "path": rel})
-                transcript.append(_read_view(rel, text, action.get("start"), action.get("end")))
-                read_counts[rel] = read_counts.get(rel, 0) + 1
-                # A read refreshes the model's view, so its next edit's `old`
-                # is no longer stale.
-                fresh_reads.add(rel)
-                edit_fails[rel] = 0
-                if read_counts[rel] >= _REPEAT_WARN_AT and rel not in read_warned:
-                    transcript.append(
-                        f"Note: you have read {rel} {read_counts[rel]} times already. "
-                        "Stop re-reading it. Edit a file now, or finish if the spec is met.")
-                    read_warned.add(rel)
+                line, rel = agent_tools.tool_read(
+                    code, action, fresh_reads=fresh_reads, edit_fails=edit_fails)
+                transcript.append(line)
+                if rel is not None:
+                    actions.append({"action": "read", "path": rel})
+                    read_counts[rel] = read_counts.get(rel, 0) + 1
+                    if read_counts[rel] >= _REPEAT_WARN_AT and rel not in read_warned:
+                        transcript.append(
+                            f"Note: you have read {rel} {read_counts[rel]} times already. "
+                            "Stop re-reading it. Edit a file now, or finish if the spec is met.")
+                        read_warned.add(rel)
                 continue
             if kind == "context_search":
-                query = str(action.get("query") or "").strip()
-                if len(query) < 2:
-                    transcript.append("context_search: query must be at least two characters")
-                    continue
-                from ctx import search as ctx_search
-                repo_id_ctx = str(repo_meta.get("id") or spec.get("repo") or "").strip() or None
-                allow_priv = str(repo_meta.get("kind") or "oss").lower() == "own"
-                hits = ctx_search.fts_search(root, query, repo=repo_id_ctx, limit=5)
-                lines_out: list[str] = []
-                hit_ids: list[str] = []
-                for h in hits:
-                    vis = str(h.get("visibility") or "private").lower()
-                    if vis != "public" and not allow_priv:
-                        continue
-                    hit_ids.append(str(h.get("id") or ""))
-                    lines_out.append(f"- [{h['type']}] {h['id']} ({h['path']}): {h['title']}")
-                actions.append({"action": "context_search", "query": query, "hits": len(lines_out), "ids": hit_ids})
-                transcript.append(f"context_search {query!r}:\n" + ("\n".join(lines_out) or "no matches"))
+                line, rec = agent_tools.tool_context_search(root, action, repo_meta, spec)
+                transcript.append(line)
+                if rec is not None:
+                    actions.append(rec)
                 continue
             if kind == "context_read":
-                ref_id = str(action.get("id") or "").strip()
-                ref_path = str(action.get("path") or "").strip().replace("\\", "/").lstrip("/")
-                if not ref_id and not ref_path:
-                    transcript.append("context_read: id or path is required")
-                    continue
-                allow_priv = str(repo_meta.get("kind") or "oss").lower() == "own"
-                found_ctx = None
-                found_type = ""
-                if ref_path:
-                    ctx_root = (root / "context").resolve()
-                    cand = (root / ref_path).resolve() if ref_path.startswith("context/") else (ctx_root / ref_path).resolve()
-                    if cand.is_relative_to(ctx_root) and cand.is_file() and cand.suffix.lower() == ".md":
-                        try:
-                            from ctx import frontmatter as ctx_frontmatter
-                            cmeta, cbody = ctx_frontmatter.parse(cand.read_text(encoding="utf-8"))
-                            found_ctx = (cand, cmeta, cbody)
-                            found_type = str(cmeta.get("type") or cand.parent.name.rstrip("s"))
-                        except (OSError, ValueError):
-                            found_ctx = None
-                if found_ctx is None and ref_id:
-                    for otype in objects.TYPE_DIRS:
-                        hit_obj = objects.find(root, otype, ref_id)
-                        if hit_obj is not None:
-                            found_ctx = hit_obj
-                            found_type = otype
-                            break
-                if found_ctx is None:
-                    transcript.append(f"context_read: object not found ({ref_id or ref_path})")
-                    continue
-                cpath, cmeta, cbody = found_ctx
-                default_vis = "public" if found_type in ("repo", "contribution") else "private"
-                vis = str(cmeta.get("visibility") or default_vis).lower()
-                if vis != "public" and not allow_priv:
-                    transcript.append("context_read: object is private and unavailable for an OSS repo")
-                    continue
-                obj_id = str(cmeta.get("id") or cpath.stem)
-                rel_ctx = cpath.relative_to(root).as_posix()
-                content_view = _read_view(rel_ctx, cbody, action.get("start"), action.get("end"))
-                if len(content_view) > 4000:
-                    content_view = content_view[:4000] + "\n[... truncated]"
-                actions.append({
-                    "action": "context_read", "id": obj_id,
-                    "type": found_type, "path": rel_ctx,
-                })
-                transcript.append(
-                    f"context_read [{found_type}] {obj_id} ({rel_ctx}) — {cmeta.get('title') or obj_id}:\n"
-                    + content_view
-                )
+                line, rec = agent_tools.tool_context_read(root, action, repo_meta)
+                transcript.append(line)
+                if rec is not None:
+                    actions.append(rec)
                 continue
             if kind == "context_timeline":
-                since = str(action.get("since") or "").strip()
-                from ctx import stead_publish
-                repo_id_ctx = str(repo_meta.get("id") or spec.get("repo") or "").strip()
-                allow_priv = str(repo_meta.get("kind") or "oss").lower() == "own"
-                rows = stead_publish.timeline(
-                    root, since=since, repo=repo_id_ctx, limit=10,
-                    include_private=allow_priv,
-                )
-                lines_out: list[str] = []
-                row_ids: list[str] = []
-                for r in rows:
-                    rtype = str(r.get("type") or "")
-                    rid = str(r.get("id") or "")
-                    row_ids.append(rid)
-                    lines_out.append(
-                        f"- {r.get('when', '')} [{rtype}] {rid}: {r.get('title', '')}"
-                    )
-                actions.append({"action": "context_timeline", "since": since, "hits": len(lines_out), "ids": row_ids})
-                transcript.append(f"context_timeline since={since!r}:\n" + ("\n".join(lines_out) or "no entries"))
+                line, rec = agent_tools.tool_context_timeline(root, action, repo_meta, spec)
+                transcript.append(line)
+                actions.append(rec)
                 continue
             if kind == "search":
-                query = str(action.get("query") or "").strip()
-                if len(query) < 2:
-                    transcript.append("search: query must be at least two characters")
-                    continue
-                hits = _search(code, query)
-                actions.append({"action": "search", "query": query})
-                transcript.append(f"search {query!r}:\n" + ("\n".join(hits) or "no matches"))
-                search_counts[query] = search_counts.get(query, 0) + 1
-                if search_counts[query] >= _REPEAT_WARN_AT and query not in search_warned:
-                    transcript.append(
-                        f"Note: you have searched {query!r} {search_counts[query]} times already. "
-                        "Stop re-searching. Edit a file now, or finish if the spec is met.")
-                    search_warned.add(query)
+                line, query = agent_tools.tool_search(code, action)
+                transcript.append(line)
+                if query is not None:
+                    actions.append({"action": "search", "query": query})
+                    search_counts[query] = search_counts.get(query, 0) + 1
+                    if search_counts[query] >= _REPEAT_WARN_AT and query not in search_warned:
+                        transcript.append(
+                            f"Note: you have searched {query!r} {search_counts[query]} times already. "
+                            "Stop re-searching. Edit a file now, or finish if the spec is met.")
+                        search_warned.add(query)
                 continue
             if kind == "plan":
                 summary = str(action.get("summary") or "").strip()
@@ -1125,100 +1020,39 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
                 if not plan:
                     raise BuildError(f"the model tried to {kind} before a plan. Planning comes first.",
                                      reason="protocol")
-                rel = _safe_rel(action.get("path") or "")
-                if ghost and not _is_doc_path(rel):
+                rel_check = _safe_rel(action.get("path") or "")
+                if ghost and not _is_doc_path(rel_check):
                     raise BuildError(
-                        f"ghost writes the plan and spec/doc changes only: refusing {rel}. "
+                        f"ghost writes the plan and spec/doc changes only: refusing {rel_check}. "
                         "Zero code. Only markdown (.md, .markdown, .mdx) may change.",
                         reason="gate")
-                if spec_only and not is_docs_only_path(rel):
+                if spec_only and not is_docs_only_path(rel_check):
                     raise BuildError(
                         f"spec rung allows documentation/spec changes only (.stead/, docs/, *.md): "
-                        f"refusing {rel}. Raise repo ceiling to build/pr to edit code.",
+                        f"refusing {rel_check}. Raise repo ceiling to build/pr to edit code.",
                         reason="gate")
-                text = action.get("content") if kind == "write" else ""
-                if not isinstance(text, str):
-                    transcript.append("write: content must be a string")
+
+                def _allow_new_test(rel_p: str, resolved_p: str, tgt: Path, prot: str) -> bool:
+                    return (
+                        prot in safety.TEST_GLOBS
+                        and rel_p.casefold() not in base_tracked_cf
+                        and (not tgt.exists() or rel_p in files or rel_p in branch_tracked)
+                        and safety.test_addition_allowed(rel_p, repo_meta)
+                        and safety.test_addition_allowed(resolved_p, repo_meta)
+                    )
+
+                line, rel, text, payload_bytes = agent_tools.tool_write_edit_patch(
+                    code, kind, action, repo_meta,
+                    fresh_reads=fresh_reads, edit_fails=edit_fails,
+                    allow_test_add_fn=_allow_new_test,
+                    max_total_edits=MAX_TOTAL_EDITS, edits_so_far=edits,
+                )
+                transcript.append(line)
+                if rel is None or text is None:
                     continue
-                target = code / rel
-                resolved_rel = _resolved_rel(target, code)
-                protected = safety.protected_by(rel, repo_meta)
-                if protected is None and resolved_rel != rel:
-                    protected = safety.protected_by(resolved_rel, repo_meta)
-                # A build may add a test, then revise or delete what it created
-                # (write-test, see-it-fail, fix-it). Editing a test that
-                # existed at the base commit stays refused. A case variant that
-                # would collide with a tracked path on macOS/Windows is refused
-                # everywhere, so Linux does not create it either.
-                not_in_base = rel.casefold() not in base_tracked_cf
-                allowed_test = (protected in safety.TEST_GLOBS
-                                and not_in_base
-                                and (not target.exists()
-                                     or rel in files or rel in branch_tracked)
-                                and safety.test_addition_allowed(rel, repo_meta)
-                                and safety.test_addition_allowed(resolved_rel, repo_meta))
-                if protected and not allowed_test:
-                    raise BuildError(
-                        f"refusing to write protected path {rel} ({protected}). "
-                        "The repo can allow it with allow_test_edits, "
-                        "allow_ci_edits, or protected_paths.", reason="gate")
-                if safety.secret_by(rel) or safety.secret_by(resolved_rel):
-                    raise BuildError(f"refusing to write {rel}: it looks like a secret file",
-                                     reason="gate")
-                note = ""
-                if kind in ("edit", "patch"):
-                    if _ignored(target, code) or not target.is_file():
-                        transcript.append(f"{kind}: no file at {rel}. Use write to create a new file.")
-                        continue
-                    if edit_fails.get(rel, 0) >= _EDIT_FAIL_AT and rel not in fresh_reads:
-                        transcript.append(
-                            f"Your last {_EDIT_FAIL_AT} edits on {rel} failed because "
-                            f"the target text did not match. Read {rel} again and copy "
-                            "the current text exactly before the next edit or patch. Do not "
-                            "edit it again until you have re-read it.")
-                        continue
-                    raw_payload = action.get("new") if kind == "edit" else action.get("diff")
-                    payload_bytes = len(str(raw_payload or "").encode("utf-8"))
-                    if payload_bytes > MAX_FILE_BYTES:
-                        transcript.append(f"{kind}: change payload for {rel} is over {MAX_FILE_BYTES} bytes")
-                        continue
-                    current = target.read_text(encoding="utf-8", errors="replace")
-                    try:
-                        if kind == "edit":
-                            text, note = _apply_edit(current, action.get("old"), action.get("new"))
-                        else:
-                            text, note = _apply_unified_diff(current, action.get("diff"))
-                    except ValueError as exc:
-                        edit_fails[rel] = edit_fails.get(rel, 0) + 1
-                        fresh_reads.discard(rel)
-                        transcript.append(f"{kind} {rel}: {exc}")
-                        continue
-                    edit_fails[rel] = 0
-                    fresh_reads.discard(rel)
-                data = text.encode("utf-8")
-                if kind == "write":
-                    payload_bytes = len(data)
-                    if payload_bytes > MAX_FILE_BYTES:
-                        transcript.append(f"write: {rel} would be over {MAX_FILE_BYTES} bytes")
-                        continue
-                # An edit or patch spends only what it changed, not the whole file.
                 edits += payload_bytes
-                if edits > MAX_TOTAL_EDITS:
-                    raise BuildError("the model tried to write too much in one build",
-                                     reason="budget")
-                if _ignored(target, code):
-                    raise BuildError(f"refusing to write an ignored path: {rel}",
-                                     reason="gate")
-                target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_text(text, encoding="utf-8")
                 files[rel] = text
                 actions.append({"action": kind, "path": rel})
-                transcript.append(f"{'patched' if kind == 'patch' else 'edited'} {rel}: {note}"
-                                  if kind in ("edit", "patch")
-                                  else f"wrote {rel} ({len(data)} bytes)")
-                # Anti-slop: feed advisory findings back so the model can fix
-                # them itself. Hard findings on a NEW file are enforced at
-                # finish; here we only nudge.
                 findings = slop.slop_flags(rel, text)
                 if findings:
                     slop_lines = "\n".join(
@@ -1572,7 +1406,7 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
 
 
 def _stamp() -> str:
-    return datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    return datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
 
 
 class _Progress:
@@ -1774,7 +1608,7 @@ def _failure_reason(exc) -> str:
         return "budget"
     if isinstance(exc, BuildError):
         return exc.reason or "build"
-    if isinstance(exc, (TimeoutError, subprocess.TimeoutExpired)):
+    if isinstance(exc, TimeoutError | subprocess.TimeoutExpired):
         return "timeout"
     return "infrastructure"
 
@@ -1811,7 +1645,6 @@ def _search(code: Path, query: str) -> list[str]:
     return hits
 
 
-from ctx.patch import apply_edit as _apply_edit, apply_unified_diff as _apply_unified_diff
 
 
 _TRANSIENT_CHECK_ERRORS = (
@@ -1876,7 +1709,7 @@ def _diff_line_count(run, code: Path, base_ref: str, head_ref: str = "HEAD") -> 
 
 def _record_run(root: Path, spec: dict, result: dict, *, mode: str,
                 transcript=None, replies=None):
-    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     slug = re.sub(r"[^a-z0-9]+", "-", (spec.get("title") or "build").lower()).strip("-") or "build"
     folder = root / "factories/feature-builder/runs" / f"{stamp}-build-{slug[:40]}-{uuid.uuid4().hex[:8]}"
     folder.mkdir(parents=True, exist_ok=True)
@@ -1926,7 +1759,7 @@ def _record_failure(root: Path, spec: dict, replies: list[str],
     """A build that reached the model and failed leaves a trace: what the model
     said and did, and a runs row so the daily budget counts attempts."""
     try:
-        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
         slug = re.sub(r"[^a-z0-9]+", "-",
                       (spec.get("title") or "build").lower()).strip("-") or "build"
         folder = root / "factories/feature-builder/runs" / f"{stamp}-build-{slug[:40]}-failed"
@@ -2001,8 +1834,8 @@ def _safe_rel(raw: str) -> str:
 def _ignored(path: Path, code: Path) -> bool:
     try:
         relative = path.resolve().relative_to(code.resolve())
-    except ValueError:
-        raise BuildError(f"path leaves the repository: {path}")
+    except ValueError as exc:
+        raise BuildError(f"path leaves the repository: {path}") from exc
     return any(part.casefold() in IGNORE_DIRS or part.casefold() == LOCK_NAME
                for part in relative.parts)
 
@@ -2085,4 +1918,8 @@ from ctx.agent_prompts import (  # noqa: E402, F401
     _read_view,
     _system_prompt,
     load_production_prompt,
+)
+from ctx.patch import (  # noqa: E402, F401
+    apply_edit as _apply_edit,
+    apply_unified_diff as _apply_unified_diff,
 )

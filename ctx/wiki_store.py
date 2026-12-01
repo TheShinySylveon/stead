@@ -138,7 +138,6 @@ def create_request(root: Path, repo_id: str, project_id: str, page: str,
         n += 1
     today = date.today().isoformat()
     object_id = f"document-{path.stem}"
-    from ctx import frontmatter
     meta = {
         "id": object_id, "type": "document", "title": shown,
         "created": today, "updated": today, "status": "open",

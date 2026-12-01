@@ -15,7 +15,7 @@ import subprocess
 import tempfile
 import threading
 import time
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from pathlib import Path
 
 from ctx import factory, objects, safety
@@ -72,7 +72,7 @@ def _lock(code: Path, branch: str = "") -> Path:
             os.write(fd, json.dumps({
                 "pid": os.getpid(),
                 "host": socket.gethostname(),
-                "started": datetime.now(timezone.utc).isoformat(),
+                "started": datetime.now(UTC).isoformat(),
             }).encode("utf-8"))
         finally:
             os.close(fd)
@@ -287,7 +287,7 @@ def _write_started(root: Path, spec: dict, body: str, *, worktree: str = "") -> 
         path.write_text(json.dumps({
             "pid": os.getpid(),
             "host": socket.gethostname(),
-            "started": datetime.now(timezone.utc).isoformat(),
+            "started": datetime.now(UTC).isoformat(),
             "contribution": spec.get("id"),
             "worktree": worktree,
         }), encoding="utf-8")
@@ -478,8 +478,8 @@ def _resolved_rel(target: Path, code: Path) -> str:
     name the model gave (a symlinked directory must not sidestep tests/**)."""
     try:
         return target.resolve().relative_to(code.resolve()).as_posix()
-    except ValueError:
-        raise _agent().BuildError(f"path leaves the repository: {target}")
+    except ValueError as exc:
+        raise _agent().BuildError(f"path leaves the repository: {target}") from exc
 
 
 def _cleanup_failure(run, anchor: Path, code: Path, branch: str, default: str,

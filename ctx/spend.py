@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import json
 import threading
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from pathlib import Path
 
 from ctx.autonomy import factory_defaults
@@ -49,7 +49,7 @@ def record_spend(root: Path, *, provider: str = "", model: str = "",
                  estimated: bool = False, role: str = "build",
                  contribution: str = "", now: datetime | None = None) -> dict:
     """Append one usage/spend entry to ``private/spend.jsonl``."""
-    ts = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    ts = (now or datetime.now(UTC)).astimezone(UTC)
     entry = {
         "timestamp": ts.isoformat(),
         "day": ts.strftime("%Y-%m-%d"),
@@ -74,7 +74,7 @@ def record_spend(root: Path, *, provider: str = "", model: str = "",
 
 def summarize_spend(root: Path, *, now: datetime | None = None) -> dict:
     """Aggregate today's, this month's, and all-time spend from the ledger."""
-    ts = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    ts = (now or datetime.now(UTC)).astimezone(UTC)
     today = ts.strftime("%Y-%m-%d")
     month = ts.strftime("%Y-%m")
     path = ledger_path(root)

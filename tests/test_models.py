@@ -422,9 +422,9 @@ class ModelTest(unittest.TestCase):
                 models.set_role(root, "judge", judge)
                 models.set_role(root, "build", build)
 
-                def transport(body, settings):
-                    self.assertEqual(settings["name"], expected)
-                    self.assertEqual(body["model"], expected)
+                def transport(body, settings, _expected=expected):
+                    self.assertEqual(settings["name"], _expected)
+                    self.assertEqual(body["model"], _expected)
                     return {"choices": [{"message": {"content": "verdict: pass\nreason: meets criteria"}}]}
 
                 result = models.judge(root, "weekly-project-status", "eval-ok", None,

@@ -39,8 +39,8 @@ def _parse_date(value: str) -> date:
     """Parse a YYYY-MM-DD string into a date. Raise a clear ValueError otherwise."""
     try:
         return datetime.strptime(value, "%Y-%m-%d").date()
-    except (TypeError, ValueError):
-        raise ValueError(f"invalid date {value!r}; expected YYYY-MM-DD")
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"invalid date {value!r}; expected YYYY-MM-DD") from exc
 
 
 def collect(root: Path, repo: str | None = None, since: str | None = None) -> dict:

@@ -11,7 +11,7 @@ import json
 import re
 import subprocess
 import sys
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from pathlib import Path
 
 TASK_NAME = "SteadWeekly"
@@ -261,7 +261,7 @@ def record_job_run(root: Path, job: str, *, ok: bool, summary: str = "",
         raise ScheduleError(f"unknown scheduled job {job!r} (expected weekly or monitor)")
     entry = {
         "job": job_name,
-        "timestamp": timestamp or datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "timestamp": timestamp or datetime.now(UTC).isoformat(timespec="seconds"),
         "ok": bool(ok),
         "exit_status": 0 if ok else 1,
         "summary": (summary or "").strip()[:300],

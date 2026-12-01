@@ -1,0 +1,544 @@
+// Build pipeline, repo safety controls, contribution detail, build lock, and diff viewer.
+const LOCAL_ONLY_ACTIONS = new Set(["build", "publish", "merge", "comment", "address"]);
+function cliCommandFor(action, actId) {
+  const id = String(actId || "");
+  if (action === "build") return `python -m stead build --contribution ${id}`;
+  if (action === "retry") return `python -m stead build --contribution ${id} --retry`;
+  if (action === "resume") return `python -m stead build --contribution ${id} --resume`;
+  if (action === "clear-lock") return `python -m stead lock --contribution ${id} --clear`;
+  if (action === "publish") return `python -m stead factory publish --contribution ${id}`;
+  if (action === "merge") return `python -m stead factory merge --contribution ${id}`;
+  if (action === "comment") return `python -m stead factory comment --contribution ${id}`;
+  if (action === "address") return `python -m stead address --contribution ${id}`;
+  return `python -m stead build --contribution ${id}`;
+}
+function renderActionButton(a, actId, title, { expanded = false, isCard = false } = {}) {
+  if (isCard && a.key === "approve") {
+    return `<button type="button" class="${expanded ? "quiet" : "primary"}" data-toggle-contrib="${esc(actId)}">${expanded ? "Hide spec" : "Review spec"}</button>`;
+  }
+  const shared = !!(state.snap && state.snap.shared_server);
+  const role = (state.snap && state.snap.session_role) || "admin";
+  if (shared && LOCAL_ONLY_ACTIONS.has(a.key)) {
+    const cmd = cliCommandFor(a.key, actId);
+    return `<span class="cli-hint-group" title="Runs locally — copy CLI command">` +
+      `<button type="button" class="quiet muted-disabled" disabled title="Runs locally — copy CLI command">${esc(a.label)}</button>` +
+      `<button type="button" class="quiet" data-copy-cli="${esc(cmd)}" data-copy-label="${esc(a.label)} CLI command" title="${esc(cmd)}">Copy CLI</button>` +
+      `</span>`;
+  }
+  if (role === "viewer") {
+    return `<button type="button" class="quiet muted-disabled" disabled title="Viewer role is read-only">${esc(a.label)}</button>`;
+  }
+  return `<button type="button" class="${a.tone}" data-action="${a.key}" data-id="${esc(actId)}" data-title="${esc(title)}">${esc(a.label)}</button>`;
+}
+function failureRecoveryBanner(failure, actId, repoId, title) {
+  if (!failure) return "";
+  const shared = !!(state.snap && state.snap.shared_server);
+  const role = (state.snap && state.snap.session_role) || "admin";
+  const actions = (failure.recovery_actions || []).map((key) => {
+    if (shared && (key === "retry" || key === "resume" || key === "clear-lock")) {
+      const label = key === "retry" ? "Retry build" : key === "resume" ? "Resume build" : "Clear lock";
+      const cmd = cliCommandFor(key, actId);
+      return `<span class="cli-hint-group" title="Runs locally — copy CLI command">` +
+        `<button type="button" class="quiet muted-disabled" disabled title="Runs locally — copy CLI command">${esc(label)}</button>` +
+        `<button type="button" class="quiet" data-copy-cli="${esc(cmd)}" data-copy-label="${esc(label)} CLI command" title="${esc(cmd)}">Copy CLI</button>` +
+        `</span>`;
+    }
+    if (role === "viewer" && (key === "retry" || key === "resume" || key === "clear-lock")) {
+      const label = key === "retry" ? "Retry build" : key === "resume" ? "Resume build" : "Clear lock";
+      return `<button type="button" class="quiet muted-disabled" disabled title="Viewer role is read-only">${esc(label)}</button>`;
+    }
+    if (key === "retry") {
+      return `<button type="button" class="primary" data-recovery-retry="${esc(actId)}" data-title="${esc(title)}">Retry build</button>`;
+    }
+    if (key === "resume") {
+      return `<button type="button" class="quiet" data-recovery-resume="${esc(actId)}" data-title="${esc(title)}">Resume build</button>`;
+    }
+    if (key === "clear-lock") {
+      return `<button type="button" class="quiet" data-recovery-clear-lock="${esc(actId)}">Clear lock</button>`;
+    }
+    if (key === "settings-model") {
+      return `<button type="button" class="quiet" data-recovery-settings="models">Open Settings</button>`;
+    }
+    if (key === "settings-factory") {
+      return `<button type="button" class="quiet" data-recovery-settings="factory">Open Settings</button>`;
+    }
+    if (key === "repo-settings") {
+      return repoId
+        ? `<button type="button" class="quiet" data-repo-settings="${esc(repoId)}">Repo safety settings</button>`
+        : `<button type="button" class="quiet" data-recovery-settings="factory">Open Settings</button>`;
+    }
+    return "";
+  }).filter(Boolean).join("");
+  const recordBtn = failure.record_id
+    ? `<button type="button" class="quiet" data-open data-type="document" data-id="${esc(failure.record_id)}">Build record</button>`
+    : "";
+  return `<div class="failure-recovery" data-failure-recovery="${esc(actId)}" data-failure-reason="${esc(failure.reason || "build")}" role="alert">` +
+    `<div class="failure-recovery-head">${chip("failed: " + (failure.reason || "build"), "fail")}<span>${esc(failure.guidance || "")}</span></div>` +
+    (failure.error ? `<div class="meta clip" style="margin-top:4px">${esc(failure.error)}</div>` : "") +
+    `<div class="failure-recovery-actions">${actions}${recordBtn}</div>` +
+    `</div>`;
+}
+
+const FLOW_STEPS = ["Draft", "Approve", "Build", "Publish"];
+const FLOW_AT = { draft: 0, drafted: 1, approved: 2, built: 3, published: 4, pr: 4, merged: 4, closed: 4 };
+function repoCeiling(repoId) {
+  const repo = (state.snap.repos || []).find(r => r.id === repoId);
+  return (repo && repo.factory_reach) || (state.snap.factory || {}).reach || "shadow";
+}
+function flowTrack(c) {
+  // How far this repo lets a build go: ghost stops at the spec, shadow/observe at a
+  // local build, spec/draft-pr and up may publish.
+  const ceiling = repoCeiling(c.repo);
+  const limitChip = reachChip(ceiling);
+  const last = ceiling === "ghost" ? 1 : (ceiling === "shadow" || ceiling === "observe") ? 2 : 3;
+  const at = FLOW_AT[c.stage] !== undefined ? FLOW_AT[c.stage] : 0;
+  const steps = FLOW_STEPS.map((name, i) => {
+    const cls = i > last ? "beyond" : i < at ? "done" : i === at ? "current" : "";
+    const tip = i > last ? ` title="Beyond this repo's autonomy limit (${esc(limitChip)})"` : "";
+    return `<li class="${cls}"${tip}><span class="dot" aria-hidden="true"></span>${name}</li>`;
+  }).join("");
+  const label = at >= 4 ? "Lifecycle complete" : `Lifecycle: ${FLOW_STEPS[at]} is next, step ${at + 1} of 4`;
+  return `<ol class="flow" aria-label="${esc(label)}. Autonomy limit: ${esc(limitChip)}">${steps}<li class="limit">autonomy · ${esc(limitChip)}</li></ol>`;
+}
+function repoSafetyFields(repo) {
+  const id = esc(repo.id);
+  const input = (key, label, value, placeholder) => field(label,
+    `<input type="text" data-set-repo-text data-id="${id}" data-field="${key}" value="${esc(value ?? repo[key] ?? "")}"${placeholder ? ` placeholder="${esc(placeholder)}"` : ""}>`);
+  const select = (key, label, values, selected) => field(label,
+    `<select data-set-repo data-id="${id}" data-field="${key}">${options(values, selected)}</select>`);
+  const toggle = (key, label) => select(key, label, ["off", "on"], repo[key] ? "on" : "off");
+  return `<div class="settings-grid">
+    ${input("checks", "Checks command")}
+    ${select("checks_isolation", "Checks isolation", ["host", "docker", "vm", "podman"], repo.checks_isolation || "host")}
+    ${input("checks_runtime", "VM runtime", repo.checks_runtime || "", "runsc (for vm)")}
+    ${input("checks_image", "Checks Docker image")}
+    ${input("protected_paths", "Protected paths (comma-separated)", Array.isArray(repo.protected_paths) ? repo.protected_paths.join(", ") : repo.protected_paths)}
+    ${select("trust_checks", "Trust host checks for merge", ["off", "host"], repo.trust_checks || "off")}
+    ${select("executor", "Build executor", ["builtin", "cli"], repo.executor || "builtin")}
+    ${input("executor_command", "Executor CLI command (e.g. codex exec --prompt-file {prompt_file})")}
+    ${toggle("allow_comment", "Allow issue comments")}
+    ${toggle("allow_issue_file", "Allow filing issues upstream")}
+    ${toggle("allow_test_edits", "Allow test edits")}
+    ${toggle("allow_ci_edits", "Allow CI edits")}
+    ${toggle("allow_protected", "Allow protected-path edits")}
+    ${toggle("merge_without_required_checks", "Allow merge without required checks")}
+    ${toggle("merge_without_review", "Allow merge without independent review")}
+    ${toggle("require_independent_reviewer", "Require reviewer model distinct from builder")}
+  </div>`;
+}
+
+function renderAddressSummary(s) {
+  if (!s || !s.commit) return "";
+  const sha = String(s.commit).slice(0, 12);
+  const resolved = Number(s.resolved || 0);
+  const files = Array.isArray(s.files) ? s.files : [];
+  const comments = Array.isArray(s.addressed_comments) ? s.addressed_comments : [];
+  const locs = comments.map(item => {
+    const loc = (item.path || "(general)") + (item.line ? ":" + item.line : "");
+    return `<li><code>${esc(loc)}</code>${item.summary ? ` — ${esc(item.summary)}` : ""}</li>`;
+  }).join("");
+  const jsonPayload = JSON.stringify(s, null, 2);
+  return `<div class="result-note ok" data-address-summary role="status">
+    <div style="display:flex;justify-content:space-between;gap:8px;align-items:center;flex-wrap:wrap">
+      <span><strong>Addressed summary</strong> · commit <code>${esc(sha)}</code>${s.pushed ? " (pushed)" : " (local)"} · ${esc(resolved)} ${resolved === 1 ? "thread" : "threads"} resolved${files.length ? ` · files: ${esc(files.join(", "))}` : ""}</span>
+      <button type="button" class="quiet" data-copy-address-json="${esc(jsonPayload)}" style="min-height:26px;padding:2px 8px;font-size:var(--text-xs)">Copy JSON</button>
+    </div>
+    ${locs ? `<ul class="address-list">${locs}</ul>` : ""}
+  </div>`;
+}
+
+function renderRepos() {
+  const repos = state.snap.repos.filter(match);
+  const allContribs = (state.snap.pipeline || []).filter(match);
+  const choices = state.snap.choices;
+  const tab = state.reposTab === "repos" ? "repos" : "pipeline";
+  const tabBar = `
+    <div class="tablist" role="tablist" focusgroup="tablist nomemory" aria-label="Pipeline and Repos">
+      <button type="button" role="tab" data-repos-tab="pipeline" aria-selected="${tab === "pipeline"}" ${tab === "pipeline" ? 'tabindex="0" focusgroupstart' : 'tabindex="-1"'}>Build pipeline <span class="badge">${allContribs.length}</span></button>
+      <button type="button" role="tab" data-repos-tab="repos" aria-selected="${tab === "repos"}" ${tab === "repos" ? 'tabindex="0" focusgroupstart' : 'tabindex="-1"'}>Repos <span class="badge">${repos.length}</span></button>
+    </div>`;
+  if (tab === "repos") {
+    return `${tabBar}
+      <div class="grid">${repos.map(r => `
+        <div class="card" style="display:block">
+          <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;flex-wrap:wrap">
+            <button type="button" class="linkish" data-open data-type="repo" data-id="${esc(r.id)}">${esc(r.title)}</button>
+            <span class="chips">${chip(r.kind || "oss", r.kind === "own" ? "doing" : "")}${chip(r.status || "active", REPO_STATUS_TONE[r.status] || "")}${chip("autonomy: " + reachChip(r.factory_reach || "shadow"), REACH_TONE[r.factory_reach || "shadow"] || "")}</span>
+          </div>
+          ${r.url ? `<div class="meta clip" style="margin-top:4px">${esc(r.url)}</div>` : ""}
+          <div class="meta" style="margin-top:4px">Trigger: ${esc(r.factory_trigger || "on-demand")}${r.code_path ? " · local checkout set" : ""}</div>
+          <div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap">
+            <button type="button" class="quiet" data-repo-settings="${esc(r.id)}">Configure</button>
+            <button type="button" class="quiet" data-open data-type="repo" data-id="${esc(r.id)}">Notes</button>
+          </div>
+        </div>`).join("") || `<div class="empty">No repos yet. Add one below or sync GitHub from the Build pipeline tab.</div>`}</div>
+      ${disclose("Add a repo manually", `
+        <form class="inline" id="add-repo" style="margin:0">
+          <input type="text" name="title" placeholder="Repo name" required aria-label="Repo title">
+          <input type="text" name="url" placeholder="https://github.com/owner/name" aria-label="Repo URL" style="min-width:240px">
+          <select name="kind" aria-label="Repo kind">${options(choices.repo_kind, "oss")}</select>
+          <select name="status" aria-label="Repo status">${options(choices.repo_status, "active")}</select>
+          <button class="primary" type="submit">Add repo</button>
+        </form>`, "repos-add-repo")}`;
+  }
+  const contribRow = (c) => {
+    const expanded = state.detailId === c.act_id;
+    // Approval is the human gate: read the spec first, approve inside it.
+    const buttons = (c.actions || []).map(a =>
+      renderActionButton(a, c.act_id, c.title, { expanded, isCard: true })).join("");
+    const approveAndBuildBtn = c.stage === "drafted" && !state.snap.shared_server
+      ? `<button type="button" class="quiet" data-approve-and-build="${esc(c.act_id)}" data-title="${esc(c.title)}">Approve &amp; Build</button>`
+      : "";
+    const repairCiBtn = c.ci === "fail" && !state.snap.shared_server
+      ? `<button type="button" class="quiet" data-repair-ci="${esc(c.act_id)}" data-title="${esc(c.title)}">Repair CI</button>`
+      : "";
+    const r = c.readiness;
+    let readinessHtml = "";
+    if (r && !r.ready && r.hint) {
+      let fixBtn = "";
+      if (r.fix_action === "repo-settings" && c.repo) {
+        fixBtn = `<button type="button" class="quiet readiness-fix" data-repo-settings="${esc(c.repo)}">Set code path</button>`;
+      } else if (r.fix_action === "settings-model") {
+        fixBtn = `<button type="button" class="quiet readiness-fix" data-nav="settings" data-settings-jump="models">Configure model</button>`;
+      } else if (r.fix_action === "approve") {
+        fixBtn = `<button type="button" class="quiet readiness-fix" data-toggle-contrib="${esc(c.act_id)}">Review &amp; re-approve</button>`;
+      }
+      readinessHtml = `<div class="readiness-line" data-readiness-hint>${chip("Not ready", "doing")}<span class="meta">${esc(r.hint)}</span>${fixBtn}</div>`;
+    }
+    const ciTone = c.ci === "pass" ? "pass" : c.ci === "fail" ? "fail" : "";
+    const unresolved = Number(c.unresolved_comments || 0);
+    const unresolvedBadge = unresolved > 0
+      ? `<span class="chip fail" data-unresolved-comments="${esc(unresolved)}">${esc(unresolved)} ${unresolved === 1 ? "comment" : "comments"}</span>`
+      : "";
+    const runningTask = (state.tasksList || []).find(t => t && t.status === "running" && t.target === c.act_id);
+    const running = (state.activity && state.activity.contribution === c.act_id) || !!runningTask;
+    const runningTaskId = (state.activity && state.activity.contribution === c.act_id && state.activity.taskId)
+      || (runningTask && runningTask.id) || "";
+    const actText = running ? "● " + ((state.activity && state.activity.contribution === c.act_id && state.activity.line) || (runningTask && (runningTask.kind + " running…")) || "running…") : "";
+    const cancelTaskBtn = runningTaskId && !isViewer()
+      ? `<button type="button" class="danger" data-cancel-task="${esc(runningTaskId)}" style="min-height:26px;padding:2px 8px;font-size:var(--text-xs)">Cancel</button>`
+      : "";
+    const addrSummary = (state.results[c.act_id] && state.results[c.act_id].addressSummary) || c.last_address || null;
+    const failureHtml = failureRecoveryBanner(c.last_failure, c.act_id, c.repo, c.title);
+    return `
+    <div class="card" style="display:block">
+      <button type="button" class="linkish" data-toggle-contrib="${esc(c.act_id)}" aria-expanded="${expanded}" style="display:flex;justify-content:space-between;gap:8px;align-items:start;width:100%">
+        <span style="min-width:0">
+          <strong>${esc(c.title)}</strong>
+          <span class="meta" style="display:block">${esc(c.kind)} #${esc(c.number)} · ${esc(repoName(c.repo))} · ${esc(ago(c.updated))}</span>
+        </span>
+        <span class="chips">${c.ci && c.ci !== "none" ? chip("ci " + c.ci, ciTone) : ""}${c.review && c.review !== "none" ? chip(c.review, "review") : ""}${unresolvedBadge}</span>
+        <span class="chev" aria-hidden="true"></span>
+      </button>
+      ${flowTrack(c)}
+      ${readinessHtml}
+      ${failureHtml}
+      <div style="margin-top:8px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+        ${buttons}
+        ${approveAndBuildBtn}
+        <button type="button" class="quiet" data-preview-bundle="${esc(c.act_id)}">Bundle</button>
+        ${repairCiBtn}
+        <span class="activity" data-activity="${esc(c.act_id)}">${esc(actText)}</span>
+        ${cancelTaskBtn}
+        ${String(c.url || "").startsWith("https://") ? `<a href="${esc(c.url)}" target="_blank" rel="noopener">GitHub</a>` : ""}
+      </div>
+      ${addrSummary ? renderAddressSummary(addrSummary) : ""}
+      <div class="contrib-slot" data-slot="${esc(c.act_id)}" hidden></div>
+    </div>`;
+  };
+  const pipelineRepos = Array.from(new Set(allContribs.map(c => c.repo).filter(Boolean)));
+  const activeRepo = pipelineRepos.includes(state.pipelineRepo) ? state.pipelineRepo : "";
+  const contribs = activeRepo ? allContribs.filter(c => c.repo === activeRepo) : allContribs;
+  const repoPills = pipelineRepos.length > 1 ? `
+    <div class="pill-bar" role="group" aria-label="Filter pipeline by repo">
+      <button type="button" class="pill-btn" data-pipeline-repo="" aria-pressed="${!activeRepo}">All repos (${allContribs.length})</button>
+      ${pipelineRepos.map(rid => {
+        const count = allContribs.filter(c => c.repo === rid).length;
+        return `<button type="button" class="pill-btn" data-pipeline-repo="${esc(rid)}" aria-pressed="${activeRepo === rid}">${esc(repoName(rid))} (${count})</button>`;
+      }).join("")}
+    </div>` : "";
+  const GROUPS = [
+    ["approved", "Ready to build"],
+    ["built", "Ready to publish"],
+    ["published", "PR opened"],
+    ["pr", "PR open"],
+    ["drafted", "Needs approval"],
+    ["draft", "Ready to draft"],
+  ];
+  const byStage = {};
+  const doneList = [];
+  for (const c of contribs) {
+    if (c.stage === "merged" || c.stage === "closed") { doneList.push(c); continue; }
+    const key = GROUPS.some(g => g[0] === c.stage) ? c.stage : "other";
+    (byStage[key] = byStage[key] || []).push(c);
+  }
+  const sections = GROUPS.filter(g => byStage[g[0]] && byStage[g[0]].length).map(g =>
+    `<div class="section-title">${g[1]} <span class="meta">${byStage[g[0]].length}</span></div>` +
+    byStage[g[0]].map(contribRow).join("")).join("");
+  const other = byStage.other || [];
+  const otherHtml = other.length ? `<div class="section-title">Open</div>` + other.map(contribRow).join("") : "";
+  const doneHtml = doneList.length ? disclose(`Done (${doneList.length})`, doneList.map(contribRow).join(""), "repos-done") : "";
+  return `${tabBar}
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px">
+      <button type="button" class="quiet" data-sync="0"${isViewer() ? ' disabled title="Viewer role is read-only"' : ""}>Sync GitHub</button>
+      <button type="button" class="quiet" data-sync="1"${isViewer() ? ' disabled title="Viewer role is read-only"' : ""}>Re-index offline</button>
+      <label class="meta" style="display:inline-flex;gap:4px;align-items:center"><input type="checkbox" id="sync-digest"> Digest</label>
+      <button type="button" class="quiet" data-draft-all ${state.draftAllBusy || isViewer() ? "disabled" : ""}>Draft all specs</button>
+      <input type="text" id="sync-scope" placeholder="Scope: owner/name (optional)" aria-label="Sync scope" style="min-width:220px;max-width:300px;flex:1">
+    </div>
+    ${repoPills}
+    ${state.globalActivity ? `<div class="banner" role="status">${esc(state.globalActivity)}</div>` : ""}
+    ${contribs.length
+      ? `${sections}${otherHtml}${doneHtml}`
+      : `<div class="empty">Nothing in the pipeline yet. Sync GitHub to pull in your open PRs and assigned issues.</div>`}
+    ${disclose("Add a local issue or feature spec", `
+        <form class="stack" id="add-spec" style="margin:0">
+          <p class="meta">Public file only. Nothing is posted to GitHub. Put private notes in a document.</p>
+          ${field("Title", `<input type="text" name="title" placeholder="Short feature or issue title" required>`)}
+          ${field("Repo", `<select name="repo" ${repos.length ? "" : "disabled"}>${repos.map(r => `<option value="${esc(r.id)}">${esc(r.title)}</option>`).join("")}</select>`)}
+          <div class="inline fields" style="margin:0">
+            ${field("Number", `<input type="number" name="number" min="0" placeholder="0 = local" style="width:120px">`)}
+            ${field("Kind", `<select name="kind">${options(choices.contrib_kind, "issue")}</select>`)}
+            ${field("Method", `<select name="method">${options(choices.method, "spec-kit")}</select>`)}
+          </div>
+          ${field("Description", `<textarea name="description" placeholder="What and why. No private strategy."></textarea>`)}
+          ${field("Acceptance criteria", `<textarea name="criteria" placeholder="One acceptance criterion per line"></textarea>`)}
+          <div><button class="primary" type="submit" ${repos.length ? "" : "disabled"}>Add to local cache</button></div>
+        </form>`, "repos-add-spec")}`;
+}
+function contributionDetail(data, title, id) {
+  const flow = data.flow || {};
+  const done = flow.stage === "merged" || flow.stage === "closed";
+  const actId = flow.act_id || data.id || id;
+  const stage = flow.stage || "";
+  const primary = (flow.actions || []).map(a =>
+    renderActionButton(a, actId, title)).join("");
+  const approveAndBuild = stage === "drafted" && !state.snap.shared_server
+    ? `<button type="button" class="primary" data-approve-and-build="${esc(actId)}" data-title="${esc(title)}">Approve &amp; Build</button>`
+    : "";
+  const ss = data.spec_summary || null;
+  let approvalHeader = "";
+  if (ss) {
+    const warnList = Array.isArray(ss.gate_warnings) ? ss.gate_warnings : [];
+    const warnCount = warnList.length;
+    const critLabel = ss.criteria_count + (ss.criteria_count === 1 ? " criterion" : " criteria");
+    const gateChip = chip(
+      warnCount === 0 ? "0 warnings" : warnCount + (warnCount === 1 ? " warning" : " warnings"),
+      warnCount === 0 ? "done" : "fail"
+    );
+    const statusChip = ss.approved
+      ? chip("Approved" + (ss.approved_date ? " · " + ss.approved_date : ""), "done")
+      : (ss.stale_approval ? chip("Edited since approval", "fail") : chip("Unapproved", "doing"));
+    const warningsHtml = warnCount > 0
+      ? `<ul class="approval-warnings">${warnList.map(w => `<li>${esc(w)}</li>`).join("")}</ul>`
+      : "";
+    const staleBanner = ss.stale_approval
+      ? `<div class="banner" data-stale-approval>
+          <span>Edited since approval — Re-approve</span>
+          ${state.snap.shared_server ? "" : `<span style="display:flex;gap:6px;flex-wrap:wrap">
+            <button type="button" class="primary" data-approve-spec="${esc(actId)}">Re-approve</button>
+            <button type="button" class="quiet" data-approve-and-build="${esc(actId)}" data-title="${esc(title)}">Approve &amp; Build</button>
+          </span>`}
+        </div>`
+      : "";
+    approvalHeader = `<div class="approval-header" data-approval-header>
+      <div class="chips">${chip(critLabel)}${gateChip}${statusChip}</div>
+      ${warningsHtml}
+      ${staleBanner}
+    </div>`;
+  }
+  const metaFields = data.meta || {};
+  const targetId = data.id || id;
+  const sourceId = metaFields.drafted_from || targetId;
+  const review = ["built", "published"].includes(stage)
+    ? `<button type="button" class="quiet" data-review="${esc(actId)}">Review</button><label class="meta" style="display:inline-flex;gap:4px;align-items:center"><input type="checkbox" data-review-independent> Independent</label>` : "";
+  const viewDiff = ["built", "published"].includes(stage) && !state.snap.shared_server
+    ? `<button type="button" class="quiet" data-build-diff="${esc(actId)}">View diff</button>` : "";
+  const redraft = metaFields.kind === "issue" && stage && !done
+    ? `<button type="button" class="quiet" data-action="redraft" data-id="${esc(sourceId)}" data-title="${esc(title)}">Redraft</button>` : "";
+  const fileUpstream = metaFields.kind === "issue" && !metaFields.url
+    ? `<span class="inline" style="gap:4px;margin:0"><input type="text" data-file-issue-labels aria-label="GitHub labels (comma-separated)" placeholder="labels (optional)" style="width:130px"><button type="button" class="quiet" data-file-issue="${esc(targetId)}" data-title="${esc(title)}">File upstream</button></span>` : "";
+  const pipe = (state.snap.pipeline || []).find(x => x.act_id === actId) || {};
+  const repoId = pipe.repo || metaFields.repo || flow.repo || "";
+  const ceiling = repoCeiling(repoId);
+  const failureHtml = failureRecoveryBanner(flow.last_failure || data.last_failure, actId, repoId, title);
+  const choices = state.snap.choices || {};
+  const contribFields = `
+    <details style="margin-top:10px">
+      <summary class="meta">Fields</summary>
+      <div class="inline" style="margin-top:8px;flex-wrap:wrap">
+        <label class="meta">State <select data-set-contrib data-id="${esc(targetId)}" data-field="state">${options(choices.contrib_state || ["open", "closed", "merged"], metaFields.state || "open")}</select></label>
+        <label class="meta">CI <select data-set-contrib data-id="${esc(targetId)}" data-field="ci">${options(choices.contrib_ci || ["none", "pending", "pass", "fail"], metaFields.ci || "none")}</select></label>
+        <label class="meta">Review <select data-set-contrib data-id="${esc(targetId)}" data-field="review">${options(choices.contrib_review || ["none", "requested", "approved", "changes"], metaFields.review || "none")}</select></label>
+        <label class="meta">Role <select data-set-contrib data-id="${esc(targetId)}" data-field="role">${options(choices.contrib_role || ["author", "assignee", "reviewer"], metaFields.role || "author")}</select></label>
+        <label class="meta">Method <select data-set-contrib data-id="${esc(targetId)}" data-field="method">${options(choices.method || ["spec-kit", "builtin"], metaFields.method || "spec-kit")}</select></label>
+      </div>
+      ${state.snap.shared_server ? "" : `<div class="inline fields" style="margin-top:8px;margin-bottom:0">
+        ${field("Acceptance command <span class=\"meta\">optional</span>", `<input type="text" data-set-contrib data-id="${esc(targetId)}" data-field="acceptance" value="${esc(metaFields.acceptance || "")}" placeholder="e.g. python -m unittest tests.test_feature" style="min-width:260px">`)}
+        ${metaFields.acceptance ? field("Checkout path <span class=\"meta\">optional</span>", `<input type="text" data-acceptance-path value="" placeholder="repo code_path" style="min-width:160px">`) : ""}
+        ${metaFields.acceptance ? `<button type="button" class="quiet" data-run-acceptance="${esc(targetId)}">Run acceptance</button>` : ""}
+      </div>`}
+    </details>`;
+  const result = state.results[actId];
+  const addrSummary = (result && result.addressSummary) || flow.last_address || null;
+  const resultNote = addrSummary
+    ? renderAddressSummary(addrSummary)
+    : (result ? `<div class="result-note ${result.ok ? "ok" : "bad"}" role="status">${esc(result.text)}</div>` : "");
+  const buildOptions = ["approved", "built", "published"].includes(stage) ? `
+    <details data-build-options style="margin-top:10px">
+      <summary class="meta">Build options</summary>
+      <div class="inline fields" style="margin-top:8px">
+        ${field("Minutes", `<input type="number" name="max_minutes" min="1" max="1440" placeholder="240" style="width:6.5em">`)}
+        ${field("Max steps", `<input type="number" name="max_steps" min="1" placeholder="auto" style="width:5.5em">`)}
+        ${field("Max tokens", `<input type="number" name="max_tokens" min="0" placeholder="default" style="width:6.5em">`)}
+        ${field("Max USD", `<input type="number" name="max_cost" min="0" step="0.01" placeholder="0" style="width:6em">`)}
+        ${field("Wait min", `<input type="number" name="wait_minutes" min="1" max="180" placeholder="30" style="width:5.5em">`)}
+        ${field("Repair rounds", `<input type="number" name="repair_rounds" min="0" max="5" placeholder="2" style="width:5.5em">`)}
+        ${field("Autonomy", `<select name="reach" aria-label="Autonomy (repo limit: ${esc(reachChip(ceiling))})">${reachOptions(state.snap.choices.factory_reach, ceiling)}</select>`)}
+      </div>
+      <div class="inline" style="margin-top:4px;margin-bottom:0">
+        <label class="meta" style="display:inline-flex;gap:4px;align-items:center"><input type="checkbox" name="resume"> Resume</label>
+        <label class="meta" style="display:inline-flex;gap:4px;align-items:center"><input type="checkbox" name="retry"> Retry</label>
+        <label class="meta" style="display:inline-flex;gap:4px;align-items:center"><input type="checkbox" name="wait"> Wait CI</label>
+        <label class="meta" style="display:inline-flex;gap:4px;align-items:center"><input type="checkbox" name="no_push" data-no-push> Local only (no push)</label>
+        <button type="button" class="quiet" data-assemble="${esc(actId)}">Preview bundle</button>
+      </div>
+      <div data-build-lock="${esc(actId)}" style="margin-top:8px"></div>
+    </details>` : "";
+  let body = String(data.body || "").trimStart();
+  const dup = body.match(/^#\s+(.+?)(?:\r?\n+|$)/);
+  if (dup && dup[1].trim() === String(title).trim()) body = body.slice(dup[0].length);
+  return `
+    <div class="contrib-detail">
+      ${approvalHeader}
+      <div class="reader-body">${renderMarkdown(body)}</div>
+      <div class="panel" style="padding:12px 14px;margin-top:12px">
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+          ${chip(flow.stage_label || "Ready to draft", done ? "done" : "doing")}
+          ${primary}
+          ${approveAndBuild}
+          ${viewDiff}
+          ${review}
+          ${redraft}
+          ${fileUpstream}
+        </div>
+        ${failureHtml}
+        ${resultNote}
+        <div class="diff-viewer" data-diff-panel hidden></div>
+        ${buildOptions}
+        ${contribFields}
+        <details style="margin-top:10px">
+          <summary class="meta">Edit spec</summary>
+          <form id="save-spec" data-id="${esc(data.id || id)}" style="margin-top:8px">
+            <textarea name="body" aria-label="Public spec body">${esc(data.body || "")}</textarea>
+            <div><button class="primary" type="submit">Save</button></div>
+          </form>
+          <p class="meta" style="margin-top:6px">Public file. Private strategy belongs in a document, not here.</p>
+        </details>
+      </div>
+      <pre class="build-log" data-log hidden></pre>
+    </div>`;
+}
+
+function setExpanded() {
+  document.querySelectorAll("[data-toggle-contrib]").forEach(b => {
+    const isOpen = b.dataset.toggleContrib === state.detailId;
+    if (b.classList.contains("linkish")) {
+      b.setAttribute("aria-expanded", String(isOpen));
+    } else if (b.textContent === "Review spec" || b.textContent === "Hide spec") {
+      b.textContent = isOpen ? "Hide spec" : "Review spec";
+      b.className = isOpen ? "quiet" : "primary";
+    }
+  });
+}
+function slotFor(id) {
+  const nodes = document.querySelectorAll("[data-slot]");
+  for (const n of nodes) if (n.dataset.slot === id) return n;
+  return null;
+}
+async function toggleContrib(id) {
+  const slot = slotFor(id);
+  if (!slot) return;
+  if (state.detailId === id && !slot.hidden) { state.detailId = null; slot.hidden = true; setExpanded(); return; }
+  if (state.detailId && state.detailId !== id) {
+    const prev = slotFor(state.detailId);
+    if (prev) prev.hidden = true;
+  }
+  state.detailId = id;
+  slot.hidden = false;
+  setExpanded();
+  if (slot.dataset.loaded === "1") return;
+  slot.innerHTML = `<p class="meta">Loading…</p>`;
+  try {
+    const data = await api("/api/object?type=contribution&id=" + encodeURIComponent(id));
+    slot.innerHTML = contributionDetail(data, data.title || id, id);
+    slot.dataset.loaded = "1";
+    restoreLog(slot, id);
+    hydrateBuildLock(slot);
+  } catch (err) {
+    slot.innerHTML = `<p class="meta">${esc(err.message)}</p>`;
+  }
+}
+
+function hydrateBuildLock(rootEl) {
+  const lockCtl = rootEl && rootEl.querySelector("[data-build-lock]");
+  if (!lockCtl) return;
+  const cid = lockCtl.dataset.buildLock;
+  api("/api/build/lock?contribution=" + encodeURIComponent(cid))
+    .then(info => renderBuildLock(lockCtl, cid, info))
+    .catch(() => {});
+}
+function renderBuildLock(el, cid, info) {
+  if (!info || !info.exists) {
+    el.innerHTML = `<span class="meta">Build lock: none</span>`;
+    return;
+  }
+  const live = info.reclaimable === false;
+  const parts = [];
+  if (info.pid != null) parts.push("pid " + info.pid);
+  if (info.host) parts.push(info.host);
+  if (info.age_seconds != null) parts.push(Math.round(info.age_seconds) + "s old");
+  const who = parts.length ? ": " + parts.join(" · ") : "";
+  el.innerHTML = `
+    <span class="meta" style="color:var(--color-bad)">Build lock held${esc(who)} — ${live ? "a build may be running" : "looks stale"}.</span>
+    <button type="button" class="danger" data-lock-remove="${esc(cid)}" data-live="${live ? "1" : "0"}">Remove lock</button>`;
+}
+function renderDiffPanel(el, data, cid = "") {
+  const raw = String(data.diff || "");
+  const lines = raw ? raw.replace(/\r?\n$/, "").split(/\r?\n/) : [];
+  const diffHtml = lines.map((line, idx) => {
+    let cls = "diff-ctx";
+    if (line.startsWith("diff --git ") || line.startsWith("index ") || line.startsWith("--- ") || line.startsWith("+++ ")) {
+      cls = "diff-file";
+    } else if (line.startsWith("@@")) {
+      cls = "diff-hunk";
+    } else if (line.startsWith("+")) {
+      cls = "diff-add";
+    } else if (line.startsWith("-")) {
+      cls = "diff-del";
+    }
+    return `<span class="diff-line ${cls}"><span class="diff-ln" aria-hidden="true">${idx + 1}</span>${esc(line)}</span>`;
+  }).join("");
+  const trunc = data.truncated ? chip("Truncated", "doing") : "";
+  const statHtml = data.stat
+    ? `<pre class="diff-stat"><code>${esc(data.stat)}</code></pre>`
+    : `<div class="diff-stat"><span class="meta">No committed changes ahead of ${esc(data.base || "main")}.</span></div>`;
+  const codeHtml = diffHtml
+    ? `<pre class="diff-code"><code>${diffHtml}</code></pre>`
+    : "";
+  const refreshBtn = cid
+    ? `<button type="button" class="quiet" data-diff-refresh="${esc(cid)}" style="min-height:24px;padding:1px 8px;font-size:var(--text-xs)">Refresh</button>`
+    : "";
+  const copyBtn = raw
+    ? `<button type="button" class="quiet" data-copy="${esc(raw)}" data-copy-label="Diff" style="min-height:24px;padding:1px 8px;font-size:var(--text-xs)">Copy</button>`
+    : "";
+  el.innerHTML = `
+    <details class="diff-details" open>
+      <summary class="diff-head">
+        <span><code>${esc(data.branch || "")}</code> &larr; <code>${esc(data.base || "")}</code>${lines.length ? ` · ${lines.length} lines` : ""}</span>
+        <span class="chips" style="display:inline-flex;align-items:center;gap:6px">${trunc}${refreshBtn}${copyBtn}</span>
+      </summary>
+      ${statHtml}
+      ${codeHtml}
+    </details>`;
+}

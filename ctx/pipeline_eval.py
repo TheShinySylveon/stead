@@ -17,7 +17,7 @@ import json
 import re
 import subprocess
 import tempfile
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from pathlib import Path
 
 from ctx import frontmatter, safety
@@ -565,7 +565,7 @@ def run_pipeline_evals(root: Path, factory_name: str = "feature-builder", *,
             results.append(replay_case(c))
     history = past_spec_scores(root) if (include_history and not case_id) else []
     passed = sum(1 for r in results if r["passed"])
-    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     report = {
         "factory": factory_name,
         "timestamp": stamp,

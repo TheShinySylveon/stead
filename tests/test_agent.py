@@ -464,15 +464,15 @@ class BuildTest(BuildFixture):
                     {"action": "finish", "summary": "Updated greeting."},
                 ])
 
-                def respond(_prompt):
-                    reply = next(replies)
-                    if boundary == "model" and reply["action"] == "finish":
-                        safety.set_stopped(fixture.root, True)
+                def respond(_prompt, _replies=replies, _boundary=boundary, _fixture=fixture):
+                    reply = next(_replies)
+                    if _boundary == "model" and reply["action"] == "finish":
+                        safety.set_stopped(_fixture.root, True)
                     return json.dumps(reply)
 
-                def final_checks(*args):
-                    if boundary == "check":
-                        safety.set_stopped(fixture.root, True)
+                def final_checks(*args, _boundary=boundary, _fixture=fixture):
+                    if _boundary == "check":
+                        safety.set_stopped(_fixture.root, True)
                     return True, "", "docker"
 
                 with (mock.patch.object(agent, "_run_checks", side_effect=final_checks),
@@ -1052,8 +1052,7 @@ class AttemptGateTest(BuildFixture):
         self.assertFalse(retried["published"])
 
     def test_a_timeout_is_its_own_failure_class(self) -> None:
-        import socket
-        self.assertEqual(agent._failure_reason(socket.timeout("t")), "timeout")
+        self.assertEqual(agent._failure_reason(TimeoutError("t")), "timeout")
         self.assertEqual(agent._failure_reason(agent.BuildError("x")), "build")
         self.assertEqual(agent._failure_reason(RuntimeError("x")), "infrastructure")
 

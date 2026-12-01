@@ -271,7 +271,7 @@ class DoctorFixTest(unittest.TestCase):
         fm_block = parts[1]
         self.assertIn(b"# frontmatter comment must stay\r\n", fm_block)
         self.assertIn(b"\r\n\r\n", fm_block)
-        self.assertIn(f"updated: {date.today().isoformat()}\r\n".encode("utf-8"), fm_block)
+        self.assertIn(f"updated: {date.today().isoformat()}\r\n".encode(), fm_block)
         self.assertIn(b"type: document\r\n", fm_block)
         self.assertIn(b"title: Preserved Body\r\n", fm_block)
         self.assertEqual(parts[2], body_bytes)

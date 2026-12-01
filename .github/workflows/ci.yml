@@ -40,10 +40,9 @@ jobs:
         run: ruff check --output-format=github .
       - name: Cockpit JS syntax, unit tests & offline check
         run: |
-          node --check ctx/cockpit/state.js
-          node --check ctx/cockpit/palette.js
-          node --check ctx/cockpit/views.js
-          node --check ctx/cockpit/events.js
+          for f in ctx/cockpit/*.js; do
+            node --check "$f"
+          done
           node --test tests/test_cockpit_js.mjs
           python - <<'PY'
           import pathlib, re, subprocess, tempfile

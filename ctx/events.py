@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import re
 import threading
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from pathlib import Path
 
 EVENTS_REL = "history/events.jsonl"
@@ -32,7 +32,7 @@ def record_event(root: Path, kind: str, *, target: str = "", repo: str = "",
     if vis not in ("public", "private"):
         raise EventError(f"invalid visibility: {visibility!r}")
     entry = {
-        "timestamp": timestamp or datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "timestamp": timestamp or datetime.now(UTC).isoformat(timespec="seconds"),
         "kind": kind_s,
         "target": (target or "").strip(),
         "repo": (repo or "").strip(),

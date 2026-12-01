@@ -252,7 +252,7 @@ def assemble_bundle(root: Path, contribution_ref: str, *,
             "why": item["why"],
             "chars": len(chunk),
         }
-        for item, chunk in zip(mandatory + relevant, rendered_mandatory + rendered_relevant)
+        for item, chunk in zip(mandatory + relevant, rendered_mandatory + rendered_relevant, strict=False)
     ]
     markdown = sep.join(rendered_mandatory + rendered_relevant)
     used_chars = len(markdown)

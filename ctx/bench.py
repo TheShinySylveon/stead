@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 import threading
 import time
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from pathlib import Path
 
 from ctx import agent, models, patch
@@ -316,7 +316,7 @@ def bench_ledger_path(root: Path) -> Path:
 def record_bench(root: Path, result: dict) -> dict:
     """Append one benchmark result to ``private/bench-history.jsonl`` (never stores secrets)."""
     entry = {
-        "timestamp": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "timestamp": datetime.now(UTC).isoformat(timespec="seconds"),
         "role": str(result.get("role") or "build"),
         "suite": str(result.get("suite") or "core"),
         "profile": str(result.get("profile") or ""),

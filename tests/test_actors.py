@@ -21,7 +21,6 @@ class ActorStampTest(unittest.TestCase):
         for folder in ("context/projects", "context/tasks", "context/actors"):
             (self.root / folder).mkdir(parents=True)
         db.init_db(self.root)
-        cli.cmd_task_add  # keep the import used
         meta = {"id": "project-demo", "type": "project", "title": "Demo",
                 "created": "2026-11-21", "updated": "2026-11-21", "status": "active"}
         (self.root / "context/projects/demo.md").write_text(
