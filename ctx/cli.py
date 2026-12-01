@@ -11,7 +11,7 @@ import re
 import sys
 from pathlib import Path
 
-from ctx import db, factory, objects, task_query
+from ctx import autonomy, db, factory, objects, task_query
 from ctx.commands import (
     CONTRIB_CI, CONTRIB_KINDS, CONTRIB_METHODS, CONTRIB_REVIEW, CONTRIB_ROLES,
     CONTRIB_STATES, REPO_KINDS, REPO_STATUSES, TASK_STATUSES, _info, _maybe_draft,
@@ -298,7 +298,13 @@ def cmd_feature_build(root: Path, contribution: str, live: bool = False,
     else:
         print("spec flags: none — spec looks buildable")
     print(f"run dir: {info['run_dir']}/ (bundle.md, prompt.md, run.json)")
-    print(f"reach: {info.get('reach', 'shadow')} (ceiling {info.get('ceiling', 'shadow')})")
+    raw_reach = info.get("reach", "shadow")
+    raw_ceil = info.get("ceiling", "shadow")
+    reach_lbl = autonomy.universal_label(raw_reach)
+    ceil_lbl = autonomy.universal_label(raw_ceil)
+    reach_sfx = f" ({raw_reach})" if raw_reach not in reach_lbl else ""
+    ceil_sfx = f" ({raw_ceil})" if raw_ceil not in ceil_lbl else ""
+    print(f"autonomy: {reach_lbl}{reach_sfx} (ceiling {ceil_lbl}{ceil_sfx})")
     if info.get("remote") == "not-implemented":
         print("nothing was pushed. To open a pull request from an isolated branch:")
         print(f"  python -m stead factory publish --contribution {info.get('contribution')}")
