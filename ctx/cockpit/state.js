@@ -145,7 +145,40 @@ const TYPE_LABEL = {
   task: "Task", contribution: "Contribution", inbox: "Inbox", document: "Document",
   meeting: "Meeting", project: "Project", repo: "Repo", actor: "Actor",
 };
-const REACH_TONE = { ghost: "done", shadow: "doing", "draft-pr": "review", pr: "review", merge: "fail" };
+const REACH_TONE = {
+  ghost: "done", shadow: "doing", observe: "doing",
+  spec: "doing", "draft-pr": "review", pr: "review", build: "review",
+  merge: "fail", deliver: "fail",
+};
+const REACH_LABEL = {
+  ghost: "Observe · Plan only (ghost)",
+  shadow: "Observe · Local build (shadow)",
+  observe: "Observe · Local build",
+  spec: "Spec · Docs PR",
+  "draft-pr": "Build · Draft PR",
+  pr: "Build · Pull request",
+  build: "Build · Pull request",
+  merge: "Deliver · Auto-merge",
+  deliver: "Deliver · Auto-merge",
+};
+const REACH_CHIP = {
+  ghost: "observe (ghost)",
+  shadow: "observe",
+  observe: "observe",
+  spec: "spec",
+  "draft-pr": "build (draft)",
+  pr: "build",
+  build: "build",
+  merge: "deliver",
+  deliver: "deliver",
+};
+function reachLabel(v) { return REACH_LABEL[v] || String(v || "Observe"); }
+function reachChip(v) { return REACH_CHIP[v] || String(v || "observe"); }
+function reachOptions(values, selected) {
+  return (values || []).map(v =>
+    `<option value="${esc(v)}"${v === selected ? " selected" : ""}>${esc(reachLabel(v))}</option>`
+  ).join("");
+}
 const REACH_DESC = {
   ghost: "Observe (ghost): spec and plan only. No code changes, no checks, no remote writes.",
   shadow: "Observe (shadow): plans, edits locally, and runs checks. Never pushes to GitHub.",
