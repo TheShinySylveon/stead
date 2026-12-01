@@ -489,7 +489,11 @@ def build_parser() -> argparse.ArgumentParser:
     ccom.add_argument("--quarter", required=True, help="quarter label, e.g. 2026-Q4")
     ccom.add_argument("--apply", action="store_true", help="write history/YYYY-QN.md (default dry-run preview)")
     ccom.add_argument("--include-private", action="store_true", help="include private events")
+    ccom.add_argument("--generate", action="store_true", help="draft an executive summary with the configured model")
     ccom.add_argument("--json", action="store_true", help="emit JSON")
+    chyd = ctx.add_parser("hydrate", help="offline import of .stead/ specs, docs, and decisions into context/")
+    chyd.add_argument("--repo", default="", help="optional repo id or slug (defaults to all repos)")
+    chyd.add_argument("--json", action="store_true", help="emit JSON")
 
     account = sub.add_parser("account", help="shared-server sign-in. Not a login on this computer.").add_subparsers(dest="sub", required=True)
     ac = account.add_parser("add", help="add a person. Prints a password once.")
@@ -722,6 +726,12 @@ def build_parser() -> argparse.ArgumentParser:
                     help="the model's context window in tokens (0 = unset). "
                          "Local models vary wildly; set this so the build trims "
                          "its prompt instead of overflowing the window.")
+    ms.add_argument("--max-tokens", type=int, metavar="TOKENS",
+                    help="max output tokens per completion (Anthropic default 8192)")
+    ms.add_argument("--prompt-caching", dest="prompt_caching", action="store_true", default=None,
+                    help="enable Anthropic ephemeral prompt caching on system prompts")
+    ms.add_argument("--no-prompt-caching", dest="prompt_caching", action="store_false",
+                    help="disable Anthropic ephemeral prompt caching")
     mt = model.add_parser("test", help="one live call to prove the model works. Never prints the key.")
     mt.add_argument("--prompt", default="Reply with exactly one word: ok")
     mt.add_argument("--timeout", type=int, default=60)
@@ -749,6 +759,12 @@ def build_parser() -> argparse.ArgumentParser:
     ma.add_argument("--call-timeout", type=int, metavar="SECONDS")
     ma.add_argument("--context", type=int, metavar="TOKENS",
                     help="the model's context window in tokens (0 = unset)")
+    ma.add_argument("--max-tokens", type=int, metavar="TOKENS",
+                    help="max output tokens per completion")
+    ma.add_argument("--prompt-caching", dest="prompt_caching", action="store_true", default=None,
+                    help="enable Anthropic ephemeral prompt caching on system prompts")
+    ma.add_argument("--no-prompt-caching", dest="prompt_caching", action="store_false",
+                    help="disable Anthropic ephemeral prompt caching")
     mr = model.add_parser("remove", help="remove a saved profile")
     mr.add_argument("profile")
     mrole = model.add_parser("role", help="bind a job to a profile")
@@ -1044,15 +1060,21 @@ def main(argv: list[str] | None = None) -> int:
                     print("  (none)")
                 return 0
             if args.sub == "set":
-                shown = models.set_model(
-                    root, provider=args.provider, name=args.name,
-                    base_url=args.base_url or "", api_key=args.key,
-                    api_key_env=args.key_env,
-                    block="reviewer" if args.review else "model",
-                    input_price=args.input_price,
-                    output_price=args.output_price,
-                    call_timeout=args.call_timeout,
-                    context=getattr(args, "context", None))
+                set_kwargs: dict = {
+                    "provider": args.provider, "name": args.name,
+                    "base_url": args.base_url or "", "api_key": args.key,
+                    "api_key_env": args.key_env,
+                    "block": "reviewer" if args.review else "model",
+                    "input_price": args.input_price,
+                    "output_price": args.output_price,
+                    "call_timeout": args.call_timeout,
+                    "context": getattr(args, "context", None),
+                }
+                if getattr(args, "max_tokens", None) is not None:
+                    set_kwargs["max_tokens"] = args.max_tokens
+                if getattr(args, "prompt_caching", None) is not None:
+                    set_kwargs["prompt_caching"] = args.prompt_caching
+                shown = models.set_model(root, **set_kwargs)
                 if args.review:
                     print("reviewer model saved in stead.json (gitignored). "
                           "It falls back to the builder model when unset.")
@@ -1070,13 +1092,20 @@ def main(argv: list[str] | None = None) -> int:
                     print("(no saved profiles)")
                 return 0
             if args.sub == "add":
-                models.add_model(root, args.profile, provider=args.provider,
-                                 name=args.name, base_url=args.base_url or "",
-                                 api_key=args.key, api_key_env=args.key_env,
-                                 input_price=args.input_price,
-                                 output_price=args.output_price,
-                                 call_timeout=args.call_timeout,
-                                 context=getattr(args, "context", None))
+                add_kwargs: dict = {
+                    "provider": args.provider, "name": args.name,
+                    "base_url": args.base_url or "", "api_key": args.key,
+                    "api_key_env": args.key_env,
+                    "input_price": args.input_price,
+                    "output_price": args.output_price,
+                    "call_timeout": args.call_timeout,
+                    "context": getattr(args, "context", None),
+                }
+                if getattr(args, "max_tokens", None) is not None:
+                    add_kwargs["max_tokens"] = args.max_tokens
+                if getattr(args, "prompt_caching", None) is not None:
+                    add_kwargs["prompt_caching"] = args.prompt_caching
+                models.add_model(root, args.profile, **add_kwargs)
                 print(f"profile {args.profile} saved in stead.json (gitignored). "
                       "Bind it with `stead model role <job> <profile>`.")
                 return 0

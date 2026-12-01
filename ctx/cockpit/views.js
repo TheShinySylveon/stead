@@ -977,9 +977,11 @@ function renderSettings() {
           ${field("API key env <span class=\"meta\">optional</span>", `<input type="text" name="api_key_env" placeholder="STEAD_MODEL_API_KEY" value="${esc(m.key_env || "")}">`)}
           ${field("Call timeout, seconds <span class=\"meta\">optional</span>", `<input type="text" name="call_timeout" inputmode="numeric" placeholder="300" value="${esc(m.call_timeout || "")}">`)}
           ${field("Context window, tokens <span class=\"meta\">optional</span>", `<input type="text" name="context" inputmode="numeric" placeholder="0 = unset" value="${esc(m.context || "")}">`)}
+          ${field("Max output tokens <span class=\"meta\">optional</span>", `<input type="number" name="max_tokens" min="1" placeholder="8192" value="${esc(m.max_tokens || "")}">`)}
           ${field("Input $/1M <span class=\"meta\">optional</span>", `<input type="number" name="input_price" min="0" step="0.01" placeholder="0" value="${esc(m.input_price_per_mtok || "")}">`)}
           ${field("Output $/1M <span class=\"meta\">optional</span>", `<input type="number" name="output_price" min="0" step="0.01" placeholder="0" value="${esc(m.output_price_per_mtok || "")}">`)}
         </div>
+        <label class="meta" style="display:inline-flex;gap:6px;align-items:center"><input type="checkbox" name="prompt_caching" value="1"${m.prompt_caching ? " checked" : ""}> Enable Anthropic prompt caching</label>
         ${field("API key", `<input type="password" name="api_key" placeholder="Leave blank to keep the saved key" autocomplete="off">`)}
         <div class="inline" style="margin:4px 0 0">
           <button class="primary" type="submit">Save model</button>
@@ -1017,9 +1019,11 @@ function renderSettings() {
           ${field("API key env <span class=\"meta\">optional</span>", `<input type="text" name="api_key_env" placeholder="STEAD_MODEL_API_KEY">`)}
           ${field("Call timeout, seconds <span class=\"meta\">optional</span>", `<input type="text" name="call_timeout" inputmode="numeric" placeholder="300">`)}
           ${field("Context window, tokens <span class=\"meta\">optional</span>", `<input type="text" name="context" inputmode="numeric" placeholder="0 = unset">`)}
+          ${field("Max output tokens <span class=\"meta\">optional</span>", `<input type="number" name="max_tokens" min="1" placeholder="8192">`)}
           ${field("Input $/1M <span class=\"meta\">optional</span>", `<input type="number" name="input_price" min="0" step="0.01" placeholder="0">`)}
           ${field("Output $/1M <span class=\"meta\">optional</span>", `<input type="number" name="output_price" min="0" step="0.01" placeholder="0">`)}
         </div>
+        <label class="meta" style="display:inline-flex;gap:6px;align-items:center"><input type="checkbox" name="prompt_caching" value="1"> Enable Anthropic prompt caching</label>
         ${field("API key", `<input type="password" name="api_key" placeholder="Leave blank to keep the saved key" autocomplete="off">`)}
         <div><button class="quiet" type="submit">Save profile</button></div>
       </form>
@@ -1207,6 +1211,7 @@ function renderSettings() {
       <div class="inline fields" style="margin:0">
         ${field("Quarter", (() => { const d = new Date(); const q = `${d.getFullYear()}-Q${Math.floor(d.getMonth() / 3) + 1}`; return `<input type="text" id="compact-quarter" placeholder="${q}" value="${q}" style="width:7em">`; })())}
         <label class="meta" style="display:inline-flex;gap:6px;align-items:center"><input type="checkbox" id="compact-private" value="1"> Include private</label>
+        <label class="meta" style="display:inline-flex;gap:6px;align-items:center"><input type="checkbox" id="compact-generate" value="1"> Draft summary with model</label>
         <button type="button" class="quiet" data-compact-preview>Preview summary</button>
         <button type="button" class="quiet" data-compact-apply>Write summary</button>
       </div>

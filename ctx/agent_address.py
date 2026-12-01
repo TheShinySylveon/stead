@@ -538,6 +538,16 @@ def address_review(root: Path, contribution_ref: str, *, responder=None,
                        "resolved": resolved,
                        "addressed_comments": addressed_comments}
                 writeback.record_address(root, contribution_ref, res)
+                try:
+                    from ctx import events as events_mod
+                    events_mod.record_event(
+                        root, "review_addressed",
+                        target=str(spec.get("id") or contribution_ref),
+                        repo=str(repo_meta.get("id") or ""),
+                        summary=f"Addressed {len(comments)} review comment(s) on {branch}",
+                    )
+                except OSError:
+                    pass  # best-effort event log; fix commit already succeeded
                 return res
             transcript.append(f"unknown action {kind!r}")
     finally:

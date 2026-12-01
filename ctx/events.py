@@ -80,7 +80,8 @@ def _quarter_bounds(quarter: str) -> tuple[str, str]:
 
 
 def compact_quarter(root: Path, quarter: str, *, dry_run: bool = True,
-                    include_private: bool = False) -> dict:
+                    include_private: bool = False,
+                    generate: bool = False, transport=None) -> dict:
     """Summarize events in ``quarter`` (YYYY-QN) into ``history/YYYY-QN.md``."""
     start, end = _quarter_bounds(quarter)
     vis_filter = None if include_private else "public"
@@ -97,16 +98,34 @@ def compact_quarter(root: Path, quarter: str, *, dry_run: bool = True,
     by_kind: dict[str, list[dict]] = {}
     for ev in matched:
         by_kind.setdefault(str(ev.get("kind") or "event"), []).append(ev)
+    ledger_lines: list[str] = []
     for kind in sorted(by_kind):
-        lines.append(f"## {kind}")
-        lines.append("")
+        ledger_lines.append(f"## {kind}")
+        ledger_lines.append("")
         for ev in by_kind[kind]:
             ts = str(ev.get("timestamp") or "")[:10]
             target = f" `{ev['target']}`" if ev.get("target") else ""
             repo = f" ({ev['repo']})" if ev.get("repo") else ""
             summary = f" — {ev['summary']}" if ev.get("summary") else ""
-            lines.append(f"- {ts}{target}{repo}{summary}")
-        lines.append("")
+            ledger_lines.append(f"- {ts}{target}{repo}{summary}")
+        ledger_lines.append("")
+
+    generated_summary = ""
+    if generate and matched:
+        from ctx import models
+        prompt = (
+            f"Summarize the following {quarter} Stead event ledger into a concise, "
+            "factual 3-6 bullet executive summary. Report only what is present; do not invent facts.\n\n"
+            + "\n".join(ledger_lines)
+        )
+        try:
+            generated_summary = models.draft(root, prompt, transport=transport).strip()
+        except models.ModelError as exc:
+            raise EventError(f"could not draft quarterly summary: {exc}") from exc
+        if generated_summary:
+            lines += ["## Executive summary", "", generated_summary, ""]
+
+    lines.extend(ledger_lines)
     markdown = "\n".join(lines).rstrip() + "\n"
     out_path = root / "history" / f"{quarter}.md"
     if not dry_run:
@@ -116,6 +135,7 @@ def compact_quarter(root: Path, quarter: str, *, dry_run: bool = True,
         "ok": True,
         "quarter": quarter,
         "dry_run": bool(dry_run),
+        "generated": bool(generated_summary),
         "event_count": len(matched),
         "path": out_path.relative_to(root).as_posix(),
         "markdown": markdown,

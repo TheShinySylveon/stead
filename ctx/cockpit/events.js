@@ -776,6 +776,7 @@ document.body.addEventListener("click", async (event) => {
   if (compactPrev || compactApply) {
     const quarter = (document.getElementById("compact-quarter")?.value ?? "").trim();
     const includePrivate = Boolean(document.getElementById("compact-private")?.checked);
+    const generate = Boolean(document.getElementById("compact-generate")?.checked);
     const dryRun = Boolean(compactPrev);
     if (!dryRun) {
       if (!(await confirmDialog({
@@ -789,7 +790,7 @@ document.body.addEventListener("click", async (event) => {
       btn.disabled = true;
       const res = await api("/api/context/compact", {
         method: "POST",
-        body: JSON.stringify({quarter, dry_run: dryRun, include_private: includePrivate, confirm: !dryRun}),
+        body: JSON.stringify({quarter, dry_run: dryRun, include_private: includePrivate, generate, confirm: !dryRun}),
       });
       const verb = dryRun ? "Previewed" : "Wrote";
       const msg = `${verb} ${res.path} (${res.event_count} event(s)).`;
@@ -1138,6 +1139,10 @@ document.body.addEventListener("click", async (event) => {
       if (ip) ip.value = p.input_price_per_mtok != null ? String(p.input_price_per_mtok) : "";
       const op = form.querySelector('[name="output_price"]');
       if (op) op.value = p.output_price_per_mtok != null ? String(p.output_price_per_mtok) : "";
+      const mt = form.querySelector('[name="max_tokens"]');
+      if (mt) mt.value = p.max_tokens ? String(p.max_tokens) : "";
+      const pc = form.querySelector('[name="prompt_caching"]');
+      if (pc) pc.checked = Boolean(p.prompt_caching);
       form.querySelector('[name="api_key"]').value = "";
       form.querySelector('[name="name"]').focus();
     }
@@ -1743,6 +1748,9 @@ document.body.addEventListener("submit", async (event) => {
       if (data.output_price !== "") body.output_price = Number(data.output_price);
       if (data.call_timeout) body.call_timeout = Number(data.call_timeout);
       if (data.context) body.context = Number(data.context);
+      if (data.max_tokens) body.max_tokens = Number(data.max_tokens);
+      const pcEl = form.querySelector('[name="prompt_caching"]');
+      if (pcEl) body.prompt_caching = Boolean(pcEl.checked);
       await api("/api/model", {method: "POST", body: JSON.stringify(body)});
       toast("Model saved");
     } else if (form.id === "add-model") {
@@ -1753,6 +1761,9 @@ document.body.addEventListener("submit", async (event) => {
       if (data.output_price !== "") body.output_price = Number(data.output_price);
       if (data.call_timeout) body.call_timeout = Number(data.call_timeout);
       if (data.context) body.context = Number(data.context);
+      if (data.max_tokens) body.max_tokens = Number(data.max_tokens);
+      const pcEl = form.querySelector('[name="prompt_caching"]');
+      if (pcEl) body.prompt_caching = Boolean(pcEl.checked);
       await api("/api/model/add", {method: "POST", body: JSON.stringify(body)});
       toast("Profile saved");
     } else if (form.id === "use-actor") {
