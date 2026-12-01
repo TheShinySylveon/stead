@@ -70,7 +70,7 @@ def _acquire_file_lock(contrib_path: Path) -> Path:
                 try:
                     lock.unlink(missing_ok=True)
                 except OSError:
-                    pass
+                    pass  # concurrent process may have already removed the stale lock
                 continue
             raise IssueFileError("another process is already filing this issue; try again shortly") from exc
         try:
