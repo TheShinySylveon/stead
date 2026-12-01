@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import email.policy
 import errno
+import hashlib
+import hmac
 import json
 import os
 import secrets
@@ -115,6 +117,7 @@ ADMIN_ONLY_PATHS = frozenset({
     "/api/context/compact",
     "/api/schedule",
     "/api/gc",
+    "/api/backup",
     "/api/init",
     "/api/doctor/fix",
     "/api/sync/context",
@@ -477,7 +480,7 @@ class CockpitHandler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def _capture_hook(self) -> None:
-        """Write one inbox note. Does not run a factory or edit context/."""
+        """Accept signed GitHub/GitLab/Stead webhooks; write inbox note + event log."""
         ui = _ui()
         from ctx.config import ConfigError, hook_token
         try:
@@ -485,22 +488,95 @@ class CockpitHandler(BaseHTTPRequestHandler):
         except ConfigError as exc:
             self._reject(500, str(exc))
             return
-        presented = self.headers.get("X-Stead-Hook", "")
         if not expected:
             self._reject(404, "webhook is off")
             return
-        if not presented or not secrets.compare_digest(presented, expected):
-            self._reject(401, "webhook token required")
-            return
         try:
-            payload = self._read_json()
-            result = ui.capture(self.server.root, payload.get("title") or "",
-                                payload.get("body") or "", source="a webhook")
+            raw = self._read_body(256 * 1024)
         except ui.UiError as exc:
             self._reject(exc.status, str(exc))
             return
-        self._send(200, ui._json({"ok": True, "name": result["name"]}),
-                   "application/json; charset=utf-8")
+
+        # Support Stead static header, GitLab token header, or GitHub HMAC-SHA256 signature.
+        presented_stead = self.headers.get("X-Stead-Hook", "")
+        presented_gitlab = self.headers.get("X-Gitlab-Token", "")
+        presented_sig = self.headers.get("X-Hub-Signature-256", "")
+        authed = False
+        if presented_stead and secrets.compare_digest(presented_stead, expected):
+            authed = True
+        elif presented_gitlab and secrets.compare_digest(presented_gitlab, expected):
+            authed = True
+        elif presented_sig.startswith("sha256="):
+            digest = "sha256=" + hmac.new(
+                expected.encode("utf-8"), raw, hashlib.sha256
+            ).hexdigest()
+            if hmac.compare_digest(presented_sig.lower(), digest.lower()):
+                authed = True
+        if not authed:
+            self._reject(401, "valid webhook token or signature required")
+            return
+
+        # Delivery-ID replay deduplication (bounded in-memory ring).
+        delivery_id = (
+            self.headers.get("X-GitHub-Delivery", "").strip()
+            or self.headers.get("X-Gitlab-Event-UUID", "").strip()
+        )
+        if delivery_id:
+            seen_lock = getattr(self.server, "_hook_seen_lock", None)
+            if seen_lock is None:
+                seen_lock = threading.Lock()
+                self.server._hook_seen_lock = seen_lock
+                self.server._hook_seen = {}
+            with seen_lock:
+                seen: dict[str, float] = self.server._hook_seen
+                if delivery_id in seen:
+                    self._send(200, ui._json({"ok": True, "duplicate": True, "delivery": delivery_id}),
+                               "application/json; charset=utf-8")
+                    return
+                seen[delivery_id] = time.time()
+                if len(seen) > 1024:
+                    oldest = next(iter(seen))
+                    seen.pop(oldest, None)
+
+        try:
+            payload = json.loads(raw.decode("utf-8")) if raw else {}
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            self._reject(400, "invalid JSON")
+            return
+        if not isinstance(payload, dict):
+            self._reject(400, "expected a JSON object")
+            return
+
+        gh_event = (self.headers.get("X-GitHub-Event") or "").strip().lower()
+        gl_event = (self.headers.get("X-Gitlab-Event") or "").strip()
+        if gh_event == "ping":
+            self._send(200, ui._json({"ok": True, "pong": True}), "application/json; charset=utf-8")
+            return
+
+        title, body, event_kind, repo_name = _parse_webhook_payload(payload, gh_event, gl_event)
+        try:
+            result = ui.capture(self.server.root, title, body, source="a webhook")
+        except ui.UiError as exc:
+            self._reject(exc.status, str(exc))
+            return
+        if event_kind:
+            from ctx import events as events_mod
+            try:
+                events_mod.record_event(
+                    self.server.root,
+                    event_kind,
+                    target=result["name"],
+                    repo=repo_name,
+                    summary=title[:200],
+                    visibility="private",
+                )
+            except OSError:
+                pass  # best-effort event log; inbox note already captured
+        self._send(
+            200,
+            ui._json({"ok": True, "name": result["name"], "event": event_kind or "capture"}),
+            "application/json; charset=utf-8",
+        )
 
     def _open_session(self) -> None:
         ui = _ui()
@@ -688,6 +764,56 @@ def make_server(root: Path, host: str | None = None, port: int | None = None,
     httpd.trusted_proxies = frozenset(p.strip() for p in raw_proxies.split(",") if p.strip())
     httpd.tasks = TaskRunner(root)
     return httpd
+
+
+def _parse_webhook_payload(payload: dict, gh_event: str, gl_event: str) -> tuple[str, str, str, str]:
+    """Extract ``(title, body, event_kind, repo_name)`` from Stead, GitHub, or GitLab webhooks."""
+    if gh_event:
+        repo = (payload.get("repository") or {}).get("full_name") or ""
+        action = str(payload.get("action") or "").strip()
+        if gh_event == "issues" and isinstance(payload.get("issue"), dict):
+            iss = payload["issue"]
+            num = iss.get("number") or ""
+            ititle = str(iss.get("title") or f"Issue #{num}").strip()
+            url = str(iss.get("html_url") or "")
+            labels = [str(lb.get("name") or "") for lb in (iss.get("labels") or []) if isinstance(lb, dict)]
+            title = f"[GitHub {repo}] Issue #{num} ({action or 'event'}): {ititle}"[:180]
+            lines = [f"Event: `issues.{action}`", f"Repo: `{repo}`", f"URL: {url}"]
+            if labels:
+                lines.append("Labels: " + ", ".join(labels))
+            if iss.get("body"):
+                lines += ["", str(iss["body"])[:2000]]
+            return title, "\n".join(lines), "webhook_issue", repo
+        if gh_event in ("pull_request", "pull_request_review_comment") and isinstance(payload.get("pull_request"), dict):
+            pr = payload["pull_request"]
+            num = pr.get("number") or ""
+            ptitle = str(pr.get("title") or f"PR #{num}").strip()
+            url = str((payload.get("comment") or {}).get("html_url") or pr.get("html_url") or "")
+            title = f"[GitHub {repo}] PR #{num} ({gh_event} {action}): {ptitle}"[:180]
+            lines = [f"Event: `{gh_event}.{action}`", f"Repo: `{repo}`", f"URL: {url}"]
+            cbody = (payload.get("comment") or {}).get("body") or ""
+            if cbody:
+                lines += ["", str(cbody)[:2000]]
+            return title, "\n".join(lines), "webhook_pr", repo
+        if gh_event == "check_suite" and isinstance(payload.get("check_suite"), dict):
+            cs = payload["check_suite"]
+            concl = str(cs.get("conclusion") or cs.get("status") or "")
+            branch = str(cs.get("head_branch") or "")
+            title = f"[GitHub {repo}] CI {concl} on {branch}"[:180]
+            return title, f"Event: `check_suite.{action}`\nBranch: `{branch}`\nConclusion: `{concl}`", "webhook_ci", repo
+        return f"[GitHub {repo}] {gh_event} {action}".strip()[:180], json.dumps(payload, indent=2)[:2000], f"webhook_{gh_event}", repo
+
+    if gl_event:
+        proj = (payload.get("project") or {}).get("path_with_namespace") or ""
+        attrs = payload.get("object_attributes") if isinstance(payload.get("object_attributes"), dict) else {}
+        iid = attrs.get("iid") or ""
+        atitle = str(attrs.get("title") or attrs.get("status") or gl_event).strip()
+        url = str(attrs.get("url") or "")
+        title = f"[GitLab {proj}] {gl_event} #{iid}: {atitle}"[:180]
+        body = f"Event: `{gl_event}`\nProject: `{proj}`\nURL: {url}\n\n{str(attrs.get('description') or attrs.get('note') or '')[:2000]}".strip()
+        return title, body, "webhook_gitlab", proj
+
+    return str(payload.get("title") or ""), str(payload.get("body") or ""), "", ""
 
 
 def serve(root: Path, host: str | None = None, port: int | None = None,

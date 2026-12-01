@@ -130,6 +130,18 @@ def set_hook_token(root: Path) -> str:
     return token
 
 
+def clear_hook_token(root: Path) -> bool:
+    """Revoke and disable the stored webhook token in stead.json."""
+    current = read_raw(root)
+    had = bool(current.pop("hook_token", ""))
+    current.setdefault("deployment", "single")
+    current.setdefault("bind", "127.0.0.1")
+    current.setdefault("port", 8765)
+    current.setdefault("access_token", "")
+    _write_config(root, current)
+    return had
+
+
 def save_actor(root: Path, actor_id: str) -> None:
     """Remember who is writing. Does not drop deployment or model settings."""
     current = read_raw(root)

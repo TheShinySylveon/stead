@@ -1095,8 +1095,11 @@ function renderSettings() {
     </div>
     <div class="panel" style="padding:14px 16px;margin-bottom:16px">
       <strong>Capture webhook</strong>
-      <p class="meta">${(state.snap.hook || {}).set ? "A webhook token is set. POST /hook with X-Stead-Hook writes one inbox note." : "No webhook token. Enable it to let a scheduler drop notes into inbox/."} It never runs a factory.</p>
-      <button type="button" class="quiet" data-hook>${(state.snap.hook || {}).set ? "Rotate webhook token" : "Enable webhook"}</button>
+      <p class="meta">${(state.snap.hook || {}).set ? "A webhook token is set. POST /hook accepts X-Stead-Hook, GitHub X-Hub-Signature-256, or GitLab X-Gitlab-Token." : "No webhook token. Enable it to accept Stead, GitHub, or GitLab webhooks into inbox/."} It never runs a factory.</p>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button type="button" class="quiet" data-hook>${(state.snap.hook || {}).set ? "Rotate webhook token" : "Enable webhook"}</button>
+        ${(state.snap.hook || {}).set ? `<button type="button" class="danger" data-hook-revoke>Revoke webhook</button>` : ""}
+      </div>
       ${state.hookToken ? `<div class="banner" style="margin-top:8px"><span>Webhook token, shown once: <code>${esc(state.hookToken)}</code></span><button type="button" class="quiet" data-copy="${esc(state.hookToken)}" data-copy-label="Webhook token">Copy</button></div>` : ""}
     </div>`;
   } else if (tab === "metrics") {
@@ -1186,6 +1189,16 @@ function renderSettings() {
         <button type="button" class="danger" data-gc-apply>Prune old runs</button>
       </div>
       <div class="meta" id="gc-result" style="margin-top:8px"></div>
+    </div>
+    <div class="section-title">Workspace backup</div>
+    <div class="panel" style="padding:14px 16px;margin-bottom:16px">
+      <strong>Verified online backup</strong>
+      <p class="meta">Creates a SHA-256 checksummed zip archive of <code>context/</code>, <code>inbox/</code>, <code>history/</code>, factories, and an online snapshot of <code>state.db</code> under <code>private/backups/</code>.</p>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+        <label class="meta" style="display:inline-flex;gap:6px;align-items:center"><input type="checkbox" id="backup-private" checked> Include <code>private/</code></label>
+        <button type="button" class="quiet" data-backup-create>Create backup</button>
+      </div>
+      <div class="meta" id="backup-result" style="margin-top:8px"></div>
     </div>
     <div class="section-title">Quarterly history compaction</div>
     <div class="panel" style="padding:14px 16px;margin-bottom:16px">
@@ -1705,7 +1718,7 @@ function openRepoSettings(repoId) {
     <div class="section-title" style="margin-top:0">General</div>
     <div class="settings-grid">
       ${field("Kind", `<select data-set-repo data-id="${esc(r.id)}" data-field="kind">${options(choices.repo_kind, r.kind || "oss")}</select>`)}
-      ${field("Forge", `<select data-set-repo data-id="${esc(r.id)}" data-field="forge">${options(["github", "gitlab", "local"], r.forge || "github")}</select>`)}
+      ${field("Forge", `<select data-set-repo data-id="${esc(r.id)}" data-field="forge">${options(["github", "gitlab", "forgejo", "local"], r.forge || "github")}</select>`)}
       ${field("Status", `<select data-set-repo data-id="${esc(r.id)}" data-field="status">${options(choices.repo_status, r.status || "active")}</select>`)}
       ${field("Repo URL", `<input type="text" data-set-repo-text data-id="${esc(r.id)}" data-field="url" value="${esc(r.url || "")}" placeholder="https://github.com/owner/name">`)}
       ${field("Default branch", `<input type="text" data-set-repo-text data-id="${esc(r.id)}" data-field="default_branch" value="${esc(r.default_branch || "")}" placeholder="main">`)}

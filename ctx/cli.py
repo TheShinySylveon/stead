@@ -577,9 +577,20 @@ def build_parser() -> argparse.ArgumentParser:
     gc_p.add_argument("--apply", action="store_true",
                       help="actually delete matching run folders (default is dry-run preview)")
     gc_p.add_argument("--json", action="store_true", help="emit JSON")
+    bak_p = sub.add_parser("backup", help="create a verified zip backup (markdown + online SQLite snapshot)")
+    bak_p.add_argument("--out", default="", help="optional output zip file or directory")
+    bak_p.add_argument("--no-private", action="store_true", dest="no_private",
+                       help="exclude private/ from the backup archive")
+    bak_p.add_argument("--json", action="store_true", help="emit JSON")
+    res_p = sub.add_parser("restore", help="verify checksums and restore a Stead backup archive")
+    res_p.add_argument("archive", help="path to stead-backup-*.zip")
+    res_p.add_argument("--force", action="store_true",
+                       help="overwrite existing markdown files in target workspace")
+    res_p.add_argument("--json", action="store_true", help="emit JSON")
     hook = sub.add_parser("hook", help="loopback or shared-server capture webhook").add_subparsers(dest="sub", required=True)
     hook.add_parser("set", help="create a webhook token. Printed once. Stored in stead.json.")
     hook.add_parser("show", help="say whether a webhook token is set. Never prints it.")
+    hook.add_parser("revoke", help="revoke and disable the stored webhook token.")
 
     dele = sub.add_parser("delete", help="remove one object file. Git history is the audit trail.")
     dele.add_argument("type", choices=("project", "task", "document", "meeting", "repo", "actor", "contribution"))
@@ -675,6 +686,12 @@ def build_parser() -> argparse.ArgumentParser:
                     help="ignore the saved scope for this run")
     sg.add_argument("--remember", action="store_true",
                     help="save --repo as this store's default scope (or clear it with --all-repos)")
+    sgl = sy.add_parser("gitlab", help="cache your GitLab MRs and issues via glab (READ-ONLY)")
+    sgl.add_argument("--offline", action="store_true",
+                     help="skip network; re-index existing contribution files")
+    sgl.add_argument("--repo", action="append", metavar="GROUP/NAME",
+                     help="only this GitLab repo (repeatable)")
+    sgl.add_argument("--json", action="store_true", help="emit machine-readable JSON")
     sc = sy.add_parser("context", help="commit local context/ + inbox/ changes, pull --rebase, and optionally push")
     sc.add_argument("--push", action="store_true",
                     help="push committed context changes to the configured remote tracking branch")
@@ -943,6 +960,15 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_sync_github(root, args.author, args.limit, args.offline, digest=args.digest,
                                repos=args.repo, all_repos=args.all_repos,
                                remember=args.remember)
+    if args.command == "sync" and args.sub == "gitlab":
+        import json as _json
+        from ctx import sync as sync_mod
+        res = sync_mod.sync_gitlab(root, offline=args.offline, repos=args.repo)
+        if getattr(args, "json", False):
+            print(_json.dumps(res, indent=2))
+        else:
+            print(f"gitlab sync: {res['fetched']} fetched ({res['new']} new, {res['updated']} updated)")
+        return 0
     if args.command == "sync" and args.sub == "context":
         from ctx import cli_handlers as handlers
         return handlers._handle_sync_context(args, root)
@@ -1093,6 +1119,8 @@ def main(argv: list[str] | None = None) -> int:
         "diff": handlers._handle_diff,
         "schedule": handlers._handle_schedule,
         "gc": handlers._handle_gc,
+        "backup": handlers._handle_backup,
+        "restore": handlers._handle_restore,
         "factory": handlers._handle_factory,
         "account": handlers._handle_account,
         "lock": handlers._handle_lock,

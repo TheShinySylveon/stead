@@ -728,6 +728,43 @@ def _handle_gc(args, root: Path) -> int:
     return 0
 
 
+def _handle_backup(args, root: Path) -> int:
+    from ctx.backup import BackupError, create_backup
+    out_raw = str(getattr(args, "out", "") or "").strip()
+    try:
+        result = create_backup(
+            root,
+            out_path=Path(out_raw) if out_raw else None,
+            include_private=not bool(getattr(args, "no_private", False)),
+        )
+    except BackupError as exc:
+        raise SystemExit(str(exc)) from exc
+    if getattr(args, "json", False):
+        print(json.dumps(result, indent=2))
+        return 0
+    kb = result["bytes"] / 1024.0
+    print(f"backup created: {result['path']} ({result['file_count']} file(s), {kb:.1f} KiB)")
+    return 0
+
+
+def _handle_restore(args, root: Path) -> int:
+    from ctx.backup import BackupError, restore_backup
+    try:
+        result = restore_backup(
+            root,
+            Path(str(args.archive)),
+            force=bool(getattr(args, "force", False)),
+        )
+    except BackupError as exc:
+        raise SystemExit(str(exc)) from exc
+    if getattr(args, "json", False):
+        print(json.dumps(result, indent=2))
+        return 0
+    print(f"restored {result['restored_files']} file(s) into {result['root']} "
+          f"(db integrity: {'ok' if result['db_integrity'] else 'rebuilt'})")
+    return 0
+
+
 def _handle_factory(args, root: Path) -> int:
     if args.sub == "run":
         return _cli().cmd_factory_run(root, args.factory, args.project, live=args.live,
@@ -947,13 +984,17 @@ def _handle_delete(args, root: Path) -> int:
 
 
 def _handle_hook(args, root: Path) -> int:
-    from ctx.config import hook_token, set_hook_token
+    from ctx.config import clear_hook_token, hook_token, set_hook_token
     if args.sub == "set":
         token = set_hook_token(root)
         print("webhook token, shown once:")
         print(token)
-        print("stored in stead.json. POST /hook with header X-Stead-Hook.")
-        print("It only writes inbox/. It does not run a factory.")
+        print("stored in stead.json. POST /hook with X-Stead-Hook, X-Hub-Signature-256, or X-Gitlab-Token.")
+        print("It only writes inbox/ and events.jsonl. It does not run a factory.")
+        return 0
+    if args.sub == "revoke":
+        had = clear_hook_token(root)
+        print("webhook token revoked." if had else "webhook token was already unset.")
         return 0
     print("webhook token: set" if hook_token(root) else "webhook token: not set")
     return 0

@@ -151,7 +151,7 @@ def create_request(root: Path, repo_id: str, project_id: str, page: str,
     body = (f"# {shown}\n\n"
             f"Page: `{page or 'home'}`\n\n{text}\n\n"
             "Requested from the wiki. Source pages are generated; this request is the input.\n")
-    path.write_text(frontmatter.dumps(meta, body), encoding="utf-8")
+    objects.write_object(root, "document", path, meta, body)
     return {"id": object_id, "title": shown, "path": path.relative_to(root).as_posix()}
 
 
@@ -162,10 +162,9 @@ def close_request(root: Path, request_id: str) -> dict:
     path, meta, body = found
     if REQUEST_TAG not in [str(tag) for tag in (meta.get("tags") or [])]:
         raise WikiStoreError("that document is not a wiki request")
-    from ctx import frontmatter
     meta["status"] = "done"
     meta["updated"] = date.today().isoformat()
     from ctx.actors import stamp
     stamp(root, meta)
-    path.write_text(frontmatter.dumps(meta, body), encoding="utf-8")
+    objects.write_object(root, "document", path, meta, body)
     return {"id": request_id, "status": "done"}

@@ -198,6 +198,7 @@ def fts_search(root: Path, query: str, *, repo: str | None = None,
     conn = db.connect(root)
     try:
         if repo:
+            escaped_repo = repo.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
             rows = conn.execute(
                 "SELECT f.id, f.type, f.title, f.path, f.repo, o.visibility, o.updated, "
                 "bm25(objects_fts) AS rank "
@@ -205,9 +206,9 @@ def fts_search(root: Path, query: str, *, repo: str | None = None,
                 "LEFT JOIN objects o ON o.path = f.path "
                 "WHERE objects_fts MATCH ? "
                 "AND ((f.type = 'repo' AND f.id = ?) "
-                "     OR (f.type != 'repo' AND (',' || f.repo || ',') LIKE ?)) "
+                "     OR (f.type != 'repo' AND (',' || f.repo || ',') LIKE ? ESCAPE '\\')) "
                 "ORDER BY rank ASC LIMIT ?",
-                (match_expr, repo, f"%,{repo},%", lim),
+                (match_expr, repo, f"%,{escaped_repo},%", lim),
             ).fetchall()
         else:
             rows = conn.execute(

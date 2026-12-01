@@ -839,6 +839,20 @@ document.body.addEventListener("click", async (event) => {
     finally { detectChecks.disabled = false; }
     return;
   }
+  const backupBtn = event.target.closest("[data-backup-create]");
+  if (backupBtn) {
+    try {
+      backupBtn.disabled = true;
+      const includePrivate = document.getElementById("backup-private") ? document.getElementById("backup-private").checked : true;
+      const res = await api("/api/backup", {method: "POST", body: JSON.stringify({include_private: includePrivate})});
+      const out = document.getElementById("backup-result");
+      const msg = `Backup saved: ${res.path} (${res.file_count} file(s), ${formatBytes(res.bytes)})`;
+      if (out) out.textContent = msg;
+      toast("Backup created");
+    } catch (err) { toast(err.message); }
+    finally { backupBtn.disabled = false; }
+    return;
+  }
   const gcPrev = event.target.closest("[data-gc-preview]");
   const gcApply = event.target.closest("[data-gc-apply]");
   if (gcPrev || gcApply) {
@@ -1393,6 +1407,21 @@ document.body.addEventListener("click", async (event) => {
       const result = await api("/api/hook", {method: "POST", body: JSON.stringify({create: true})});
       state.hookToken = result.token;
       toast("Copy the webhook token now");
+      await load();
+    } catch (err) { toast(err.message); }
+    return;
+  }
+  if (event.target.closest("[data-hook-revoke]")) {
+    if (!(await confirmDialog({
+      title: "Revoke webhook token?",
+      message: "Disables POST /hook until you create a new token.",
+      confirmLabel: "Revoke",
+      danger: true,
+    }))) return;
+    try {
+      await api("/api/hook", {method: "POST", body: JSON.stringify({revoke: true})});
+      state.hookToken = "";
+      toast("Webhook token revoked");
       await load();
     } catch (err) { toast(err.message); }
     return;
