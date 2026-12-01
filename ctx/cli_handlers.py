@@ -983,9 +983,10 @@ def _handle_account(args, root: Path) -> int:
         if args.sub == "password":
             cur_pw = args.current or getpass.getpass("Current password: ")
             new_pw = args.new_password or getpass.getpass("New password (min 12 chars): ")
-            res = change_password(root, args.name, cur_pw, new_pw)
-            session_store.revoke_account_sessions(root, res["name"])
-            print(f"password updated for {res['name']}")
+            acct_name = args.name.strip().lower()
+            change_password(root, acct_name, cur_pw, new_pw)
+            session_store.revoke_account_sessions(root, acct_name)
+            print(f"password updated for {acct_name}")
             return 0
         if args.sub == "sessions":
             if args.revoke_all:
