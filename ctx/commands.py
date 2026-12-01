@@ -57,8 +57,7 @@ def cmd_task_add(root: Path, title: str, project: str, status: str = "to-do") ->
     from ctx.actors import stamp
     stamp(root, meta)
     path = root / "context" / "tasks" / f"{stem}.md"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(frontmatter.dumps(meta, f"# {title}\n"), encoding="utf-8")
+    objects.write_object(root, "task", path, meta, f"# {title}\n")
 
     conn = db.connect(root)
     try:
@@ -85,7 +84,7 @@ def cmd_task_set(root: Path, task_id: str, status: str) -> int:
     meta["updated"] = date.today().isoformat()
     from ctx.actors import stamp
     stamp(root, meta)
-    path.write_text(frontmatter.dumps(meta, body), encoding="utf-8")
+    objects.write_object(root, "task", path, meta, body)
 
     conn = db.connect(root)
     try:

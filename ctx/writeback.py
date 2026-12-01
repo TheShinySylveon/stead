@@ -135,7 +135,7 @@ def record_delivery(root: Path, contribution_ref: str, result: dict,
     from ctx.actors import stamp as actor_stamp
     actor_stamp(root, meta)
     body = _record_body(contrib, result, outcome)
-    path.write_text(frontmatter.dumps(meta, body), encoding="utf-8")
+    objects.write_object(root, "document", path, meta, body)
     return {"id": doc_id, "path": path.relative_to(root).as_posix(),
             "outcome": outcome, "updated": updated}
 
@@ -218,7 +218,7 @@ def record_failure(root: Path, contribution_ref: str, error, *,
             "The model's work in progress, if any, was committed to the build "
             "branch and the checkout returned to the default branch. The full "
             "transcript is in the run directory under factories/feature-builder/runs/.\n")
-    path.write_text(frontmatter.dumps(meta, body), encoding="utf-8")
+    objects.write_object(root, "document", path, meta, body)
     return {"id": doc_id, "path": path.relative_to(root).as_posix(),
             "outcome": "failed"}
 
@@ -292,7 +292,7 @@ def record_review(root: Path, contribution_ref: str, result: dict) -> dict:
             sections.append("## Acceptance criteria check\n\n" + "\n".join(c_lines) + "\n")
     sections.append(note)
     body = "\n".join(sections)
-    path.write_text(frontmatter.dumps(meta, body), encoding="utf-8")
+    objects.write_object(root, "document", path, meta, body)
     return {"id": doc_id, "path": path.relative_to(root).as_posix(),
             "verdict": verdict}
 
@@ -801,7 +801,7 @@ def _patch(root: Path, otype: str, ref: str, fields: dict) -> None:
     meta["updated"] = date.today().isoformat()
     from ctx.actors import stamp
     stamp(root, meta)
-    path.write_text(frontmatter.dumps(meta, body), encoding="utf-8")
+    objects.write_object(root, str(meta.get("type") or "document"), path, meta, body)
 
 
 def prior_records(root: Path, repo_id: str, limit: int = 5) -> list[tuple[Path, dict, str]]:
@@ -1078,8 +1078,7 @@ def _file_improvement_task(root: Path, title: str, rationale: str, change: str,
             "updated": today, "status": "to-do", "project": project}
     body = (f"# {title}\n\n## Rationale\n\n{rationale}\n\n## Change\n\n{change}\n")
     path = root / "context" / "tasks" / f"{stem}.md"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(frontmatter.dumps(meta, body), encoding="utf-8")
+    objects.write_object(root, "task", path, meta, body)
     if db.db_path(root).exists():
         conn = db.connect(root)
         try:

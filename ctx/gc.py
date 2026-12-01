@@ -90,7 +90,7 @@ def collect_runs(root: Path, *, older_than_days: int = DEFAULT_OLDER_THAN_DAYS,
 
         entries: list[tuple[float, Path]] = []
         for entry in runs_dir.iterdir():
-            if entry.name == ".gitkeep" or entry.is_symlink():
+            if entry.name == ".gitkeep" or entry.name.startswith(".build-started-") or entry.is_symlink():
                 continue
             if not _is_within(entry, runs_dir):
                 continue
@@ -121,6 +121,52 @@ def collect_runs(root: Path, *, older_than_days: int = DEFAULT_OLDER_THAN_DAYS,
                 "bytes": size,
                 "age_days": round(max(0.0, ((time.time() if now is None else float(now)) - mtime) / 86400.0), 1),
             })
+
+        # Also prune old eval run/history artifacts under factories/<name>/evals/{pipeline-runs,results/history}.
+        for eval_sub in (fac_dir / "evals" / "pipeline-runs", fac_dir / "evals" / "results" / "history"):
+            if not eval_sub.is_dir() or eval_sub.is_symlink():
+                continue
+            eval_entries: list[tuple[float, Path]] = []
+            for entry in eval_sub.iterdir():
+                if entry.name == ".gitkeep" or entry.is_symlink() or not _is_within(entry, eval_sub):
+                    continue
+                try:
+                    mtime = entry.stat().st_mtime
+                except OSError:
+                    continue
+                eval_entries.append((mtime, entry))
+            eval_entries.sort(key=lambda item: (item[0], item[1].name), reverse=True)
+            for idx, (mtime, entry) in enumerate(eval_entries):
+                if idx < keep_last or mtime >= cutoff:
+                    kept_count += 1
+                    continue
+                size = _dir_size(entry)
+                rel = entry.relative_to(root).as_posix()
+                if not dry_run:
+                    if entry.is_dir():
+                        shutil.rmtree(entry)
+                    else:
+                        entry.unlink()
+                bytes_reclaimed += size
+                candidates.append({
+                    "factory": fac_dir.name,
+                    "name": entry.name,
+                    "path": rel,
+                    "bytes": size,
+                    "age_days": round(max(0.0, ((time.time() if now is None else float(now)) - mtime) / 86400.0), 1),
+                })
+
+    if not dry_run:
+        from ctx import db
+        if db.db_path(root).is_file():
+            try:
+                conn = db.connect(root)
+                try:
+                    conn.execute("PRAGMA optimize")
+                finally:
+                    conn.close()
+            except Exception:
+                pass  # best-effort SQLite planner maintenance
 
     return {
         "ok": True,

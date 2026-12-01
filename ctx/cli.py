@@ -575,6 +575,16 @@ def build_parser() -> argparse.ArgumentParser:
     gc_p.add_argument("--apply", action="store_true",
                       help="actually delete matching run folders (default is dry-run preview)")
     gc_p.add_argument("--json", action="store_true", help="emit JSON")
+    bak_p = sub.add_parser("backup", help="create a verified zip backup (markdown + online SQLite snapshot)")
+    bak_p.add_argument("--out", default="", help="optional output zip file or directory")
+    bak_p.add_argument("--no-private", action="store_true", dest="no_private",
+                       help="exclude private/ from the backup archive")
+    bak_p.add_argument("--json", action="store_true", help="emit JSON")
+    res_p = sub.add_parser("restore", help="verify checksums and restore a Stead backup archive")
+    res_p.add_argument("archive", help="path to stead-backup-*.zip")
+    res_p.add_argument("--force", action="store_true",
+                       help="overwrite existing markdown files in target workspace")
+    res_p.add_argument("--json", action="store_true", help="emit JSON")
     hook = sub.add_parser("hook", help="loopback or shared-server capture webhook").add_subparsers(dest="sub", required=True)
     hook.add_parser("set", help="create a webhook token. Printed once. Stored in stead.json.")
     hook.add_parser("show", help="say whether a webhook token is set. Never prints it.")
@@ -1107,6 +1117,8 @@ def main(argv: list[str] | None = None) -> int:
         "diff": handlers._handle_diff,
         "schedule": handlers._handle_schedule,
         "gc": handlers._handle_gc,
+        "backup": handlers._handle_backup,
+        "restore": handlers._handle_restore,
         "factory": handlers._handle_factory,
         "account": handlers._handle_account,
         "lock": handlers._handle_lock,

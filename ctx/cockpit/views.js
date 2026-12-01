@@ -1190,6 +1190,16 @@ function renderSettings() {
       </div>
       <div class="meta" id="gc-result" style="margin-top:8px"></div>
     </div>
+    <div class="section-title">Workspace backup</div>
+    <div class="panel" style="padding:14px 16px;margin-bottom:16px">
+      <strong>Verified online backup</strong>
+      <p class="meta">Creates a SHA-256 checksummed zip archive of <code>context/</code>, <code>inbox/</code>, <code>history/</code>, factories, and an online snapshot of <code>state.db</code> under <code>private/backups/</code>.</p>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+        <label class="meta" style="display:inline-flex;gap:6px;align-items:center"><input type="checkbox" id="backup-private" checked> Include <code>private/</code></label>
+        <button type="button" class="quiet" data-backup-create>Create backup</button>
+      </div>
+      <div class="meta" id="backup-result" style="margin-top:8px"></div>
+    </div>
     <div class="section-title">Quarterly history compaction</div>
     <div class="panel" style="padding:14px 16px;margin-bottom:16px">
       <strong>Compact event log into quarterly summary</strong>

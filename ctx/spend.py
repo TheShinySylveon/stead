@@ -9,10 +9,14 @@ back to the configured per-1M token pricing.
 from __future__ import annotations
 
 import json
+import threading
 from datetime import datetime, timezone
 from pathlib import Path
 
 from ctx.autonomy import factory_defaults
+
+_SPEND_LOCK = threading.Lock()
+_SUMMARY_CACHE: dict[tuple[str, str, str, int, int], dict] = {}
 
 
 class SpendCapError(Exception):
@@ -61,9 +65,10 @@ def record_spend(root: Path, *, provider: str = "", model: str = "",
         "estimated": bool(estimated),
     }
     path = ledger_path(root)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("a", encoding="utf-8") as handle:
-        handle.write(json.dumps(entry) + "\n")
+    with _SPEND_LOCK:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a", encoding="utf-8") as handle:
+            handle.write(json.dumps(entry) + "\n")
     return entry
 
 
@@ -72,6 +77,21 @@ def summarize_spend(root: Path, *, now: datetime | None = None) -> dict:
     ts = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
     today = ts.strftime("%Y-%m-%d")
     month = ts.strftime("%Y-%m")
+    path = ledger_path(root)
+    cache_key: tuple[str, str, str, int, int] | None = None
+    if path.is_file():
+        try:
+            st = path.stat()
+            cache_key = (str(path.resolve()), today, month, st.st_mtime_ns, st.st_size)
+            with _SPEND_LOCK:
+                cached = _SUMMARY_CACHE.get(cache_key)
+                if cached is not None:
+                    return {
+                        **cached,
+                        "by_role": {k: dict(v) for k, v in cached["by_role"].items()},
+                    }
+        except OSError:
+            cache_key = None
     day_usd = 0.0
     month_usd = 0.0
     total_usd = 0.0
@@ -81,7 +101,6 @@ def summarize_spend(root: Path, *, now: datetime | None = None) -> dict:
     entries = 0
     provider_reported = 0
     by_role: dict[str, dict[str, float | int]] = {}
-    path = ledger_path(root)
     if path.is_file():
         for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
             line = line.strip()
@@ -111,7 +130,7 @@ def summarize_spend(root: Path, *, now: datetime | None = None) -> dict:
             if item.get("day") == today:
                 day_usd += usd
                 day_tokens += toks
-    return {
+    result = {
         "day": today,
         "month": month,
         "day_usd": round(day_usd, 6),
@@ -124,6 +143,15 @@ def summarize_spend(root: Path, *, now: datetime | None = None) -> dict:
         "provider_reported_entries": provider_reported,
         "by_role": by_role,
     }
+    if cache_key is not None:
+        with _SPEND_LOCK:
+            if len(_SUMMARY_CACHE) > 64:
+                _SUMMARY_CACHE.clear()
+            _SUMMARY_CACHE[cache_key] = {
+                **result,
+                "by_role": {k: dict(v) for k, v in by_role.items()},
+            }
+    return result
 
 
 def check_spend_caps(root: Path, *, extra_usd: float = 0.0,
