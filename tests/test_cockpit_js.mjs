@@ -1046,3 +1046,46 @@ test("56. handleSubmit posts max_tokens and prompt_caching on #set-model", async
   assert.equal(calls[0][1].max_tokens, 16384);
   assert.equal(calls[0][1].prompt_caching, true);
 });
+
+test("57. handleUiClick handles account disable, delete, and session revocation", async () => {
+  const ctx = loadCockpit();
+  const calls = [];
+  ctx.api = async (url, opts) => {
+    calls.push([url, opts && opts.body ? JSON.parse(opts.body) : null]);
+    return { ok: true, sessions: [{ id: "abcdef123456", account_name: "bob" }], revoked: 1 };
+  };
+  ctx.load = async () => {};
+  ctx.render = () => {};
+
+  const disBtn = makeMockEl({ dataset: { accountDisable: "bob", disabled: "1" } });
+  await ctx.handleUiClick({ target: { closest: (s) => (s === "[data-account-disable]" ? disBtn : null) } });
+  assert.deepEqual(plain(calls[0]), ["/api/account/disable", { name: "bob", disabled: true }]);
+
+  const delBtn = makeMockEl({ dataset: { accountDelete: "bob" } });
+  await ctx.handleUiClick({ target: { closest: (s) => (s === "[data-account-delete]" ? delBtn : null) } });
+  assert.deepEqual(plain(calls[1]), ["/api/account/delete", { name: "bob" }]);
+
+  const loadBtn = makeMockEl({});
+  await ctx.handleUiClick({ target: { closest: (s) => (s === "[data-sessions-load]" ? loadBtn : null) } });
+  assert.equal(calls[2][0], "/api/account/sessions");
+  assert.equal(ctx.state.sessions.length, 1);
+
+  const revAllBtn = makeMockEl({});
+  await ctx.handleUiClick({ target: { closest: (s) => (s === "[data-sessions-revoke-all]" ? revAllBtn : null) } });
+  assert.deepEqual(plain(calls[3]), ["/api/account/sessions/revoke", { all: true }]);
+});
+
+test("58. handleSubmit posts self-service #change-password to /api/account/password", async () => {
+  const ctx = loadCockpit();
+  const calls = [];
+  ctx.api = async (url, opts) => { calls.push([url, JSON.parse(opts.body)]); return { ok: true }; };
+  ctx.load = async () => {};
+  const form = makeMockEl({
+    id: "change-password",
+    _entries: { current_password: "old-password-123", new_password: "new-password-456" },
+  });
+  await ctx.handleSubmit({ target: form, preventDefault() {} });
+  assert.equal(calls[0][0], "/api/account/password");
+  assert.equal(calls[0][1].current_password, "old-password-123");
+  assert.equal(calls[0][1].new_password, "new-password-456");
+});

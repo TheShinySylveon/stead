@@ -32,6 +32,7 @@ class RequestContext:
     session_role: str
     tasks: TaskRunner
     tls_enabled: bool
+    session_account: str = ""
 
 
 def _json_resp(ui, data, status: int = 200) -> tuple[int, bytes, str]:
@@ -178,6 +179,17 @@ def _get_build_diff(ctx: RequestContext) -> tuple[int, bytes, str]:
     return _json_resp(ui, ui.build_diff(ctx.root, ctx.query.get("contribution", "")))
 
 
+def _get_account_sessions(ctx: RequestContext) -> tuple[int, bytes, str]:
+    from ctx import sessions as session_store
+    acct_filter = ""
+    if ctx.session_role != "admin" and ctx.session_account:
+        acct_filter = ctx.session_account
+    else:
+        acct_filter = ctx.query.get("name", "")
+    rows = session_store.list_sessions(ctx.root, account_name=acct_filter)
+    return _json_resp(_ui(), {"ok": True, "sessions": rows})
+
+
 GET_ROUTES: dict[str, Callable[[RequestContext], tuple[int, bytes, str]]] = {
     "/": _get_index,
     "/favicon.ico": _get_favicon,
@@ -199,6 +211,7 @@ GET_ROUTES: dict[str, Callable[[RequestContext], tuple[int, bytes, str]]] = {
     "/api/schedule/status": _get_schedule_status,
     "/api/build/lock": _get_build_lock,
     "/api/build/diff": _get_build_diff,
+    "/api/account/sessions": _get_account_sessions,
 }
 
 
@@ -1006,6 +1019,68 @@ def _post_account_reset(ctx: RequestContext) -> dict:
     return _ui().reset_account(ctx.root, ctx.payload.get("name") or "")
 
 
+def _post_account_delete(ctx: RequestContext) -> dict:
+    ui = _ui()
+    from ctx import sessions as session_store
+    from ctx.accounts import AccountError, delete
+    name = str(ctx.payload.get("name") or "")
+    try:
+        res = delete(ctx.root, name)
+    except AccountError as exc:
+        raise ui.UiError(str(exc)) from exc
+    session_store.revoke_account_sessions(ctx.root, res["name"])
+    return {"ok": True, **res}
+
+
+def _post_account_disable(ctx: RequestContext) -> dict:
+    ui = _ui()
+    from ctx import sessions as session_store
+    from ctx.accounts import AccountError, set_disabled
+    name = str(ctx.payload.get("name") or "")
+    disabled = bool(ctx.payload.get("disabled", True))
+    try:
+        res = set_disabled(ctx.root, name, disabled)
+    except AccountError as exc:
+        raise ui.UiError(str(exc)) from exc
+    if disabled:
+        session_store.revoke_account_sessions(ctx.root, res["name"])
+    return {"ok": True, **res}
+
+
+def _post_account_password(ctx: RequestContext) -> dict:
+    ui = _ui()
+    from ctx.accounts import AccountError, change_password
+    target = ctx.session_account or str(ctx.payload.get("name") or "")
+    if not target:
+        raise ui.UiError("signed-in account required")
+    try:
+        res = change_password(
+            ctx.root,
+            target,
+            str(ctx.payload.get("current_password") or ""),
+            str(ctx.payload.get("new_password") or ""),
+        )
+    except AccountError as exc:
+        raise ui.UiError(str(exc)) from exc
+    return {"ok": True, **res}
+
+
+def _post_account_sessions_revoke(ctx: RequestContext) -> dict:
+    ui = _ui()
+    from ctx import sessions as session_store
+    p = ctx.payload
+    if p.get("all"):
+        count = session_store.revoke_all_sessions(ctx.root)
+        return {"ok": True, "revoked": count, "scope": "all"}
+    if p.get("name"):
+        count = session_store.revoke_account_sessions(ctx.root, str(p.get("name") or ""))
+        return {"ok": True, "revoked": count, "scope": "account"}
+    if p.get("id"):
+        count = session_store.revoke_session_id(ctx.root, str(p.get("id") or ""))
+        return {"ok": True, "revoked": count, "scope": "session"}
+    raise ui.UiError("specify id, name, or all=true to revoke sessions")
+
+
 def _post_init(ctx: RequestContext) -> dict:
     return _ui().rebuild_index(ctx.root, reset=bool(ctx.payload.get("reset")))
 
@@ -1149,6 +1224,10 @@ POST_ROUTES: dict[str, Callable[[RequestContext], dict]] = {
     "/api/account": _post_account,
     "/api/account/role": _post_account_role,
     "/api/account/reset": _post_account_reset,
+    "/api/account/delete": _post_account_delete,
+    "/api/account/disable": _post_account_disable,
+    "/api/account/password": _post_account_password,
+    "/api/account/sessions/revoke": _post_account_sessions_revoke,
     "/api/init": _post_init,
     "/api/doctor/fix": _post_doctor_fix,
     "/api/gc": _post_gc,
@@ -1169,6 +1248,7 @@ def dispatch_request(
     port: int | None = None,
     session_actor: str = "",
     session_role: str = "admin",
+    session_account: str = "",
     tasks: TaskRunner | None = None,
     tls_enabled: bool = False,
 ) -> tuple[int, bytes, str]:
@@ -1181,6 +1261,7 @@ def dispatch_request(
         port=port,
         session_actor=session_actor,
         session_role=session_role,
+        session_account=session_account,
         tasks=tasks or ui._RUNNER,
         tls_enabled=tls_enabled,
     )

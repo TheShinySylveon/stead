@@ -152,7 +152,7 @@ async function handleSubmit(event) {
     || form.id === "add-document" || form.id === "add-meeting" || form.id === "add-repo"
     || form.id === "save-object" || form.id === "save-spec"
     || form.id === "add-spec" || form.id === "onboard" || form.id === "welcome"
-    || form.id === "add-actor" || form.id === "use-actor" || form.id === "add-account" || form.id === "set-model" || form.id === "set-factory"
+    || form.id === "add-actor" || form.id === "use-actor" || form.id === "add-account" || form.id === "change-password" || form.id === "set-model" || form.id === "set-factory"
     || form.id === "add-model"
     || form.id === "new-factory" || form.id === "log-run" || form.id === "import-inbox" || form.dataset.promote
     || form.id === "wiki-request" || form.id === "wiki-search"
@@ -228,6 +228,13 @@ async function handleSubmit(event) {
       state.accountPassword = result.password || "";
       state.accountName = result.name || data.name;
       toast("Sign-in added. Copy the password.");
+      form.reset();
+    } else if (form.id === "change-password") {
+      await api("/api/account/password", {method: "POST", body: JSON.stringify({
+        current_password: data.current_password || "",
+        new_password: data.new_password || "",
+      })});
+      toast("Password updated");
       form.reset();
     } else if (form.id === "add-actor") {
       await api("/api/actor", {method: "POST", body: JSON.stringify(data)});

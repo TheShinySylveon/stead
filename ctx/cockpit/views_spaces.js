@@ -597,7 +597,24 @@ function renderSettings() {
         ${field("Role", `<select name="role"><option value="viewer">viewer</option><option value="editor"${(state.snap.accounts || []).length ? " selected" : ""}>editor</option><option value="admin"${(state.snap.accounts || []).length ? "" : " selected"}>admin</option></select>`)}
         <button class="quiet" type="submit" ${(state.snap.actors || []).length ? "" : "disabled"}>Add sign-in</button>
       </form>
-      ${(state.snap.accounts || []).length ? `<div class="list" style="margin-top:12px">${state.snap.accounts.map(a => `<div class="row"><span><strong>${esc(a.name)}</strong><br><small>${esc(objectTitle("actor", a.actor))}</small></span><span class="chips"><select aria-label="Role for ${esc(a.name)}" data-account-role="${esc(a.name)}">${options(["viewer", "editor", "admin"], a.role || "admin")}</select><button type="button" class="quiet" data-account-reset="${esc(a.name)}">Reset password</button></span></div>`).join("")}</div>` : ""}
+      ${(state.snap.accounts || []).length ? `<div class="list" style="margin-top:12px">${state.snap.accounts.map(a => `<div class="row"><span><strong>${esc(a.name)}</strong>${a.disabled ? ` ${chip("disabled", "bad")}` : ""}<br><small>${esc(objectTitle("actor", a.actor))}</small></span><span class="chips"><select aria-label="Role for ${esc(a.name)}" data-account-role="${esc(a.name)}">${options(["viewer", "editor", "admin"], a.role || "admin")}</select><button type="button" class="quiet" data-account-reset="${esc(a.name)}">Reset password</button><button type="button" class="quiet" data-account-disable="${esc(a.name)}" data-disabled="${a.disabled ? "0" : "1"}">${a.disabled ? "Enable" : "Disable"}</button><button type="button" class="danger" data-account-delete="${esc(a.name)}">Delete</button></span></div>`).join("")}</div>` : ""}
+    </div>
+    ${d.deployment === "multi" && state.snap.signed_in ? `<div class="section-title">Change my password</div>
+    <div class="panel" style="padding:14px 16px;margin-bottom:16px">
+      <form class="inline fields" id="change-password" style="margin-bottom:0">
+        ${field("Current password", `<input type="password" name="current_password" autocomplete="current-password" required>`)}
+        ${field("New password (12+ chars)", `<input type="password" name="new_password" autocomplete="new-password" minlength="12" required>`)}
+        <button class="quiet" type="submit">Update password</button>
+      </form>
+    </div>` : ""}
+    <div class="section-title">Active sessions</div>
+    <div class="panel" style="padding:14px 16px;margin-bottom:16px">
+      <p class="meta" style="margin-top:0">Sessions are persisted in SQLite with per-session CSRF tokens and sliding expiry.</p>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">
+        <button type="button" class="quiet" data-sessions-load>Load active sessions</button>
+        <button type="button" class="danger" data-sessions-revoke-all>Revoke all sessions</button>
+      </div>
+      <div id="sessions-list">${Array.isArray(state.sessions) ? (state.sessions.length ? `<div class="list">${state.sessions.map(s => `<div class="row"><span><strong>${esc(s.account_name || s.actor)}</strong> <code>${esc(s.id)}</code><br><small>Last seen ${esc(s.last_seen || "")} · expires ${esc(s.expires || "")}</small></span><button type="button" class="quiet" data-session-revoke="${esc(s.id)}">Revoke</button></div>`).join("")}</div>` : `<div class="meta">No active sessions.</div>`) : ""}</div>
     </div>
     ${actors.length ? `<div class="list">${actors.map(a => `
       <div class="row"><span><strong>${esc(a.title)}</strong><br><small>${esc(a.id)}</small></span>${chip(a.kind || "human")}</div>`).join("")}</div>`

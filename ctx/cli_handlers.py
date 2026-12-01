@@ -939,7 +939,11 @@ def _handle_factory(args, root: Path) -> int:
 
 
 def _handle_account(args, root: Path) -> int:
-    from ctx.accounts import AccountError, add, public_list, reset, set_role
+    import getpass
+    from ctx import sessions as session_store
+    from ctx.accounts import (
+        AccountError, add, change_password, delete, public_list, reset, set_disabled, set_role,
+    )
     try:
         if args.sub == "add":
             if args.password:
@@ -955,16 +959,67 @@ def _handle_account(args, root: Path) -> int:
             return 0
         if args.sub == "reset":
             shown = reset(root, args.name)
+            session_store.revoke_account_sessions(root, args.name)
             print(f"password for {args.name.strip().lower()}, shown once: {shown}")
             return 0
         if args.sub == "role":
             updated = set_role(root, args.name, args.role)
+            session_store.revoke_account_sessions(root, updated["name"])
             print(f"account {updated['name']} role set to {updated['role']}")
+            return 0
+        if args.sub == "delete":
+            removed = delete(root, args.name)
+            revoked = session_store.revoke_account_sessions(root, removed["name"])
+            print(f"account {removed['name']} deleted (revoked {revoked} session(s))")
+            return 0
+        if args.sub == "disable":
+            disabled = not bool(args.enable)
+            updated = set_disabled(root, args.name, disabled)
+            revoked = session_store.revoke_account_sessions(root, updated["name"]) if disabled else 0
+            state_lbl = "disabled" if disabled else "enabled"
+            extra = f" (revoked {revoked} session(s))" if disabled else ""
+            print(f"account {updated['name']} {state_lbl}{extra}")
+            return 0
+        if args.sub == "password":
+            cur_pw = args.current or getpass.getpass("Current password: ")
+            new_pw = args.new_password or getpass.getpass("New password (min 12 chars): ")
+            res = change_password(root, args.name, cur_pw, new_pw)
+            session_store.revoke_account_sessions(root, res["name"])
+            print(f"password updated for {res['name']}")
+            return 0
+        if args.sub == "sessions":
+            if args.revoke_all:
+                revoked = session_store.revoke_all_sessions(root)
+                if args.json:
+                    print(json.dumps({"ok": True, "revoked": revoked, "scope": "all"}))
+                else:
+                    print(f"revoked {revoked} session(s)")
+                return 0
+            if args.revoke:
+                revoked = session_store.revoke_session_id(root, args.revoke)
+                if args.json:
+                    print(json.dumps({"ok": True, "revoked": revoked, "scope": "session"}))
+                else:
+                    print(f"revoked {revoked} session(s)")
+                return 0
+            if args.name and not args.json:
+                rows = session_store.list_sessions(root, account_name=args.name)
+            else:
+                rows = session_store.list_sessions(root, account_name=args.name)
+            if args.json:
+                print(json.dumps(rows, indent=2))
+                return 0
+            if not rows:
+                print("no active sessions")
+                return 0
+            for s in rows:
+                print(f"{s['id']}  {s['account_name']}  {s['actor']}  last={s['last_seen']}  exp={s['expires']}")
             return 0
     except AccountError as exc:
         raise SystemExit(str(exc)) from exc
     for item in public_list(root):
-        print(f"{item['name']}  {item['actor']}  {item.get('role', 'admin')}")
+        suffix = "  [disabled]" if item.get("disabled") else ""
+        print(f"{item['name']}  {item['actor']}  {item.get('role', 'admin')}{suffix}")
     return 0
 
 
