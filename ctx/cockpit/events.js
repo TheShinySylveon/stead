@@ -657,7 +657,7 @@ document.body.addEventListener("click", async (event) => {
       } else if (act === "merge") {
         if (!(await confirmDialog({
           title: "Merge pull request?",
-          message: "Merges only when the repo says reach: merge and checks are green.",
+          message: "Merges only when the repo ceiling is Deliver (merge) and checks are green.",
           confirmLabel: "Merge PR",
           danger: true,
         }))) return;
@@ -1020,7 +1020,7 @@ document.body.addEventListener("click", async (event) => {
   if (mergeBtn) {
     if (!(await confirmDialog({
       title: "Merge pull request?",
-      message: "Merges only when the repo says reach: merge and the checks are green.",
+      message: "Merges only when the repo ceiling is Deliver (merge) and the checks are green.",
       confirmLabel: "Merge PR",
       danger: true,
     }))) return;
@@ -1187,7 +1187,7 @@ document.body.addEventListener("click", async (event) => {
     if (state.watchBuildBusy) return;
     if (!(await confirmDialog({
       title: "Build all watched specs?",
-      message: "Each build stays within its repo's reach ceiling and commits locally. Publish and merge stay separate actions.",
+      message: "Each build stays within its repo's autonomy ceiling and commits locally. Publish and merge stay separate actions.",
       confirmLabel: "Watch and build",
     }))) return;
     const rawWorkers = (document.getElementById("watch-workers")?.value ?? "1").trim();

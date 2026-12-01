@@ -60,7 +60,11 @@ def _handle_repo(args, root: Path) -> int:
                               code_path=args.path, extra=extra)
         except AutonomyError as exc:
             raise SystemExit(str(exc)) from exc
-        print(f"{args.id}: trigger {policy['trigger']}, ceiling {policy['ceiling']}")
+        from ctx.autonomy import universal_label
+        raw = policy["ceiling"]
+        lbl = universal_label(raw)
+        suffix = f" ({raw})" if raw not in lbl else ""
+        print(f"{args.id}: trigger {policy['trigger']}, ceiling {lbl}{suffix}")
         if policy["ceiling"] == "merge":
             print("merge is explicit on this repo. It is not the install default.")
         from ctx import safety
@@ -843,7 +847,11 @@ def _handle_factory(args, root: Path) -> int:
         from ctx import spend as spend_ledger
         summary = spend_ledger.summarize_spend(root)
         print(f"trigger: {shown['trigger']}")
-        print(f"reach: {shown['reach']}")
+        from ctx.autonomy import universal_label
+        raw = shown["reach"]
+        lbl = universal_label(raw)
+        suffix = f" ({raw})" if raw not in lbl else ""
+        print(f"autonomy: {lbl}{suffix}")
         print(f"max builds per day: {shown['max_builds_per_day']}")
         print(f"minutes per build: {shown['build_minutes']}")
         print(f"tokens per build: {shown['max_tokens_per_build'] or 'off'}")

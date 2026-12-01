@@ -373,30 +373,31 @@ function repoCeiling(repoId) {
   return (repo && repo.factory_reach) || (state.snap.factory || {}).reach || "shadow";
 }
 function flowTrack(c) {
-  // How far this repo lets a build go: ghost stops at the spec, shadow at a
-  // local build, draft-pr and up may publish.
+  // How far this repo lets a build go: ghost stops at the spec, shadow/observe at a
+  // local build, spec/draft-pr and up may publish.
   const ceiling = repoCeiling(c.repo);
-  const last = ceiling === "ghost" ? 1 : ceiling === "shadow" ? 2 : 3;
+  const limitChip = reachChip(ceiling);
+  const last = ceiling === "ghost" ? 1 : (ceiling === "shadow" || ceiling === "observe") ? 2 : 3;
   const at = FLOW_AT[c.stage] !== undefined ? FLOW_AT[c.stage] : 0;
   const steps = FLOW_STEPS.map((name, i) => {
     const cls = i > last ? "beyond" : i < at ? "done" : i === at ? "current" : "";
-    const tip = i > last ? ` title="Beyond this repo's limit (${esc(ceiling)})"` : "";
+    const tip = i > last ? ` title="Beyond this repo's autonomy limit (${esc(limitChip)})"` : "";
     return `<li class="${cls}"${tip}><span class="dot" aria-hidden="true"></span>${name}</li>`;
   }).join("");
   const label = at >= 4 ? "Lifecycle complete" : `Lifecycle: ${FLOW_STEPS[at]} is next, step ${at + 1} of 4`;
-  return `<ol class="flow" aria-label="${esc(label)}. Repo limit: ${esc(ceiling)}">${steps}<li class="limit">limit · ${esc(ceiling)}</li></ol>`;
+  return `<ol class="flow" aria-label="${esc(label)}. Autonomy limit: ${esc(limitChip)}">${steps}<li class="limit">autonomy · ${esc(limitChip)}</li></ol>`;
 }
 function repoSafetyFields(repo) {
   const id = esc(repo.id);
-  const input = (key, label, value) => field(label,
-    `<input type="text" data-set-repo-text data-id="${id}" data-field="${key}" value="${esc(value ?? repo[key] ?? "")}">`);
+  const input = (key, label, value, placeholder) => field(label,
+    `<input type="text" data-set-repo-text data-id="${id}" data-field="${key}" value="${esc(value ?? repo[key] ?? "")}"${placeholder ? ` placeholder="${esc(placeholder)}"` : ""}>`);
   const select = (key, label, values, selected) => field(label,
     `<select data-set-repo data-id="${id}" data-field="${key}">${options(values, selected)}</select>`);
   const toggle = (key, label) => select(key, label, ["off", "on"], repo[key] ? "on" : "off");
   return `<div class="settings-grid">
     ${input("checks", "Checks command")}
     ${select("checks_isolation", "Checks isolation", ["host", "docker", "vm"], repo.checks_isolation || "host")}
-    ${text("checks_runtime", "VM runtime", repo.checks_runtime || "", "runsc (for vm)")}
+    ${input("checks_runtime", "VM runtime", repo.checks_runtime || "", "runsc (for vm)")}
     ${input("checks_image", "Checks Docker image")}
     ${input("protected_paths", "Protected paths (comma-separated)", Array.isArray(repo.protected_paths) ? repo.protected_paths.join(", ") : repo.protected_paths)}
     ${select("trust_checks", "Trust host checks for merge", ["off", "host"], repo.trust_checks || "off")}
@@ -449,7 +450,7 @@ function renderRepos() {
         <div class="card" style="display:block">
           <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;flex-wrap:wrap">
             <button type="button" class="linkish" data-open data-type="repo" data-id="${esc(r.id)}">${esc(r.title)}</button>
-            <span class="chips">${chip(r.kind || "oss", r.kind === "own" ? "doing" : "")}${chip(r.status || "active", REPO_STATUS_TONE[r.status] || "")}${chip("reach " + (r.factory_reach || "shadow"), REACH_TONE[r.factory_reach] || "")}</span>
+            <span class="chips">${chip(r.kind || "oss", r.kind === "own" ? "doing" : "")}${chip(r.status || "active", REPO_STATUS_TONE[r.status] || "")}${chip("autonomy: " + reachChip(r.factory_reach || "shadow"), REACH_TONE[r.factory_reach || "shadow"] || "")}</span>
           </div>
           ${r.url ? `<div class="meta clip" style="margin-top:4px">${esc(r.url)}</div>` : ""}
           <div class="meta" style="margin-top:4px">Trigger: ${esc(r.factory_trigger || "on-demand")}${r.code_path ? " · local checkout set" : ""}</div>
@@ -893,7 +894,7 @@ function renderFactories() {
       </div>
       <form class="stack" id="new-factory" style="margin:0">
         <div class="section-title">New factory</div>
-        <p class="meta">A custom factory reads a project (its tasks, documents, and meetings). Trigger, reach, and checks live on the repo, not here.</p>
+        <p class="meta">A custom factory reads a project (its tasks, documents, and meetings). Trigger, autonomy ceiling, and checks live on the repo, not here.</p>
         <input type="text" name="name" placeholder="factory-name" required maxlength="40" pattern="[a-z][a-z0-9-]*" aria-label="New factory name">
         <input type="text" name="title" placeholder="What it drafts (one line)" required maxlength="80" aria-label="New factory title">
         <div><button class="primary" type="submit">Create factory</button></div>
@@ -1012,10 +1013,10 @@ function renderSettings() {
         <strong>Software factory</strong>
         ${chip(stopped ? "Builds stopped" : "Builds active", stopped ? "fail" : "done")}
       </div>
-      <p class="meta">Install default is <strong>${esc((state.snap.factory || {}).trigger || "on-demand")}</strong> / <strong>${esc(fReach)}</strong> (${esc(REACH_DESC[fReach] || "")}). A repo can set a lower ceiling or opt into merge explicitly. Saving defaults pushes nothing.</p>
+      <p class="meta">Install default is <strong>${esc((state.snap.factory || {}).trigger || "on-demand")}</strong> / <strong>${esc(reachLabel(fReach))}</strong> (${esc(REACH_DESC[fReach] || "")}). A repo can set a lower ceiling or opt into Deliver (merge) explicitly. Saving defaults pushes nothing.</p>
       <form class="inline fields" id="set-factory">
         ${field("Trigger", `<select name="trigger">${options(state.snap.choices.factory_trigger, (state.snap.factory || {}).trigger || "on-demand")}</select>`)}
-        ${field("Default reach", `<select name="reach">${options(state.snap.choices.factory_reach_install, fReach)}</select>`)}
+        ${field("Default autonomy", `<select name="reach">${reachOptions(state.snap.choices.factory_reach_install, fReach)}</select>`)}
         ${field("Build minutes", `<input type="number" name="build_minutes" min="1" max="1440" placeholder="240" value="${esc((state.snap.factory || {}).build_minutes || 240)}" style="width:6.5em">`)}
         ${field("Builds/day", `<input type="number" name="max_builds_per_day" min="0" max="100" placeholder="3" value="${esc((state.snap.factory || {}).max_builds_per_day ?? 3)}" style="width:5.5em">`)}
         ${field("Max tokens", `<input type="number" name="max_tokens_per_build" min="0" placeholder="10000000" value="${esc((state.snap.factory || {}).max_tokens_per_build ?? 10000000)}" style="width:7.5em">`)}
@@ -1045,7 +1046,7 @@ function renderSettings() {
     </div>
     <div class="panel" style="padding:14px 16px;margin-bottom:16px">
       <strong>Monitor cadence</strong>
-      <p class="meta">Read-only sync, auto-draft of new specs, then a watched build + publish. Nothing merges unless the repo says reach: merge.</p>
+      <p class="meta">Read-only sync, auto-draft of new specs, then a watched build + publish. Nothing merges unless the repo ceiling is Deliver (merge).</p>
       <div class="inline fields" style="margin:0">
         ${field("Interval", `<select id="schedule-interval">
           <option value="">Off</option>
@@ -1446,7 +1447,7 @@ function contributionDetail(data, title, id) {
         ${field("Max steps", `<input type="number" name="max_steps" min="1" placeholder="auto" style="width:5.5em">`)}
         ${field("Max tokens", `<input type="number" name="max_tokens" min="0" placeholder="default" style="width:6.5em">`)}
         ${field("Max USD", `<input type="number" name="max_cost" min="0" step="0.01" placeholder="0" style="width:6em">`)}
-        ${field("Reach", `<select name="reach" aria-label="Reach (repo limit: ${esc(ceiling)})">${(state.snap.choices.factory_reach || []).map(r => `<option value="${esc(r)}"${r === ceiling ? " selected" : ""}>${esc(r)}</option>`).join("")}</select>`)}
+        ${field("Autonomy", `<select name="reach" aria-label="Autonomy (repo limit: ${esc(reachChip(ceiling))})">${reachOptions(state.snap.choices.factory_reach, ceiling)}</select>`)}
       </div>
       <div class="inline" style="margin-top:4px;margin-bottom:0">
         <label class="meta" style="display:inline-flex;gap:4px;align-items:center"><input type="checkbox" name="resume"> Resume</label>
@@ -1695,7 +1696,7 @@ function openRepoSettings(repoId) {
     <p class="meta" data-reach-desc style="margin-top:0">${esc(REACH_DESC[reach] || "")}</p>
     <div class="settings-grid">
       ${field("Trigger", `<select data-set-repo data-id="${esc(r.id)}" data-field="trigger">${options(choices.factory_trigger, r.factory_trigger || "on-demand")}</select>`)}
-      ${field("Reach ceiling", `<select data-set-repo data-id="${esc(r.id)}" data-field="reach">${options(choices.factory_reach, reach)}</select>`)}
+      ${field("Autonomy ceiling", `<select data-set-repo data-id="${esc(r.id)}" data-field="reach">${reachOptions(choices.factory_reach, reach)}</select>`)}
       ${field("Auto-publish PR", `<select data-set-repo data-id="${esc(r.id)}" data-field="auto_publish">${options(["off", "on"], String(r.auto_publish || "").toLowerCase() === "true" ? "on" : "off")}</select>`)}
       ${field("Require tests", `<select data-set-repo data-id="${esc(r.id)}" data-field="require_tests">${options(["off", "on"], String(r.require_tests || "").toLowerCase() === "false" ? "off" : "on")}</select>`)}
       ${field("Anti-slop gate", `<select data-set-repo data-id="${esc(r.id)}" data-field="slop_gate">${options(["off", "on"], String(r.slop_gate || "").toLowerCase() === "false" ? "off" : "on")}</select>`)}

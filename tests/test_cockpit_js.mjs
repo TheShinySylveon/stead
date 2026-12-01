@@ -183,3 +183,31 @@ test("renderWelcome and renderWelcomeNextSteps render 3-step onboarding safely",
   assert.match(next, /id="welcome-go-repos"/);
   assert.match(next, /id="welcome-go-settings"/);
 });
+
+test("reachLabel, reachChip, and reachOptions display universal Observe/Spec/Build/Deliver names", () => {
+  const ctx = loadCockpit();
+  assert.equal(ctx.reachChip("shadow"), "observe");
+  assert.equal(ctx.reachChip("spec"), "spec");
+  assert.equal(ctx.reachChip("draft-pr"), "build (draft)");
+  assert.equal(ctx.reachChip("pr"), "build");
+  assert.equal(ctx.reachChip("merge"), "deliver");
+  const html = ctx.reachOptions(["ghost", "shadow", "spec", "draft-pr", "pr", "merge"], "draft-pr");
+  assert.match(html, /<option value="shadow">Observe · Local build \(shadow\)<\/option>/);
+  assert.match(html, /<option value="spec">Spec · Docs PR<\/option>/);
+  assert.match(html, /<option value="draft-pr" selected>Build · Draft PR<\/option>/);
+  assert.match(html, /<option value="merge">Deliver · Auto-merge<\/option>/);
+});
+
+test("repoSafetyFields and flowTrack render without errors and use universal autonomy chips", () => {
+  const ctx = loadCockpit();
+  const safetyHtml = ctx.repoSafetyFields({ id: "r-1", checks_isolation: "vm", checks_runtime: "runsc" });
+  assert.match(safetyHtml, /data-field="checks_runtime"/);
+  assert.match(safetyHtml, /placeholder="runsc \(for vm\)"/);
+  vm.runInContext('state.snap = { repos: [{ id: "r-1", factory_reach: "shadow" }, { id: "r-2", factory_reach: "merge" }], factory: { reach: "shadow" } };', ctx);
+  const trackObs = ctx.flowTrack({ repo: "r-1", stage: "approved" });
+  assert.match(trackObs, /autonomy · observe/);
+  assert.match(trackObs, /class="beyond"/);
+  const trackDel = ctx.flowTrack({ repo: "r-2", stage: "built" });
+  assert.match(trackDel, /autonomy · deliver/);
+  assert.doesNotMatch(trackDel, /class="beyond"/);
+});
