@@ -20,6 +20,8 @@ function buildPayloadFrom(el, id, overrides = {}) {
     const rr = opt("repair_rounds"); if (rr !== undefined) payload.repair_rounds = rr;
     const reachEl = detail.querySelector('[data-build-options] [name="reach"]');
     if (reachEl && reachEl.value) payload.reach = reachEl.value;
+    const steerEl = detail.querySelector('[data-build-options] [name="steer"]');
+    if (steerEl && steerEl.value && steerEl.value.trim()) payload.steer = steerEl.value.trim();
     if (chk("resume")) payload.resume = true;
     if (chk("retry")) payload.retry = true;
     if (chk("wait")) payload.wait = true;
@@ -833,6 +835,47 @@ async function handlePipelineClick(event) {
             ((result && result.reason) || "Review finished"));
     } catch (err) { toast(err.message); }
     finally { reviewBtn.disabled = false; }
+    return true;
+  }
+  const steerBtn = event.target.closest("[data-steer-build]");
+  if (steerBtn) {
+    const cid = steerBtn.dataset.steerBuild;
+    const detail = steerBtn.closest(".contrib-detail");
+    const inlineSteerEl = detail && detail.querySelector('[data-build-options] [name="steer"]');
+    let note = inlineSteerEl && inlineSteerEl.value ? inlineSteerEl.value.trim() : "";
+    if (!note) {
+      const entered = await promptDialog({
+        title: "Steer running build",
+        message: "Send a trusted human amendment to inject at the next build step:",
+        placeholder: "e.g. Keep backward compatibility with v1 callers",
+        multiline: true,
+        confirmLabel: "Send steer",
+      });
+      if (entered === null) return true;
+      note = String(entered || "").trim();
+    }
+    if (!note) {
+      toast("Steer note is required");
+      return true;
+    }
+    try {
+      steerBtn.disabled = true;
+      const res = await api("/api/build/steer", {
+        method: "POST",
+        body: JSON.stringify({ contribution: cid, note }),
+      });
+      if (inlineSteerEl) inlineSteerEl.value = "";
+      toast(`Steer queued (pending=${res && res.pending_count != null ? res.pending_count : 1})`);
+      const logEl = logFor(steerBtn);
+      if (logEl) {
+        logEl.hidden = false;
+        logEl.textContent += (logEl.textContent ? "\n" : "") + `[steer] queued: ${note}`;
+      }
+    } catch (err) {
+      toast(err.message);
+    } finally {
+      steerBtn.disabled = false;
+    }
     return true;
   }
   const assembleBtn = event.target.closest("[data-assemble]");

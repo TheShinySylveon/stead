@@ -13,9 +13,9 @@ from pathlib import Path
 from ctx import autonomy, db, factory, objects, task_query
 from ctx.commands import (
     CONTRIB_CI, CONTRIB_KINDS, CONTRIB_METHODS, CONTRIB_REVIEW, CONTRIB_ROLES,
-    CONTRIB_STATES, REPO_KINDS, REPO_STATUSES, TASK_STATUSES, _info, _maybe_draft,
-    _print_draft, cmd_digest, cmd_prompt_promote, cmd_sync_github, cmd_task_add,
-    cmd_task_set, log_run as _log_run,
+    CONTRIB_STATES, REPO_KINDS, REPO_STATUSES, SPEC_PROFILES, TASK_STATUSES,
+    _info, _maybe_draft, _print_draft, cmd_digest, cmd_prompt_promote,
+    cmd_sync_github, cmd_task_add, cmd_task_set, log_run as _log_run,
 )
 from ctx.commands import (  # noqa: F401
     cmd_contribution_add,
@@ -519,6 +519,8 @@ def build_parser() -> argparse.ArgumentParser:
     ca.add_argument("--method", default="spec-kit", choices=CONTRIB_METHODS,
                     help="feature-builder tooling (default: spec-kit; planning "
                          "before code is unconditional in both)")
+    ca.add_argument("--profile", default="standard", choices=SPEC_PROFILES,
+                    help="spec profile: standard (default) or micro (<=3 files / <=80 diff lines)")
     cl = contrib.add_parser("list", help="list contributions")
     cl.add_argument("--repo")
     cl.add_argument("--kind", choices=CONTRIB_KINDS)
@@ -534,6 +536,7 @@ def build_parser() -> argparse.ArgumentParser:
     cs.add_argument("--review", choices=CONTRIB_REVIEW)
     cs.add_argument("--role", choices=CONTRIB_ROLES)
     cs.add_argument("--method", choices=CONTRIB_METHODS)
+    cs.add_argument("--profile", choices=SPEC_PROFILES)
     cs.add_argument("--acceptance", help="per-spec acceptance check command (blank clears)")
     cf = contrib.add_parser("file", help="file a local-only issue upstream on GitHub (opt-in per repo)")
     cf.add_argument("--contribution", required=True)
@@ -766,6 +769,14 @@ def build_parser() -> argparse.ArgumentParser:
                           "Defaults to the install default.")
     bld.add_argument("--include-proof", action="store_true",
                      help="with --publish on kind: own repos, include verified acceptance proof & walkthrough in PR body")
+    bld.add_argument("--steer", default="",
+                     help="queue a trusted operator steering note before the build starts")
+    st_p = sub.add_parser("steer", help="queue a trusted operator steering note for a running or paused build")
+    st_p.add_argument("--contribution", required=True)
+    st_p.add_argument("--note", required=True, help="trusted operator amendment (<= 2000 chars)")
+    st_p.add_argument("--resume", action="store_true",
+                      help="also resume the build branch after queueing the steer note")
+    st_p.add_argument("--json", action="store_true", help="emit machine-readable JSON")
     df = sub.add_parser("diff", help="inspect the committed local git diff on a contribution's build branch")
     df.add_argument("--contribution", required=True)
     df.add_argument("--stat", action="store_true",
@@ -842,6 +853,8 @@ def build_parser() -> argparse.ArgumentParser:
                      help="draft every open stead-build issue with no draft yet. Never approves.")
     spd.add_argument("--redraft", action="store_true",
                      help="replace the body of the existing draft and clear its approval")
+    spd.add_argument("--profile", choices=SPEC_PROFILES, default=None,
+                     help="draft for standard (default) or micro spec profile")
     spx = sp.add_parser("acceptance", help="run a contribution's approved acceptance: check command")
     spx.add_argument("--contribution", required=True)
     spx.add_argument("--path", help="override repo checkout path (useful in CI)")
@@ -1396,6 +1409,7 @@ def main(argv: list[str] | None = None) -> int:
         "address": handlers._handle_address,
         "repair": handlers._handle_repair,
         "build": handlers._handle_build,
+        "steer": handlers._handle_steer,
         "diff": handlers._handle_diff,
         "schedule": handlers._handle_schedule,
         "gc": handlers._handle_gc,

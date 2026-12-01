@@ -17,6 +17,7 @@ no checks run, no publish or merge. Code snippets may live in the plan.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -28,7 +29,7 @@ import uuid
 from datetime import datetime, UTC
 from pathlib import Path
 
-from ctx import factory, objects, output_compress, safety, slop
+from ctx import factory, objects, output_compress, safety, slop, steer
 from ctx.autonomy import (
     AutonomyError, effective, factory_defaults, is_docs_only_path, permit,
 )
@@ -223,8 +224,13 @@ def _validate_build_preconditions(
                 raise BuildError(
                     "the source issue no longer carries the stead-build label",
                     reason="precondition")
+    profile = str(spec.get("profile") or factory.DEFAULT_SPEC_PROFILE).strip().lower()
+    if profile not in factory.SPEC_PROFILES:
+        raise BuildError(
+            f"invalid spec profile {profile!r}; choose from {factory.SPEC_PROFILES}",
+            reason="precondition")
     description, criteria = factory.split_spec(body)
-    flags = factory.spec_flags(description, criteria, plan=factory.spec_plan(body))
+    flags = factory.spec_flags(description, criteria, plan=factory.spec_plan(body), profile=profile)
     if flags:
         raise BuildError("spec is not buildable yet: " + ", ".join(flags),
                          reason="precondition")
@@ -233,6 +239,8 @@ def _validate_build_preconditions(
         spec_approval.require_approval(spec, body)
     except spec_approval.SpecError as exc:
         raise BuildError(str(exc), reason="precondition") from exc
+    spec_sha = spec_approval.body_hash(
+        body, str(spec.get("acceptance") or ""), profile=profile)
     if safety.stopped(root):
         raise BuildError("Stead is stopped. Remove .stead-stop or run "
                          "`python -m stead factory start`.", reason="precondition")
@@ -285,8 +293,7 @@ def _validate_build_preconditions(
     if not resume and not retry:
         from ctx import writeback as writeback_mod
         attempts = writeback_mod.build_failure_attempts(
-            root, str(repo_meta.get("id") or ""),
-            spec_approval.body_hash(body, str(spec.get("acceptance") or "")))
+            root, str(repo_meta.get("id") or ""), spec_sha)
         if attempts:
             raise BuildError(
                 "this spec already had a failed build attempt for its approved "
@@ -295,6 +302,8 @@ def _validate_build_preconditions(
     return {
         "spec": spec,
         "body": body,
+        "profile": profile,
+        "spec_sha": spec_sha,
         "description": description,
         "criteria": criteria,
         "repo_meta": repo_meta,
@@ -511,7 +520,8 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
           repair_context: str = "",
           parallel_worktree: bool = False,
           worker_slot: int | None = None,
-          include_proof: bool = False) -> dict:
+          include_proof: bool = False,
+          steer_note: str = "") -> dict:
     """Plan and implement one authored feature spec. Raises BuildError.
 
     Progress is written live to a log under the runs folder (and passed to
@@ -525,7 +535,14 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
         retry=retry, max_tokens=max_tokens, max_cost=max_cost)
     spec = ctx_in["spec"]
     body = ctx_in["body"]
+    profile = ctx_in["profile"]
+    spec_sha = ctx_in["spec_sha"]
     criteria = ctx_in["criteria"]
+    if steer_note and steer_note.strip():
+        try:
+            steer.queue_steer(root, str(spec.get("id") or contribution_ref), steer_note)
+        except steer.SteerError as exc:
+            raise BuildError(str(exc), reason="precondition") from exc
     repo_meta = ctx_in["repo_meta"]
     repo_body = ctx_in["repo_body"]
     anchor = ctx_in["anchor"]
@@ -697,20 +714,20 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
             settings = models.resolve(root, "build")
             prompt_budget = _prompt_budget(settings)
             call_timeout = settings["call_timeout"]
-            profile = settings["profile"]
+            model_profile = settings["profile"]
 
             def complete(prompt, **kwargs):
                 try:
                     return models.complete(prompt, settings, timeout=call_timeout,
                                            usage=usage, record_spend=False, **kwargs)
                 except TimeoutError:
-                    raise BuildModelTimeout(call_timeout, profile) from None
+                    raise BuildModelTimeout(call_timeout, model_profile) from None
                 except models.ModelError as exc:
                     # urllib wraps a connection timeout in URLError; `_post`
                     # preserves it as the cause of ModelError.
                     cause = exc.__cause__
                     if isinstance(cause, URLError) and isinstance(cause.reason, TimeoutError):
-                        raise BuildModelTimeout(call_timeout, profile) from None
+                        raise BuildModelTimeout(call_timeout, model_profile) from None
                     raise
 
             def responder(prompt_text, *, system: str = ""):
@@ -744,6 +761,8 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
         failures = 0
         no_test = 0
         slop_hits = 0
+        micro_hits = 0
+        applied_steers: list[dict] = []
         nudged: set[int] = set()
         read_counts: dict[str, int] = {}
         search_counts: dict[str, int] = {}
@@ -890,6 +909,15 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
                         acc_entries, base_tracked_cf, repo_meta, ghost=ghost, spec_only=spec_only)
                 except exec_mod.ExecutorError as exc:
                     raise BuildError(str(exc), reason="gate") from exc
+            if profile == "micro" and not ghost:
+                exec_diff_lines = _working_diff_line_count(
+                    run, code, default if resume else commit_base, set(exec_changed))
+                if len(exec_changed) > factory.MICRO_MAX_FILES or exec_diff_lines > factory.MICRO_MAX_DIFF_LINES:
+                    raise BuildError(
+                        f"micro spec exceeded scope ({len(exec_changed)} files, "
+                        f"{exec_diff_lines} diff lines; max {factory.MICRO_MAX_FILES} "
+                        f"files / {factory.MICRO_MAX_DIFF_LINES} lines)",
+                        reason="gate")
             for rel_p in exec_changed:
                 _git(run, code, ["add", "--", rel_p])
             for rel_p in exec_deleted:
@@ -973,6 +1001,13 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
             return result
         for _step in range(max_steps):
             _remain_running(root, deadline)
+            pending_steers = steer.consume_pending_steers(
+                root, str(spec.get("id") or contribution_ref))
+            for item in pending_steers:
+                progress_log("applied operator steer note")
+                transcript.append(
+                    f"[OPERATOR STEER — trusted human amendment]:\n{item['note']}")
+                applied_steers.append(item)
             if plan and not files and not deleted:
                 for threshold, message in _NO_EDIT_NUDGES:
                     if _step >= threshold and threshold not in nudged:
@@ -1296,6 +1331,26 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
                             "in the repository tree — not an invented path. Then run "
                             "check and finish again. Do not finish yet.")
                         continue
+                if profile == "micro" and not ghost:
+                    diff_base = default if resume else commit_base
+                    cur_diff_lines = _working_diff_line_count(
+                        run, code, diff_base, branch_files, files)
+                    if (len(branch_files) > factory.MICRO_MAX_FILES
+                            or cur_diff_lines > factory.MICRO_MAX_DIFF_LINES):
+                        micro_hits += 1
+                        if micro_hits > repair_rounds:
+                            raise BuildError(
+                                f"micro spec exceeded scope ({len(branch_files)} files, "
+                                f"{cur_diff_lines} diff lines; max {factory.MICRO_MAX_FILES} "
+                                f"files / {factory.MICRO_MAX_DIFF_LINES} lines)",
+                                reason="gate")
+                        transcript.append(
+                            f"This is a micro spec capped at {factory.MICRO_MAX_FILES} files "
+                            f"and {factory.MICRO_MAX_DIFF_LINES} diff lines, but your changes "
+                            f"currently touch {len(branch_files)} file(s) and {cur_diff_lines} "
+                            "diff lines. Trim or revert excess edits to stay within the micro "
+                            "scope, run check, and finish again.")
+                        continue
                 if not ghost and safety.truthy(repo_meta.get("slop_gate", "true")):
                     # Anti-slop gate: a NEW file must not carry a hard finding;
                     # modified existing files are checked on their added diff
@@ -1498,9 +1553,15 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
                     "tokens_out": usage["completion_tokens"],
                     "cost_usd": round(build_cost_usd, 4),
                     "estimated_usage": bool(usage.get("estimated")),
+                    "steer_count": len(applied_steers),
                     "published": False,
                     "merged": False,
                 }
+                if applied_steers:
+                    result["amended_spec_sha"] = hashlib.sha256(
+                        (spec_sha + "\0" + "\n".join(
+                            s["note_sha"] for s in applied_steers)).encode("utf-8")
+                    ).hexdigest()
                 _post_build_publish(
                     root, contribution_ref, code, branch, repo_meta, result,
                     publish=publish, merge=merge, wait=wait,
@@ -1570,7 +1631,7 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
                 pass  # a failed failure-record is not the failure itself
         raise
     finally:
-        _clear_started(root, body, str(spec.get("acceptance") or ""))
+        _clear_started(root, body, str(spec.get("acceptance") or ""), profile=profile)
         try:
             if wt is not None:
                 with _repo_git_mutex(anchor):
@@ -1882,6 +1943,41 @@ def _diff_line_count(run, code: Path, base_ref: str, head_ref: str = "HEAD") -> 
         for cell in parts[:2]:
             if cell.isdigit():
                 total += int(cell)
+    return total
+
+
+def _working_diff_line_count(
+    run,
+    code: Path,
+    base_ref: str,
+    branch_files: set[str],
+    files: dict[str, str] | None = None,
+) -> int:
+    """Count added + removed lines in the working tree vs ``base_ref``, including untracked files."""
+    try:
+        raw = _git(run, code, ["diff", "--numstat", base_ref])
+    except BuildError:
+        raw = ""
+    total = 0
+    for line in (raw or "").splitlines():
+        parts = line.split("\t")
+        if len(parts) < 2:
+            continue
+        for cell in parts[:2]:
+            if cell.isdigit():
+                total += int(cell)
+    tracked_cf = {p.casefold() for p in _tracked_files(run, code)}
+    for rel in branch_files:
+        if rel.casefold() in tracked_cf:
+            continue
+        text = (files or {}).get(rel)
+        if text is None and (code / rel).is_file():
+            try:
+                text = (code / rel).read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                text = ""
+        if text:
+            total += len(text.splitlines())
     return total
 
 

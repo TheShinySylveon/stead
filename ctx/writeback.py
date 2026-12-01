@@ -51,7 +51,11 @@ def spec_sha_of(root: Path, contribution_ref: str) -> str:
     if found is None:
         return ""
     from ctx import spec as spec_approval
-    return spec_approval.body_hash(found[2], str(found[1].get("acceptance") or ""))
+    return spec_approval.body_hash(
+        found[2],
+        str(found[1].get("acceptance") or ""),
+        profile=str(found[1].get("profile") or "standard").strip().lower(),
+    )
 
 
 def _max_step(result: dict, key: str) -> int:
@@ -121,6 +125,10 @@ def record_delivery(root: Path, contribution_ref: str, result: dict,
         meta["commit"] = result["commit"]
     if result.get("prompt_version"):
         meta["prompt_version"] = str(result["prompt_version"])
+    if result.get("steer_count"):
+        meta["steer_count"] = str(int(result["steer_count"]))
+    if result.get("amended_spec_sha"):
+        meta["amended_spec_sha"] = str(result["amended_spec_sha"])
     if result.get("pr_url"):
         meta["pr_url"] = result["pr_url"]
     if result.get("pr_checks_error"):
@@ -169,6 +177,10 @@ def _record_body(contrib: dict, result: dict, outcome: str) -> str:
         lines.append("- tests touched: " + ", ".join(f"`{p}`" for p in result["tests_touched"]))
     if result.get("tests_deleted"):
         lines.append("- tests deleted: " + ", ".join(f"`{p}`" for p in result["tests_deleted"]))
+    if result.get("steer_count"):
+        lines.append(f"- operator steers applied: {result['steer_count']}")
+    if result.get("amended_spec_sha"):
+        lines.append(f"- amended_spec_sha: `{result['amended_spec_sha']}`")
     if result.get("summary"):
         lines += ["", "## Summary (model)", "", str(result["summary"]).strip()]
     lines += ["", "Factual record written by Stead on delivery. Interpretive notes "

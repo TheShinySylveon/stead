@@ -19,6 +19,7 @@ CONTRIB_STATES = ("open", "closed", "merged")
 CONTRIB_CI = ("pending", "pass", "fail", "none")
 CONTRIB_REVIEW = ("requested", "approved", "changes", "none")
 CONTRIB_METHODS = factory.CONTRIB_METHODS  # builtin | spec-kit (single source of truth)
+SPEC_PROFILES = factory.SPEC_PROFILES  # standard | micro (single source of truth)
 
 
 def _slugify(text: str) -> str:
@@ -170,14 +171,17 @@ def cmd_repo_add(root: Path, title: str, url: str | None = None, kind: str = "os
 def cmd_contribution_add(root: Path, title: str, repo: str, kind: str, number: int,
                          url: str | None = None, role: str = "author",
                          state: str = "open", ci: str = "none",
-                         review: str = "none", method: str = "spec-kit") -> int:
+                         review: str = "none", method: str = "spec-kit",
+                         profile: str = "standard") -> int:
     db.require_db(root)
+    profile_norm = (profile or "standard").strip().lower()
     for label, value, allowed in (("kind", kind, CONTRIB_KINDS),
                                   ("role", role, CONTRIB_ROLES),
                                   ("state", state, CONTRIB_STATES),
                                   ("ci", ci, CONTRIB_CI),
                                   ("review", review, CONTRIB_REVIEW),
-                                  ("method", method, CONTRIB_METHODS)):
+                                  ("method", method, CONTRIB_METHODS),
+                                  ("profile", profile_norm, SPEC_PROFILES)):
         if value not in allowed:
             raise SystemExit(f"invalid {label} {value!r}; choose from {allowed}")
     found = objects.find(root, "repo", repo)
@@ -206,6 +210,8 @@ def cmd_contribution_add(root: Path, title: str, repo: str, kind: str, number: i
             "created": today, "updated": today, "repo": repo_id, "kind": kind,
             "number": number, "role": role, "state": state, "ci": ci,
             "review": review, "method": method, "visibility": "public"}
+    if profile_norm != "standard":
+        meta["profile"] = profile_norm
     if url:
         meta["url"] = url
     from ctx.actors import stamp
@@ -226,14 +232,17 @@ def cmd_contribution_add(root: Path, title: str, repo: str, kind: str, number: i
 def cmd_contribution_set(root: Path, contrib_id: str, state: str | None = None,
                          ci: str | None = None, review: str | None = None,
                          role: str | None = None, method: str | None = None,
-                         acceptance: str | None = None) -> int:
+                         acceptance: str | None = None,
+                         profile: str | None = None) -> int:
     db.require_db(root)
     updates = {}
+    profile_norm = profile.strip().lower() if profile is not None else None
     for label, value, allowed in (("state", state, CONTRIB_STATES),
                                   ("ci", ci, CONTRIB_CI),
                                   ("review", review, CONTRIB_REVIEW),
                                   ("role", role, CONTRIB_ROLES),
-                                  ("method", method, CONTRIB_METHODS)):
+                                  ("method", method, CONTRIB_METHODS),
+                                  ("profile", profile_norm, SPEC_PROFILES)):
         if value is not None:
             if value not in allowed:
                 raise SystemExit(f"invalid {label} {value!r}; choose from {allowed}")
@@ -242,7 +251,7 @@ def cmd_contribution_set(root: Path, contrib_id: str, state: str | None = None,
         updates["acceptance"] = acceptance.strip()
     if not updates:
         raise SystemExit("nothing to set — pass at least one of "
-                         "--state/--ci/--review/--role/--method/--acceptance")
+                         "--state/--ci/--review/--role/--method/--profile/--acceptance")
     found = objects.find(root, "contribution", contrib_id)
     if found is None:
         raise SystemExit(f"contribution not found: {contrib_id!r}")

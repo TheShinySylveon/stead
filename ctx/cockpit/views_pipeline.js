@@ -243,6 +243,7 @@ function renderRepos() {
       readinessHtml = `<div class="readiness-line" data-readiness-hint>${chip("Not ready", "doing")}<span class="meta">${esc(r.hint)}</span>${fixBtn}</div>`;
     }
     const ciTone = c.ci === "pass" ? "pass" : c.ci === "fail" ? "fail" : "";
+    const profileBadge = c.profile === "micro" ? chip("micro", "doing") : "";
     const unresolved = Number(c.unresolved_comments || 0);
     const unresolvedBadge = unresolved > 0
       ? `<span class="chip fail" data-unresolved-comments="${esc(unresolved)}">${esc(unresolved)} ${unresolved === 1 ? "comment" : "comments"}</span>`
@@ -252,6 +253,9 @@ function renderRepos() {
     const runningTaskId = (state.activity && state.activity.contribution === c.act_id && state.activity.taskId)
       || (runningTask && runningTask.id) || "";
     const actText = running ? "● " + ((state.activity && state.activity.contribution === c.act_id && state.activity.line) || (runningTask && (runningTask.kind + " running…")) || "running…") : "";
+    const steerBuildBtn = running && !state.snap.shared_server && !isViewer()
+      ? `<button type="button" class="quiet" data-steer-build="${esc(c.act_id)}" style="min-height:26px;padding:2px 8px;font-size:var(--text-xs)">Steer</button>`
+      : "";
     const cancelTaskBtn = runningTaskId && !isViewer()
       ? `<button type="button" class="danger" data-cancel-task="${esc(runningTaskId)}" style="min-height:26px;padding:2px 8px;font-size:var(--text-xs)">Cancel</button>`
       : "";
@@ -264,7 +268,7 @@ function renderRepos() {
           <strong>${esc(c.title)}</strong>
           <span class="meta" style="display:block">${esc(c.kind)} #${esc(c.number)} · ${esc(repoName(c.repo))} · ${esc(ago(c.updated))}</span>
         </span>
-        <span class="chips">${c.ci && c.ci !== "none" ? chip("ci " + c.ci, ciTone) : ""}${c.review && c.review !== "none" ? chip(c.review, "review") : ""}${unresolvedBadge}</span>
+        <span class="chips">${profileBadge}${c.ci && c.ci !== "none" ? chip("ci " + c.ci, ciTone) : ""}${c.review && c.review !== "none" ? chip(c.review, "review") : ""}${unresolvedBadge}</span>
         <span class="chev" aria-hidden="true"></span>
       </button>
       ${flowTrack(c)}
@@ -276,6 +280,7 @@ function renderRepos() {
         <button type="button" class="quiet" data-preview-bundle="${esc(c.act_id)}">Bundle</button>
         ${repairCiBtn}
         <span class="activity" data-activity="${esc(c.act_id)}">${esc(actText)}</span>
+        ${steerBuildBtn}
         ${cancelTaskBtn}
         ${String(c.url || "").startsWith("https://") ? `<a href="${esc(c.url)}" target="_blank" rel="noopener">GitHub</a>` : ""}
       </div>
@@ -337,6 +342,7 @@ function renderRepos() {
             ${field("Number", `<input type="number" name="number" min="0" placeholder="0 = local" style="width:120px">`)}
             ${field("Kind", `<select name="kind">${options(choices.contrib_kind, "issue")}</select>`)}
             ${field("Method", `<select name="method">${options(choices.method, "spec-kit")}</select>`)}
+            ${field("Profile", `<select name="profile">${options(choices.spec_profile || ["standard", "micro"], "standard")}</select>`)}
           </div>
           ${field("Description", `<textarea name="description" placeholder="What and why. No private strategy."></textarea>`)}
           ${field("Acceptance criteria", `<textarea name="criteria" placeholder="One acceptance criterion per line"></textarea>`)}
@@ -387,6 +393,12 @@ function contributionDetail(data, title, id) {
   const metaFields = data.meta || {};
   const targetId = data.id || id;
   const sourceId = metaFields.drafted_from || targetId;
+  if (ss) {
+    const profileTag = (ss.profile === "micro" || metaFields.profile === "micro") ? chip("micro", "doing") : "";
+    if (profileTag) {
+      approvalHeader = approvalHeader.replace('<div class="chips">', `<div class="chips">${profileTag}`);
+    }
+  }
   const review = ["built", "published"].includes(stage)
     ? `<button type="button" class="quiet" data-review="${esc(actId)}">Review</button><label class="meta" style="display:inline-flex;gap:4px;align-items:center"><input type="checkbox" data-review-independent> Independent</label>` : "";
   const viewDiff = ["built", "published"].includes(stage) && !state.snap.shared_server
@@ -422,6 +434,7 @@ function contributionDetail(data, title, id) {
         <label class="meta">Review <select data-set-contrib data-id="${esc(targetId)}" data-field="review">${options(choices.contrib_review || ["none", "requested", "approved", "changes"], metaFields.review || "none")}</select></label>
         <label class="meta">Role <select data-set-contrib data-id="${esc(targetId)}" data-field="role">${options(choices.contrib_role || ["author", "assignee", "reviewer"], metaFields.role || "author")}</select></label>
         <label class="meta">Method <select data-set-contrib data-id="${esc(targetId)}" data-field="method">${options(choices.method || ["spec-kit", "builtin"], metaFields.method || "spec-kit")}</select></label>
+        <label class="meta">Profile <select data-set-contrib data-id="${esc(targetId)}" data-field="profile">${options(choices.spec_profile || ["standard", "micro"], metaFields.profile || "standard")}</select></label>
       </div>
       ${state.snap.shared_server ? "" : `<div class="inline fields" style="margin-top:8px;margin-bottom:0">
         ${field("Acceptance command <span class=\"meta\">optional</span>", `<input type="text" data-set-contrib data-id="${esc(targetId)}" data-field="acceptance" value="${esc(metaFields.acceptance || "")}" placeholder="e.g. python -m unittest tests.test_feature" style="min-width:260px">`)}
@@ -447,6 +460,7 @@ function contributionDetail(data, title, id) {
         ${field("Repair rounds", `<input type="number" name="repair_rounds" min="0" max="5" placeholder="2" style="width:5.5em">`)}
         ${field("Flaky retries", `<input type="number" name="flaky_retries" data-flaky-retries min="0" max="5" placeholder="1" style="width:5.5em">`)}
         ${field("Autonomy", `<select name="reach" aria-label="Autonomy (repo limit: ${esc(reachChip(ceiling))})">${reachOptions(state.snap.choices.factory_reach, ceiling)}</select>`)}
+        ${field("Steer note <span class=\"meta\">optional</span>", `<input type="text" name="steer" placeholder="Mid-build operator amendment" style="min-width:220px">`)}
       </div>
       <div class="inline" style="margin-top:4px;margin-bottom:0">
         <label class="meta" style="display:inline-flex;gap:4px;align-items:center"><input type="checkbox" name="resume"> Resume</label>
@@ -454,6 +468,7 @@ function contributionDetail(data, title, id) {
         <label class="meta" style="display:inline-flex;gap:4px;align-items:center"><input type="checkbox" name="wait"> Wait CI</label>
         <label class="meta" style="display:inline-flex;gap:4px;align-items:center"><input type="checkbox" name="no_push" data-no-push> Local only (no push)</label>
         <button type="button" class="quiet" data-assemble="${esc(actId)}">Preview bundle</button>
+        ${!state.snap.shared_server && !isViewer() ? `<button type="button" class="quiet" data-steer-build="${esc(actId)}">Steer</button>` : ""}
       </div>
       <div data-build-lock="${esc(actId)}" style="margin-top:8px"></div>
     </details>` : "";

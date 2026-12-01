@@ -68,7 +68,7 @@ def _summary(root: Path, otype: str, path: Path, meta: dict) -> dict:
         "path": ui._rel(root, path),
     }
     for key in ("status", "project", "repo", "kind", "url", "role", "state",
-                "ci", "review", "method", "number", "trigger", "reach",
+                "ci", "review", "method", "profile", "number", "trigger", "reach",
                 "code_path", "default_branch", "drafted_from", "spec_sha", "checks_runtime", "forge",
                 "auto_publish", "require_tests", "slop_gate"):
         if meta.get(key) not in (None, ""):
@@ -260,9 +260,12 @@ def _spec_summary(root: Path, meta: dict, body: str) -> dict | None:
     if not (meta.get("drafted_from") or _is_authored_spec(meta) or meta.get("spec_sha")):
         return None
     from ctx import factory, spec as specmod
+    profile = str(meta.get("profile") or factory.DEFAULT_SPEC_PROFILE).strip().lower()
+    if profile not in factory.SPEC_PROFILES:
+        profile = factory.DEFAULT_SPEC_PROFILE
     description, criteria = factory.split_spec(body)
     plan = factory.spec_plan(body)
-    warnings = list(factory.spec_flags(description, criteria, plan=plan))
+    warnings = list(factory.spec_flags(description, criteria, plan=plan, profile=profile))
     if plan and specmod._PLAN_FLAG.search(plan):
         repo_meta = _repo_for(root, meta)
         raw_code = str((repo_meta or {}).get("code_path") or "").strip()
@@ -273,6 +276,7 @@ def _spec_summary(root: Path, meta: dict, body: str) -> dict | None:
     approved = specmod.is_approved(meta, body)
     stale = bool(meta.get("spec_sha")) and not approved
     return {
+        "profile": profile,
         "criteria_count": len(criteria),
         "gate_warnings": warnings,
         "approved": approved,
@@ -915,6 +919,7 @@ def snapshot(root: Path, port: int | None = None, session_actor: str = "", *,
             "contrib_review": list(commands.CONTRIB_REVIEW),
             "contrib_role": list(commands.CONTRIB_ROLES),
             "method": list(commands.CONTRIB_METHODS),
+            "spec_profile": list(commands.SPEC_PROFILES),
             "contrib_kind": list(commands.CONTRIB_KINDS),
             "project_status": list(ui.PROJECT_STATUSES),
             "repo_kind": list(commands.REPO_KINDS),

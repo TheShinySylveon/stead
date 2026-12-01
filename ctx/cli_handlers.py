@@ -89,14 +89,16 @@ def _handle_contribution(args, root: Path) -> int:
         return cmd_contribution_add(root, args.title, args.repo, args.kind,
                                     args.number, args.url, args.role,
                                     args.state, args.ci, args.review,
-                                    args.method)
+                                    args.method,
+                                    profile=getattr(args, "profile", "standard"))
     if args.sub == "list":
         return _cli().cmd_contribution_list(root, args.repo, args.kind, args.role, args.state,
                                             json=bool(args.json), count=bool(args.count))
     if args.sub == "set":
         return cmd_contribution_set(root, args.id, args.state, args.ci,
                                     args.review, args.role, args.method,
-                                    acceptance=args.acceptance)
+                                    acceptance=args.acceptance,
+                                    profile=getattr(args, "profile", None))
     if args.sub == "file":
         from ctx.issue_file import IssueFileError, file_issue
         try:
@@ -609,7 +611,8 @@ def _handle_spec(args, root: Path) -> int:
         if not args.contribution:
             raise SystemExit("spec draft needs --contribution ID or --all")
         try:
-            drafted = draft_spec(root, args.contribution, redraft=args.redraft)
+            drafted = draft_spec(root, args.contribution, redraft=args.redraft,
+                                 profile=getattr(args, "profile", None))
         except (SpecError, ModelError) as exc:
             raise SystemExit(str(exc)) from exc
         except TimeoutError as exc:
@@ -822,6 +825,7 @@ def _handle_build(args, root: Path) -> int:
                            max_minutes=max(1, args.max_minutes),
                            max_tokens=args.max_tokens, max_cost=args.max_cost,
                            include_proof=bool(getattr(args, "include_proof", False)),
+                           steer_note=str(getattr(args, "steer", "") or ""),
                            progress=lambda line: print(line, file=sys.stderr, flush=True))
     except BuildError as exc:
         reason = getattr(exc, "reason", "build") or "build"
@@ -866,6 +870,51 @@ def _handle_build(args, root: Path) -> int:
         print(f"  python -m stead factory publish --contribution {args.contribution}")
     if result.get("deleted"):
         print(f"deleted: {', '.join(result['deleted'])}")
+    return 0
+
+
+def _handle_steer(args, root: Path) -> int:
+    from ctx.agent import (
+        BUILD_TIMEOUT_FALLBACK,
+        BuildError,
+        BuildModelTimeout,
+        build as run_build,
+        failure_hint,
+    )
+    from ctx.models import ModelError
+    from ctx.steer import SteerError, queue_steer
+    try:
+        res = queue_steer(root, args.contribution, args.note)
+    except SteerError as exc:
+        raise SystemExit(str(exc)) from exc
+    if getattr(args, "resume", False):
+        try:
+            build_res = run_build(
+                root, res["contribution"], resume=True,
+                progress=lambda line: print(line, file=sys.stderr, flush=True),
+            )
+        except BuildError as exc:
+            reason = getattr(exc, "reason", "build") or "build"
+            msg = str(exc)
+            if not isinstance(exc, BuildModelTimeout) and reason != "precondition":
+                hint = failure_hint(reason, res["contribution"])
+                if hint and hint not in msg:
+                    msg = f"{msg}\nHint: {hint}"
+            raise SystemExit(msg) from exc
+        except ModelError as exc:
+            raise SystemExit(str(exc)) from exc
+        except TimeoutError:
+            raise SystemExit(BUILD_TIMEOUT_FALLBACK) from None
+        res["resumed"] = True
+        res["build"] = build_res
+    if getattr(args, "json", False):
+        print(json.dumps(res, indent=2))
+        return 0
+    print(f"queued steer {res['steer_id']} for {res['contribution']} "
+          f"(sha256 {res['note_sha'][:12]}, pending={res['pending_count']})")
+    if res.get("build"):
+        b = res["build"]
+        print(f"resumed build on {b.get('branch')} ({str(b.get('commit') or '')[:12]})")
     return 0
 
 

@@ -457,6 +457,13 @@ _HEADING_LINE = re.compile(r"^#+\s.*$", re.MULTILINE)
 _MIN_DESCRIPTION_WORDS = 25
 _MAX_DESCRIPTION_WORDS = 400
 _MAX_CRITERIA = 8
+SPEC_PROFILES = ("standard", "micro")
+DEFAULT_SPEC_PROFILE = "standard"
+MICRO_MIN_DESCRIPTION_WORDS = 10
+MICRO_MAX_DESCRIPTION_WORDS = 160
+MICRO_MAX_CRITERIA = 3
+MICRO_MAX_FILES = 3
+MICRO_MAX_DIFF_LINES = 80
 
 # A plan executed by a weak model must name a concrete file to edit (a repo path
 # token like `ctx/doctor.py`, `src/app.ts`, or a file with a known extension).
@@ -551,17 +558,38 @@ def spec_plan(body: str) -> str:
     return section.strip()
 
 
+def plan_file_paths(plan: str) -> list[str]:
+    """Return sorted distinct repo-relative file paths named in a spec's ## Plan."""
+    cleaned = re.sub(r"https?://\S+", "", plan or "")
+    seen: dict[str, str] = {}
+    for match in _PLAN_NAMES_FILE.finditer(cleaned):
+        token = match.group(0).strip().rstrip(".,;:")
+        # Ignore prose slash-pairs like "and/or" or "read/search" with no file extension.
+        if "/" in token and "." not in token.rsplit("/", 1)[-1]:
+            continue
+        norm = token[2:] if token.startswith("./") else token
+        if norm:
+            seen.setdefault(norm.casefold(), norm)
+    return sorted(seen.values())
+
+
 def spec_flags(description: str, criteria: list[tuple[bool, str]],
-               plan: str = "") -> list[str]:
+               plan: str = "", *, profile: str = "standard") -> list[str]:
     """Deterministic quality flags; any flag means the spec needs decomposition
     or clarification BEFORE an agent is allowed to build it."""
+    prof = (profile or DEFAULT_SPEC_PROFILE).strip().lower()
+    if prof not in SPEC_PROFILES:
+        raise ValueError(f"invalid spec profile {profile!r}; choose from {SPEC_PROFILES}")
+    min_words = MICRO_MIN_DESCRIPTION_WORDS if prof == "micro" else _MIN_DESCRIPTION_WORDS
+    max_words = MICRO_MAX_DESCRIPTION_WORDS if prof == "micro" else _MAX_DESCRIPTION_WORDS
+    max_criteria = MICRO_MAX_CRITERIA if prof == "micro" else _MAX_CRITERIA
     flags: list[str] = []
     if not criteria:
         flags.append("missing-acceptance-criteria")
     words = len(_HEADING_LINE.sub("", description).split())
-    if words < _MIN_DESCRIPTION_WORDS:
+    if words < min_words:
         flags.append("vague-spec")
-    if len(criteria) > _MAX_CRITERIA or words > _MAX_DESCRIPTION_WORDS:
+    if len(criteria) > max_criteria or words > max_words:
         flags.append("large-spec")
     for _done, text in criteria:
         if _FABRICATED_VALUE.search(text):
@@ -573,6 +601,8 @@ def spec_flags(description: str, criteria: list[tuple[bool, str]],
         flags.append("vague-criterion")
     if plan and not _PLAN_NAMES_FILE.search(plan):
         flags.append("vague-plan")
+    if prof == "micro" and plan and len(plan_file_paths(plan)) > MICRO_MAX_FILES:
+        flags.append("micro-too-many-files")
     return flags
 
 
@@ -747,9 +777,13 @@ def assemble_feature_build(root: Path, contribution_ref: str,
     if method not in CONTRIB_METHODS:
         raise SystemExit(f"invalid method {method!r} on {spec_meta.get('id')}; "
                          f"choose from {CONTRIB_METHODS}")
+    profile = str(spec_meta.get("profile") or DEFAULT_SPEC_PROFILE).strip().lower()
+    if profile not in SPEC_PROFILES:
+        raise SystemExit(f"invalid profile {profile!r} on {spec_meta.get('id')}; "
+                         f"choose from {SPEC_PROFILES}")
 
     description, criteria = split_spec(spec_body)
-    flags = spec_flags(description, criteria, plan=spec_plan(spec_body))
+    flags = spec_flags(description, criteria, plan=spec_plan(spec_body), profile=profile)
 
     related_refs = spec_meta.get("related") or []
     if isinstance(related_refs, str):
@@ -869,6 +903,7 @@ def assemble_feature_build(root: Path, contribution_ref: str,
             "prompt_version": version,
             "mode": mode,
             "method": method,
+            "profile": profile,
             "created": created,
             "counts": {
                 "acceptance_criteria": len(criteria),
