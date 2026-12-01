@@ -1645,10 +1645,21 @@ def dispatch(root: Path, method: str, path: str, query: dict,
             from ctx.models import ModelError
             role = str(payload.get("role") or "build").strip() or "build"
             timeout = _opt_int(payload, "timeout")
-            try:
-                result = bench_model(root, role=role, timeout=timeout)
-            except ModelError as exc:
-                raise UiError(str(exc)) from exc
+            suite = str(payload.get("suite") or "").strip()
+            bench_kwargs: dict = {"role": role, "timeout": timeout}
+            if suite:
+                bench_kwargs["suite"] = suite
+            if bool(payload.get("async")) and tasks is not None:
+                task_id = tasks.start(
+                    "model-bench", role,
+                    lambda progress=None: bench_model(root, progress=progress, **bench_kwargs),
+                )
+                result = {"ok": True, "task": task_id, "task_id": task_id, "async": True}
+            else:
+                try:
+                    result = bench_model(root, **bench_kwargs)
+                except ModelError as exc:
+                    raise UiError(str(exc)) from exc
         elif path == "/api/model/list":
             from ctx.models import ModelError, list_models
             try:
@@ -1922,21 +1933,43 @@ def dispatch(root: Path, method: str, path: str, query: dict,
             result = clear_build_lock(root, payload.get("contribution") or "",
                                       force=bool(payload.get("force")))
         elif path == "/api/eval/judge":
-            result = judge_eval(root, payload.get("factory") or "", payload.get("case") or "",
-                                payload.get("version") or "", payload.get("runs", 1))
+            factory_name = payload.get("factory") or ""
+            case_id = payload.get("case") or ""
+            version = payload.get("version") or ""
+            runs = payload.get("runs", 1)
+            if bool(payload.get("async")) and tasks is not None:
+                task_id = tasks.start(
+                    "eval-judge", f"{factory_name}:{case_id}",
+                    lambda _progress=None: judge_eval(root, factory_name, case_id, version, runs),
+                )
+                result = {"ok": True, "task": task_id, "task_id": task_id, "async": True}
+            else:
+                result = judge_eval(root, factory_name, case_id, version, runs)
         elif path == "/api/eval/replay":
             require_local_execution(root)
             from ctx.models import ModelError
             from ctx.pipeline_eval import PipelineEvalError, run_pipeline_evals
-            try:
-                result = run_pipeline_evals(
-                    root, payload.get("factory") or "feature-builder",
-                    case_id=payload.get("case") or "",
-                    live=bool(payload.get("live")),
-                    role=str(payload.get("role") or "build"),
+            factory_name = payload.get("factory") or "feature-builder"
+            case_id = payload.get("case") or ""
+            live = bool(payload.get("live"))
+            role = str(payload.get("role") or "build")
+            mode = str(payload.get("mode") or "auto")
+            if bool(payload.get("async")) and tasks is not None:
+                task_id = tasks.start(
+                    "eval-replay", factory_name,
+                    lambda progress=None: run_pipeline_evals(
+                        root, factory_name, case_id=case_id, live=live, role=role,
+                        mode=mode, progress=progress,
+                    ),
                 )
-            except (PipelineEvalError, ModelError) as exc:
-                raise UiError(str(exc)) from exc
+                result = {"ok": True, "task": task_id, "task_id": task_id, "async": True}
+            else:
+                try:
+                    result = run_pipeline_evals(
+                        root, factory_name, case_id=case_id, live=live, role=role, mode=mode,
+                    )
+                except (PipelineEvalError, ModelError) as exc:
+                    raise UiError(str(exc)) from exc
         elif path == "/api/object/delete":
             result = delete_object(root, payload.get("type") or "",
                                    payload.get("id") or "", bool(payload.get("force")),
