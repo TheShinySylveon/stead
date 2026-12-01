@@ -623,29 +623,33 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
                         raise BuildModelTimeout(call_timeout, profile) from None
                     raise
 
-            def responder(prompt):
+            def responder(prompt_text, *, system: str = ""):
                 if responder._plain:
-                    return complete(prompt)
+                    return complete(prompt_text, system=system)
                 try:
-                    return complete(prompt, response_format=_ACTION_RESPONSE_FORMAT)
+                    return complete(prompt_text, system=system, response_format=_ACTION_RESPONSE_FORMAT)
                 except models.ModelError as exc:
                     # A server that does not support structured output rejects
                     # it with a 400 naming `response_format`. Retry once without
                     # it and remember to skip it for the rest of the build.
                     if "response_format" in str(exc):
                         responder._plain = True
-                        return complete(prompt)
+                        return complete(prompt_text, system=system)
                     raise
 
             responder._plain = False
+            responder._split_system = True
             model_prices = (settings.get("input_price_per_mtok") or 0.0,
                             settings.get("output_price_per_mtok") or 0.0)
             if model_prices[0] or model_prices[1]:
                 prices = model_prices
         tree = _tree(code)
         context = factory.feature_build_context(root, spec, body, repo_meta, repo_body)
+        prompt_version, factory_prompt = load_production_prompt(root, "feature-builder")
         prompt = _system_prompt(spec, criteria, tree, bool(checks), repo_meta,
-                                ghost=ghost, context=context)
+                                ghost=ghost, context=context,
+                                factory_prompt=factory_prompt,
+                                prompt_version=prompt_version)
         edits = 0
         failures = 0
         no_test = 0
@@ -666,11 +670,30 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
                     "pluggable CLI executors manage their own model calls; "
                     "--max-tokens and --max-cost are not supported with executor=cli.",
                     reason="precondition")
+            try:
+                spend_ledger.check_spend_caps(root)
+            except spend_ledger.SpendCapError as exc:
+                raise BuildError(str(exc), reason="budget") from exc
             progress_log("running pluggable CLI executor")
             cli_ran = True
             remaining = max(30, int(deadline - time.monotonic()))
             ok, exec_out, exec_mode = exec_mod.run_cli_executor(
                 code, prompt, repo_meta, timeout=remaining)
+            try:
+                spend_ledger.record_spend(
+                    root,
+                    provider="cli",
+                    model=str(repo_meta.get("executor_command") or "cli").split()[0][:60],
+                    prompt_tokens=max(1, len(prompt) // 4),
+                    completion_tokens=max(1, len(exec_out or "") // 4),
+                    cost_usd=0.0,
+                    provider_reported=False,
+                    estimated=True,
+                    role="build",
+                    contribution=str(spec.get("id") or contribution_ref),
+                )
+            except OSError:
+                pass  # best-effort spend estimate for external CLI executor
             progress_log(f"CLI executor finished ({'ok' if ok else 'FAILED'}, {exec_mode})")
             if not ok:
                 raise BuildError(
@@ -779,12 +802,15 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
             if resume:
                 range_changed, range_deleted = _range_changes(run, code, default)
             tests_touched = [p for p in range_changed if safety.is_test_path(p)]
+            diff_lines = _diff_line_count(run, code, default if resume else commit_base, commit_sha)
             result = {
                 "ok": True,
                 "reach": reach,
                 "contribution": spec.get("id") or contribution_ref,
                 "branch": branch,
                 "commit": commit_sha,
+                "diff_lines": diff_lines,
+                "prompt_version": prompt_version,
                 "files": range_changed,
                 "deleted": range_deleted,
                 "tests": tests_touched,
@@ -835,10 +861,14 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
                         transcript.append(message)
                         nudged.add(threshold)
                         break
-            full_prompt = prompt + "\n\n" + "\n\n".join(_fit_budget(prompt, transcript, budget=prompt_budget))
+            turn_text = "\n\n".join(_fit_budget(prompt, transcript, budget=prompt_budget))
+            full_prompt = prompt + "\n\n" + turn_text
             chars_sent += len(full_prompt)
             _step_start = time.monotonic()
-            reply = responder(full_prompt)
+            if getattr(responder, "_split_system", False):
+                reply = responder(turn_text or "Begin with your plan action.", system=prompt)
+            else:
+                reply = responder(full_prompt)
             _step_latency = round((time.monotonic() - _step_start) * 1000)
             latency_ms += _step_latency
             chars_received += len(reply) if isinstance(reply, str) else len(str(reply))
@@ -976,33 +1006,85 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
                 allow_priv = str(repo_meta.get("kind") or "oss").lower() == "own"
                 hits = ctx_search.fts_search(root, query, repo=repo_id_ctx, limit=5)
                 lines_out: list[str] = []
+                hit_ids: list[str] = []
                 for h in hits:
                     vis = str(h.get("visibility") or "private").lower()
                     if vis != "public" and not allow_priv:
                         continue
+                    hit_ids.append(str(h.get("id") or ""))
                     lines_out.append(f"- [{h['type']}] {h['id']} ({h['path']}): {h['title']}")
-                actions.append({"action": "context_search", "query": query, "hits": len(lines_out)})
+                actions.append({"action": "context_search", "query": query, "hits": len(lines_out), "ids": hit_ids})
                 transcript.append(f"context_search {query!r}:\n" + ("\n".join(lines_out) or "no matches"))
+                continue
+            if kind == "context_read":
+                ref_id = str(action.get("id") or "").strip()
+                ref_path = str(action.get("path") or "").strip().replace("\\", "/").lstrip("/")
+                if not ref_id and not ref_path:
+                    transcript.append("context_read: id or path is required")
+                    continue
+                allow_priv = str(repo_meta.get("kind") or "oss").lower() == "own"
+                found_ctx = None
+                found_type = ""
+                if ref_path:
+                    ctx_root = (root / "context").resolve()
+                    cand = (root / ref_path).resolve() if ref_path.startswith("context/") else (ctx_root / ref_path).resolve()
+                    if cand.is_relative_to(ctx_root) and cand.is_file() and cand.suffix.lower() == ".md":
+                        try:
+                            from ctx import frontmatter as ctx_frontmatter
+                            cmeta, cbody = ctx_frontmatter.parse(cand.read_text(encoding="utf-8"))
+                            found_ctx = (cand, cmeta, cbody)
+                            found_type = str(cmeta.get("type") or cand.parent.name.rstrip("s"))
+                        except (OSError, ValueError):
+                            found_ctx = None
+                if found_ctx is None and ref_id:
+                    for otype in objects.TYPE_DIRS:
+                        hit_obj = objects.find(root, otype, ref_id)
+                        if hit_obj is not None:
+                            found_ctx = hit_obj
+                            found_type = otype
+                            break
+                if found_ctx is None:
+                    transcript.append(f"context_read: object not found ({ref_id or ref_path})")
+                    continue
+                cpath, cmeta, cbody = found_ctx
+                default_vis = "public" if found_type in ("repo", "contribution") else "private"
+                vis = str(cmeta.get("visibility") or default_vis).lower()
+                if vis != "public" and not allow_priv:
+                    transcript.append("context_read: object is private and unavailable for an OSS repo")
+                    continue
+                obj_id = str(cmeta.get("id") or cpath.stem)
+                rel_ctx = cpath.relative_to(root).as_posix()
+                content_view = _read_view(rel_ctx, cbody, action.get("start"), action.get("end"))
+                if len(content_view) > 4000:
+                    content_view = content_view[:4000] + "\n[... truncated]"
+                actions.append({
+                    "action": "context_read", "id": obj_id,
+                    "type": found_type, "path": rel_ctx,
+                })
+                transcript.append(
+                    f"context_read [{found_type}] {obj_id} ({rel_ctx}) — {cmeta.get('title') or obj_id}:\n"
+                    + content_view
+                )
                 continue
             if kind == "context_timeline":
                 since = str(action.get("since") or "").strip()
                 from ctx import stead_publish
                 repo_id_ctx = str(repo_meta.get("id") or spec.get("repo") or "").strip()
                 allow_priv = str(repo_meta.get("kind") or "oss").lower() == "own"
-                rows = stead_publish.timeline(root, since=since, repo=repo_id_ctx, limit=25)
+                rows = stead_publish.timeline(
+                    root, since=since, repo=repo_id_ctx, limit=10,
+                    include_private=allow_priv,
+                )
                 lines_out: list[str] = []
+                row_ids: list[str] = []
                 for r in rows:
                     rtype = str(r.get("type") or "")
-                    if not allow_priv and rtype not in ("repo", "contribution"):
-                        found_obj = objects.find(root, rtype, str(r.get("id") or "")) if rtype in objects.TYPE_DIRS else None
-                        if found_obj is None or str(found_obj[1].get("visibility") or "private").lower() != "public":
-                            continue
+                    rid = str(r.get("id") or "")
+                    row_ids.append(rid)
                     lines_out.append(
-                        f"- {r.get('when', '')} [{rtype}] {r.get('id', '')}: {r.get('title', '')}"
+                        f"- {r.get('when', '')} [{rtype}] {rid}: {r.get('title', '')}"
                     )
-                    if len(lines_out) >= 10:
-                        break
-                actions.append({"action": "context_timeline", "since": since, "hits": len(lines_out)})
+                actions.append({"action": "context_timeline", "since": since, "hits": len(lines_out), "ids": row_ids})
                 transcript.append(f"context_timeline since={since!r}:\n" + ("\n".join(lines_out) or "no entries"))
                 continue
             if kind == "search":
@@ -1392,6 +1474,8 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
                     "ci_touched": [p for p in record_changed + record_deleted
                                    if safety.is_ci_path(p)],
                     "commit": commit,
+                    "diff_lines": _diff_line_count(run, code, default if resume else commit_base, commit),
+                    "prompt_version": prompt_version,
                     "steps": len(actions),
                     "repair_rounds": failures,
                     "elapsed_seconds": round(time.monotonic() - started, 1),
@@ -1773,6 +1857,23 @@ def _wait_for_checks(code: Path, number, minutes: int) -> None:
         time.sleep(min(15, remaining))
 
 
+def _diff_line_count(run, code: Path, base_ref: str, head_ref: str = "HEAD") -> int:
+    """Count total added + removed lines between ``base_ref`` and ``head_ref``."""
+    try:
+        raw = _git(run, code, ["diff", "--numstat", f"{base_ref}..{head_ref}"])
+    except BuildError:
+        return 0
+    total = 0
+    for line in (raw or "").splitlines():
+        parts = line.split("\t")
+        if len(parts) < 2:
+            continue
+        for cell in parts[:2]:
+            if cell.isdigit():
+                total += int(cell)
+    return total
+
+
 def _record_run(root: Path, spec: dict, result: dict, *, mode: str,
                 transcript=None, replies=None):
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
@@ -1789,13 +1890,14 @@ def _record_run(root: Path, spec: dict, result: dict, *, mode: str,
     from ctx import db
     if not db.db_path(root).exists():
         return None
+    pver = str(result.get("prompt_version") or "build").strip() or "build"
     conn = db.connect(root)
     try:
         cur = conn.execute(
             "INSERT INTO runs (factory, task_ref, project, prompt_version, mode, "
             "bundle_path, output, verdict, created) VALUES "
-            "('feature-builder', ?, NULL, 'build', ?, ?, ?, 'pending', ?)",
-            (spec.get("id"), mode, folder.relative_to(root).as_posix(),
+            "('feature-builder', ?, NULL, ?, ?, ?, ?, 'pending', ?)",
+            (spec.get("id"), pver, mode, folder.relative_to(root).as_posix(),
              result.get("summary") or "", db.utcnow()))
         conn.commit()
         return cur.lastrowid
@@ -1982,4 +2084,5 @@ from ctx.agent_prompts import (  # noqa: E402, F401
     _line_number,
     _read_view,
     _system_prompt,
+    load_production_prompt,
 )

@@ -1649,19 +1649,24 @@ def dispatch(root: Path, method: str, path: str, query: dict,
                     "build on this host. Set it on the machine that runs builds.")
             from ctx.models import ModelError, set_model
             try:
-                result = set_model(
-                    root,
-                    provider=payload.get("provider") or "",
-                    name=payload.get("name") or "",
-                    base_url=payload.get("base_url") or "",
-                    api_key=payload.get("api_key"),
-                    api_key_env=payload.get("api_key_env") or None,
-                    block="reviewer" if payload.get("review") else "model",
-                    input_price=_opt_float(payload, "input_price"),
-                    output_price=_opt_float(payload, "output_price"),
-                    call_timeout=_opt_int(payload, "call_timeout"),
-                    context=_opt_int(payload, "context"),
-                )
+                m_kwargs: dict = {
+                    "provider": payload.get("provider") or "",
+                    "name": payload.get("name") or "",
+                    "base_url": payload.get("base_url") or "",
+                    "api_key": payload.get("api_key"),
+                    "api_key_env": payload.get("api_key_env") or None,
+                    "block": "reviewer" if payload.get("review") else "model",
+                    "input_price": _opt_float(payload, "input_price"),
+                    "output_price": _opt_float(payload, "output_price"),
+                    "call_timeout": _opt_int(payload, "call_timeout"),
+                    "context": _opt_int(payload, "context"),
+                }
+                mt = _opt_int(payload, "max_tokens")
+                if mt is not None:
+                    m_kwargs["max_tokens"] = mt
+                if "prompt_caching" in payload and payload.get("prompt_caching") is not None:
+                    m_kwargs["prompt_caching"] = str(payload.get("prompt_caching")).lower() in ("1", "true", "yes", "on")
+                result = set_model(root, **m_kwargs)
                 result["ok"] = True
             except ModelError as exc:
                 raise UiError(str(exc)) from exc
@@ -1676,10 +1681,21 @@ def dispatch(root: Path, method: str, path: str, query: dict,
             from ctx.models import ModelError
             role = str(payload.get("role") or "build").strip() or "build"
             timeout = _opt_int(payload, "timeout")
-            try:
-                result = bench_model(root, role=role, timeout=timeout)
-            except ModelError as exc:
-                raise UiError(str(exc)) from exc
+            suite = str(payload.get("suite") or "").strip()
+            bench_kwargs: dict = {"role": role, "timeout": timeout}
+            if suite:
+                bench_kwargs["suite"] = suite
+            if bool(payload.get("async")) and tasks is not None:
+                task_id = tasks.start(
+                    "model-bench", role,
+                    lambda progress=None: bench_model(root, progress=progress, **bench_kwargs),
+                )
+                result = {"ok": True, "task": task_id, "task_id": task_id, "async": True}
+            else:
+                try:
+                    result = bench_model(root, **bench_kwargs)
+                except ModelError as exc:
+                    raise UiError(str(exc)) from exc
         elif path == "/api/model/list":
             from ctx.models import ModelError, list_models
             try:
@@ -1696,17 +1712,23 @@ def dispatch(root: Path, method: str, path: str, query: dict,
                     "Set them on the machine that runs builds.")
             from ctx.models import ModelError, add_model
             try:
-                result = add_model(
-                    root, payload.get("profile") or "",
-                    provider=payload.get("provider") or "",
-                    name=payload.get("name") or "",
-                    base_url=payload.get("base_url") or "",
-                    api_key=payload.get("api_key"),
-                    api_key_env=payload.get("api_key_env") or None,
-                    input_price=_opt_float(payload, "input_price"),
-                    output_price=_opt_float(payload, "output_price"),
-                    call_timeout=_opt_int(payload, "call_timeout"),
-                    context=_opt_int(payload, "context"))
+                p_kwargs: dict = {
+                    "provider": payload.get("provider") or "",
+                    "name": payload.get("name") or "",
+                    "base_url": payload.get("base_url") or "",
+                    "api_key": payload.get("api_key"),
+                    "api_key_env": payload.get("api_key_env") or None,
+                    "input_price": _opt_float(payload, "input_price"),
+                    "output_price": _opt_float(payload, "output_price"),
+                    "call_timeout": _opt_int(payload, "call_timeout"),
+                    "context": _opt_int(payload, "context"),
+                }
+                mt = _opt_int(payload, "max_tokens")
+                if mt is not None:
+                    p_kwargs["max_tokens"] = mt
+                if "prompt_caching" in payload and payload.get("prompt_caching") is not None:
+                    p_kwargs["prompt_caching"] = str(payload.get("prompt_caching")).lower() in ("1", "true", "yes", "on")
+                result = add_model(root, payload.get("profile") or "", **p_kwargs)
                 result["ok"] = True
             except ModelError as exc:
                 raise UiError(str(exc)) from exc
@@ -1826,11 +1848,13 @@ def dispatch(root: Path, method: str, path: str, query: dict,
             if not dry_run:
                 _require_confirm(payload, "quarterly history compaction")
             try:
-                result = compact_quarter(
-                    root, str(payload.get("quarter") or ""),
-                    dry_run=dry_run,
-                    include_private=bool(payload.get("include_private")),
-                )
+                comp_kwargs: dict = {
+                    "dry_run": dry_run,
+                    "include_private": bool(payload.get("include_private")),
+                }
+                if payload.get("generate"):
+                    comp_kwargs["generate"] = True
+                result = compact_quarter(root, str(payload.get("quarter") or ""), **comp_kwargs)
             except EventError as exc:
                 raise UiError(str(exc)) from exc
         elif path == "/api/context/publish":
@@ -1953,21 +1977,43 @@ def dispatch(root: Path, method: str, path: str, query: dict,
             result = clear_build_lock(root, payload.get("contribution") or "",
                                       force=bool(payload.get("force")))
         elif path == "/api/eval/judge":
-            result = judge_eval(root, payload.get("factory") or "", payload.get("case") or "",
-                                payload.get("version") or "", payload.get("runs", 1))
+            factory_name = payload.get("factory") or ""
+            case_id = payload.get("case") or ""
+            version = payload.get("version") or ""
+            runs = payload.get("runs", 1)
+            if bool(payload.get("async")) and tasks is not None:
+                task_id = tasks.start(
+                    "eval-judge", f"{factory_name}:{case_id}",
+                    lambda _progress=None: judge_eval(root, factory_name, case_id, version, runs),
+                )
+                result = {"ok": True, "task": task_id, "task_id": task_id, "async": True}
+            else:
+                result = judge_eval(root, factory_name, case_id, version, runs)
         elif path == "/api/eval/replay":
             require_local_execution(root)
             from ctx.models import ModelError
             from ctx.pipeline_eval import PipelineEvalError, run_pipeline_evals
-            try:
-                result = run_pipeline_evals(
-                    root, payload.get("factory") or "feature-builder",
-                    case_id=payload.get("case") or "",
-                    live=bool(payload.get("live")),
-                    role=str(payload.get("role") or "build"),
+            factory_name = payload.get("factory") or "feature-builder"
+            case_id = payload.get("case") or ""
+            live = bool(payload.get("live"))
+            role = str(payload.get("role") or "build")
+            mode = str(payload.get("mode") or "auto")
+            if bool(payload.get("async")) and tasks is not None:
+                task_id = tasks.start(
+                    "eval-replay", factory_name,
+                    lambda progress=None: run_pipeline_evals(
+                        root, factory_name, case_id=case_id, live=live, role=role,
+                        mode=mode, progress=progress,
+                    ),
                 )
-            except (PipelineEvalError, ModelError) as exc:
-                raise UiError(str(exc)) from exc
+                result = {"ok": True, "task": task_id, "task_id": task_id, "async": True}
+            else:
+                try:
+                    result = run_pipeline_evals(
+                        root, factory_name, case_id=case_id, live=live, role=role, mode=mode,
+                    )
+                except (PipelineEvalError, ModelError) as exc:
+                    raise UiError(str(exc)) from exc
         elif path == "/api/object/delete":
             result = delete_object(root, payload.get("type") or "",
                                    payload.get("id") or "", bool(payload.get("force")),

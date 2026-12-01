@@ -1,0 +1,16 @@
+{
+  "id": "pipeline-js-slug-helper",
+  "title": "Non-Python JS slugify helper with focused diff and passing contract test",
+  "spec": "Update src/slug.js so slugify(text) lowercases text, replaces non-alphanumeric runs with single hyphens, and strips leading/trailing hyphens.\n\n## Acceptance criteria\n- [ ] `slugify('Hello, Stead World!')` returns `'hello-stead-world'`\n- [ ] `slugify('  --A__B--  ')` returns `'a-b'`\n\n## Plan\n- Update `src/slug.js` to normalize ASCII strings with lowercase and hyphen collapsing.",
+  "checks": "python verify_slug.py",
+  "max_diff_lines": 40,
+  "expected_checks": true,
+  "human_accepted": true,
+  "files": {
+    "src/slug.js": "export function slugify(text) {\n  return String(text || '').trim();\n}\n",
+    "verify_slug.py": "import pathlib, re\nsrc = pathlib.Path('src/slug.js').read_text(encoding='utf-8')\nassert 'toLowerCase' in src, 'missing toLowerCase in src/slug.js'\nassert 'replace' in src, 'missing replace in src/slug.js'\nassert 'export function slugify' in src, 'missing export function slugify'\nprint('ok')\n"
+  },
+  "candidate_files": {
+    "src/slug.js": "export function slugify(text) {\n  return String(text || '')\n    .toLowerCase()\n    .replace(/[^a-z0-9]+/g, '-')\n    .replace(/^-+|-+$/g, '');\n}\n"
+  }
+}

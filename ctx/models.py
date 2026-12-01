@@ -129,7 +129,7 @@ def public_model(root: Path, block: str = "model") -> dict:
 
 def _build_model(current: dict, provider: str, name: str, base_url: str,
                  api_key, api_key_env, input_price, output_price,
-                 call_timeout, context) -> dict:
+                 call_timeout, context, max_tokens=None, prompt_caching=None) -> dict:
     """Validate and assemble one model dict (no writes). `current` holds the
     previous settings for the same block/profile, so a stored key follows its
     endpoint and prices/timeout persist unless overridden."""
@@ -185,6 +185,14 @@ def _build_model(current: dict, provider: str, name: str, base_url: str,
     ctx = int(context) if context is not None else current.get("context")
     if ctx is not None and _context(ctx):
         model["context"] = _context(ctx)
+    mt = max_tokens if max_tokens is not None else current.get("max_tokens")
+    if mt is not None:
+        mt_val = _max_tokens(mt)
+        if mt_val != ANTHROPIC_MAX_TOKENS or current.get("max_tokens") is not None or max_tokens is not None:
+            model["max_tokens"] = mt_val
+    pc = prompt_caching if prompt_caching is not None else current.get("prompt_caching")
+    if pc is not None:
+        model["prompt_caching"] = bool(pc)
     return model
 
 
@@ -193,12 +201,15 @@ def set_model(root: Path, *, provider: str, name: str, base_url: str = "",
               block: str = "model", input_price: float | None = None,
               output_price: float | None = None,
               call_timeout: int | None = None,
-              context: int | None = None) -> dict:
+              context: int | None = None,
+              max_tokens: int | None = None,
+              prompt_caching: bool | None = None) -> dict:
     if block not in {"model", "reviewer"}:
         raise ModelError(f"invalid model block {block!r}")
     current = _block(root, block)
     model = _build_model(current, provider, name, base_url, api_key, api_key_env,
-                         input_price, output_price, call_timeout, context)
+                         input_price, output_price, call_timeout, context,
+                         max_tokens=max_tokens, prompt_caching=prompt_caching)
     config.save_model(root, model, block=block)
     return public_model(root, block)
 
@@ -215,6 +226,8 @@ def _public_profile(model: dict) -> dict:
         "output_price_per_mtok": _price(model.get("output_price_per_mtok")),
         "call_timeout": _call_timeout(model.get("call_timeout")),
         "context": _context(model.get("context")),
+        "max_tokens": _max_tokens(model.get("max_tokens")),
+        "prompt_caching": bool(model.get("prompt_caching")),
     }
 
 
@@ -239,7 +252,9 @@ def add_model(root: Path, profile: str, *, provider: str, name: str,
               api_key_env: str | None = None, input_price: float | None = None,
               output_price: float | None = None,
               call_timeout: int | None = None,
-              context: int | None = None) -> dict:
+              context: int | None = None,
+              max_tokens: int | None = None,
+              prompt_caching: bool | None = None) -> dict:
     profile = (profile or "").strip()
     if not re.match(r"^[A-Za-z0-9_-]{1,50}$", profile):
         raise ModelError("a profile name may only use letters, digits, dash, underscore")
@@ -248,7 +263,8 @@ def add_model(root: Path, profile: str, *, provider: str, name: str,
     prev = models.get(profile) if isinstance(models.get(profile), dict) else {}
     models[profile] = _build_model(prev, provider, name, base_url, api_key,
                                    api_key_env, input_price, output_price,
-                                   call_timeout, context)
+                                   call_timeout, context,
+                                   max_tokens=max_tokens, prompt_caching=prompt_caching)
     raw["models"] = models
     config.save_blocks(root, models=models, roles=(raw.get("roles") if isinstance(raw.get("roles"), dict) else {}))
     return profiles_view(root)
@@ -401,7 +417,8 @@ def complete(prompt: str, settings: dict, *, transport=None,
              timeout: float = 120, temperature: float = 0.2,
              usage: dict | None = None,
              response_format: dict | None = None,
-             record_spend: bool = True) -> str:
+             record_spend: bool = True,
+             system: str = "") -> str:
     raw_root = settings.get("_root") if record_spend else None
     spend_root = Path(raw_root) if isinstance(raw_root, (str, Path)) and str(raw_root) else None
     if spend_root is not None:
@@ -411,7 +428,7 @@ def complete(prompt: str, settings: dict, *, transport=None,
         except spend_ledger.SpendCapError as exc:
             raise ModelError(str(exc)) from exc
     url, headers, body = _request(settings, prompt, temperature,
-                                  response_format=response_format)
+                                  response_format=response_format, system=system)
     key = settings.get("api_key") or ""
     if transport is None:
         raw = _post(url, body, headers, key, timeout)
@@ -1001,10 +1018,12 @@ def _needs_key(settings: dict) -> bool:
 
 
 def _request(settings: dict, prompt: str, temperature: float,
-             response_format: dict | None = None) -> tuple[str, dict, dict]:
+             response_format: dict | None = None,
+             system: str = "") -> tuple[str, dict, dict]:
     """URL, headers, and body for one call. Headers may contain the key."""
     base = _check_url(settings["base_url"])
     key = settings.get("api_key") or ""
+    sys_text = (system or "").strip()
     if settings.get("provider") == "anthropic":
         headers = {
             "content-type": "application/json",
@@ -1014,24 +1033,37 @@ def _request(settings: dict, prompt: str, temperature: float,
         if key:
             headers["x-api-key"] = key
         max_tokens = int(settings.get("max_tokens") or ANTHROPIC_MAX_TOKENS)
-        if settings.get("prompt_caching"):
+        caching = bool(settings.get("prompt_caching"))
+        if caching:
             headers["anthropic-beta"] = "prompt-caching-2024-07-31"
-            content_val = [{"type": "text", "text": prompt, "cache_control": {"type": "ephemeral"}}]
-        else:
-            content_val = prompt
-        body = {
+        body: dict = {
             "model": settings["name"],
             "max_tokens": max_tokens,
-            "messages": [{"role": "user", "content": content_val}],
             "temperature": temperature,
         }
+        if sys_text:
+            body["system"] = (
+                [{"type": "text", "text": sys_text, "cache_control": {"type": "ephemeral"}}]
+                if caching else sys_text
+            )
+            body["messages"] = [{"role": "user", "content": prompt}]
+        else:
+            content_val = (
+                [{"type": "text", "text": prompt, "cache_control": {"type": "ephemeral"}}]
+                if caching else prompt
+            )
+            body["messages"] = [{"role": "user", "content": content_val}]
         return base + "/messages", headers, body
     headers = {"Content-Type": "application/json", "Accept": "application/json"}
     if key:
         headers["Authorization"] = "Bearer " + key
+    messages: list[dict] = []
+    if sys_text:
+        messages.append({"role": "system", "content": sys_text})
+    messages.append({"role": "user", "content": prompt})
     body = {
         "model": settings["name"],
-        "messages": [{"role": "user", "content": prompt}],
+        "messages": messages,
         "temperature": temperature,
     }
     # OpenAI-compatible structured output (LM Studio, Ollama, vLLM, ...):
@@ -1109,7 +1141,14 @@ def _post(url: str, body: dict, headers: dict, api_key: str, timeout: float) -> 
             detail = _scrub(detail, api_key)
             headers_obj = getattr(exc, "headers", None)
             retry_after = str(headers_obj.get("Retry-After") or "").strip() if headers_obj else ""
-            if exc.code in _TRANSIENT_HTTP and attempt < len(_RETRY_BACKOFF):
+            lower_detail = detail.lower()
+            is_hard_quota = (
+                "insufficient_quota" in lower_detail
+                or "quota exceeded" in lower_detail
+                or "billing" in lower_detail
+            )
+            transient_429 = exc.code == 429 and not is_hard_quota
+            if (exc.code in _TRANSIENT_HTTP or transient_429) and attempt < len(_RETRY_BACKOFF):
                 delay = _parse_retry_after(retry_after)
                 _sleep(_RETRY_BACKOFF[attempt] if delay is None else delay)
                 continue
@@ -1119,8 +1158,7 @@ def _post(url: str, body: dict, headers: dict, api_key: str, timeout: float) -> 
                  or headers_obj.get("x-ratelimit-reset")
                  or "") if headers_obj else ""
             ).strip()
-            lower_detail = detail.lower()
-            if exc.code in (402, 429) or "insufficient_quota" in lower_detail or "quota exceeded" in lower_detail:
+            if exc.code in (402, 429) or is_hard_quota:
                 hints = []
                 if retry_after:
                     hints.append(f"retry-after={retry_after}")

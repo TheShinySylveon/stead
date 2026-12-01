@@ -11,13 +11,62 @@ Assembles a bounded, provenance-tagged context slice for one contribution:
 
 from __future__ import annotations
 
+import re
 from datetime import date
 from pathlib import Path
 
 from ctx import objects, search
 
 DEFAULT_BUDGET = 12000
-STALE_DAYS = 90
+STALE_DAYS = 30
+
+_STOP_WORDS = frozenset({
+    "the", "and", "for", "with", "that", "this", "from", "into", "when", "where",
+    "what", "which", "should", "must", "will", "have", "has", "had", "been",
+    "were", "are", "was", "not", "but", "all", "any", "can", "could", "would",
+    "also", "only", "more", "most", "some", "such", "than", "then", "them",
+    "they", "their", "there", "these", "those", "your", "ours", "about", "after",
+    "before", "between", "through", "during", "without", "within", "under",
+    "over", "each", "other", "using", "used", "make", "made", "need", "needs",
+    "spec", "plan", "acceptance", "criteria", "feature", "issue", "file", "files",
+    "update", "add", "change", "changes", "test", "tests", "code", "repo",
+})
+_QUERY_TOKEN_RE = re.compile(r"[A-Za-z0-9_.-]{2,}")
+
+
+def _extract_query_terms(text: str, *, max_terms: int = 16) -> str:
+    """Strip markdown punctuation and common stop words so FTS5 focuses on domain terms."""
+    seen: set[str] = set()
+    terms: list[str] = []
+    for raw in _QUERY_TOKEN_RE.findall(text or ""):
+        tok = raw.strip("._-").lower()
+        if len(tok) < 2 or tok in _STOP_WORDS or tok.isdigit() or tok in seen:
+            continue
+        seen.add(tok)
+        terms.append(tok)
+        if len(terms) >= max_terms:
+            break
+    return " ".join(terms) if terms else (text or "")[:120]
+
+
+def _recency_weight(updated_raw: object, *, today: date | None = None) -> float:
+    """Return a [0.4, 1.3] recency multiplier favoring fresh objects over stale ones."""
+    raw = str(updated_raw or "").strip()[:10]
+    if not raw:
+        return 0.85
+    try:
+        dt = date.fromisoformat(raw)
+    except ValueError:
+        return 0.85
+    ref = today or date.today()
+    age = max(0, (ref - dt).days)
+    if age <= 7:
+        return 1.3
+    if age <= STALE_DAYS:
+        return 1.0
+    if age <= STALE_DAYS * 3:
+        return 0.7
+    return 0.45
 
 
 def _is_stale(updated_raw: object, *, today: date | None = None) -> bool:
@@ -136,9 +185,11 @@ def assemble_bundle(root: Path, contribution_ref: str, *,
     relevant: list[dict] = []
     rendered_relevant: list[str] = []
 
-    query_text = f"{cmeta.get('title') or ''} {cbody[:400]}"
-    hits = search.fts_search(root, query_text, repo=repo_id or None, limit=25)
-    for hit in hits:
+    query_text = _extract_query_terms(f"{cmeta.get('title') or ''} {cbody[:600]}")
+    hits = search.fts_search(root, query_text, repo=repo_id or None, limit=30)
+    today_ref = date.today()
+    candidates: list[tuple[float, dict]] = []
+    for rank_idx, hit in enumerate(hits):
         hid = hit["id"]
         if hid in seen_ids:
             continue
@@ -157,6 +208,9 @@ def assemble_bundle(root: Path, contribution_ref: str, *,
             if "build-record" in tag_set and str(ometa.get("outcome") or "").strip().lower() == "failed":
                 continue
         updated_val = str(ometa.get("updated") or "")
+        stale = _is_stale(updated_val, today=today_ref)
+        base_score = 1.0 / (1.0 + 0.15 * rank_idx)
+        score = base_score * _recency_weight(updated_val, today=today_ref)
         item = {
             "id": hid,
             "type": hit["type"],
@@ -164,11 +218,18 @@ def assemble_bundle(root: Path, contribution_ref: str, *,
             "path": opath.relative_to(root).as_posix(),
             "visibility": vis,
             "updated": updated_val,
-            "stale": _is_stale(updated_val),
+            "stale": stale,
             "tier": "relevant",
-            "why": f"FTS5 match (updated {updated_val or 'unknown'})",
+            "why": f"FTS5+recency match (updated {updated_val or 'unknown'})",
             "text": obody[:2000],
         }
+        candidates.append((score, item))
+
+    candidates.sort(key=lambda pair: pair[0], reverse=True)
+    for _score, item in candidates:
+        hid = item["id"]
+        if hid in seen_ids:
+            continue
         rendered = _render_item(item)
         added_len = len(rendered) + (len(sep) if (rendered_mandatory or rendered_relevant) else 0)
         if used_chars + added_len > budget:

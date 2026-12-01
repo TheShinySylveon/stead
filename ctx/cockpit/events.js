@@ -815,6 +815,7 @@ document.body.addEventListener("click", async (event) => {
   if (compactPrev || compactApply) {
     const quarter = (document.getElementById("compact-quarter")?.value ?? "").trim();
     const includePrivate = Boolean(document.getElementById("compact-private")?.checked);
+    const generate = Boolean(document.getElementById("compact-generate")?.checked);
     const dryRun = Boolean(compactPrev);
     if (!dryRun) {
       if (!(await confirmDialog({
@@ -828,7 +829,7 @@ document.body.addEventListener("click", async (event) => {
       btn.disabled = true;
       const res = await api("/api/context/compact", {
         method: "POST",
-        body: JSON.stringify({quarter, dry_run: dryRun, include_private: includePrivate, confirm: !dryRun}),
+        body: JSON.stringify({quarter, dry_run: dryRun, include_private: includePrivate, generate, confirm: !dryRun}),
       });
       const verb = dryRun ? "Previewed" : "Wrote";
       const msg = `${verb} ${res.path} (${res.event_count} event(s)).`;
@@ -1126,13 +1127,9 @@ document.body.addEventListener("click", async (event) => {
     benchHist.disabled = true;
     try {
       const r = await api("/api/model/bench/history");
-      const rows = r.comparison || [];
-      if (!rows.length) {
-        toast("No model benchmark history yet");
-      } else {
-        const lines = rows.map(x => `${x.ready ? "READY" : "NOT READY"} · ${x.role} · ${x.profile || x.provider} ${x.model} (${x.passed}/${x.total}, ${x.total_ms}ms)`);
-        toast(lines.slice(0, 3).join(" | "));
-      }
+      state.benchHistory = r;
+      render();
+      if (!(r.comparison || []).length) toast("No model benchmark history yet");
     } catch (err) { toast(err.message); }
     finally { benchHist.disabled = false; }
     return;
@@ -1141,22 +1138,32 @@ document.body.addEventListener("click", async (event) => {
   if (modelBench) {
     const out = document.getElementById("model-test-result");
     if (out) out.textContent = "Benchmarking model readiness…";
+    modelBench.disabled = true;
     try {
       const roleEl = document.getElementById("model-bench-role");
+      const suiteEl = document.getElementById("model-bench-suite");
       const timeoutEl = document.getElementById("model-bench-timeout");
-      const body = {role: (roleEl && roleEl.value) || "build"};
+      const body = {
+        role: (roleEl && roleEl.value) || "build",
+        suite: (suiteEl && suiteEl.value) || "all",
+        async: true,
+      };
       const rawTimeout = timeoutEl ? timeoutEl.value.trim() : "";
       if (rawTimeout) body.timeout = rawTimeout;
-      const r = await api("/api/model/bench", {method: "POST", body: JSON.stringify(body)});
-      if (out) {
+      const r = await awaitTask("/api/model/bench", body, "Model benchmark");
+      try { state.benchHistory = await api("/api/model/bench/history"); } catch {}
+      render();
+      const outNow = document.getElementById("model-test-result");
+      if (outNow && r) {
         const verdict = r.ready ? "READY" : "NOT READY";
         const rows = (r.checks || []).map(c =>
           `<div style="margin-top:2px"><strong>${c.passed ? "PASS" : "FAIL"}</strong> · ${esc(c.label || c.id)} (${c.ms} ms) — ${esc(c.detail || "")}</div>`
         ).join("");
-        out.innerHTML = `<div><strong>${verdict}</strong> · ${esc(r.model || r.role)} (${r.passed}/${r.total} passed)</div>${rows}`;
+        outNow.innerHTML = `<div><strong>${verdict}</strong> · ${esc(r.model || r.role)} (${r.passed}/${r.total} passed)</div>${rows}`;
       }
-      toast(r.ready ? "Model is ready for builds" : "Model failed readiness checks");
+      toast(r && r.ready ? "Model is ready for builds" : "Model failed readiness checks");
     } catch (err) { if (out) out.textContent = err.message; toast(err.message); }
+    finally { modelBench.disabled = false; }
     return;
   }
   const modelList = event.target.closest("[data-model-list]");
@@ -1185,6 +1192,10 @@ document.body.addEventListener("click", async (event) => {
       if (ip) ip.value = p.input_price_per_mtok != null ? String(p.input_price_per_mtok) : "";
       const op = form.querySelector('[name="output_price"]');
       if (op) op.value = p.output_price_per_mtok != null ? String(p.output_price_per_mtok) : "";
+      const mt = form.querySelector('[name="max_tokens"]');
+      if (mt) mt.value = p.max_tokens ? String(p.max_tokens) : "";
+      const pc = form.querySelector('[name="prompt_caching"]');
+      if (pc) pc.checked = Boolean(p.prompt_caching);
       form.querySelector('[name="api_key"]').value = "";
       form.querySelector('[name="name"]').focus();
     }
@@ -1225,7 +1236,9 @@ document.body.addEventListener("click", async (event) => {
       const factory = evalReplay.dataset.evalReplay;
       const live = !!(document.getElementById("eval-replay-live") && document.getElementById("eval-replay-live").checked);
       const role = (document.getElementById("eval-replay-role") && document.getElementById("eval-replay-role").value) || "build";
-      const result = await api("/api/eval/replay", {method: "POST", body: JSON.stringify({factory, live, role})});
+      const result = live
+        ? await awaitTask("/api/eval/replay", {factory, live, role, async: true}, "Live pipeline replay")
+        : await api("/api/eval/replay", {method: "POST", body: JSON.stringify({factory, live, role})});
       if (state.evals[factory]) state.evals[factory].pipeline = result;
       toast(`Pipeline evals: ${result.passed}/${result.total} passed`);
       render();
@@ -1762,9 +1775,9 @@ document.body.addEventListener("submit", async (event) => {
     button.disabled = true;
     button.textContent = "Judging…";
     try {
-      const result = await api(form.action, {method: "POST", body: JSON.stringify({
-        factory, case: caseId, version, runs,
-      })});
+      const result = await awaitTask(form.action, {
+        factory, case: caseId, version, runs, async: true,
+      }, "Eval judge");
       toast(result.verdict + ": " + result.reason);
     } catch (err) { toast(err.message); }
     try {
@@ -1831,6 +1844,9 @@ document.body.addEventListener("submit", async (event) => {
       if (data.output_price !== "") body.output_price = Number(data.output_price);
       if (data.call_timeout) body.call_timeout = Number(data.call_timeout);
       if (data.context) body.context = Number(data.context);
+      if (data.max_tokens) body.max_tokens = Number(data.max_tokens);
+      const pcEl = form.querySelector('[name="prompt_caching"]');
+      if (pcEl) body.prompt_caching = Boolean(pcEl.checked);
       await api("/api/model", {method: "POST", body: JSON.stringify(body)});
       toast("Model saved");
     } else if (form.id === "add-model") {
@@ -1841,6 +1857,9 @@ document.body.addEventListener("submit", async (event) => {
       if (data.output_price !== "") body.output_price = Number(data.output_price);
       if (data.call_timeout) body.call_timeout = Number(data.call_timeout);
       if (data.context) body.context = Number(data.context);
+      if (data.max_tokens) body.max_tokens = Number(data.max_tokens);
+      const pcEl = form.querySelector('[name="prompt_caching"]');
+      if (pcEl) body.prompt_caching = Boolean(pcEl.checked);
       await api("/api/model/add", {method: "POST", body: JSON.stringify(body)});
       toast("Profile saved");
     } else if (form.id === "use-actor") {

@@ -208,7 +208,7 @@ def assemble(root: Path, factory: str, project_ref: str, mode: str = "shadow") -
 
 DIGEST_FACTORY = "weekly-contribution-digest"
 MAINTENANCE_FACTORY = "context-maintenance"
-STALE_DAYS = 30
+from ctx.bundle import STALE_DAYS
 
 
 def _contribution_entry(path: Path, meta: dict, body: str, root: Path) -> str:
