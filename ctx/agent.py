@@ -1337,6 +1337,27 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
                             if rel not in fb_files and (code / rel).is_file():
                                 fb_files[rel] = (code / rel).read_text(
                                     encoding="utf-8", errors="replace")
+                        if new_tests and not safety.truthy(repo_meta.get("allow_smoke_only_tests")):
+                            from ctx import test_quality
+                            hollow_hits: list[dict] = []
+                            for rel in new_tests:
+                                hollow_hits.extend(
+                                    test_quality.check_test_file(rel, fb_files.get(rel, "")))
+                            if hollow_hits:
+                                lines = test_quality.format_findings(hollow_hits)
+                                progress_log("hollow-test gate: new test has no meaningful assertions")
+                                no_test += 1
+                                if no_test > repair_rounds:
+                                    raise BuildError(
+                                        "the new test is hollow (no meaningful assertions):\n"
+                                        + lines, reason="gate")
+                                transcript.append(
+                                    "Your new test is hollow and has no meaningful assertions "
+                                    "(an import or tautological assertion can pass fail-before "
+                                    "via ImportError without testing behavior). Add real "
+                                    "behavioral assertions exercising the new code, run check, "
+                                    "and finish again:\n" + lines)
+                                continue
                         if new_tests:
                             progress_log("fail-before gate: running the new test without the change")
                         if new_tests and not _require_fail_before(

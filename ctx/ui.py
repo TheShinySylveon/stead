@@ -57,7 +57,8 @@ MAX_NOTE = 200_000
 EDITABLE = ("project", "task", "document", "meeting")
 REPO_SAFETY_BOOLEANS = (
     "allow_comment", "allow_issue_file", "allow_test_edits", "allow_ci_edits",
-    "allow_protected", "merge_without_required_checks", "merge_without_review",
+    "allow_protected", "allow_smoke_only_tests",
+    "merge_without_required_checks", "merge_without_review",
     "require_independent_reviewer",
 )
 REPO_SAFETY_TEXT = (

@@ -125,7 +125,8 @@ class Phase11BSpecRungLocksAndCliExecutorTest(BuildFixture):
         trivial_cmd = (
             'python -c "from pathlib import Path; '
             "Path('app.py').write_text('VALUE = 1\\nX = 2\\n'); "
-            "Path('tests/test_new.py').write_text('assert True\\n')\""
+            "Path('tests/test_new.py').write_text("
+            "'import app\\ndef test_new():\\n    assert app.VALUE == 1\\ntest_new()\\n')\""
         )
         repo_path = self.root / "context/repos/app.md"
         meta, _body = frontmatter.parse(repo_path.read_text(encoding="utf-8"))
@@ -145,7 +146,8 @@ class Phase11BSpecRungLocksAndCliExecutorTest(BuildFixture):
         good_cmd = (
             'python -c "from pathlib import Path; '
             "Path('app.py').write_text('VALUE = 1\\nNAME = 42\\n'); "
-            "Path('tests/test_name.py').write_text('import app\\nassert app.NAME == 42\\n')\""
+            "Path('tests/test_name.py').write_text("
+            "'import app\\ndef test_name():\\n    assert app.NAME == 42\\ntest_name()\\n')\""
         )
         meta["executor_command"] = good_cmd
         repo_path.write_text(frontmatter.dumps(meta, "# App\n"), encoding="utf-8")

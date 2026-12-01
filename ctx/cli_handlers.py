@@ -600,6 +600,28 @@ def _handle_review(args, root: Path) -> int:
     return 0 if result["verdict"] == "approve" else 1
 
 
+def _handle_test_quality(args, root: Path) -> int:
+    from ctx.test_quality import TestQualityError, format_findings, inspect_target
+    try:
+        result = inspect_target(
+            root,
+            path=getattr(args, "path", "") or "",
+            contribution=getattr(args, "contribution", "") or "",
+        )
+    except TestQualityError as exc:
+        raise SystemExit(str(exc)) from exc
+    if getattr(args, "json", False):
+        print(json.dumps(result, indent=2))
+        return 0 if result["ok"] else 1
+    target = result.get("path") or result.get("contribution") or ""
+    if result["ok"]:
+        print(f"test-quality: ok ({target})")
+        return 0
+    print(f"test-quality: {len(result['findings'])} finding(s) in {target}:")
+    print(format_findings(result["findings"]))
+    return 1
+
+
 def _handle_repair(args, root: Path) -> int:
     from ctx.agent import BuildError
     from ctx.models import ModelError

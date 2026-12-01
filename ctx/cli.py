@@ -764,6 +764,10 @@ def build_parser() -> argparse.ArgumentParser:
                      help="include intent-grouped diff walkthrough (default: on)")
     rev.add_argument("--json", action="store_true",
                      help="emit machine-readable JSON")
+    tq = sub.add_parser("test-quality", help="check a test file or build branch diff for hollow or tautological assertions")
+    tq.add_argument("--path", default="", help="repository-relative or local test file path")
+    tq.add_argument("--contribution", default="", help="contribution id whose build branch diff tests to inspect")
+    tq.add_argument("--json", action="store_true", help="emit machine-readable JSON")
     rn_note = sub.add_parser("review-note", help="manage local pre-PR inline review notes").add_subparsers(dest="sub", required=True)
     rna = rn_note.add_parser("add", help="attach a local review note to a file and line")
     rna.add_argument("--contribution", required=True)
@@ -1366,6 +1370,7 @@ def main(argv: list[str] | None = None) -> int:
         "improve": handlers._handle_improve,
         "spec": handlers._handle_spec,
         "review": handlers._handle_review,
+        "test-quality": handlers._handle_test_quality,
         "review-note": handlers._handle_review_note,
         "address": handlers._handle_address,
         "repair": handlers._handle_repair,

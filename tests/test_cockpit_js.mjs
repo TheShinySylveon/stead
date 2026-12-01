@@ -1559,3 +1559,53 @@ test("74. renderReviewResult renders walkthrough and proof, and contributionDeta
     { contribution: "contribution-org-stead-issue-1", confirm: true, include_proof: true },
   ]);
 });
+
+test("75. repoSafetyFields exposes allow_smoke_only_tests, renderReviewResult shows static_findings, and test-quality button calls /api/test-quality", async () => {
+  const ctx = loadCockpit();
+  ctx.state.snap = makeBaseSnap();
+
+  const safetyHtml = ctx.repoSafetyFields({ id: "r-1", allow_smoke_only_tests: true });
+  assert.match(safetyHtml, /data-field="allow_smoke_only_tests"/);
+  assert.match(safetyHtml, /Allow smoke-only tests/);
+
+  const reviewHtml = ctx.renderReviewResult({
+    verdict: "reject",
+    reason: "static review check rejected the diff",
+    static_findings: [
+      { severity: "hard", rule: "hollow-test", path: "tests/test_new.py", detail: "test_smoke: no meaningful assertions" },
+    ],
+  });
+  assert.match(reviewHtml, /data-review-static-findings/);
+  assert.match(reviewHtml, /hollow-test/);
+  assert.match(reviewHtml, /tests\/test_new\.py/);
+
+  const detailHtml = ctx.contributionDetail({
+    id: "contribution-org-stead-issue-1",
+    body: "# Feature",
+    meta: { kind: "issue", repo: "repo-org-stead" },
+    flow: { stage: "built", stage_label: "Built", act_id: "contribution-org-stead-issue-1", actions: [] },
+  }, "Feature", "contribution-org-stead-issue-1");
+  assert.match(detailHtml, /data-test-quality="contribution-org-stead-issue-1"/);
+
+  const calls = [];
+  const slot = makeMockEl();
+  ctx.api = async (url, opts) => {
+    calls.push([url, JSON.parse(opts.body)]);
+    return {
+      ok: false,
+      findings: [{ rule: "tautological-assert", path: "tests/test_new.py", function: "test_smoke" }],
+    };
+  };
+  const detailEl = makeMockEl({
+    children: { "[data-review-slot]": slot },
+  });
+  const btn = makeMockEl({
+    dataset: { testQuality: "contribution-org-stead-issue-1" },
+    closest: (sel) => (sel === "[data-test-quality]" ? btn : sel === ".contrib-detail" ? detailEl : null),
+  });
+  assert.equal(await ctx.handlePipelineClick({ target: btn }), true);
+  assert.deepEqual(plain(calls[0]), ["/api/test-quality", { contribution: "contribution-org-stead-issue-1" }]);
+  assert.match(slot.innerHTML, /data-test-quality-result/);
+  assert.match(slot.innerHTML, /tautological-assert/);
+});
+

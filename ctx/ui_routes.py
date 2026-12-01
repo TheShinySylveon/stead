@@ -1037,6 +1037,21 @@ def _post_review(ctx: RequestContext) -> dict:
     )
 
 
+def _post_test_quality(ctx: RequestContext) -> dict:
+    ui = _ui()
+    ui.require_local_execution(ctx.root)
+    p = ctx.payload
+    from ctx.test_quality import TestQualityError, inspect_target
+    try:
+        return inspect_target(
+            ctx.root,
+            path=str(p.get("path") or ""),
+            contribution=str(p.get("contribution") or ""),
+        )
+    except TestQualityError as exc:
+        raise ui.UiError(str(exc)) from exc
+
+
 def _require_local_note_access(ui, ctx: RequestContext) -> None:
     if ui.shared_server(ctx.root):
         raise ui.UiError(
@@ -1452,6 +1467,7 @@ POST_ROUTES: dict[str, Callable[[RequestContext], dict]] = {
     "/api/build/lock/remove": _post_build_lock_remove,
     "/api/repair": _post_repair,
     "/api/review": _post_review,
+    "/api/test-quality": _post_test_quality,
     "/api/review/address": _post_review_address,
     "/api/address": _post_review_address,
     "/api/review-note/add": _post_review_note_add,

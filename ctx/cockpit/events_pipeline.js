@@ -784,6 +784,29 @@ async function handlePipelineClick(event) {
     finally { runAcc.disabled = false; }
     return true;
   }
+  const testQualityBtn = event.target.closest("[data-test-quality]");
+  if (testQualityBtn) {
+    try {
+      testQualityBtn.disabled = true;
+      const cid = testQualityBtn.dataset.testQuality;
+      const res = await api("/api/test-quality", {method: "POST", body: JSON.stringify({contribution: cid})});
+      const count = Array.isArray(res && res.findings) ? res.findings.length : 0;
+      const detail = testQualityBtn.closest(".contrib-detail");
+      const msg = res && res.ok
+        ? "Test quality: ok (meaningful assertions)"
+        : `Test quality: ${count} finding(s) — ` + (res.findings || []).map(f => `[${f.rule}] ${f.path}${f.function ? "::" + f.function : ""}`).join(", ");
+      state.results[cid] = {ok: Boolean(res && res.ok), text: msg};
+      if (detail) {
+        const slot = detail.querySelector("[data-review-slot]");
+        if (slot) {
+          slot.innerHTML = `<div class="result-note ${res && res.ok ? "ok" : "bad"}" data-test-quality-result role="status">${esc(msg)}</div>`;
+        }
+      }
+      toast(msg);
+    } catch (err) { toast(err.message); }
+    finally { testQualityBtn.disabled = false; }
+    return true;
+  }
   const reviewBtn = event.target.closest("[data-review]");
   if (reviewBtn) {
     try {

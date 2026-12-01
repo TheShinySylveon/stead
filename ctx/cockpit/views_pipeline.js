@@ -123,6 +123,7 @@ function repoSafetyFields(repo) {
     ${toggle("allow_test_edits", "Allow test edits")}
     ${toggle("allow_ci_edits", "Allow CI edits")}
     ${toggle("allow_protected", "Allow protected-path edits")}
+    ${toggle("allow_smoke_only_tests", "Allow smoke-only tests")}
     ${toggle("merge_without_required_checks", "Allow merge without required checks")}
     ${toggle("merge_without_review", "Allow merge without independent review")}
     ${toggle("require_independent_reviewer", "Require reviewer model distinct from builder")}
@@ -158,6 +159,12 @@ function renderReviewResult(result) {
   const proofChip = result.proof
     ? chip(result.proof.ok ? "Proof verified" : "Proof failed", result.proof.ok ? "done" : "fail")
     : "";
+  const staticFindings = Array.isArray(result.static_findings) ? result.static_findings : [];
+  const staticHtml = staticFindings.length
+    ? `<ul class="address-list" data-review-static-findings>${staticFindings.map(f =>
+        `<li><strong>[${esc(f.severity || "hard")}] ${esc(f.rule || "")}</strong>${f.path ? ` <code>${esc(f.path)}</code>` : ""}${f.detail ? ` — ${esc(f.detail)}` : ""}</li>`
+      ).join("")}</ul>`
+    : "";
   const steps = Array.isArray(result.walkthrough) ? result.walkthrough : [];
   const stepsHtml = steps.length
     ? `<ol class="address-list" data-review-walkthrough>${steps.map(step => {
@@ -172,6 +179,7 @@ function renderReviewResult(result) {
       <span>${chip("review " + result.verdict, ok ? "done" : "fail")}${critMeta}${result.reason ? " · " + esc(result.reason) : ""}</span>
       ${proofChip ? `<span class="chips">${proofChip}</span>` : ""}
     </div>
+    ${staticHtml}
     ${stepsHtml}
   </div>`;
 }
@@ -383,6 +391,8 @@ function contributionDetail(data, title, id) {
     ? `<button type="button" class="quiet" data-review="${esc(actId)}">Review</button><label class="meta" style="display:inline-flex;gap:4px;align-items:center"><input type="checkbox" data-review-independent> Independent</label>` : "";
   const viewDiff = ["built", "published"].includes(stage) && !state.snap.shared_server
     ? `<button type="button" class="quiet" data-build-diff="${esc(actId)}">View diff</button>` : "";
+  const testQuality = ["built", "published"].includes(stage) && !state.snap.shared_server
+    ? `<button type="button" class="quiet" data-test-quality="${esc(actId)}">Test quality</button>` : "";
   const redraft = metaFields.kind === "issue" && stage && !done
     ? `<button type="button" class="quiet" data-action="redraft" data-id="${esc(sourceId)}" data-title="${esc(title)}">Redraft</button>` : "";
   const rejectSpec = metaFields.kind === "issue" && !done && !isViewer()
@@ -462,6 +472,7 @@ function contributionDetail(data, title, id) {
           ${includeProofCtl}
           ${approveAndBuild}
           ${viewDiff}
+          ${testQuality}
           ${review}
           ${redraft}
           ${rejectSpec}

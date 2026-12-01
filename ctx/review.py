@@ -217,6 +217,15 @@ def static_findings(diff: str, repo_meta: dict) -> list[dict]:
             })
 
     _flush_file()
+    if not safety.truthy(repo_meta.get("allow_smoke_only_tests")):
+        from ctx import test_quality
+        for tf in test_quality.check_diff_tests(diff):
+            detail = (
+                f"{tf['function']}: {tf['message']}"
+                if tf.get("function")
+                else tf["message"]
+            )
+            _add_hard(tf["rule"], tf["path"], detail)
     return findings
 
 

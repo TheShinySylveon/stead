@@ -65,7 +65,8 @@ class Phase11ARecoveryAgentTest(BuildFixture):
         _git(self.code, "checkout", "-b", branch)
         (self.code / "app.py").write_text("VALUE = 1\nNAME = 'broken'\n", encoding="utf-8")
         (self.code / "tests/test_name.py").write_text(
-            "import app\nassert getattr(app, 'NAME', None) == 'ok'\n", encoding="utf-8"
+            "import app\n\ndef test_name():\n    assert getattr(app, 'NAME', None) == 'ok'\n\ntest_name()\n",
+            encoding="utf-8",
         )
         _git(self.code, "add", "-A")
         _git(self.code, "commit", "-m", "WIP: failed build")
