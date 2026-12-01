@@ -156,7 +156,7 @@ async function handleSubmit(event) {
     || form.id === "save-object" || form.id === "save-spec"
     || form.id === "add-spec" || form.id === "onboard" || form.id === "welcome"
     || form.id === "add-actor" || form.id === "use-actor" || form.id === "add-account" || form.id === "change-password" || form.id === "set-model" || form.id === "set-factory"
-    || form.id === "add-model"
+    || form.id === "add-model" || form.id === "add-slop-rule"
     || form.id === "new-factory" || form.id === "log-run" || form.id === "import-inbox" || form.dataset.promote
     || form.id === "wiki-request" || form.id === "wiki-search"
     || form.dataset.factory || form.dataset.triage;
@@ -223,6 +223,19 @@ async function handleSubmit(event) {
       if (pcEl) body.prompt_caching = Boolean(pcEl.checked);
       await api("/api/model/add", {method: "POST", body: JSON.stringify(body)});
       toast("Profile saved");
+    } else if (form.id === "add-slop-rule") {
+      const advEl = form.querySelector('[name="advisory"]');
+      const advisory = Boolean(advEl && advEl.checked);
+      await api("/api/slop/rules/add", {method: "POST", body: JSON.stringify({
+        id: data.id,
+        extensions: data.extensions || "*",
+        pattern: data.pattern,
+        message: data.message,
+        hard: !advisory,
+      })});
+      state.slopRules = await api("/api/slop/rules").catch(() => null);
+      toast("Custom anti-slop rule added");
+      form.reset();
     } else if (form.id === "use-actor") {
       await api("/api/actor/use", {method: "POST", body: JSON.stringify({id: data.id})});
       toast("Writing as " + data.id);

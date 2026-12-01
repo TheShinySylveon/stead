@@ -33,7 +33,8 @@ const state = { snap: null, view: "home", q: "", onboardResult: null,
   globalActivity: "", draftAllBusy: false, watchBuildBusy: false,
   uiTheme: "", readerGraph: null,
   mcpClient: "claude-code", mcpPublicOnly: false, mcpAllowWrites: false,
-  mcpConfig: null, mcpCheckResult: null };
+  mcpConfig: null, mcpCheckResult: null,
+  slopRules: null, slopCheckResult: null };
 
 function currentTheme() {
   if (state.uiTheme) return state.uiTheme;

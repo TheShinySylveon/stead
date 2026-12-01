@@ -287,12 +287,24 @@ def publish_stead_dir(root: Path, repo_ref: str, *,
             _safe_write(dest / "history" / "events.jsonl", ev_text, dest)
         extra_exported.append("history/events.jsonl")
 
+    from ctx import slop as slop_mod
+    custom_slop = slop_mod.load_custom_rules(root)
+    if custom_slop:
+        slop_text = json.dumps(custom_slop, indent=2) + "\n"
+        _check_dlp("slop-rules.json", slop_text)
+        if not dry_run:
+            _safe_write(dest / "slop-rules.json", slop_text, dest)
+        extra_exported.append("slop-rules.json")
+
     current_managed = (
         {s["path"] for s in exported_specs}
         | {d["path"] for d in exported_docs}
         | set(extra_exported)
     )
-    _CLEANABLE_EXACT = {"repo.md", "autonomy.toml", "glossary.md", "roadmap.md", "history/events.jsonl"}
+    _CLEANABLE_EXACT = {
+        "repo.md", "autonomy.toml", "glossary.md", "roadmap.md",
+        "history/events.jsonl", "slop-rules.json",
+    }
     if not dry_run:
         for stale_rel in prior_files - current_managed:
             if not stale_rel.startswith(("specs/", "docs/", "decisions/")) and stale_rel not in _CLEANABLE_EXACT:

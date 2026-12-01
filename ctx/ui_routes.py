@@ -294,6 +294,17 @@ def _get_mcp_config(ctx: RequestContext) -> tuple[int, bytes, str]:
     return _json_resp(ui, {"ok": True, **res})
 
 
+def _get_slop_rules(ctx: RequestContext) -> tuple[int, bytes, str]:
+    ui = _ui()
+    from ctx import slop
+
+    try:
+        res = slop.rules_view(ctx.root, repo=ctx.query.get("repo", ""))
+    except ValueError as exc:
+        raise ui.UiError(str(exc)) from exc
+    return _json_resp(ui, res)
+
+
 GET_ROUTES: dict[str, Callable[[RequestContext], tuple[int, bytes, str]]] = {
     "/": _get_index,
     "/favicon.ico": _get_favicon,
@@ -319,6 +330,7 @@ GET_ROUTES: dict[str, Callable[[RequestContext], tuple[int, bytes, str]]] = {
     "/api/account/sessions": _get_account_sessions,
     "/api/audit": _get_audit,
     "/api/mcp/config": _get_mcp_config,
+    "/api/slop/rules": _get_slop_rules,
 }
 
 
@@ -1392,6 +1404,44 @@ def _post_mcp_check(ctx: RequestContext) -> dict:
     )
 
 
+def _post_slop_rules_add(ctx: RequestContext) -> dict:
+    ui = _ui()
+    from ctx import slop
+
+    try:
+        return slop.add_rule_from_payload(ctx.root, ctx.payload)
+    except ValueError as exc:
+        raise ui.UiError(str(exc)) from exc
+
+
+def _post_slop_rules_remove(ctx: RequestContext) -> dict:
+    ui = _ui()
+    from ctx import slop
+
+    try:
+        return slop.remove_rule_by_id(ctx.root, ctx.payload.get("id") or "")
+    except ValueError as exc:
+        raise ui.UiError(str(exc)) from exc
+
+
+def _post_slop_check(ctx: RequestContext) -> dict:
+    ui = _ui()
+    from ctx import slop
+
+    p = ctx.payload
+    try:
+        return slop.check_target(
+            ctx.root,
+            contribution=str(p.get("contribution") or ""),
+            path=str(p.get("path") or ""),
+            text=p.get("text"),
+            rel_path=str(p.get("rel_path") or "snippet.py"),
+            allow_arbitrary_path=False,
+        )
+    except ValueError as exc:
+        raise ui.UiError(str(exc)) from exc
+
+
 POST_ROUTES: dict[str, Callable[[RequestContext], dict]] = {
     "/api/task": _post_task,
     "/api/task/status": _post_task_status,
@@ -1480,6 +1530,9 @@ POST_ROUTES: dict[str, Callable[[RequestContext], dict]] = {
     "/api/hook": _post_hook,
     "/api/schedule": _post_schedule,
     "/api/mcp/check": _post_mcp_check,
+    "/api/slop/rules/add": _post_slop_rules_add,
+    "/api/slop/rules/remove": _post_slop_rules_remove,
+    "/api/slop/check": _post_slop_check,
 }
 
 

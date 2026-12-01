@@ -200,8 +200,8 @@ function renderInbox() {
 }
 function renderImprovements() {
   const items = (state.snap.improvements || []).filter(match);
-  const typeLabel = t => ({ "eval-case": "Eval case", "pipeline-eval": "Pipeline eval", "prompt": "Prompt", "code": "Code" }[t] || t);
-  const typeTone = t => ({ "eval-case": "done", "prompt": "review", "code": "doing" }[t] || "");
+  const typeLabel = t => ({ "eval-case": "Eval case", "pipeline-eval": "Pipeline eval", "prompt": "Prompt", "code": "Code", "slop-rule": "Anti-slop rule" }[t] || t);
+  const typeTone = t => ({ "eval-case": "done", "prompt": "review", "code": "doing", "slop-rule": "review" }[t] || "");
   return `
     <p class="meta">The model proposes a concrete change (an eval case, a prompt, or a code fix). Accept applies the data types directly and files a task for code; reject dismisses; edit rewrites the change before you accept.</p>
     <div class="section-title">Proposed${items.length ? ` (${items.length})` : ""}</div>
@@ -714,6 +714,57 @@ function renderSettings() {
         <button type="button" class="quiet" data-upgrade-apply>Apply factory updates</button>
       </div>
       <div class="meta" id="upgrade-result" style="margin-top:8px"></div>
+    </div>
+    <div class="section-title">Anti-slop rules</div>
+    <div class="panel" style="padding:14px 16px;margin-bottom:16px" id="slop-rules-card">
+      ${(() => {
+        const customRules = (state.slopRules && Array.isArray(state.slopRules.custom))
+          ? state.slopRules.custom
+          : (state.snap.slop_rules || []);
+        const builtinCount = (state.slopRules && Array.isArray(state.slopRules.builtin))
+          ? state.slopRules.builtin.length
+          : 0;
+        const ro = isViewer() ? ' disabled title="Viewer role is read-only"' : "";
+        const ruleRows = customRules.length
+          ? `<div class="list" style="margin:10px 0">${customRules.map(r => `<div class="row">
+              <span><strong>${esc(r.id)}</strong> ${chip(r.hard ? "hard" : "advisory", r.hard ? "blocked" : "review")} ${chip((r.extensions || ["*"]).join(", "))}<br><small><code>${esc(r.pattern)}</code> — ${esc(r.message)}</small></span>
+              <button type="button" class="danger" data-slop-remove="${esc(r.id)}"${ro}>Remove</button>
+            </div>`).join("")}</div>`
+          : `<div class="meta" style="margin:8px 0">No custom rules yet in <code>context/slop-rules.json</code>.</div>`;
+        const chk = state.slopCheckResult;
+        const chkOut = chk ? ((chk.findings || []).length
+          ? `<div class="list" style="margin-top:8px">${chk.findings.map(f => `<div class="row"><span><strong>${esc(f.rule)}</strong> ${chip(f.hard ? "hard" : "advisory", f.hard ? "blocked" : "review")}<br><small>${esc(f.path)} (${f.count}x): ${esc(f.message)}</small></span></div>`).join("")}</div>`
+          : `<div class="meta" style="margin-top:8px">Clean — 0 findings (${esc(chk.mode || "snippet")}).</div>`) : "";
+        return `
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+            <strong>Custom &amp; diff-hunk anti-slop rules</strong>
+            <button type="button" class="quiet" data-slop-load>${builtinCount ? `Built-in: ${builtinCount} · Refresh` : "Load rules"}</button>
+          </div>
+          <p class="meta">Built-in and custom rules run on new files and added diff hunks during builds. Rules in <code>context/slop-rules.json</code> are ReDoS-checked before saving.</p>
+          ${ruleRows}
+          <form class="stack" id="add-slop-rule" style="margin-top:10px">
+            <div class="settings-grid">
+              ${field("Rule ID", `<input type="text" name="id" placeholder="e.g. no-eval" required pattern="[a-z0-9][a-z0-9_-]{1,63}">`)}
+              ${field("Extensions", `<input type="text" name="extensions" value="*" placeholder=".py, .js or *">`)}
+              ${field("Regex pattern", `<input type="text" name="pattern" placeholder="e.g. \\\\beval\\\\s*\\\\(" required maxlength="240">`)}
+              ${field("Message", `<input type="text" name="message" placeholder="Why this pattern is blocked" required maxlength="300">`)}
+            </div>
+            <div class="inline" style="margin:0;align-items:center">
+              <label class="meta" style="display:inline-flex;gap:6px;align-items:center"><input type="checkbox" name="advisory" value="1"> Advisory only</label>
+              <button type="submit" class="primary"${ro}>Add custom rule</button>
+            </div>
+          </form>
+          <div style="margin-top:14px;padding-top:12px;border-top:1px solid var(--border)">
+            <strong>Quick check (snippet or contribution diff)</strong>
+            <div class="inline fields" style="margin-top:8px">
+              ${field("Contribution", `<select id="slop-check-contribution"><option value="">Test snippet below</option>${(state.snap.contributions || []).map(c => `<option value="${esc(c.id)}">${esc(c.title || c.id)}</option>`).join("")}</select>`)}
+              ${field("Filename", `<input type="text" id="slop-check-filename" value="snippet.py" placeholder="snippet.py">`)}
+            </div>
+            <textarea id="slop-check-text" rows="3" placeholder="Paste code snippet to test against active rules..." aria-label="Code snippet to check" style="width:100%;margin-top:6px"></textarea>
+            <div style="margin-top:8px"><button type="button" class="quiet" data-slop-check>Check snippet / contribution</button></div>
+            <div id="slop-check-result">${chkOut}</div>
+          </div>`;
+      })()}
     </div>
     <div class="panel danger-zone" style="padding:14px 16px;margin-bottom:16px">
       <strong>Danger zone</strong>

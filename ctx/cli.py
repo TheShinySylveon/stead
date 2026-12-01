@@ -651,6 +651,26 @@ def build_parser() -> argparse.ArgumentParser:
     imp_edit = improve.add_parser("edit", help="replace the ## Change section of a proposed improvement")
     imp_edit.add_argument("name")
     imp_edit.add_argument("--change", required=True, help="replacement text for ## Change")
+
+    slop_p = sub.add_parser("slop", help="inspect and manage deterministic anti-slop rules").add_subparsers(dest="sub", required=True)
+    slop_chk = slop_p.add_parser("check", help="check a contribution diff or file against built-in + custom rules")
+    slop_chk_tgt = slop_chk.add_mutually_exclusive_group(required=True)
+    slop_chk_tgt.add_argument("--contribution", help="contribution id whose branch diff hunks to check")
+    slop_chk_tgt.add_argument("--path", help="local file path to check")
+    slop_chk.add_argument("--json", action="store_true", help="emit JSON")
+    slop_rules = slop_p.add_parser("rules", help="list built-in and custom anti-slop rules")
+    slop_rules.add_argument("--repo", default="", help="optional repo id to include .stead/slop-rules.json")
+    slop_rules.add_argument("--json", action="store_true", help="emit JSON")
+    slop_add = slop_p.add_parser("add", help="add or update a custom rule in context/slop-rules.json")
+    slop_add.add_argument("--id", required=True, help="rule id (lowercase slug)")
+    slop_add.add_argument("--pattern", required=True, help="regex pattern (<= 240 chars, ReDoS-checked)")
+    slop_add.add_argument("--message", required=True, help="diagnostic message (<= 300 chars)")
+    slop_add.add_argument("--ext", default="*", help="comma-separated extensions e.g. .py,.js (default *)")
+    slop_add.add_argument("--advisory", action="store_true", help="mark rule advisory instead of hard-blocking")
+    slop_add.add_argument("--json", action="store_true", help="emit JSON")
+    slop_rem = slop_p.add_parser("remove", help="remove a custom rule from context/slop-rules.json")
+    slop_rem.add_argument("--id", required=True, help="custom rule id to remove")
+    slop_rem.add_argument("--json", action="store_true", help="emit JSON")
     lk = sub.add_parser("lock", help="inspect or clear the build lock for a contribution's checkout")
     lk.add_argument("--contribution", required=True)
     lk.add_argument("--clear", action="store_true", help="remove a stale lock (or any lock with --force)")
@@ -1364,6 +1384,7 @@ def main(argv: list[str] | None = None) -> int:
         "run": handlers._handle_run,
         "inbox": handlers._handle_inbox,
         "improve": handlers._handle_improve,
+        "slop": handlers._handle_slop,
         "spec": handlers._handle_spec,
         "review": handlers._handle_review,
         "review-note": handlers._handle_review_note,

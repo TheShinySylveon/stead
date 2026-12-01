@@ -675,6 +675,38 @@ async function handleUiClick(event) {
     } catch (err) { toast(err.message); }
     return true;
   }
+  if (event.target.closest("[data-slop-load]")) {
+    try {
+      state.slopRules = await api("/api/slop/rules");
+      render();
+    } catch (err) { toast(err.message); }
+    return true;
+  }
+  const removeSlop = event.target.closest("[data-slop-remove]");
+  if (removeSlop) {
+    try {
+      const id = removeSlop.dataset.slopRemove;
+      await api("/api/slop/rules/remove", {method: "POST", body: JSON.stringify({id})});
+      state.slopRules = await api("/api/slop/rules").catch(() => null);
+      toast("Removed anti-slop rule " + id);
+      await load();
+    } catch (err) { toast(err.message); }
+    return true;
+  }
+  if (event.target.closest("[data-slop-check]")) {
+    const cEl = document.getElementById("slop-check-contribution");
+    const fEl = document.getElementById("slop-check-filename");
+    const tEl = document.getElementById("slop-check-text");
+    const contribution = (cEl && cEl.value) || "";
+    const relPath = (fEl && fEl.value) || "snippet.py";
+    const text = (tEl && tEl.value) || "";
+    try {
+      const body = contribution ? {contribution} : {text, rel_path: relPath};
+      state.slopCheckResult = await api("/api/slop/check", {method: "POST", body: JSON.stringify(body)});
+      render();
+    } catch (err) { toast(err.message); }
+    return true;
+  }
   const nav = event.target.closest("[data-nav]");
   if (nav) {
     if (nav.dataset.settingsJump) state.settingsTab = nav.dataset.settingsJump;

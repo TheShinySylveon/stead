@@ -250,7 +250,7 @@ def _system_prompt(spec: dict, criteria: list[str], tree: str, has_checks: bool,
         '{"action":"write","path":"new.py","content":"full file text"}, '
         '{"action":"delete","path":"old.py"}, {"action":"check"}, '
         '{"action":"propose","kind":"decision|glossary","title":"...","text":"..."}, '
-        '{"action":"propose","kind":"improvement","improvement_type":"eval-case|prompt|code",'
+        '{"action":"propose","kind":"improvement","improvement_type":"eval-case|prompt|code|slop-rule",'
         '"title":"...","rationale":"...","change":"..."}, '
         '{"action":"finish","summary":"..."}.\n'
         'Send exactly ONE action object per reply — never an {"actions":[...]} '

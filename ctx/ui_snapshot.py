@@ -829,8 +829,9 @@ def snapshot(root: Path, port: int | None = None, session_actor: str = "", *,
     meetings = _keep("meeting", _list(root, "meeting"))
     repos = _keep("repo", _list(root, "repo"))
     inbox = [] if allowed_repos is not None else list_inbox(root)
-    from ctx import safety, writeback
+    from ctx import safety, slop, writeback
     improvements = [] if allowed_repos is not None else writeback.list_improvements(root)
+    slop_rules = [] if allowed_repos is not None else slop.load_custom_rules(root)
     runs = _runs(root)
     projects = _keep("project", _list(root, "project"))
     by_project: dict[str, dict[str, int]] = {}
@@ -901,6 +902,7 @@ def snapshot(root: Path, port: int | None = None, session_actor: str = "", *,
         "pipeline": pipeline,
         "inbox": inbox,
         "improvements": improvements,
+        "slop_rules": slop_rules,
         "factories": factories,
         "runs": runs,
         "schedule_health": _schedule_health(root),

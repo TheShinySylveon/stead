@@ -1297,17 +1297,28 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
                             "check and finish again. Do not finish yet.")
                         continue
                 if not ghost and safety.truthy(repo_meta.get("slop_gate", "true")):
-                    # Anti-slop gate: a NEW file the model authored whole must
-                    # not carry a hard finding (bare except, gets(), %-format,
-                    # commented-out code, dead branch). Edited files are judged
-                    # by the repo's own linter via `checks:` instead — only
-                    # what the model created from scratch is in scope here.
+                    # Anti-slop gate: a NEW file must not carry a hard finding;
+                    # modified existing files are checked on their added diff
+                    # hunks only (untouched legacy code is never flagged),
+                    # unless slop_diff_edits is explicitly disabled.
+                    custom_rules = slop.load_custom_rules(root, code)
+                    diff_edits = str(repo_meta.get("slop_diff_edits", "true")).strip().lower() != "false"
                     hard_hits: list[tuple[str, dict]] = []
                     for rel, text in files.items():
-                        if rel.casefold() in base_tracked_cf:
-                            continue  # an edit, not a new file
-                        for h in slop.hard_flags(rel, text):
-                            hard_hits.append((rel, h))
+                        if rel.casefold() not in base_tracked_cf:
+                            for h in slop.hard_flags(rel, text, custom_rules=custom_rules):
+                                hard_hits.append((rel, h))
+                        elif diff_edits:
+                            base_text: str | None = None
+                            try:
+                                base_text = _git(run, code, ["show", f"{commit_base}:{rel}"])
+                            except BuildError:
+                                base_text = None
+                            if base_text is not None:
+                                added = slop.added_blocks_from_diff(base_text, text)
+                                if added:
+                                    for h in slop.hard_flags(rel, added, custom_rules=custom_rules):
+                                        hard_hits.append((rel, h))
                     if hard_hits:
                         slop_hits += 1
                         lines = "\n".join(
@@ -1315,10 +1326,10 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
                             for rel, h in hard_hits)
                         if slop_hits > repair_rounds:
                             raise BuildError(
-                                "the new file has anti-slop findings:\n" + lines,
+                                "the build has anti-slop findings:\n" + lines,
                                 reason="gate")
                         transcript.append(
-                            "Your new file still has anti-slop findings. These "
+                            "Your changes still have anti-slop findings. These "
                             "are deterministic patterns that almost never belong "
                             "in committed code. Fix them (or, if truly intentional, "
                             "say so in your summary and finish again):\n" + lines)
