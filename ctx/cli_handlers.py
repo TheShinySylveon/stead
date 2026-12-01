@@ -564,9 +564,12 @@ def _handle_repair(args, root: Path) -> int:
     from ctx.agent import BuildError
     from ctx.models import ModelError
     from ctx.repair import RepairError, repair_ci
+    raw_retries = getattr(args, "flaky_retries", 1)
+    flaky_retries = max(0, int(1 if raw_retries is None else raw_retries))
     try:
         result = repair_ci(
             root, args.contribution, push=not args.no_push,
+            flaky_retries=flaky_retries,
             progress=lambda line: print(line, file=sys.stderr, flush=True),
         )
     except (RepairError, BuildError, ModelError) as exc:
@@ -575,7 +578,11 @@ def _handle_repair(args, root: Path) -> int:
         print(json.dumps(result, indent=2))
         return 0
     if not result.get("repaired"):
-        print(result.get("message") or "no failing CI checks found")
+        if result.get("flaky_quarantined"):
+            print(f"flaky CI quarantined for {result['contribution']} on {result['branch']}: "
+                  f"{result.get('message') or 'passed on retry without model repair'}")
+        else:
+            print(result.get("message") or "no failing CI checks found")
         return 0
     print(f"repaired {result['contribution']} on {result['branch']} "
           f"(failed checks: {', '.join(result.get('failed_checks') or [])})")

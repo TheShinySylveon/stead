@@ -987,6 +987,8 @@ def build_parser() -> argparse.ArgumentParser:
     rep = sub.add_parser("repair", help="fetch failing CI logs for a PR and run a resumable repair build")
     rep.add_argument("--contribution", required=True)
     rep.add_argument("--no-push", action="store_true", help="commit locally without pushing")
+    rep.add_argument("--flaky-retries", type=int, default=1,
+                     help="local check retries on branch before spending repair tokens (0 disables, default 1)")
     rep.add_argument("--json", action="store_true", help="emit JSON")
     fcomment = fr.add_parser("comment", help="comment on the issue linking the PR. Gated: allow_comment + kind own.")
     fcomment.add_argument("--contribution", required=True)

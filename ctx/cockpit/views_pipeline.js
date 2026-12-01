@@ -192,7 +192,7 @@ function renderRepos() {
       ? `<button type="button" class="quiet" data-approve-and-build="${esc(c.act_id)}" data-title="${esc(c.title)}">Approve &amp; Build</button>`
       : "";
     const repairCiBtn = c.ci === "fail" && !state.snap.shared_server
-      ? `<button type="button" class="quiet" data-repair-ci="${esc(c.act_id)}" data-title="${esc(c.title)}">Repair CI</button>`
+      ? `<span class="inline" style="gap:4px;margin:0"><button type="button" class="quiet" data-repair-ci="${esc(c.act_id)}" data-title="${esc(c.title)}">Repair CI</button><label class="meta" style="display:inline-flex;gap:4px;align-items:center">Flaky retries <input type="number" name="flaky_retries" data-flaky-retries min="0" max="5" placeholder="1" aria-label="Flaky retries" style="width:4.5em"></label></span>`
       : "";
     const r = c.readiness;
     let readinessHtml = "";
@@ -396,6 +396,7 @@ function contributionDetail(data, title, id) {
         ${field("Max USD", `<input type="number" name="max_cost" min="0" step="0.01" placeholder="0" style="width:6em">`)}
         ${field("Wait min", `<input type="number" name="wait_minutes" min="1" max="180" placeholder="30" style="width:5.5em">`)}
         ${field("Repair rounds", `<input type="number" name="repair_rounds" min="0" max="5" placeholder="2" style="width:5.5em">`)}
+        ${field("Flaky retries", `<input type="number" name="flaky_retries" data-flaky-retries min="0" max="5" placeholder="1" style="width:5.5em">`)}
         ${field("Autonomy", `<select name="reach" aria-label="Autonomy (repo limit: ${esc(reachChip(ceiling))})">${reachOptions(state.snap.choices.factory_reach, ceiling)}</select>`)}
       </div>
       <div class="inline" style="margin-top:4px;margin-bottom:0">

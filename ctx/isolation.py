@@ -388,6 +388,12 @@ def adapter_for_isolation(mode: str) -> IsolationAdapter:
     return adapter
 
 
+def adapter_for_repo(repo_meta: dict) -> IsolationAdapter:
+    """Resolve the ``IsolationAdapter`` configured on ``repo_meta``."""
+    mode = str((repo_meta or {}).get("checks_isolation") or "host").strip().lower()
+    return adapter_for_isolation(mode)
+
+
 class LocalEgressProxy:
     """Loopback HTTP CONNECT allowlist proxy for sandboxed CLI executors.
 

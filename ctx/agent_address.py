@@ -9,7 +9,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from ctx import objects, safety
+from ctx import objects, output_compress, safety
 from ctx.autonomy import effective
 
 
@@ -390,7 +390,7 @@ def address_review(root: Path, contribution_ref: str, *, responder=None,
                     transcript.append("checks passed")
                 else:
                     transcript.append("checks failed:\n" + ag._check_summary(output) +
-                                      "\n" + (output[-2000:] or "(no output)"))
+                                      "\n" + (output_compress.compress_check_output(output) or "(no output)"))
                 progress_log("checks " + ("passed" if ok else "FAILED"))
                 continue
             if kind == "finish":
@@ -412,7 +412,7 @@ def address_review(root: Path, contribution_ref: str, *, responder=None,
                     if not ok:
                         transcript.append("final checks failed before finish:\n"
                                           + ag._check_summary(output) + "\n"
-                                          + (output[-2000:] or "(no output)"))
+                                          + (output_compress.compress_check_output(output) or "(no output)"))
                         progress_log("final checks FAILED")
                         continue
                 if ag._git(run, code, ["rev-parse", "HEAD"]).strip() != commit_base:

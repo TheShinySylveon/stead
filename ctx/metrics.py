@@ -16,7 +16,7 @@ from __future__ import annotations
 from datetime import date, datetime
 from pathlib import Path
 
-from ctx import objects
+from ctx import events, objects
 from ctx.writeback import RECORD_TAG, REVIEW_TAG, _record_order
 
 
@@ -131,6 +131,21 @@ def collect(root: Path, repo: str | None = None, since: str | None = None) -> di
         verdict = str(meta.get("verdict") or "").lower()
         if verdict in reviews:
             reviews[verdict] += 1
+    flaky_quarantined = 0
+    for ev in events.read_events(root):
+        if str(ev.get("kind") or "").lower() != "repair_flaky_quarantined":
+            continue
+        if repo and str(ev.get("repo") or "").lower() != repo.lower():
+            continue
+        if since_date is not None:
+            ts_raw = str(ev.get("timestamp") or "")[:10]
+            try:
+                ev_date = _parse_date(ts_raw)
+            except ValueError:
+                continue
+            if ev_date < since_date:
+                continue
+        flaky_quarantined += 1
     total = len(records)
     attempts = total - infra_failures  # an infrastructure failure is not a build attempt
     return {
@@ -149,6 +164,7 @@ def collect(root: Path, repo: str | None = None, since: str | None = None) -> di
         "checks_modes": modes,
         "avg_elapsed_seconds": round(elapsed / total, 1) if total else 0.0,
         "repair_rounds": repairs,
+        "flaky_quarantined": flaky_quarantined,
         "files_touched": files,
         "tests_touched": tests_touched,
         "tests_deleted": tests_deleted,
@@ -169,7 +185,7 @@ def collect(root: Path, repo: str | None = None, since: str | None = None) -> di
 
 
 def render(report: dict) -> str:
-    if not report["builds"]:
+    if not report["builds"] and not report.get("flaky_quarantined"):
         return ("No build records yet. Approve a spec and run `stead build`; "
                 "each build, success or failure, writes a build-record document.")
     out = report["outcomes"]
@@ -192,6 +208,11 @@ def render(report: dict) -> str:
         f"none {report['checks_modes'].get('none', 0)}",
         f"avg build time: {report['avg_elapsed_seconds']}s",
         f"repair rounds: {report['repair_rounds']}",
+        *(
+            [f"flaky quarantined: {report['flaky_quarantined']}"]
+            if report.get("flaky_quarantined")
+            else []
+        ),
         f"files touched: {report['files_touched']}  "
         f"tests touched: {report['tests_touched']}  "
         f"tests deleted: {report['tests_deleted']}",

@@ -1190,3 +1190,59 @@ test("64. repoSafetyFields renders worktree_setup and checks_cache_volumes", () 
   assert.match(html, /data-field="checks_cache_volumes"/);
   assert.match(html, /value="stead-uv:\/root\/\.cache\/uv, stead-npm:\/root\/\.npm"/);
 });
+
+test("65. repair CI controls expose flaky_retries and forward it to /api/repair", async () => {
+  const ctx = loadCockpit();
+  ctx.state.snap = makeBaseSnap({
+    pipeline: [{
+      act_id: "c-fail", id: "c-fail", title: "Fix CI", kind: "pr", number: 9,
+      repo: "repo-org-stead", ci: "fail", review: "none", stage: "published",
+      updated: "2026-12-01", actions: [],
+    }],
+  });
+  const reposHtml = ctx.renderRepos();
+  assert.match(reposHtml, /data-repair-ci="c-fail"/);
+  assert.match(reposHtml, /data-flaky-retries/);
+
+  const detailHtml = ctx.contributionDetail({
+    id: "c-fail", body: "# Fix CI", meta: { kind: "pr", repo: "repo-org-stead" },
+    flow: { stage: "published", act_id: "c-fail", actions: [] },
+  }, "Fix CI", "c-fail");
+  assert.match(detailHtml, /name="flaky_retries"/);
+
+  const calls = [];
+  const toasts = [];
+  ctx.confirmDialog = async () => true;
+  ctx.toast = (m) => toasts.push(m);
+  ctx.load = async () => {};
+  ctx.awaitTask = async (url, payload) => {
+    calls.push([url, payload]);
+    return { ok: true, repaired: false, flaky_quarantined: true };
+  };
+  const detail = makeMockEl({
+    children: {
+      "[data-no-push]": makeMockEl({ checked: true }),
+      "[data-flaky-retries], [name='flaky_retries']": makeMockEl({ value: "2" }),
+    },
+  });
+  const repBtn = makeMockEl({
+    dataset: { repairCi: "c-fail" },
+    closest: (sel) => (sel === "[data-repair-ci]" ? repBtn : sel === ".contrib-detail" ? detail : null),
+  });
+  assert.equal(await ctx.handlePipelineClick({ target: repBtn }), true);
+  assert.deepEqual(plain(calls[0]), ["/api/repair", { contribution: "c-fail", no_push: true, flaky_retries: 2 }]);
+  assert.ok(toasts.some(t => /quarantined as flaky/i.test(t)));
+});
+
+test("66. loadMetrics renders flaky quarantined count when present", async () => {
+  const ctx = loadCockpit();
+  const out = makeMockEl();
+  const origGet = ctx.document.getElementById;
+  ctx.document.getElementById = (id) => (id === "metrics-result" ? out : origGet(id));
+  ctx.api = async () => ({
+    builds: 3, outcomes: { merged: 2 }, correct: 2, incorrect: 0,
+    failure_rate: 0, flaky_quarantined: 2, recent: [],
+  });
+  await ctx.loadMetrics();
+  assert.match(out.innerHTML, /2 flaky quarantined/);
+});

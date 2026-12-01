@@ -430,6 +430,11 @@ async function handlePipelineClick(event) {
     const cid = repairBtn.dataset.repairCi;
     const detail = repairBtn.closest(".contrib-detail") || (slotFor(cid) && slotFor(cid).querySelector(".contrib-detail"));
     const noPush = Boolean(detail && detail.querySelector("[data-no-push]") && detail.querySelector("[data-no-push]").checked);
+    const cardFlaky = repairBtn.parentElement && repairBtn.parentElement.querySelector("[data-flaky-retries], [name='flaky_retries']");
+    const detailFlaky = detail && detail.querySelector("[data-flaky-retries], [name='flaky_retries']");
+    const rawFlaky = (cardFlaky && cardFlaky.value !== undefined && cardFlaky.value !== "")
+      ? cardFlaky.value
+      : (detailFlaky && detailFlaky.value !== undefined && detailFlaky.value !== "" ? detailFlaky.value : "");
     if (!(await confirmDialog({
       title: "Repair failing CI?",
       message: noPush
@@ -440,8 +445,9 @@ async function handlePipelineClick(event) {
     try {
       repairBtn.disabled = true;
       const payload = noPush ? {contribution: cid, no_push: true} : {contribution: cid, push: true, confirm: true};
-      await awaitTask("/api/repair", payload, "CI repair");
-      toast("CI repair finished");
+      if (rawFlaky !== "") payload.flaky_retries = Math.max(0, Number(rawFlaky));
+      const repRes = await awaitTask("/api/repair", payload, "CI repair");
+      toast(repRes && repRes.flaky_quarantined ? "CI failure quarantined as flaky (no model repair needed)" : "CI repair finished");
       await load();
     } catch (err) { toast(err.message); }
     finally { repairBtn.disabled = false; }
