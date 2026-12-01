@@ -400,6 +400,70 @@ def build_parser() -> argparse.ArgumentParser:
     ts.add_argument("id")
     ts.add_argument("--status", required=True, choices=TASK_STATUSES)
 
+    proj_p = sub.add_parser("project", help="manage projects").add_subparsers(dest="sub", required=True)
+    pa = proj_p.add_parser("add", help="create a project")
+    pa.add_argument("--title", required=True)
+    pa.add_argument("--status", default="active", choices=("active", "paused", "done"))
+    pa.add_argument("--body", default="")
+    ps = proj_p.add_parser("set", help="update project status")
+    ps.add_argument("id")
+    ps.add_argument("--status", required=True, choices=("active", "paused", "done"))
+    pl_p = proj_p.add_parser("list", help="list projects")
+    pl_p.add_argument("--status", choices=("active", "paused", "done"))
+    pl_p.add_argument("--json", action="store_true", help="emit JSON")
+
+    doc_p = sub.add_parser("document", help="manage documents").add_subparsers(dest="sub", required=True)
+    da = doc_p.add_parser("add", help="create a document")
+    da.add_argument("--title", required=True)
+    da.add_argument("--project", default="")
+    da.add_argument("--repo", default="")
+    da.add_argument("--visibility", default="", choices=("", "private", "public"))
+    da.add_argument("--tags", default="", help="comma-separated tags")
+    da.add_argument("--body", default="")
+    dl = doc_p.add_parser("list", help="list documents")
+    dl.add_argument("--project", default="")
+    dl.add_argument("--repo", default="")
+    dl.add_argument("--json", action="store_true", help="emit JSON")
+
+    mtg_p = sub.add_parser("meeting", help="manage meetings").add_subparsers(dest="sub", required=True)
+    ma_p = mtg_p.add_parser("add", help="create a meeting note")
+    ma_p.add_argument("--title", required=True)
+    ma_p.add_argument("--project", default="")
+    ma_p.add_argument("--date", default="", help="meeting date (YYYY-MM-DD)")
+    ma_p.add_argument("--body", default="")
+    ml_p = mtg_p.add_parser("list", help="list meetings")
+    ml_p.add_argument("--project", default="")
+    ml_p.add_argument("--json", action="store_true", help="emit JSON")
+
+    sh_p = sub.add_parser("show", help="inspect any context object's metadata and body")
+    sh_p.add_argument("type", choices=("project", "task", "document", "meeting", "repo", "actor", "contribution"))
+    sh_p.add_argument("id")
+    sh_p.add_argument("--json", action="store_true", help="emit JSON")
+
+    rn_p = sub.add_parser("rename", help="rename a project, task, document, or meeting")
+    rn_p.add_argument("type", choices=("project", "task", "document", "meeting"))
+    rn_p.add_argument("id")
+    rn_p.add_argument("--title", required=True)
+
+    wk_p = sub.add_parser("wiki", help="inspect or organize a repo wiki space").add_subparsers(dest="sub", required=True)
+    wks = wk_p.add_parser("show", help="show a repo wiki home or page")
+    wks.add_argument("--repo", required=True)
+    wks.add_argument("--page", default="", help="optional page slug (e.g. overview, specs, decisions/id)")
+    wks.add_argument("--json", action="store_true", help="emit JSON")
+    wkp = wk_p.add_parser("pin", help="pin or unpin a wiki page")
+    wkp.add_argument("--repo", required=True)
+    wkp.add_argument("--page", required=True)
+    wkp.add_argument("--unpin", action="store_true")
+    wkm = wk_p.add_parser("move", help="reorder a wiki page among its siblings")
+    wkm.add_argument("--repo", required=True)
+    wkm.add_argument("--page", required=True)
+    wkm.add_argument("--direction", required=True, choices=("up", "down"))
+    wkr = wk_p.add_parser("request", help="file a wiki change request document")
+    wkr.add_argument("--repo", required=True)
+    wkr.add_argument("--text", required=True)
+    wkr.add_argument("--title", default="")
+    wkr.add_argument("--page", default="")
+
     repo = sub.add_parser("repo", help="manage repos (own projects + OSS)").add_subparsers(dest="sub", required=True)
     ra = repo.add_parser("add", help="add a repo (writes markdown + index)")
     ra.add_argument("--title", required=True)
@@ -808,6 +872,9 @@ def build_parser() -> argparse.ArgumentParser:
     rt.add_argument("--json", action="store_true", help="emit JSON")
     rc = run.add_parser("cancel", help="mark a persisted background task as cancelled")
     rc.add_argument("--id", required=True, help="background task id")
+    rsh = run.add_parser("show", help="inspect one factory run record, prompt, bundle, and draft")
+    rsh.add_argument("id", help="run id")
+    rsh.add_argument("--json", action="store_true", help="emit JSON")
     pr = sub.add_parser("prompt", help="versioned prompts").add_subparsers(dest="sub", required=True)
     pl = pr.add_parser("list", help="list prompt versions")
     pl.add_argument("--factory", required=True)
@@ -1129,6 +1196,12 @@ def main(argv: list[str] | None = None) -> int:
         "hook": handlers._handle_hook,
         "welcome": handlers._handle_welcome,
         "onboard": handlers._handle_onboard,
+        "project": handlers._handle_project,
+        "document": handlers._handle_document,
+        "meeting": handlers._handle_meeting,
+        "show": handlers._handle_show,
+        "rename": handlers._handle_rename,
+        "wiki": handlers._handle_wiki,
     }
     handler = dispatch_table.get(args.command)
     if handler is not None:

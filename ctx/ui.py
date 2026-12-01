@@ -249,10 +249,35 @@ def create_object(root: Path, payload: dict) -> dict:
         meta["status"] = status
     if project_id:
         meta["project"] = project_id
+    if otype == "document":
+        raw_repo = (payload.get("repo") or "").strip()
+        if raw_repo:
+            found_r = objects.find(root, "repo", raw_repo)
+            if found_r is None:
+                raise UiError(f"repo not found: {raw_repo}")
+            meta["repo"] = found_r[1]["id"]
+        vis = (payload.get("visibility") or "").strip().lower()
+        if vis:
+            if vis not in ("private", "public"):
+                raise UiError(f"invalid visibility {vis!r}")
+            meta["visibility"] = vis
+        raw_tags = payload.get("tags")
+        if isinstance(raw_tags, str):
+            tags = [t.strip() for t in raw_tags.split(",") if t.strip()]
+        elif isinstance(raw_tags, list):
+            tags = [str(t).strip() for t in raw_tags if str(t).strip()]
+        else:
+            tags = []
+        if tags:
+            meta["tags"] = tags
+    if otype == "meeting":
+        raw_date = (payload.get("date") or "").strip()
+        if raw_date:
+            meta["date"] = raw_date
     from ctx.actors import stamp
     stamp(root, meta)
     objects.write_object(root, otype, path, meta, _note_body(title, payload.get("body") or ""))
-    return {"ok": True, "id": object_id, "type": otype}
+    return {"ok": True, "id": object_id, "type": otype, "path": _rel(root, path)}
 
 
 def save_body(root: Path, otype: str, ref: str, body: str) -> dict:
@@ -1398,7 +1423,12 @@ def dispatch(root: Path, method: str, path: str, query: dict,
                 return 404, _json({"error": "task not found"}), "application/json; charset=utf-8"
             return 200, _json(task), "application/json; charset=utf-8"
         if method == "GET" and path == "/api/tasks/export":
-            rows = task_query.task_list_rows(root)
+            rows = task_query.task_list_rows(
+                root,
+                project=query.get("project") or None,
+                status=query.get("status") or None,
+                sort=query.get("sort", "").lower() in ("1", "true", "yes"),
+            )
             return 200, _json(rows), "application/json; charset=utf-8"
         if method == "GET" and path == "/api/metrics":
             return 200, _json(metrics_report(root, query.get("repo", ""), query.get("since", ""))), \
@@ -1516,6 +1546,7 @@ def dispatch(root: Path, method: str, path: str, query: dict,
                     "on a shared server, onboarding a local checkout is read-only. "
                     "Run `stead onboard` on the machine that runs builds.")
             from ctx.onboard import OnboardError, onboard
+            run_specify = (not bool(payload.get("no_specify"))) if "no_specify" in payload else (payload.get("run_specify", True) is not False)
             try:
                 result = onboard(
                     root, payload.get("title") or "",
@@ -1524,7 +1555,7 @@ def dispatch(root: Path, method: str, path: str, query: dict,
                     code_path=payload.get("path"),
                     method=payload.get("method") or "spec-kit",
                     integration=payload.get("integration") or "claude",
-                    run_specify_init=payload.get("run_specify", True) is not False,
+                    run_specify_init=run_specify,
                 )
             except OnboardError as exc:
                 raise UiError(str(exc)) from exc
@@ -1898,7 +1929,7 @@ def dispatch(root: Path, method: str, path: str, query: dict,
             }
         elif path == "/api/repair":
             require_local_execution(root)
-            push = bool(payload.get("push", True))
+            push = (not bool(payload.get("no_push"))) if "no_push" in payload else bool(payload.get("push", True))
             if push:
                 _require_confirm(payload, "CI repair push")
                 _refuse_shared_remote(root)
