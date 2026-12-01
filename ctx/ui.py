@@ -64,6 +64,7 @@ REPO_SAFETY_BOOLEANS = (
 REPO_SAFETY_TEXT = (
     "checks", "worktree_setup", "checks_isolation", "checks_image", "checks_runtime",
     "trust_checks", "forge", "executor", "executor_command",
+    "tracker", "tracker_url", "tracker_project",
 )
 REPO_SAFETY_NUMBERS = ("max_diff_lines",)
 REPO_SAFETY_FIELDS = (*REPO_SAFETY_BOOLEANS, *REPO_SAFETY_TEXT, *REPO_SAFETY_NUMBERS, "protected_paths", "checks_cache_volumes")
@@ -623,6 +624,25 @@ def set_repo(root: Path, repo_id: str, payload: dict) -> dict:
                     raise UiError(f"invalid forge {val!r} (expected one of {', '.join(FORGES)})")
             if text_field == "trust_checks" and val and val != "host":
                 raise UiError("trust_checks must be 'host' or empty")
+            if text_field == "tracker" and val:
+                from ctx.tracker import TRACKER_KINDS
+                val = val.lower()
+                if val not in TRACKER_KINDS:
+                    raise UiError(f"invalid tracker {val!r} (expected linear, jira, or none)")
+                if val == "none":
+                    val = ""
+            if text_field == "tracker_url" and val:
+                from ctx.tracker import TrackerError, validate_tracker_url
+                try:
+                    val = validate_tracker_url(val)
+                except TrackerError as exc:
+                    raise UiError(str(exc)) from exc
+            if text_field == "tracker_project" and val:
+                from ctx.tracker import TrackerError, validate_tracker_project
+                try:
+                    val = validate_tracker_project(val)
+                except TrackerError as exc:
+                    raise UiError(str(exc)) from exc
             if val:
                 meta[text_field] = val
             else:
@@ -771,6 +791,16 @@ def sync_github(root: Path, offline: bool = False, *, repos: list[str] | None = 
           digest=digest, repos=repos or None, all_repos=all_repos,
           remember=remember, **extra)
     return {"ok": True, "offline": bool(offline), "inbound_prs": bool(inbound_prs)}
+
+
+def sync_tracker(root: Path, repo: str = "", limit: int = 50) -> dict:
+    """Read-only Linear/Jira issue sync for configured repos."""
+    require_local_execution(root)
+    from ctx.tracker import TrackerError, sync_tracker as run_sync_tracker
+    try:
+        return run_sync_tracker(root, repo_ref=(repo or "").strip() or None, limit=int(limit or 50))
+    except TrackerError as exc:
+        raise UiError(str(exc)) from exc
 
 
 def log_run(root: Path, factory_name: str, task_ref: str, prompt_version: str,

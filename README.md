@@ -32,18 +32,20 @@ Install from a GitHub Release wheel (`pipx` / `uv tool` / `pip` — shipped fact
 ## What you get
 
 - **One connected graph.** Projects, tasks, documents, meetings, and repos linked
-  by relations in flat-YAML-frontmatter markdown. Git is the audit trail.
+  by relations in flat-YAML-frontmatter markdown, plus external peer `.stead/`
+  mounts (`stead context mount` + `--global` search/timeline). Git is the audit trail.
 - **Two readers & FTS5 retrieval.** Agents get character-budgeted, provenance-tagged
-  bundles (`stead context bundle`) and BM25-ranked FTS5 search (`stead context search`);
+  bundles (`stead context bundle`), BM25-ranked FTS5 search (`stead context search`),
+  and a built-in stdlib MCP server (`stead mcp config` / `check`);
   people get a Confluence-style wiki with `#wiki/<repo>/<page>` URLs. No second store to drift.
-- **One autonomy dial per repo, any forge.** Choose `observe / spec / build / deliver`
+- **One autonomy dial per repo, any forge or tracker.** Choose `observe / spec / build / deliver`
   per repo. Legacy values still work; `ghost` and `draft-pr` retain their distinct
   limits. Deliver requires an explicit per-repo setting and never bypasses branch
-  protection. Forge adapters support GitHub (`gh`), GitLab (`glab`), and air-gapped
-  `local` Git checkouts.
+  protection. Forge adapters support GitHub (`gh`), GitLab (`glab`), Forgejo (`tea`), and air-gapped
+  `local` Git checkouts; read-only tracker adapters sync Linear and Jira (`stead sync tracker`).
 - **Factories that execute.** Four pipelines — contribution digest, project
   status, feature-builder, context maintenance — plan, assemble, and (with a
-  model) edit code, run checks (host, Docker, or gVisor `vm`), repair failing CI
+  model) edit code (with `worktree_setup`, `--profile micro`, live `stead steer`, and `spec split` DAGs), run checks (host, Docker, or gVisor `vm`), repair failing CI
   (`stead repair`), and deliver under the repo's ceiling, with parallel worktree
   builds (`factory watch --workers N`).
 - **Write-back & event history.** Builds that reach the model write a versioned

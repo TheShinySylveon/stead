@@ -379,6 +379,21 @@ async function handlePipelineClick(event) {
     }
     return true;
   }
+  const syncTrackerBtn = event.target.closest("[data-sync-tracker]");
+  if (syncTrackerBtn) {
+    try {
+      syncTrackerBtn.disabled = true;
+      const body = state.pipelineRepo ? {repo: state.pipelineRepo} : {};
+      const res = await api("/api/sync/tracker", {method: "POST", body: JSON.stringify(body)});
+      toast(`Tracker sync: ${res.fetched || 0} fetched (${res.new || 0} new, ${res.updated || 0} updated)`);
+      await load();
+    } catch (err) {
+      toast(err.message);
+    } finally {
+      syncTrackerBtn.disabled = false;
+    }
+    return true;
+  }
   const approveSpec = event.target.closest("[data-approve-spec]");
   if (approveSpec) {
     if (!(await confirmDialog({

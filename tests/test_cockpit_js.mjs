@@ -1918,3 +1918,70 @@ test("79. Phase 22A: #new-factory template & repo input, #sync-inbound-prs, and 
   assert.match(readerHtml, /Clean fix/);
   assert.match(readerHtml, /ci-workflow:\.github\/workflows\/ci\.yml/);
 });
+
+test("80. Phase 22B: data-sync-tracker, tracker safety fields, and External .stead/ Mounts controls", async () => {
+  const ctx = loadCockpit();
+  ctx.state.snap = makeBaseSnap({
+    repos: [
+      {
+        id: "repo-org-stead",
+        title: "Stead",
+        kind: "own",
+        status: "active",
+        factory_reach: "build",
+        tracker: "linear",
+        tracker_url: "",
+        tracker_project: "ENG",
+      },
+    ],
+    mounts: [
+      { repo: "repo-peer-app", repo_id: "repo-peer-app", path: "/tmp/peer/.stead", auto: false, exists: true },
+    ],
+  });
+
+  // 1. Pipeline & Repos renders Sync Tracker button and tracker safety fields
+  const pipelineHtml = ctx.renderRepos();
+  assert.match(pipelineHtml, /data-sync-tracker/);
+  const safetyHtml = ctx.repoSafetyFields(ctx.state.snap.repos[0]);
+  assert.match(safetyHtml, /data-field="tracker"/);
+  assert.match(safetyHtml, /data-field="tracker_url"/);
+  assert.match(safetyHtml, /data-field="tracker_project"/);
+
+  // 2. Clicking data-sync-tracker posts to /api/sync/tracker
+  const calls = [];
+  ctx.api = async (url, opts) => {
+    calls.push([url, opts && opts.body ? JSON.parse(opts.body) : null]);
+    return { ok: true, fetched: 2, new: 1, updated: 1 };
+  };
+  ctx.load = async () => {};
+  const syncTrackerBtn = makeMockEl({
+    closest: (sel) => (sel === "[data-sync-tracker]" ? syncTrackerBtn : null),
+  });
+  assert.equal(await ctx.handlePipelineClick({ target: syncTrackerBtn }), true);
+  assert.deepEqual(plain(calls[0]), ["/api/sync/tracker", {}]);
+
+  // 3. Settings -> Maintenance renders External .stead/ Mounts card & unmount posts to /api/context/unmount
+  ctx.state.settingsTab = "maintenance";
+  const settingsHtml = ctx.renderSettings();
+  assert.match(settingsHtml, /External .*\.stead\/.* Mounts/);
+  assert.match(settingsHtml, /repo-peer-app/);
+  assert.match(settingsHtml, /data-mount-remove="repo-peer-app"/);
+  assert.match(settingsHtml, /id="add-mount"/);
+
+  const uiCalls = [];
+  ctx.api = async (url, opts) => {
+    uiCalls.push([url, opts && opts.body ? JSON.parse(opts.body) : null]);
+    if (url === "/api/context/mounts") return { ok: true, mounts: [] };
+    return { ok: true, removed: true };
+  };
+  const unmountBtn = makeMockEl({
+    dataset: { mountRemove: "repo-peer-app" },
+    closest: (sel) => (sel === "[data-mount-remove]" ? unmountBtn : null),
+  });
+  assert.equal(await ctx.handleUiClick({ target: unmountBtn }), true);
+  assert.deepEqual(plain(uiCalls[0]), ["/api/context/unmount", { repo: "repo-peer-app" }]);
+
+  // 4. Home timeline & Wiki search render Global (.stead/ mounts) checkbox
+  const homeHtml = ctx.renderHome();
+  assert.match(homeHtml, /id="timeline-global"/);
+});

@@ -249,9 +249,13 @@ def _handle_context(args, root: Path) -> int:
     if args.sub == "search":
         from ctx import graph, search
         repos_arg = getattr(args, "repos", "") or ""
+        global_mounts = bool(getattr(args, "global_mounts", False))
         try:
-            if repos_arg:
-                results = graph.federated_search(root, args.query, repos=repos_arg)
+            if repos_arg or global_mounts:
+                target_repos = repos_arg or (args.repo or "")
+                results = graph.federated_search(
+                    root, args.query, repos=target_repos or None, include_mounts=global_mounts,
+                )
             else:
                 results = search.search(root, args.query, repo=args.repo)
         except ValueError as exc:
@@ -277,9 +281,12 @@ def _handle_context(args, root: Path) -> int:
         from ctx import graph
         from ctx.stead_publish import timeline as build_timeline
         repos_arg = getattr(args, "repos", "") or ""
-        if repos_arg:
+        global_mounts = bool(getattr(args, "global_mounts", False))
+        if repos_arg or global_mounts:
+            target_repos = repos_arg or (args.repo or "")
             entries = graph.federated_timeline(
-                root, since=args.since, repos=repos_arg, kind=args.kind, limit=args.limit,
+                root, since=args.since, repos=target_repos or None, kind=args.kind,
+                limit=args.limit, include_mounts=global_mounts,
             )
         else:
             entries = build_timeline(root, since=args.since, repo=args.repo,
@@ -292,6 +299,43 @@ def _handle_context(args, root: Path) -> int:
                 print(f"{item['when'][:10]:10s}  {item['type']:12s}  {item['title']}{status}  ({item['id']})")
             if not entries:
                 print("(no timeline entries)")
+        return 0
+    if args.sub == "mount":
+        from ctx.federation import FederationError, mount_stead
+        try:
+            res = mount_stead(root, args.repo, args.path)
+        except FederationError as exc:
+            raise SystemExit(str(exc)) from exc
+        if args.json:
+            print(json.dumps(res, indent=2))
+        else:
+            print(f"mounted {res['repo']} -> {res['path']}")
+        return 0
+    if args.sub == "unmount":
+        from ctx.federation import FederationError, unmount_stead
+        try:
+            removed = unmount_stead(root, args.repo)
+        except FederationError as exc:
+            raise SystemExit(str(exc)) from exc
+        if args.json:
+            print(json.dumps({"ok": True, "removed": removed, "repo": args.repo}, indent=2))
+        elif removed:
+            print(f"unmounted {args.repo}")
+        else:
+            print(f"mount not found: {args.repo}")
+        return 0
+    if args.sub == "mounts":
+        from ctx.federation import list_mounts
+        mounts = list_mounts(root)
+        if args.json:
+            print(json.dumps(mounts, indent=2))
+        else:
+            for m in mounts:
+                kind_lbl = "auto" if m.get("auto") else "mounted"
+                state_lbl = "" if m.get("exists") else " (missing)"
+                print(f"{m['repo']:24s}  {kind_lbl:7s}  {m['path']}{state_lbl}")
+            if not mounts:
+                print("(no .stead/ mounts)")
         return 0
     if args.sub == "graph":
         from ctx import graph
@@ -1476,6 +1520,26 @@ def _handle_sync_context(args, root: Path) -> int:
     else:
         parts.append("no remote tracking branch")
     print("context sync: " + ", ".join(parts))
+    return 0
+
+
+def _handle_sync_tracker(args, root: Path) -> int:
+    from ctx.tracker import TrackerError, sync_tracker
+    try:
+        res = sync_tracker(
+            root,
+            repo_ref=(getattr(args, "repo", "") or "").strip() or None,
+            limit=int(getattr(args, "limit", 50) or 50),
+        )
+    except TrackerError as exc:
+        raise SystemExit(str(exc)) from exc
+    if getattr(args, "json", False):
+        print(json.dumps(res, indent=2))
+    else:
+        print(
+            f"tracker sync: {res['fetched']} fetched "
+            f"({res['new']} new, {res['updated']} updated) across {len(res['repos'])} repo(s)"
+        )
     return 0
 
 

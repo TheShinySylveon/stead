@@ -612,6 +612,8 @@ def build_parser() -> argparse.ArgumentParser:
     cs.add_argument("query", help="text to find in titles or bodies")
     cs.add_argument("--repo", help="only this repo id and objects that reference it")
     cs.add_argument("--repos", default="", help="comma-separated repo ids/slugs for federated multi-repo search")
+    cs.add_argument("--global", dest="global_mounts", action="store_true",
+                    help="include mounted external .stead/ directories in search")
     cs.add_argument("--json", action="store_true", help="machine-readable list")
     cpub = ctx.add_parser("publish", help="export a repo's opted-in public context to .stead/")
     cpub.add_argument("--repo", required=True, help="repo id or slug")
@@ -625,6 +627,8 @@ def build_parser() -> argparse.ArgumentParser:
     ctim.add_argument("--repos", default="", help="comma-separated repo ids/slugs for federated multi-repo timeline")
     ctim.add_argument("--kind", default="", help="filter by type (project, task, document, meeting, repo, contribution, run, event)")
     ctim.add_argument("--limit", type=int, default=50, help="max entries (default 50)")
+    ctim.add_argument("--global", dest="global_mounts", action="store_true",
+                      help="include mounted external .stead/ directories in timeline")
     ctim.add_argument("--json", action="store_true", help="machine-readable list")
     cgr = ctx.add_parser("graph", help="traverse incoming and outgoing cross-repo relations from one object")
     cgr.add_argument("id", help="starting object id or slug")
@@ -644,6 +648,15 @@ def build_parser() -> argparse.ArgumentParser:
     chyd = ctx.add_parser("hydrate", help="offline import of .stead/ specs, docs, and decisions into context/")
     chyd.add_argument("--repo", default="", help="optional repo id or slug (defaults to all repos)")
     chyd.add_argument("--json", action="store_true", help="emit JSON")
+    cmnt = ctx.add_parser("mount", help="mount an external peer .stead/ directory in context/mounts.json")
+    cmnt.add_argument("--repo", required=True, help="peer repo id (e.g. repo-peer-app)")
+    cmnt.add_argument("--path", required=True, help="checkout root or .stead/ directory path")
+    cmnt.add_argument("--json", action="store_true", help="emit JSON")
+    cumnt = ctx.add_parser("unmount", help="remove an external peer .stead/ mount from context/mounts.json")
+    cumnt.add_argument("--repo", required=True, help="peer repo id")
+    cumnt.add_argument("--json", action="store_true", help="emit JSON")
+    cmnts = ctx.add_parser("mounts", help="list mounted and auto-discovered .stead/ directories")
+    cmnts.add_argument("--json", action="store_true", help="emit JSON")
 
     account = sub.add_parser("account", help="shared-server sign-in. Not a login on this computer.").add_subparsers(dest="sub", required=True)
     ac = account.add_parser("add", help="add a person. Prints a password once.")
@@ -960,6 +973,10 @@ def build_parser() -> argparse.ArgumentParser:
                     help="custom commit message (default: stead: sync context (YYYY-MM-DD))")
     sc.add_argument("--json", action="store_true",
                     help="emit machine-readable JSON")
+    st = sy.add_parser("tracker", help="cache open issues from configured Linear/Jira trackers (READ-ONLY)")
+    st.add_argument("--repo", default="", help="only this repo id or slug")
+    st.add_argument("--limit", type=int, default=50, help="max open issues per repo (default 50)")
+    st.add_argument("--json", action="store_true", help="emit machine-readable JSON")
 
     model = sub.add_parser("model", help="the rented model factories may draft with").add_subparsers(dest="sub", required=True)
     model.add_parser("show", help="show the configured model. Never prints the key.")
@@ -1320,6 +1337,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "sync" and args.sub == "context":
         from ctx import cli_handlers as handlers
         return handlers._handle_sync_context(args, root)
+    if args.command == "sync" and args.sub == "tracker":
+        from ctx import cli_handlers as handlers
+        return handlers._handle_sync_tracker(args, root)
     if args.command == "digest":
         return cmd_digest(root, live=args.live, generate=args.generate)
     if args.command == "status":

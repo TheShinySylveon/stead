@@ -338,6 +338,7 @@ async function handleUiClick(event) {
       if (state.timelineKind) qs.set("kind", state.timelineKind);
       if (state.timelineRepo) qs.set("repo", state.timelineRepo);
       if (state.timelineSince) qs.set("since", state.timelineSince);
+      if (state.timelineGlobal) qs.set("global", "1");
       const rows = await api("/api/context/timeline?" + qs.toString());
       const blob = new Blob([JSON.stringify(rows, null, 2)], {type: "application/json"});
       const a = document.createElement("a");
@@ -824,6 +825,28 @@ async function handleUiClick(event) {
       })});
       toast("Request closed");
       await openWikiPage(state.wikiPath);
+    } catch (err) { toast(err.message); }
+    return true;
+  }
+  if (event.target.closest("[data-mounts-refresh]")) {
+    try {
+      const res = await api("/api/context/mounts");
+      state.mounts = res.mounts || [];
+      render();
+    } catch (err) { toast(err.message); }
+    return true;
+  }
+  const mountRemBtn = event.target.closest("[data-mount-remove]");
+  if (mountRemBtn) {
+    try {
+      const repoId = mountRemBtn.dataset.mountRemove;
+      await api("/api/context/unmount", {method: "POST", body: JSON.stringify({repo: repoId})});
+      toast(`Unmounted ${repoId}`);
+      try {
+        const res = await api("/api/context/mounts");
+        state.mounts = res.mounts || [];
+      } catch {}
+      await load();
     } catch (err) { toast(err.message); }
     return true;
   }

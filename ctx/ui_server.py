@@ -167,6 +167,8 @@ ADMIN_ONLY_PATHS = frozenset({
     "/api/task/cancel",
     "/api/context/publish",
     "/api/context/compact",
+    "/api/context/mount",
+    "/api/context/unmount",
     "/api/schedule",
     "/api/gc",
     "/api/backup",
@@ -175,6 +177,7 @@ ADMIN_ONLY_PATHS = frozenset({
     "/api/doctor/fix",
     "/api/sync",
     "/api/sync/context",
+    "/api/sync/tracker",
     "/api/mcp/check",
 })
 
