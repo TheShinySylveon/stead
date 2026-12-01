@@ -42,7 +42,7 @@ class IsolationAdapterTests(unittest.TestCase):
 
     def test_windows_worktree_git_pointer_translates_for_container(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            base = Path(tmp)
+            base = Path(tmp).resolve()
             gitdir = base / "main.git" / "worktrees" / "wt1"
             commondir = base / "main.git"
             gitdir.mkdir(parents=True)
