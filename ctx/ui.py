@@ -1031,14 +1031,14 @@ def build_lock(root: Path, contribution: str) -> dict:
     return {"ok": True, **lock_info(_contribution_checkout(root, contribution), branch=branch)}
 
 
-def build_diff(root: Path, contribution: str) -> dict:
+def build_diff(root: Path, contribution: str, *, file_path: str = "") -> dict:
     if shared_server(root):
         raise UiError(
             "on a shared server, local checkout diffs are unavailable. "
             "Inspect diffs on the machine that runs builds.")
     from ctx.agent import BuildError, build_diff as _build_diff
     try:
-        return _build_diff(root, contribution)
+        return _build_diff(root, contribution, file_path=file_path or None)
     except BuildError as exc:
         raise UiError(str(exc)) from exc
 
@@ -1081,15 +1081,18 @@ def review_task(root: Path, contribution: str, tasks: TaskRunner, *,
 
 
 def address_review_task(root: Path, contribution: str, push: bool,
-                        tasks: TaskRunner) -> dict:
-    """Address a PR's review comments off the request; poll /api/task."""
+                        tasks: TaskRunner, *, local: bool = False) -> dict:
+    """Address a PR's review comments or local review notes off the request; poll /api/task."""
     require_local_execution(root)
     from ctx.agent import BuildError, address_review
     from ctx.models import ModelError
+    effective_push = False if local else push
 
     def run(progress):
         try:
-            return address_review(root, contribution, push=push, progress=progress)
+            return address_review(
+                root, contribution, push=effective_push, local=local, progress=progress,
+            )
         except (BuildError, ModelError, TimeoutError) as exc:
             raise UiError(str(exc)) from exc
     return {"ok": True, "task": tasks.start("address", contribution, run)}

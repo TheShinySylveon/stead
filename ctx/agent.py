@@ -1960,6 +1960,7 @@ from ctx.agent_address import (  # noqa: E402, F401
     _owner_repo,
     _pr_number,
     _resolve_review_threads,
+    address,
     address_review,
     fetch_review_comments,
 )

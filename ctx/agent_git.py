@@ -555,20 +555,30 @@ def branch_for(spec: dict) -> str:
 
 
 def build_diff(root: Path, contribution_ref: str, *,
+               file_path: str | None = None,
                max_bytes: int = DIFF_MAX_BYTES, runner=None) -> dict:
     """Return the committed local git diff for a contribution's build branch.
 
     Read-only: runs ``git diff --no-color --stat`` and ``git diff --no-color``
     using merge-base triple-dot syntax (``<default>...<branch>``) with checkout
     hooks disabled. Streams the patch with a bounded read up to ``max_bytes``
-    (UTF-8 bytes) and sets ``truncated`` when capped.
+    (UTF-8 bytes) and sets ``truncated`` when capped. Optionally filters to
+    ``file_path`` and includes ``local_notes`` from ``ctx.local_review``.
     """
+    from ctx import local_review
     BuildError = _agent().BuildError
     found = objects.find(root, "contribution", contribution_ref)
     if found is None:
         raise BuildError(f"contribution not found: {contribution_ref}",
                          reason="precondition")
-    _path, spec, _body = found
+    path, spec, _body = found
+    cid = str(spec.get("id") or path.stem)
+    clean_file = ""
+    if file_path is not None and str(file_path).strip():
+        try:
+            clean_file = local_review._validate_rel_path(file_path)
+        except local_review.LocalReviewError as exc:
+            raise BuildError(str(exc), reason="precondition") from exc
     repo = objects.find(root, "repo", spec.get("repo") or "")
     if repo is None:
         raise BuildError(f"repo not found: {spec.get('repo')!r}",
@@ -587,9 +597,13 @@ def build_diff(root: Path, contribution_ref: str, *,
             f"build branch {branch} does not exist locally. Run `stead build` first.",
             reason="precondition")
     diff_range = f"{default}...{branch}"
-    stat = _git(run, anchor, ["diff", "--no-color", "--stat", diff_range]).rstrip()
-    limit = max(0, int(max_bytes))
+    stat_args = ["diff", "--no-color", "--stat", diff_range]
     patch_args = ["diff", "--no-color", diff_range]
+    if clean_file:
+        stat_args.extend(["--", clean_file])
+        patch_args.extend(["--", clean_file])
+    stat = _git(run, anchor, stat_args).rstrip()
+    limit = max(0, int(max_bytes))
     if runner is not None:
         raw_diff = _git(run, anchor, patch_args)
         encoded = raw_diff.encode("utf-8")
@@ -603,13 +617,18 @@ def build_diff(root: Path, contribution_ref: str, *,
             diff = diff.rsplit("\n", 1)[0] + "\n"
     else:
         diff = raw_bytes.decode("utf-8", errors="replace")
+    notes = local_review.list_notes(root, cid)
+    if clean_file:
+        notes = [n for n in notes if n.get("path") == clean_file]
     return {
         "ok": True,
         "branch": branch,
         "base": default,
+        "file": clean_file,
         "stat": stat,
         "diff": diff,
         "truncated": truncated,
+        "local_notes": notes,
     }
 
 

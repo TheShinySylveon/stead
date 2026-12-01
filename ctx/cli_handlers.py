@@ -606,11 +606,62 @@ def _handle_repair(args, root: Path) -> int:
     return 0
 
 
+def _handle_review_note(args, root: Path) -> int:
+    from ctx.local_review import LocalReviewError, add_note, clear_notes, list_notes
+    try:
+        if args.sub == "add":
+            note = add_note(
+                root,
+                args.contribution,
+                path=args.path,
+                line=args.line,
+                body=args.body,
+            )
+            if getattr(args, "json", False):
+                print(json.dumps(note, indent=2))
+            else:
+                print(f"added note {note['id']} on {note['path']}:{note['line']}")
+            return 0
+        if args.sub == "list":
+            notes = list_notes(
+                root,
+                args.contribution,
+                unresolved_only=bool(getattr(args, "unresolved", False)),
+            )
+            if getattr(args, "json", False):
+                print(json.dumps(notes, indent=2))
+                return 0
+            if not notes:
+                print("no local review notes")
+                return 0
+            for n in notes:
+                status = "resolved" if n.get("resolved") else "open"
+                commit_sfx = f" in {str(n['resolved_commit'])[:12]}" if n.get("resolved_commit") else ""
+                print(f"{n['id']}  [{status}{commit_sfx}]  {n['path']}:{n['line']}  {n['body']}")
+            return 0
+        if args.sub == "clear":
+            removed = clear_notes(
+                root,
+                args.contribution,
+                note_id=getattr(args, "note_id", None),
+            )
+            if getattr(args, "json", False):
+                print(json.dumps({"ok": True, "removed": removed}, indent=2))
+            else:
+                print(f"cleared {removed} local review note(s)")
+            return 0
+    except LocalReviewError as exc:
+        raise SystemExit(str(exc)) from exc
+    raise SystemExit(f"unhandled review-note subcommand: {args.sub}")
+
+
 def _handle_address(args, root: Path) -> int:
     from ctx.agent import BuildError, address_review
     from ctx.models import ModelError
+    local = bool(getattr(args, "local", False))
+    push = False if local else (not args.no_push)
     try:
-        result = address_review(root, args.contribution, push=not args.no_push,
+        result = address_review(root, args.contribution, push=push, local=local,
                                 progress=lambda line: print(line, file=sys.stderr, flush=True))
     except (BuildError, ModelError) as exc:
         raise SystemExit(str(exc)) from exc
@@ -621,10 +672,14 @@ def _handle_address(args, root: Path) -> int:
     resolved = int(result.get("resolved") or 0)
     print(f"committed {result['commit'][:12]} on {result['branch']}"
           + (" and pushed" if result["pushed"] else " (not pushed)"))
+    unit = "note" if local else "thread"
     print(f"addressed: {len(addressed)} comment{'s' if len(addressed) != 1 else ''}, "
-          f"resolved: {resolved} thread{'s' if resolved != 1 else ''}")
+          f"resolved: {resolved} {unit}{'s' if resolved != 1 else ''}")
     print(f"files: {', '.join(result['files']) or '(none)'}")
-    print(f"pr: {result['pr_url']}")
+    if result.get("pr_url"):
+        print(f"pr: {result['pr_url']}")
+    elif local:
+        print("mode: local pre-PR review notes")
     for item in addressed:
         loc = item.get("path") or "(general)"
         if item.get("line"):
@@ -703,14 +758,17 @@ def _handle_build(args, root: Path) -> int:
 
 def _handle_diff(args, root: Path) -> int:
     from ctx.agent import BuildError, build_diff
+    file_path = getattr(args, "file_path", "") or None
     try:
-        res = build_diff(root, args.contribution)
+        res = build_diff(root, args.contribution, file_path=file_path)
     except BuildError as exc:
         raise SystemExit(str(exc)) from exc
     if args.json:
         print(json.dumps(res, indent=2))
         return 0
     print(f"branch: {res['branch']} (base: {res['base']})")
+    if res.get("file"):
+        print(f"file: {res['file']}")
     if res["stat"]:
         print(res["stat"])
     else:
@@ -720,6 +778,15 @@ def _handle_diff(args, root: Path) -> int:
         print(res["diff"].rstrip("\n"))
         if res["truncated"]:
             print("\n(diff truncated)")
+    if getattr(args, "notes", False):
+        notes = res.get("local_notes") or []
+        print(f"\nlocal review notes ({len(notes)}):")
+        if not notes:
+            print("  (none)")
+        for n in notes:
+            status = "resolved" if n.get("resolved") else "open"
+            commit_sfx = f" in {str(n['resolved_commit'])[:12]}" if n.get("resolved_commit") else ""
+            print(f"  - [{n.get('id')}] {n.get('path')}:{n.get('line')} ({status}{commit_sfx}) — {n.get('body')}")
     return 0
 
 

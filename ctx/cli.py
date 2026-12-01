@@ -748,14 +748,35 @@ def build_parser() -> argparse.ArgumentParser:
     df.add_argument("--contribution", required=True)
     df.add_argument("--stat", action="store_true",
                     help="show only the diffstat summary")
+    df.add_argument("--file", default="", dest="file_path",
+                    help="filter diff and local notes to a single repository-relative path")
+    df.add_argument("--notes", action="store_true",
+                    help="also display local pre-PR review notes")
     df.add_argument("--json", action="store_true",
                     help="emit machine-readable JSON")
     rev = sub.add_parser("review", help="independent reviewer pass on a build branch. Approve or reject.")
     rev.add_argument("--contribution", required=True)
     rev.add_argument("--require-independent", action="store_true",
                      help="refuse to run unless the reviewer model is distinct from the builder model")
-    adr = sub.add_parser("address", help="address the review comments on a published PR: fix, commit, push")
+    rn_note = sub.add_parser("review-note", help="manage local pre-PR inline review notes").add_subparsers(dest="sub", required=True)
+    rna = rn_note.add_parser("add", help="attach a local review note to a file and line")
+    rna.add_argument("--contribution", required=True)
+    rna.add_argument("--path", required=True, help="repository-relative file path")
+    rna.add_argument("--line", required=True, type=int, help="1-based target line number")
+    rna.add_argument("--body", required=True, help="review note text")
+    rna.add_argument("--json", action="store_true", help="emit machine-readable JSON")
+    rnl = rn_note.add_parser("list", help="list local review notes for a contribution")
+    rnl.add_argument("--contribution", required=True)
+    rnl.add_argument("--unresolved", action="store_true", help="only show unresolved notes")
+    rnl.add_argument("--json", action="store_true", help="emit machine-readable JSON")
+    rnc = rn_note.add_parser("clear", help="remove one or all local review notes")
+    rnc.add_argument("--contribution", required=True)
+    rnc.add_argument("--id", dest="note_id", default=None, help="optional note id to remove")
+    rnc.add_argument("--json", action="store_true", help="emit machine-readable JSON")
+    adr = sub.add_parser("address", help="address review comments on a published PR or local review notes")
     adr.add_argument("--contribution", required=True)
+    adr.add_argument("--local", action="store_true",
+                     help="address local pre-PR review notes on the build branch without pushing")
     adr.add_argument("--no-push", action="store_true",
                      help="commit the fix locally; do not push to the PR")
     adr.add_argument("--json", action="store_true",
@@ -1334,6 +1355,7 @@ def main(argv: list[str] | None = None) -> int:
         "improve": handlers._handle_improve,
         "spec": handlers._handle_spec,
         "review": handlers._handle_review,
+        "review-note": handlers._handle_review_note,
         "address": handlers._handle_address,
         "repair": handlers._handle_repair,
         "build": handlers._handle_build,

@@ -1409,3 +1409,96 @@ test("71. openRun renders remember checkbox and handleUiClick forwards remember:
   assert.equal(await ctx.handleUiClick({ target: rejBtn }), true);
   assert.deepEqual(plain(calls[0]), ["/api/run/verdict", { id: 7, verdict: "rejected", output: "Hallucinated nonexistent API", remember: true }]);
 });
+
+test("72. renderDiffPanel groups files, adds line note triggers, renders local_notes, and exposes address-local", () => {
+  const ctx = loadCockpit();
+  ctx.state.snap = makeBaseSnap();
+  const host = makeMockEl();
+  ctx.renderDiffPanel(host, {
+    branch: "stead/feat-2",
+    base: "main",
+    stat: "a.py | 2 +-\nb.py | 1 +",
+    diff: [
+      "diff --git a/a.py b/a.py",
+      "@@ -1,2 +1,2 @@",
+      " def hi():",
+      "-    return 'old'",
+      "+    return 'new'",
+      "diff --git a/b.py b/b.py",
+      "@@ -1 +1,2 @@",
+      " x = 1",
+      "+y = 2",
+      "",
+    ].join("\n"),
+    local_notes: [
+      { id: "n111aaaa", path: "a.py", line: 2, body: "Use constant", resolved: false, resolved_commit: "", actor: "actor-alex" },
+      { id: "n222bbbb", path: "docs/unmatched.md", line: 5, body: "Already fixed", resolved: true, resolved_commit: "deadbeef1234", actor: "actor-alex" },
+    ],
+  }, "c-local-1");
+
+  assert.match(host.innerHTML, /<details class="diff-file-group" open data-diff-file="a\.py">/);
+  assert.match(host.innerHTML, /<details class="diff-file-group" open data-diff-file="b\.py">/);
+  assert.match(host.innerHTML, /data-diff-jump="a\.py"/);
+  assert.match(host.innerHTML, /data-add-diff-note="c-local-1" data-path="a\.py" data-line="2"/);
+  assert.match(host.innerHTML, /data-add-diff-note="c-local-1" data-path="b\.py" data-line="2"/);
+  assert.match(host.innerHTML, /Use constant/);
+  assert.match(host.innerHTML, /Already fixed/);
+  assert.match(host.innerHTML, /data-delete-diff-note="c-local-1" data-note-id="n111aaaa"/);
+  assert.match(host.innerHTML, /data-address-local="c-local-1"/);
+  assert.match(host.innerHTML, /Address 1 local note/);
+
+  // Viewer cannot annotate or address local notes
+  ctx.state.snap = makeBaseSnap({ session_role: "viewer" });
+  const viewerHost = makeMockEl();
+  ctx.renderDiffPanel(viewerHost, {
+    branch: "stead/feat-2", base: "main", stat: "a.py | 1 +",
+    diff: "diff --git a/a.py b/a.py\n@@ -1 +1 @@\n+x\n",
+    local_notes: [{ id: "n111aaaa", path: "a.py", line: 1, body: "Note", resolved: false }],
+  }, "c-local-1");
+  assert.doesNotMatch(viewerHost.innerHTML, /data-add-diff-note/);
+  assert.doesNotMatch(viewerHost.innerHTML, /data-delete-diff-note/);
+  assert.doesNotMatch(viewerHost.innerHTML, /data-address-local/);
+});
+
+test("73. handlePipelineClick wires data-add-diff-note, data-delete-diff-note, and data-address-local", async () => {
+  const ctx = loadCockpit();
+  ctx.state.snap = makeBaseSnap();
+  const panel = makeMockEl({ dataset: {} });
+  const apiCalls = [];
+  const taskCalls = [];
+  ctx.promptDialog = async () => "Fix line 2";
+  ctx.api = async (url, opts) => {
+    apiCalls.push([url, opts && opts.body ? JSON.parse(opts.body) : null]);
+    if (url.startsWith("/api/build/diff")) {
+      return { branch: "b", base: "main", stat: "a.py | 1 +", diff: "+ok\n", local_notes: [] };
+    }
+    return { ok: true };
+  };
+  ctx.awaitTask = async (url, payload) => {
+    taskCalls.push([url, payload]);
+    return { ok: true, branch: "stead/c-10", commit: "abcdef123456", pushed: false, files: ["a.py"], local: true };
+  };
+  ctx.load = async () => {};
+
+  const addBtn = makeMockEl({
+    dataset: { addDiffNote: "c-10", path: "a.py", line: "2" },
+    closest: (s) => (s === "[data-add-diff-note]" ? addBtn : s === "[data-diff-panel]" ? panel : null),
+  });
+  assert.equal(await ctx.handlePipelineClick({ target: addBtn, preventDefault() {}, stopPropagation() {} }), true);
+  assert.deepEqual(plain(apiCalls[0]), ["/api/review-note/add", { contribution: "c-10", path: "a.py", line: 2, body: "Fix line 2" }]);
+  assert.equal(apiCalls[1][0], "/api/build/diff?contribution=c-10");
+
+  const delBtn = makeMockEl({
+    dataset: { deleteDiffNote: "c-10", noteId: "n-1" },
+    closest: (s) => (s === "[data-delete-diff-note]" ? delBtn : s === "[data-diff-panel]" ? panel : null),
+  });
+  assert.equal(await ctx.handlePipelineClick({ target: delBtn, preventDefault() {}, stopPropagation() {} }), true);
+  assert.deepEqual(plain(apiCalls[2]), ["/api/review-note/clear", { contribution: "c-10", id: "n-1" }]);
+
+  const addrBtn = makeMockEl({
+    dataset: { addressLocal: "c-10" },
+    closest: (s) => (s === "[data-address-local]" ? addrBtn : s === "[data-diff-panel]" ? panel : null),
+  });
+  assert.equal(await ctx.handlePipelineClick({ target: addrBtn, preventDefault() {}, stopPropagation() {} }), true);
+  assert.deepEqual(plain(taskCalls[0]), ["/api/address", { contribution: "c-10", local: true, no_push: true }]);
+});

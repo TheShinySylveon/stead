@@ -92,6 +92,155 @@ async function handlePipelineClick(event) {
     }
     return true;
   }
+  const diffJump = event.target.closest("[data-diff-jump]");
+  if (diffJump) {
+    event.preventDefault();
+    event.stopPropagation();
+    const file = diffJump.dataset.diffJump || "";
+    const panel = diffJump.closest("[data-diff-panel]");
+    if (panel && file) {
+      const groups = panel.querySelectorAll("[data-diff-file]");
+      for (const g of groups) {
+        if (g.dataset && g.dataset.diffFile === file) {
+          g.open = true;
+          if (typeof g.scrollIntoView === "function") {
+            g.scrollIntoView({ behavior: "smooth", block: "nearest" });
+          }
+          break;
+        }
+      }
+    }
+    return true;
+  }
+  const addDiffNote = event.target.closest("[data-add-diff-note]");
+  if (addDiffNote) {
+    event.preventDefault();
+    event.stopPropagation();
+    const cid = addDiffNote.dataset.addDiffNote;
+    const panel = addDiffNote.closest("[data-diff-panel]");
+    let path = (addDiffNote.dataset.path || "").trim();
+    let line = Number(addDiffNote.dataset.line || 0);
+    let body = "";
+    if (path && line >= 1) {
+      const entered = await promptDialog({
+        title: "Add local review note",
+        message: `${path}:${line}`,
+        placeholder: "Describe what should change on this line",
+        multiline: true,
+        confirmLabel: "Add note",
+      });
+      if (entered === null) return true;
+      body = String(entered || "").trim();
+    } else {
+      const pathEl = panel && panel.querySelector("[data-diff-note-path]");
+      const lineEl = panel && panel.querySelector("[data-diff-note-line]");
+      const bodyEl = panel && panel.querySelector("[data-diff-note-body]");
+      path = (pathEl && pathEl.value || "").trim();
+      line = Number((lineEl && lineEl.value) || 1);
+      body = (bodyEl && bodyEl.value || "").trim();
+      if (!body && path) {
+        const entered = await promptDialog({
+          title: "Add local review note",
+          message: `${path}:${line >= 1 ? line : 1}`,
+          placeholder: "Describe what should change on this line",
+          multiline: true,
+          confirmLabel: "Add note",
+        });
+        if (entered === null) return true;
+        body = String(entered || "").trim();
+      }
+    }
+    if (!path) {
+      toast("File path is required");
+      return true;
+    }
+    if (!Number.isInteger(line) || line < 1) {
+      toast("Line number must be >= 1");
+      return true;
+    }
+    if (!body) {
+      toast("Review note body is required");
+      return true;
+    }
+    try {
+      addDiffNote.disabled = true;
+      await api("/api/review-note/add", {
+        method: "POST",
+        body: JSON.stringify({ contribution: cid, path, line, body }),
+      });
+      if (panel) {
+        const info = await api("/api/build/diff?contribution=" + encodeURIComponent(cid));
+        renderDiffPanel(panel, info, cid);
+        panel.dataset.loaded = "1";
+      }
+      toast("Local review note added");
+    } catch (err) {
+      toast(err.message);
+    } finally {
+      addDiffNote.disabled = false;
+    }
+    return true;
+  }
+  const delDiffNote = event.target.closest("[data-delete-diff-note]");
+  if (delDiffNote) {
+    event.preventDefault();
+    event.stopPropagation();
+    const cid = delDiffNote.dataset.deleteDiffNote;
+    const noteId = delDiffNote.dataset.noteId || "";
+    const panel = delDiffNote.closest("[data-diff-panel]");
+    try {
+      delDiffNote.disabled = true;
+      await api("/api/review-note/clear", {
+        method: "POST",
+        body: JSON.stringify({ contribution: cid, id: noteId }),
+      });
+      if (panel) {
+        const info = await api("/api/build/diff?contribution=" + encodeURIComponent(cid));
+        renderDiffPanel(panel, info, cid);
+        panel.dataset.loaded = "1";
+      }
+      toast("Local review note removed");
+    } catch (err) {
+      toast(err.message);
+    } finally {
+      delDiffNote.disabled = false;
+    }
+    return true;
+  }
+  const addrLocal = event.target.closest("[data-address-local]");
+  if (addrLocal) {
+    event.preventDefault();
+    event.stopPropagation();
+    const cid = addrLocal.dataset.addressLocal;
+    const panel = addrLocal.closest("[data-diff-panel]");
+    try {
+      addrLocal.disabled = true;
+      const result = await awaitTask(
+        "/api/address",
+        { contribution: cid, local: true, no_push: true },
+        "Address local review notes",
+        logFor(addrLocal),
+      );
+      const where = result && result.branch ? "Committed on " + result.branch : "Local notes addressed";
+      state.results[cid] = {
+        ok: true,
+        text: where + " (local)." + (result && result.files && result.files.length ? " Files: " + result.files.join(", ") : ""),
+        addressSummary: result || null,
+      };
+      if (panel) {
+        const info = await api("/api/build/diff?contribution=" + encodeURIComponent(cid));
+        renderDiffPanel(panel, info, cid);
+        panel.dataset.loaded = "1";
+      }
+      toast(where);
+      await load();
+    } catch (err) {
+      toast(err.message);
+    } finally {
+      addrLocal.disabled = false;
+    }
+    return true;
+  }
   const diffRefresh = event.target.closest("[data-diff-refresh]");
   if (diffRefresh) {
     event.preventDefault();

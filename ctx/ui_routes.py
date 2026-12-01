@@ -240,7 +240,11 @@ def _get_build_lock(ctx: RequestContext) -> tuple[int, bytes, str]:
 
 def _get_build_diff(ctx: RequestContext) -> tuple[int, bytes, str]:
     ui = _ui()
-    return _json_resp(ui, ui.build_diff(ctx.root, ctx.query.get("contribution", "")))
+    return _json_resp(ui, ui.build_diff(
+        ctx.root,
+        ctx.query.get("contribution", ""),
+        file_path=ctx.query.get("file", ""),
+    ))
 
 
 def _get_account_sessions(ctx: RequestContext) -> tuple[int, bytes, str]:
@@ -1027,14 +1031,61 @@ def _post_review(ctx: RequestContext) -> dict:
     )
 
 
+def _require_local_note_access(ui, ctx: RequestContext) -> None:
+    if ui.shared_server(ctx.root):
+        raise ui.UiError(
+            "on a shared server, local review notes are unavailable. "
+            "Manage local review notes on the machine that runs builds.")
+    if (ctx.session_role or "admin").strip().lower() == "viewer":
+        raise ui.UiError("viewer accounts are read-only", 403)
+
+
+def _post_review_note_add(ctx: RequestContext) -> dict:
+    ui = _ui()
+    _require_local_note_access(ui, ctx)
+    p = ctx.payload
+    from ctx.local_review import LocalReviewError, add_note
+    try:
+        note = add_note(
+            ctx.root,
+            str(p.get("contribution") or ""),
+            path=str(p.get("path") or ""),
+            line=p.get("line"),
+            body=str(p.get("body") or ""),
+        )
+    except LocalReviewError as exc:
+        raise ui.UiError(str(exc)) from exc
+    return {"ok": True, "note": note}
+
+
+def _post_review_note_clear(ctx: RequestContext) -> dict:
+    ui = _ui()
+    _require_local_note_access(ui, ctx)
+    p = ctx.payload
+    from ctx.local_review import LocalReviewError, clear_notes
+    note_id = p.get("id") if p.get("id") is not None else p.get("note_id")
+    try:
+        removed = clear_notes(
+            ctx.root,
+            str(p.get("contribution") or ""),
+            note_id=str(note_id).strip() if note_id is not None else None,
+        )
+    except LocalReviewError as exc:
+        raise ui.UiError(str(exc)) from exc
+    return {"ok": True, "removed": removed}
+
+
 def _post_review_address(ctx: RequestContext) -> dict:
     ui = _ui()
     p = ctx.payload
-    push = not bool(p.get("no_push"))
+    local = bool(p.get("local"))
+    push = False if local else (not bool(p.get("no_push")))
     if push:
         ui._refuse_shared_remote(ctx.root, "address review push")
         ui._require_confirm(p, "address review push")
-    return ui.address_review_task(ctx.root, p.get("contribution") or "", push, ctx.tasks)
+    return ui.address_review_task(
+        ctx.root, p.get("contribution") or "", push, ctx.tasks, local=local,
+    )
 
 
 def _post_metrics_mark(ctx: RequestContext) -> dict:
@@ -1396,6 +1447,9 @@ POST_ROUTES: dict[str, Callable[[RequestContext], dict]] = {
     "/api/repair": _post_repair,
     "/api/review": _post_review,
     "/api/review/address": _post_review_address,
+    "/api/address": _post_review_address,
+    "/api/review-note/add": _post_review_note_add,
+    "/api/review-note/clear": _post_review_note_clear,
     "/api/metrics/mark": _post_metrics_mark,
     "/api/context/compact": _post_context_compact,
     "/api/context/publish": _post_context_publish,

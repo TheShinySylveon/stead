@@ -509,29 +509,165 @@ function renderBuildLock(el, cid, info) {
     <span class="meta" style="color:var(--color-bad)">Build lock held${esc(who)} — ${live ? "a build may be running" : "looks stale"}.</span>
     <button type="button" class="danger" data-lock-remove="${esc(cid)}" data-live="${live ? "1" : "0"}">Remove lock</button>`;
 }
-function renderDiffPanel(el, data, cid = "") {
-  const raw = String(data.diff || "");
-  const lines = raw ? raw.replace(/\r?\n$/, "").split(/\r?\n/) : [];
-  const diffHtml = lines.map((line, idx) => {
+function parseDiffSections(raw) {
+  const text = String(raw || "").replace(/\r?\n$/, "");
+  if (!text) return [];
+  const lines = text.split(/\r?\n/);
+  const hasGitHeader = lines.some(l => l.startsWith("diff --git "));
+  if (!hasGitHeader) {
+    return [{
+      filePath: "",
+      lines,
+      adds: lines.filter(l => l.startsWith("+") && !l.startsWith("+++ ")).length,
+      dels: lines.filter(l => l.startsWith("-") && !l.startsWith("--- ")).length,
+    }];
+  }
+  const sections = [];
+  let current = null;
+  for (const line of lines) {
+    const gitMatch = line.match(/^diff --git a\/(.+?) b\/(.+)$/);
+    if (gitMatch) {
+      current = { filePath: gitMatch[2], lines: [line], adds: 0, dels: 0 };
+      sections.push(current);
+      continue;
+    }
+    if (!current) {
+      current = { filePath: "", lines: [], adds: 0, dels: 0 };
+      sections.push(current);
+    }
+    current.lines.push(line);
+    if (line.startsWith("+++ b/")) {
+      current.filePath = line.slice(6);
+    } else if (line.startsWith("+") && !line.startsWith("+++ ")) {
+      current.adds += 1;
+    } else if (line.startsWith("-") && !line.startsWith("--- ")) {
+      current.dels += 1;
+    }
+  }
+  return sections;
+}
+function renderDiffNoteItem(note, cid, canAnnotate) {
+  const n = note || {};
+  const resolved = Boolean(n.resolved);
+  const badge = chip(
+    resolved
+      ? ("Resolved" + (n.resolved_commit ? " · " + String(n.resolved_commit).slice(0, 7) : ""))
+      : "Open",
+    resolved ? "done" : "doing"
+  );
+  const delBtn = (canAnnotate && n.id)
+    ? `<button type="button" class="quiet" data-delete-diff-note="${esc(cid)}" data-note-id="${esc(n.id)}" style="min-height:22px;padding:1px 6px;font-size:var(--text-xs)">Delete</button>`
+    : "";
+  const who = n.actor ? ` · ${esc(n.actor)}` : "";
+  return `<div class="diff-note-item ${resolved ? "is-resolved" : ""}" data-diff-note-id="${esc(n.id || "")}">
+    <div class="diff-note-meta">
+      <span><code>${esc(n.path || "")}:${esc(n.line || "")}</code>${who}</span>
+      <span class="chips" style="display:inline-flex;align-items:center;gap:6px">${badge}${delBtn}</span>
+    </div>
+    <div class="diff-note-body">${esc(n.body || "")}</div>
+  </div>`;
+}
+function renderDiffLines(lines, filePath, cid, canAnnotate) {
+  let newLine = null;
+  return lines.map((line, idx) => {
     let cls = "diff-ctx";
     if (line.startsWith("diff --git ") || line.startsWith("index ") || line.startsWith("--- ") || line.startsWith("+++ ")) {
       cls = "diff-file";
     } else if (line.startsWith("@@")) {
       cls = "diff-hunk";
+      const m = line.match(/^@@\s+-\d+(?:,\d+)?\s+\+(\d+)(?:,\d+)?\s+@@/);
+      if (m) newLine = Number(m[1]);
     } else if (line.startsWith("+")) {
       cls = "diff-add";
     } else if (line.startsWith("-")) {
       cls = "diff-del";
     }
-    return `<span class="diff-line ${cls}"><span class="diff-ln" aria-hidden="true">${idx + 1}</span>${esc(line)}</span>`;
+    let targetLine = null;
+    let lnLabel = String(idx + 1);
+    if (cls === "diff-add" || cls === "diff-ctx") {
+      if (newLine != null && newLine > 0) {
+        targetLine = newLine;
+        lnLabel = String(targetLine);
+        newLine += 1;
+      }
+    } else if (cls === "diff-del" && newLine != null) {
+      lnLabel = "−";
+    }
+    const triggerBtn = (canAnnotate && filePath && targetLine != null && (cls === "diff-add" || cls === "diff-ctx"))
+      ? `<button type="button" class="diff-note-trigger" data-add-diff-note="${esc(cid)}" data-path="${esc(filePath)}" data-line="${esc(targetLine)}" title="Add local review note at ${esc(filePath)}:${esc(targetLine)}" aria-label="Add review note at ${esc(filePath)} line ${esc(targetLine)}">+</button>`
+      : "";
+    return `<span class="diff-line ${cls}">${triggerBtn}<span class="diff-ln" aria-hidden="true">${esc(lnLabel)}</span>${esc(line)}</span>`;
+  }).join("");
+}
+function renderDiffPanel(el, data, cid = "") {
+  const raw = String(data.diff || "");
+  const allLines = raw ? raw.replace(/\r?\n$/, "").split(/\r?\n/) : [];
+  const sections = parseDiffSections(raw);
+  const canAnnotate = Boolean(cid) && !isViewer() && !(state.snap && state.snap.shared_server);
+  const localNotes = Array.isArray(data.local_notes) ? data.local_notes : [];
+  const unresolvedNotes = localNotes.filter(n => !n.resolved);
+  const sectionPaths = new Set(sections.map(s => s.filePath).filter(Boolean));
+  const notesByFile = new Map();
+  const topNotes = [];
+  for (const n of localNotes) {
+    if (n && n.path && sectionPaths.has(n.path)) {
+      if (!notesByFile.has(n.path)) notesByFile.set(n.path, []);
+      notesByFile.get(n.path).push(n);
+    } else if (n) {
+      topNotes.push(n);
+    }
+  }
+  const jumpFiles = sections.filter(s => s.filePath);
+  const jumpBar = jumpFiles.length
+    ? `<div class="diff-file-jump" role="navigation" aria-label="Changed files">${jumpFiles.map(sec => {
+        const fNotes = notesByFile.get(sec.filePath) || [];
+        const fOpen = fNotes.filter(n => !n.resolved).length;
+        const noteTag = fOpen ? ` · ${fOpen} note${fOpen === 1 ? "" : "s"}` : "";
+        return `<button type="button" class="quiet diff-jump-btn" data-diff-jump="${esc(sec.filePath)}"><code>${esc(sec.filePath)}</code> <span class="meta">+${sec.adds}/-${sec.dels}${noteTag}</span></button>`;
+      }).join("")}</div>`
+    : "";
+  const addressLocalBtn = (canAnnotate && unresolvedNotes.length > 0)
+    ? `<button type="button" class="primary" data-address-local="${esc(cid)}" style="min-height:26px;padding:2px 10px;font-size:var(--text-xs)">Address ${unresolvedNotes.length} local ${unresolvedNotes.length === 1 ? "note" : "notes"}</button>`
+    : "";
+  const defaultPath = jumpFiles.length ? jumpFiles[0].filePath : (data.file || "");
+  const quickBar = canAnnotate
+    ? `<div class="diff-note-bar">
+        <input type="text" data-diff-note-path placeholder="file path (e.g. ctx/app.py)" value="${esc(defaultPath)}" aria-label="Note file path">
+        <input type="number" data-diff-note-line min="1" value="1" aria-label="Note line number" style="width:5.5em">
+        <input type="text" data-diff-note-body placeholder="Add local review note…" aria-label="Note comment">
+        <button type="button" class="quiet" data-add-diff-note="${esc(cid)}">Add note</button>
+        ${addressLocalBtn}
+      </div>`
+    : "";
+  const topNotesHtml = topNotes.length
+    ? `<div class="diff-notes-list diff-notes-top" data-diff-notes-top>${topNotes.map(n => renderDiffNoteItem(n, cid, canAnnotate)).join("")}</div>`
+    : "";
+  const filesHtml = sections.map(sec => {
+    const linesHtml = renderDiffLines(sec.lines, sec.filePath, cid, canAnnotate);
+    if (!sec.filePath) {
+      return `<pre class="diff-code"><code>${linesHtml}</code></pre>`;
+    }
+    const fNotes = notesByFile.get(sec.filePath) || [];
+    const fOpen = fNotes.filter(n => !n.resolved).length;
+    const badge = fNotes.length
+      ? chip(fOpen ? `${fOpen} open` : `${fNotes.length} resolved`, fOpen ? "doing" : "done")
+      : "";
+    const notesHtml = fNotes.length
+      ? `<div class="diff-notes-list">${fNotes.map(n => renderDiffNoteItem(n, cid, canAnnotate)).join("")}</div>`
+      : "";
+    return `<details class="diff-file-group" open data-diff-file="${esc(sec.filePath)}">
+      <summary class="diff-file-head">
+        <span><code>${esc(sec.filePath)}</code></span>
+        <span class="chips" style="display:inline-flex;align-items:center;gap:6px"><span class="meta">+${sec.adds}/-${sec.dels}</span>${badge}</span>
+      </summary>
+      <pre class="diff-code"><code>${linesHtml}</code></pre>
+      ${notesHtml}
+    </details>`;
   }).join("");
   const trunc = data.truncated ? chip("Truncated", "doing") : "";
   const statHtml = data.stat
     ? `<pre class="diff-stat"><code>${esc(data.stat)}</code></pre>`
     : `<div class="diff-stat"><span class="meta">No committed changes ahead of ${esc(data.base || "main")}.</span></div>`;
-  const codeHtml = diffHtml
-    ? `<pre class="diff-code"><code>${diffHtml}</code></pre>`
-    : "";
   const refreshBtn = cid
     ? `<button type="button" class="quiet" data-diff-refresh="${esc(cid)}" style="min-height:24px;padding:1px 8px;font-size:var(--text-xs)">Refresh</button>`
     : "";
@@ -541,10 +677,13 @@ function renderDiffPanel(el, data, cid = "") {
   el.innerHTML = `
     <details class="diff-details" open>
       <summary class="diff-head">
-        <span><code>${esc(data.branch || "")}</code> &larr; <code>${esc(data.base || "")}</code>${lines.length ? ` · ${lines.length} lines` : ""}</span>
+        <span><code>${esc(data.branch || "")}</code> &larr; <code>${esc(data.base || "")}</code>${allLines.length ? ` · ${allLines.length} lines` : ""}${localNotes.length ? ` · ${unresolvedNotes.length}/${localNotes.length} local notes` : ""}</span>
         <span class="chips" style="display:inline-flex;align-items:center;gap:6px">${trunc}${refreshBtn}${copyBtn}</span>
       </summary>
       ${statHtml}
-      ${codeHtml}
+      ${jumpBar}
+      ${quickBar}
+      ${topNotesHtml}
+      ${filesHtml}
     </details>`;
 }

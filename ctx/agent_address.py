@@ -9,7 +9,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from ctx import objects, output_compress, safety
+from ctx import local_review, objects, output_compress, safety, slop
 from ctx.autonomy import effective
 
 
@@ -184,15 +184,20 @@ def _summarize_comments(comments: list[dict], files: set[str] | list[str] | None
     return out
 
 
-def _address_prompt(comments: list[dict], tree: str) -> str:
+def _address_prompt(comments: list[dict], tree: str, *, local: bool = False) -> str:
     items = []
     for c in comments:
         where = str(c.get("path") or "")
         if c.get("line"):
             where += f":{c['line']}"
         items.append(f"### {where}\n{c['body']}")
+    target_desc = (
+        "local pre-PR review notes on your build branch"
+        if local else
+        "review comments on your pull request"
+    )
     return (
-        "Your task is to fix the review comments on your pull request.\n\n"
+        f"Your task is to fix the {target_desc}.\n\n"
         "Reply with exactly ONE JSON object per turn. No prose, no code fences. "
         "The allowed actions are:\n"
         "- read a file: {\"action\":\"read\",\"path\":\"a.py\"} (add \"start\" and "
@@ -237,12 +242,16 @@ def address_review(root: Path, contribution_ref: str, *, responder=None,
                    runner=None, progress=None, push: bool = True,
                    comments: list[dict] | None = None,
                    max_minutes: int | None = None,
-                   max_steps: int | None = None) -> dict:
-    """Address the review comments on a published pull request.
+                   max_steps: int | None = None,
+                   local: bool = False) -> dict:
+    """Address review comments on a published PR or local pre-PR review notes.
 
-    Fetches the PR's inline review comments (unless ``comments`` is given),
-    then runs the model in a focused loop to fix each one, committing on the PR
-    branch and (when ``push``) pushing so the reviewer re-runs. Raises
+    When ``local=True``, reads unresolved notes from ``ctx.local_review`` for the
+    local build branch, forces ``push=False``, never calls ``gh`` or requires a
+    published PR URL, commits fixes locally, and marks addressed notes resolved.
+    Otherwise fetches the PR's inline review comments (unless ``comments`` is
+    given), runs the model in a focused loop to fix each one, commits on the PR
+    branch, and (when ``push``) pushes so the reviewer re-runs. Raises
     BuildError."""
     ag = _agent()
     BuildError = ag.BuildError
@@ -250,12 +259,15 @@ def address_review(root: Path, contribution_ref: str, *, responder=None,
         max_minutes = ag.MAX_MINUTES
     if max_steps is None:
         max_steps = ag.MAX_STEPS
+    if local:
+        push = False
     from ctx import writeback
     found = objects.find(root, "contribution", contribution_ref)
     if found is None:
         raise BuildError(f"contribution not found: {contribution_ref}",
                          reason="precondition")
     _path, spec, _body = found
+    cid = str(spec.get("id") or _path.stem)
     repo = objects.find(root, "repo", spec.get("repo") or "")
     if repo is None:
         raise BuildError(f"repo not found: {spec.get('repo')!r}",
@@ -273,29 +285,46 @@ def address_review(root: Path, contribution_ref: str, *, responder=None,
         raise BuildError("set the repo code_path to a local checkout first",
                          reason="precondition")
     anchor = code.resolve()
-    pr_url = writeback.contribution_pr_url(root, contribution_ref)
-    if not pr_url:
-        raise BuildError("this contribution has no published PR to address",
-                         reason="precondition")
-    number = _pr_number(pr_url)
-    if not number:
-        raise BuildError(f"cannot read the PR number from {pr_url}",
-                         reason="precondition")
-    owner_name = _owner_repo(repo_meta)
     branch = ag.branch_for(spec)
     base_run = runner or ag._git_run
     run = safety.safe_runner(base_run)
 
-    if comments is None:
-        comments = fetch_review_comments(run, owner_name, number, anchor)
-    if not comments:
-        raise BuildError(f"no review comments on PR #{number}",
-                         reason="precondition")
+    pr_url = ""
+    number = ""
+    owner_name = ""
+    if local:
+        if not ag._git(run, anchor, ["branch", "--list", branch]).strip():
+            raise BuildError(
+                f"build branch {branch} does not exist locally. Run `stead build` first.",
+                reason="precondition")
+        if comments is None:
+            comments = local_review.list_notes(root, cid, unresolved_only=True)
+        if not comments:
+            raise BuildError("no unresolved local review notes to address",
+                             reason="precondition")
+    else:
+        pr_url = writeback.contribution_pr_url(root, contribution_ref)
+        if not pr_url:
+            raise BuildError("this contribution has no published PR to address",
+                             reason="precondition")
+        number = _pr_number(pr_url)
+        if not number:
+            raise BuildError(f"cannot read the PR number from {pr_url}",
+                             reason="precondition")
+        owner_name = _owner_repo(repo_meta)
+        if comments is None:
+            comments = fetch_review_comments(run, owner_name, number, anchor)
+        if not comments:
+            raise BuildError(f"no review comments on PR #{number}",
+                             reason="precondition")
 
     lock = ag._lock(anchor)
     progress_log = ag._Progress(root, spec, echo=progress)
-    progress_log(f"addressing review comments on PR #{number} "
-                 f"({len(comments)} comments)")
+    if local:
+        progress_log(f"addressing {len(comments)} local review note(s) on {branch}")
+    else:
+        progress_log(f"addressing review comments on PR #{number} "
+                     f"({len(comments)} comments)")
     started = time.monotonic()
     deadline = started + max(1, max_minutes) * 60
     wt: Path | None = None
@@ -309,6 +338,11 @@ def address_review(root: Path, contribution_ref: str, *, responder=None,
         ag._git(run, anchor, ["worktree", "add", str(wt), branch])
         code = wt
         commit_base = ag._git(run, code, ["rev-parse", "HEAD"]).strip()
+        base_tracked_cf = {
+            p.casefold()
+            for p in ag._git(run, code, ["ls-files"]).splitlines()
+            if p.strip()
+        }
         git_before = safety.git_state_snapshot(code)
         progress_log(f"worktree ready on {branch}")
 
@@ -339,11 +373,12 @@ def address_review(root: Path, contribution_ref: str, *, responder=None,
             responder._plain = False
 
         tree = ag._tree(code)
-        prompt = _address_prompt(comments, tree)
+        prompt = _address_prompt(comments, tree, local=local)
         transcript: list[str] = []
         files: set[str] = set()
         edited = False
         premature = 0
+        slop_hits = 0
         edit_fails: dict[str, int] = {}
         fresh_reads: set[str] = set()
         for _step in range(max_steps):
@@ -405,6 +440,31 @@ def address_review(root: Path, contribution_ref: str, *, responder=None,
                         "run check, then finish.")
                     progress_log("finish refused: no changes yet")
                     continue
+                if safety.truthy(repo_meta.get("slop_gate", "true")):
+                    hard_hits: list[tuple[str, dict]] = []
+                    for rel in sorted(files):
+                        if rel.casefold() in base_tracked_cf:
+                            continue
+                        fpath = code / rel
+                        if not fpath.is_file():
+                            continue
+                        text = fpath.read_text(encoding="utf-8", errors="replace")
+                        for h in slop.hard_flags(rel, text):
+                            hard_hits.append((rel, h))
+                    if hard_hits:
+                        slop_hits += 1
+                        lines = "\n".join(
+                            f"- {rel} {h['rule']} ({h['count']}x): {h['message']}"
+                            for rel, h in hard_hits)
+                        if slop_hits > 2:
+                            raise BuildError(
+                                "the new file has anti-slop findings:\n" + lines,
+                                reason="gate")
+                        transcript.append(
+                            "Your new file still has anti-slop findings. Fix them "
+                            "before finishing:\n" + lines)
+                        progress_log("finish refused: anti-slop gate")
+                        continue
                 checks = (repo_meta.get("checks") or "").strip()
                 if checks:
                     ok, output, _mode = ag._run_checks(code, checks, repo_meta, deadline)
@@ -431,11 +491,17 @@ def address_review(root: Path, contribution_ref: str, *, responder=None,
                     else:
                         target.unlink(missing_ok=True)
                 ag._git(run, code, ["add", "-A", "--", *sorted(expected)])
-                ag._git(run, code, ["commit", "-m", "Address review comments"])
+                commit_msg = "Address local review notes" if local else "Address review comments"
+                ag._git(run, code, ["commit", "-m", commit_msg])
                 commit = ag._git(run, code, ["rev-parse", "HEAD"]).strip()
                 progress_log(f"committed {commit[:12]} on {branch}")
                 resolved = 0
-                if push:
+                if local:
+                    note_ids = [str(c.get("id") or "") for c in comments if c.get("id")]
+                    resolved = local_review.resolve_notes(root, cid, note_ids, commit)
+                    if resolved:
+                        progress_log(f"resolved {resolved} local review note(s)")
+                elif push:
                     ag._git(run, code, ["push", "origin", branch])
                     progress_log(f"pushed {branch}")
                     resolved = _resolve_review_threads(run, owner_name, number,
@@ -447,14 +513,22 @@ def address_review(root: Path, contribution_ref: str, *, responder=None,
                        "pushed": push, "files": sorted(files), "pr_url": pr_url,
                        "resolved": resolved,
                        "addressed_comments": addressed_comments}
+                if local:
+                    res["local"] = True
+                    res["resolved_threads"] = resolved
                 writeback.record_address(root, contribution_ref, res)
                 try:
                     from ctx import events as events_mod
                     events_mod.record_event(
-                        root, "review_addressed",
+                        root,
+                        "local_address_completed" if local else "review_addressed",
                         target=str(spec.get("id") or contribution_ref),
                         repo=str(repo_meta.get("id") or ""),
-                        summary=f"Addressed {len(comments)} review comment(s) on {branch}",
+                        summary=(
+                            f"Addressed {len(comments)} local review note(s) on {branch}"
+                            if local else
+                            f"Addressed {len(comments)} review comment(s) on {branch}"
+                        ),
                     )
                 except OSError:
                     pass  # best-effort event log; fix commit already succeeded
@@ -473,3 +547,6 @@ def address_review(root: Path, contribution_ref: str, *, responder=None,
         ag._unlock(lock)
     raise BuildError(f"the model did not finish within {max_steps} steps",
                      reason="build")
+
+
+address = address_review
