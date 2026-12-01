@@ -228,9 +228,13 @@ sessions). There are no per-object permissions or approval queues for context
 edits.
 
 - **`viewer`**: read-only (all `POST` writes blocked with `403` except sign-out).
-- **`editor`**: can edit context objects, tasks, and inbox; admin routes
-  (`/api/account*`, `/api/settings`, `/api/hook`, `/api/model*`,
-  `/api/factory/defaults|stop|start`, `/api/init`) are blocked with `403`.
+- **`editor`**: can edit context objects, tasks, and inbox; all 33 admin/host
+  routes (including `/api/account*`, `/api/settings*`, `/api/hook`,
+  `/api/model`, `/api/model/add|remove|role|bench`, `/api/factory/*`,
+  `/api/init`, `/api/doctor/fix`, `/api/gc`, `/api/schedule`,
+  `/api/context/compact|publish`, `/api/sync/context`, `/api/eval/*`,
+  `/api/prompt/promote`, `/api/build/lock/remove`, `/api/repo/detect-checks`,
+  `/api/repair`) are blocked with `403`.
 - **`admin`**: full shared-server permissions (local execution and remote-write
   refusals still apply).
 - **Rate limiting**: sliding-window limits per client IP (10 auth attempts/min on
@@ -265,8 +269,11 @@ outbound calls are the ones a command makes:
 |---|---|---|
 | `stead sync github` | Read-only `gh` queries for your PRs, reviews, and issues; read-only PR state to reconcile build records (merged/closed, human edits) | GitHub, through `gh` |
 | `stead factory run --generate` | The assembled prompt: digest = cached public contributions; project status = one project's tasks, documents, meetings; feature-builder = spec, criteria, repo notes, related documents | Your configured model endpoint |
-| `stead build` | The system prompt, the approved spec body, repo conventions and related context (marked untrusted), the repo tree, every file the model reads, and check output | Your configured model endpoint |
-| `stead eval judge` | The draft and its pass criteria | Your configured judge endpoint, or the build endpoint if no judge is bound |
+| `stead spec draft` | Issue description, comments, repo tree, and read-only source excerpts inspected during research | Your configured `draft` (or default) model endpoint |
+| `stead build` / `stead repair` | The system prompt, approved spec body, repo conventions and related context (marked untrusted), repo tree, read files, check output, and (for `repair`) failing CI logs | Your configured `build` model endpoint (and `gh`/`glab` for CI logs) |
+| `stead review` / `stead address` | Approved spec, branch diff, and (for `address`) PR review comments and read files | Your configured `review` / `address` model endpoint (and `gh` for review threads/push) |
+| `stead eval judge` / `stead eval replay --live` / `stead model bench` | Draft/fixture prompts and pass criteria | Your configured `judge` / target role model endpoint |
+| `stead factory publish` / `merge` / `comment` / `contribution file` / `sync context --push` | Isolated branch push, PR/MR metadata, fixed comment/issue text, or context-store git push (all explicit and confirmation-gated) | GitHub (`gh`), GitLab (`glab`), or configured git remote |
 | `stead ui` | Nothing. The page has no external assets. | Loopback, or your own container |
 
 `stead model set --provider ollama` keeps every prompt on the machine. The

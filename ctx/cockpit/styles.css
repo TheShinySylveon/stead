@@ -113,7 +113,7 @@
   .top h1 { font-size: var(--text-2xl); }
   #title:focus, #content:focus { outline: none; }
   .top p { margin: var(--space-2xs) 0 0; color: var(--color-ink-2); max-width: 62ch; }
-  input[type="search"], input[type="text"], input[type="password"], input[type="number"], textarea, select {
+  input[type="search"], input[type="text"], input[type="password"], input[type="number"], input[type="date"], textarea, select {
     font: inherit; color: inherit; background: var(--color-paper-3);
     border: var(--rule-hair) solid var(--color-edge); border-radius: var(--radius-control);
     padding: var(--space-xs) var(--space-sm); min-height: 36px;

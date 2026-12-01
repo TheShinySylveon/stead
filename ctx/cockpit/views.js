@@ -222,7 +222,7 @@ function renderHome() {
         <div class="inline" style="gap:6px;margin-bottom:8px;flex-wrap:wrap">
           <select id="timeline-kind" aria-label="Filter timeline by type" style="width:auto">
             <option value="">All types</option>
-            ${["project", "task", "document", "meeting", "repo", "contribution", "run"].map(k => `<option value="${k}"${state.timelineKind === k ? " selected" : ""}>${k}</option>`).join("")}
+            ${["project", "task", "document", "meeting", "repo", "contribution", "run", "event"].map(k => `<option value="${k}"${state.timelineKind === k ? " selected" : ""}>${k}</option>`).join("")}
           </select>
           <select id="timeline-repo" aria-label="Filter timeline by repo" style="width:auto">
             <option value="">All repos</option>
@@ -238,11 +238,31 @@ function renderHome() {
             if (state.timelineSince && String(item.when || "").slice(0, 10) < state.timelineSince) return false;
             return match(item);
           }).slice(0, 20);
-          return tItems.length ? `<div class="list">${tItems.map(item => `
-          <button type="button" class="row" ${item.type === "run" ? `data-run-open="${esc(item.id)}"` : `data-open data-type="${esc(item.type)}" data-id="${esc(item.id)}"`}>
+          return tItems.length ? `<div class="list">${tItems.map(item => {
+            if (item.type === "event") {
+              const tgt = String(item.target || "");
+              const tgtType = tgt.startsWith("contribution-") ? "contribution"
+                : tgt.startsWith("repo-") ? "repo"
+                : tgt.startsWith("project-") ? "project"
+                : tgt.startsWith("task-") ? "task"
+                : tgt.startsWith("document-") ? "document"
+                : tgt.startsWith("meeting-") ? "meeting" : "";
+              if (tgtType) {
+                return `<button type="button" class="row" data-open data-type="${esc(tgtType)}" data-id="${esc(tgt)}">
+                  <span><strong>${esc(item.title)}</strong><br><small>Event · ${esc(String(item.when || "").slice(0, 10))}${item.summary ? " · " + esc(item.summary) : ""}</small></span>
+                  ${item.status ? chip(item.status) : ""}
+                </button>`;
+              }
+              return `<div class="row" style="cursor:default">
+                <span><strong>${esc(item.title)}</strong><br><small>Event · ${esc(String(item.when || "").slice(0, 10))}${item.summary ? " · " + esc(item.summary) : ""}</small></span>
+                ${item.status ? chip(item.status) : ""}
+              </div>`;
+            }
+            return `<button type="button" class="row" ${item.type === "run" ? `data-run-open="${esc(item.id)}"` : `data-open data-type="${esc(item.type)}" data-id="${esc(item.id)}"`}>
             <span><strong>${esc(item.title)}</strong><br><small>${esc(TYPE_LABEL[item.type] || item.type)} · ${esc(String(item.when || "").slice(0, 10))}</small></span>
             ${item.status ? chip(item.status) : ""}
-          </button>`).join("")}</div>` : `<div class="empty">No recent activity yet.</div>`;
+          </button>`;
+          }).join("")}</div>` : `<div class="empty">No recent activity yet.</div>`;
         })()}
       </section>
     </div>`;
@@ -576,7 +596,7 @@ function renderRepos() {
           ${field("Title", `<input type="text" name="title" placeholder="Short feature or issue title" required>`)}
           ${field("Repo", `<select name="repo" ${repos.length ? "" : "disabled"}>${repos.map(r => `<option value="${esc(r.id)}">${esc(r.title)}</option>`).join("")}</select>`)}
           <div class="inline fields" style="margin:0">
-            ${field("Number", `<input type="number" name="number" min="1" placeholder="123" required style="width:120px">`)}
+            ${field("Number", `<input type="number" name="number" min="0" placeholder="0 = local" style="width:120px">`)}
             ${field("Kind", `<select name="kind">${options(choices.contrib_kind, "issue")}</select>`)}
             ${field("Method", `<select name="method">${options(choices.method, "spec-kit")}</select>`)}
           </div>
@@ -758,7 +778,7 @@ function renderInbox() {
 function renderImprovements() {
   const items = (state.snap.improvements || []).filter(match);
   const typeLabel = t => ({ "eval-case": "Eval case", "prompt": "Prompt", "code": "Code" }[t] || t);
-  const typeTone = t => ({ "eval-case": "done", "prompt": "cool", "code": "warn" }[t] || "note");
+  const typeTone = t => ({ "eval-case": "done", "prompt": "review", "code": "doing" }[t] || "");
   return `
     <p class="meta">The model proposes a concrete change (an eval case, a prompt, or a code fix). Accept applies the data types directly and files a task for code; reject dismisses; edit rewrites the change before you accept.</p>
     <div class="section-title">Proposed${items.length ? ` (${items.length})` : ""}</div>
@@ -1172,7 +1192,7 @@ function renderSettings() {
       <strong>Compact event log into quarterly summary</strong>
       <p class="meta">Summarizes public events from <code>history/events.jsonl</code> into <code>history/YYYY-QN.md</code>. Preview is dry-run.</p>
       <div class="inline fields" style="margin:0">
-        ${field("Quarter", `<input type="text" id="compact-quarter" placeholder="2026-Q4" value="2026-Q4" style="width:7em">`)}
+        ${field("Quarter", (() => { const d = new Date(); const q = `${d.getFullYear()}-Q${Math.floor(d.getMonth() / 3) + 1}`; return `<input type="text" id="compact-quarter" placeholder="${q}" value="${q}" style="width:7em">`; })())}
         <label class="meta" style="display:inline-flex;gap:6px;align-items:center"><input type="checkbox" id="compact-private" value="1"> Include private</label>
         <button type="button" class="quiet" data-compact-preview>Preview summary</button>
         <button type="button" class="quiet" data-compact-apply>Write summary</button>
@@ -1205,8 +1225,8 @@ function renderWelcomeNextSteps(projectTitle) {
     </ol>
     <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">
       <button type="button" class="primary" id="welcome-continue">Open cockpit</button>
-      <button type="button" id="welcome-go-repos">Link repo &amp; checks</button>
-      <button type="button" id="welcome-go-settings">Configure model</button>
+      <button type="button" class="quiet" id="welcome-go-repos">Link repo &amp; checks</button>
+      <button type="button" class="quiet" id="welcome-go-settings">Configure model</button>
     </div>
   </div>`;
 }

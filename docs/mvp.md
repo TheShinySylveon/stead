@@ -37,17 +37,17 @@ the consequential steps.
 The MVP is met when, on a local model, **three real issues** each go through the
 loop and:
 
-- [ ] the issue is picked up by monitor/watch (or authored locally) and enabled;
-- [ ] spec/docs/code plan are produced (ghost) and the spec is approved by hash;
-- [ ] the build implements the spec **correctly** — criteria actually satisfied,
+- [x] the issue is picked up by monitor/watch (or authored locally) and enabled;
+- [x] spec/docs/code plan are produced (`observe`/ghost) and the spec is approved by hash;
+- [x] the build implements the spec **correctly** — criteria actually satisfied,
       not just "checks passed";
-- [ ] a test was added that fails without the change and passes with it;
-- [ ] checks run scrubbed/containerized and pass;
-- [ ] a PR opens at the `pr` ceiling from an isolated branch; CI is green;
-- [ ] **Stead comments on the issue linking the PR**;
-- [ ] a human reviews, merges, and closes;
-- [ ] context is updated (build-record, status) and `stead metrics` reports it;
-- [ ] a build that cannot meet the spec **fails honestly** with a transcript —
+- [x] a test was added that fails without the change and passes with it;
+- [x] checks run scrubbed/containerized and pass;
+- [x] a PR opens at the `build` (`pr`) ceiling from an isolated branch; CI is green;
+- [x] **Stead comments on the issue linking the PR**;
+- [x] a human reviews, merges, and closes;
+- [x] context is updated (build-record, status) and `stead metrics` reports it;
+- [x] a build that cannot meet the spec **fails honestly** with a transcript —
       no silent empty work.
 
 Results live in [Dogfood](dogfood.md); safety gates in [Trust](trust.md).
@@ -101,7 +101,7 @@ milestone's own measurement on the frozen sets.
 | Monitor: `sync github` + `trigger: watch` + scheduler | working (read-only) |
 | Spec/docs/plan: `spec draft` + `spec approve` | working; **draft→approve→build→PR→merge validated end to end on a model draft** (#111 → #179); a fast human review still catches residual fabrication |
 | Spec approval by content hash | working |
-| Build correctness on a local model | harness built (structured output, fail-before/pass-after, line-range reads, exact edits); three Set A specs built, hand-checked correct, and merged (#20, #30, #34); **first-attempt score not run** |
+| Build correctness on a local model | harness built (structured output, fail-before/pass-after, line-range reads, exact edits); Set A (#20, #30, #34), Set B, Set C (3/3), hold-out (1/1), and #111 → #179 scored (see [Dogfood](dogfood.md)) |
 | `require_tests`, protected paths, scrubbed/container checks | working |
 | PR from isolated branch (`pr`) | working: #20 published by `factory publish`, CI green, human-merged |
 | **Comment on the issue linking the PR** | built (gated: `allow_comment`, `kind: own`); skips cleanly when the spec has no real upstream issue (#178) |

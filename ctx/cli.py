@@ -149,7 +149,10 @@ def cmd_contribution_list(root: Path, repo: str | None = None, kind: str | None 
     finally:
         conn.close()
     if not rows:
-        print("no contributions match")
+        if json:
+            print("[]")
+        else:
+            print("no contributions match")
         return 0
     if json:
         import json as _json
@@ -474,7 +477,7 @@ def build_parser() -> argparse.ArgumentParser:
     ctim = ctx.add_parser("timeline", help="chronological timeline across all context and runs")
     ctim.add_argument("--since", default="", help="earliest YYYY-MM-DD date")
     ctim.add_argument("--repo", default="", help="filter to a repo id")
-    ctim.add_argument("--kind", default="", help="filter by type (project, task, document, meeting, repo, contribution, run)")
+    ctim.add_argument("--kind", default="", help="filter by type (project, task, document, meeting, repo, contribution, run, event)")
     ctim.add_argument("--limit", type=int, default=50, help="max entries (default 50)")
     ctim.add_argument("--json", action="store_true", help="machine-readable list")
     cbun = ctx.add_parser("bundle", help="assemble a budgeted, provenance-tagged context bundle")

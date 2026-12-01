@@ -46,9 +46,10 @@ plain `factory run` never calls either command.
   draft; a draft PR is a request for review, not a delivery.
 - **Vague or large specs are flagged for decomposition, never guessed.** The
   assembler deterministically flags specs with no `## Acceptance criteria`
-  checklist (`missing-acceptance-criteria`), a thin description
-  (`vague-spec`), or excessive scope (`large-spec`). A flagged spec gets a
-  decomposition/clarification plan, not code.
+  checklist (`missing-acceptance-criteria`), a thin description (`vague-spec`),
+  excessive scope (`large-spec`), fabricated values (`fabricated-value`),
+  unverifiable criteria (`vague-criterion`), or a plan naming no real file
+  (`vague-plan`). A flagged spec gets a decomposition/clarification plan, not code.
 - **Honest CI reporting.** Never claim green without checking the actual
   checks; report pending/fail truthfully.
 - The factory assembly itself: no LLM, no network, no subprocess, no remote
