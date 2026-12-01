@@ -125,7 +125,7 @@ state.db             <- GITIGNORED, rebuildable operational index (stead init)
   human reviews before anything is filed. The gated exceptions are explicit
   commands, not factory assembly: `stead factory publish` may push an isolated
   branch and open a pull request; `stead factory merge` may merge when the repo
-  file says `reach: merge` and the checks are green. Neither pushes the default
+  explicitly allows Deliver and the merge gates pass. Neither pushes the default
   branch. From the cockpit, publish, merge, and comment require explicit
   confirmation and are refused on a shared server.
 - Do not edit `PLAN.md`. Do not delete run logs under `factories/*/runs/`.
@@ -174,7 +174,7 @@ python -m stead repair --contribution ID [--no-push]  # fetch failing CI logs an
 python -m stead spec draft --contribution ID [--all] [--redraft]  # issue -> spec (model); --all drafts every open stead-build issue
 python -m stead spec approve --contribution ID [--build [--publish --merge --wait ...]]  # bind approval to spec body + acceptance hash
 python -m stead spec acceptance --contribution ID [--path DIR]    # run approved per-spec acceptance command
-python -m stead factory merge --contribution ID    # green checks + independent reviewer. Repo must say reach: merge.
+python -m stead factory merge --contribution ID    # green checks + independent reviewer. Repo must explicitly allow Deliver.
 python -m stead account add --name NAME --actor ACTOR [--role viewer|editor|admin]  # shared-server sign-in. Hash only.
 python -m stead account role --name NAME --role viewer|editor|admin  # update a shared-server account role
 python -m stead init [--reset]                # rebuild markdown index (preserves runs unless --reset)
@@ -285,7 +285,7 @@ page has no external assets, so it works offline.
 - `gh` missing or not authenticated -> clear message; use `--offline`. Sample
   data marked `EXAMPLE` lives in `examples/context/`, not in a fresh `context/`.
 
-## feature-builder (issue → PR, shadow/draft-PR only)
+## feature-builder (issue → PR, within the repo’s autonomy ceiling)
 
 A build target is a `contribution` with `kind: issue`, linked to a `repo`,
 tagged `feature-spec` (or `stead-build`, the synced GitHub label), whose body
@@ -314,37 +314,31 @@ Factory assembly never imports or invokes `specify` (`stead onboard` may invoke
 `specify init` in a repo checkout unless `--no-specify` is passed). Full flow,
 install, and own-vs-OSS
 rules: `docs/spec-kit-workflow.md`. Production prompt is `prompts/v2.md`
-(`stead init` seeds the highest version as production; switch or roll back with
-`stead prompt promote`).
+(`stead init` seeds the highest version as production for a fresh factory and
+preserves existing promotions; switch or roll back with `stead prompt promote`).
 
 **Autonomy is two knobs, per repo.** `trigger` is `on-demand` (default) or
-`watch`. `reach` is the ceiling: `ghost`, `shadow` (default), `draft-pr`, `pr`,
-or `merge`. A run may ask for less. It may not ask for more. Merge is never
-inherited from the install default. `stead factory publish` may push an
-isolated branch and open a pull request. `stead build --publish` also runs the
-model build first. `stead factory merge` runs only when the repo file says
-`reach: merge`, the checks are green, and GitHub accepts it. `stead build
---publish --merge` chains that after a successful build. It does not pass
-`--admin`, and it does not push the default branch.
+`watch`. `reach` is the ceiling: `observe` (default), `spec`, `build`, or
+`deliver`. A run may ask for less, never more. Deliver must be explicit on the
+repo (`reach: deliver` or `reach: merge`); it is never inherited from install
+defaults. `stead factory publish` may push an isolated branch and open a PR.
+`stead build --publish` runs the model build first; `--merge` additionally
+runs the merge gates. Neither bypasses branch protection or pushes the default
+branch.
 
 **Autonomous pipeline.** A factory is not only an assembly step. With a model
 configured, `stead build` plans, edits the repo checkout, runs the repo's
 `checks:`, commits on an isolated branch, and can publish and merge. The
 `trigger: watch` repo plus `stead factory watch --build --publish [--merge]`
-turns that into issue-to-delivery without a person in the loop. Shadow and
-draft-PR remain the safe defaults.
+turns that into issue-to-delivery without a person in the loop. On-demand and
+Observe are the safe defaults.
 
-**Autonomy ladder (a repo may sit on any rung):**
-1. **GHOST:** purely spec, docs, and a code plan for approval — the plan plus
-   markdown spec/doc changes only (code snippets inside the plan are fine).
-   Zero code applied to the checkout, no checks run, zero remote writes.
-   A human approves before any code is written.
-2. **SHADOW (default):** plan + proposed diff only; zero remote writes.
-3. **DRAFT-PR:** isolated branch + `gh pr create --draft`; a HUMAN merges.
-   `stead factory publish` does this when the ceiling allows it.
-4. **TRUSTED (never the install default):** build, publish, and merge only
-   when the repo file says `reach: merge`, checks are green, and GitHub
-   accepts the merge. No `--admin`. No push of the default branch.
+**[Autonomy ladder](docs/concepts.md#one-ladder-one-vocabulary):** Observe builds
+locally without remote writes; Spec can publish only documentation; Build can
+publish code without merging; Deliver can merge only after its gates pass.
+`shadow`, `pr`, and `merge` alias Observe, Build, and Deliver. Legacy `ghost`
+allows only local docs and planning without checks; `draft-pr` opens a draft
+PR for a person to review and merge.
 
 **Containment (what the build may touch):** tests and CI config are protected
 paths by default; a repo opts in with `allow_test_edits` / `allow_ci_edits`.
@@ -374,7 +368,7 @@ approval) read-only, so an account cannot reach a shell through a later
 scheduled build.
 
 **Hard rules (every mode):** never push to main/default branch; merge only
-when the repo says `reach: merge` and checks are green; no `--admin`; vague or
+when the repo explicitly allows Deliver and the merge gates pass; no `--admin`; vague or
 large specs are flagged, never guessed; report CI honestly. Assembly alone
 does no LLM/network/subprocess/remote writes. `stead build` is a separate,
 explicit step.

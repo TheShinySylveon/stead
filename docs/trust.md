@@ -1,6 +1,6 @@
 # Trust, isolation, and what leaves the machine
 
-Stead can write code and, when a repo says `reach: merge`, merge it. This page
+Stead can write code and, when a repo explicitly allows Deliver (`reach: deliver` or `reach: merge`), merge it. This page
 states what is trusted, what is not, and which control stops which failure. It
 is deliberately narrower than "safe": a local tool that runs a model is not a
 sandbox, and this page says where the sandbox ends.
@@ -28,7 +28,7 @@ all of these:
 - the contribution is `kind: issue` and **enabled** — tagged `feature-spec`
   (locally authored) or `stead-build` (the GitHub label, synced);
 - its body has a description and a `## Acceptance criteria` checklist;
-- its repo has `code_path` (`ghost` and `shadow` build locally with zero remote writes; publishing requires `draft-pr` or higher);
+- its repo has `code_path` (`observe`/`shadow` and `ghost` never write remotely; `spec` can publish only documentation; a code PR requires `build`/`pr`, `deliver`/`merge`, or legacy `draft-pr`);
 - **a person approved this exact body** with `stead spec approve`.
 
 Approval stores a SHA-256 of the body (`spec_sha`). Any later edit or sync that
@@ -140,7 +140,7 @@ an automatic comment-resolution check in `stead factory merge`.
 
 `stead factory merge` checks the following:
 
-1. The repo file says `reach: merge`. Merge is never inherited from the install
+1. The repo file explicitly sets `reach: deliver` or `reach: merge`. Merge is never inherited from the install
    default.
 2. The build runs from a non-default branch, and the pull request's head is
    that branch, based on the default branch.
@@ -241,7 +241,7 @@ edits.
   `STEAD_TLS_KEY`) enables TLS 1.2+ with deferred per-thread handshakes and
   `Secure` session cookies. A reverse proxy is still recommended for SSO and
   internet-facing deployments.
-- Factory runs from the cockpit are shadow-only and never push.
+- Assembling a factory bundle from the cockpit never pushes. Publish is a separate action.
 - **The cockpit refuses to start a build or remote write on a shared server.**
   A build runs model-written code on the host. `STEAD_ALLOW_SERVER_BUILD=1`
   overrides only local builds for a server you fully trust; remote GitHub writes

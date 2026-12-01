@@ -172,17 +172,18 @@ python -m stead factory run --factory feature-builder --contribution ID [--shado
 python -m stead digest [--generate]
 python -m stead factory new --name NAME --title "What it drafts"
 python -m stead factory delete --name NAME [--force]
-python -m stead factory watch [--build] [--publish] [--merge]
-python -m stead factory defaults [--trigger on-demand|watch] [--reach ghost|shadow|draft-pr|pr] \
+python -m stead factory watch [--build] [--publish] [--merge] [--workers N]
+python -m stead factory defaults [--trigger on-demand|watch] [--reach observe|spec|build|ghost|shadow|draft-pr|pr] \
     [--max-builds-per-day N] [--build-minutes N]
 python -m stead factory stop
 python -m stead factory start
-python -m stead repo set ID [--trigger on-demand|watch] [--reach ghost|shadow|draft-pr|pr|merge] \
+python -m stead repo set ID [--trigger on-demand|watch] [--reach observe|spec|build|deliver|ghost|shadow|draft-pr|pr|merge] \
     [--path DIR] [--set KEY=VALUE ...]
 
 python -m stead eval run [--factory F]
 python -m stead eval judge --factory F --case ID [--output PATH] [--prompt-version V] [--runs N]
 python -m stead eval status --factory F [--version V]
+python -m stead eval replay [--factory F] [--case ID] [--json] [--live] [--role ROLE]
 ```
 
 `factory run` and `digest` assemble a prompt. They call a model only with
@@ -190,7 +191,8 @@ python -m stead eval status --factory F [--version V]
 Nothing is posted or pushed. `--live` records the run as live. It does not
 raise the ceiling and it does not open a pull request. `--reach` is
 feature-builder only. It cannot exceed the repo ceiling. Merge is not an
-install default. See [Models](models.md).
+install default. See the [autonomy ladder](concepts.md#one-ladder-one-vocabulary)
+for the limits and legacy values, and [Models](models.md) for configuration.
 
 `factory new` writes `FACTORY.md`, `prompts/v1.md`, and one eval, and indexes the
 prompt directly (no `stead init` needed). A custom factory reads a project.
@@ -299,10 +301,10 @@ body changed since approval. The `author` role and the `feature-spec` /
 
 `factory publish` pushes the build branch and opens a pull request. The branch
 must not be the default, and it must be ahead of that default. Set `code_path`
-with `repo set --path` first. The ceiling must be `draft-pr`, `pr`, or `merge`.
+with `repo set --path` first. Spec allows a docs-only diff; Build, Deliver, and legacy `draft-pr` allow code.
 This command does not merge.
 
-`factory merge` is separate. The repo file must say `reach: merge`. The pull
+`factory merge` is separate. The repo file must set `reach: deliver` or `reach: merge` explicitly. The pull
 request must be open, and the checks must be green. The checks run must be
 isolated (`checks_isolation: docker`) or explicitly trusted
 (`trust_checks: host`), and the default branch must have required status
@@ -341,7 +343,7 @@ Stead commits on a new `stead/<issue>-<slug>` branch and records the plan,
 summary, checks mode, tests touched, characters/tokens sent, and actions under
 `factories/feature-builder/runs/`. `--publish` pushes and opens a pull request
 when the ceiling allows it. `--wait` polls PR checks before `--merge`, and
-`--merge` runs only when the repo says `reach: merge`. `--resume` continues a
+`--merge` runs only when the repo explicitly allows Deliver. `--resume` continues a
 failed build from its existing branch (the WIP commit a failure left behind).
 
 A spec gets one automatic build attempt per approved content hash. A build that

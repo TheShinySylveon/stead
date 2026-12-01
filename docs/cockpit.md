@@ -36,8 +36,8 @@ ranked/fuzzy matching and debounced full-text FTS5 body search (`/api/search`).
 In Simplified mode, hidden views are filtered out automatically.
 
 Writes go through the same rules as the CLI. Markdown stays the source of
-truth. The page calls a model only when you check **Draft with model** or
-press **Build** on an approved spec. Cockpit builds, drafts, reviews, repairs,
+truth. The page calls a model only through explicitly selected model actions, such as
+**Draft with model**, **Build**, model tests or benchmarks, and review. Cockpit builds, drafts, reviews, repairs,
 and watched builds run in the background with live SSE progress (`Last-Event-ID`
 reconnect with backoff, falling back to polling), persist recent progress lines
 in `state.db`, and appear under **Factories → Background jobs** with per-task
@@ -56,13 +56,14 @@ auto-detect checks or (3) configure a model profile. See [First run](first-run.m
 | Page | What you can do |
 |---|---|
 | Home | What needs you, projects, recent factory runs. Open a run to read its draft, prompt, and bundle. Approve or reject, with a review note that is kept apart from the draft. File an approved digest or status as a document. |
-| Tasks | Add a task, move its status. The title opens the note. |
+| Tasks | Add a task, drag it between status columns or change its status with the card controls, and export the task list as JSON. The title opens the note. |
 | Projects | Onboard a later project (repo + constitution, optional Spec Kit). Or add a project with no repo. Change a project's status. |
 | Library | Add and edit documents and meetings. Rename them. The id does not change. |
-| Repos | Add a repo. Sync GitHub read-only, or re-index offline. Change kind, status, trigger, and the factory ceiling. Add a local issue or feature spec. The build pipeline lives here: each issue/spec is a card with a four-step track (Draft · Approve · Build · Publish) that marks the current step and the repo's limit (ghost stops at the spec, shadow at a local build, draft-pr and up may publish). A drafted spec offers Review spec; Approve lives inside the opened spec, under its text. Build options appear once a spec is approved and default to the repo's limit. A finished build keeps its log and a result note on the card until you publish. On a shared server, trigger, reach, code_path, and the checks/protected-path fields are read-only. |
+| Pipeline & Repos | Add a repo. Sync GitHub read-only, or re-index offline. Change kind, status, trigger, and the factory ceiling. Add a local issue or feature spec. The build pipeline lives here: each issue/spec is a card with a four-step track (Draft · Approve · Build · Publish) that marks the current step and the repo's limit (Observe is local, Spec can publish docs only, Build can publish code, and Deliver can merge; see the [ladder](concepts.md#one-ladder-one-vocabulary)). A drafted spec offers Review spec; Approve lives inside the opened spec, under its text. Build options appear once a spec is approved and default to the repo's limit. A finished build keeps its log and a result note on the card until you publish. On a shared server, trigger, reach, code_path, and the checks/protected-path fields are read-only. |
 | Wiki | A Confluence-style space per repo: home, page tree, child pages, labels, metadata, on-page table of contents. Arrange reorders and pins; Request a change files a request document instead of editing generated pages. |
 | Inbox | Drop a note, or import a local `.eml`, `.ics`, `.md`, or `.txt` file. File it as a document, meeting, or task, or delete it. |
 | Factories | What a factory is and what each one reads, in plain language. Assemble a shadow run; check Draft with model to write `output.md`. Watch now assembles; Watch and build plans, edits, checks, and commits locally. Guided New factory (a custom factory reads a project). Delete a factory (shipped factories and run logs need force). Check evals shows pass rates for the selected prompt version; set Runs beside a case before clicking Judge. Promote prompt uses that version’s recorded evidence. feature-builder's Draft → Approve → Build → Publish lives on Repos. A shared server refuses any build. |
+| Improvements | Review, edit, accept, or reject proposed changes to evals, prompts, and code tasks. |
 | Settings | This computer or a shared server. The rented model (including the call timeout). The install factory default (including build minutes). The build kill switch. The build ledger (metrics) with Correct/Incorrect marking. The weekly job and the hourly/daily monitor cadence. Doctor. Rotate the access token. Add a sign-in, or reset its password. Sign out on a shared server. Choose who is writing. Add actors (`human` or `agent`). The capture webhook. Rebuild the index. |
 
 Opening a project, task, document, or meeting shows the note and an editor.
@@ -110,7 +111,8 @@ runs, with
 a control to show the full history.
 
 **Publish** opens a pull request from an isolated branch, and **Merge** merges
-only when that repo says `reach: merge` and the checks are green. Both are
+only when that repo explicitly allows Deliver (`reach: deliver` or
+`reach: merge`) and the merge gates pass. Both are
 confirmation-gated buttons on the spec, and also CLI commands (`stead factory
 publish`, `stead factory merge`). The cockpit never pushes the default branch;
 on a shared server these remote writes are refused.

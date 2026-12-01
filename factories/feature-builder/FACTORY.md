@@ -1,7 +1,6 @@
 # FACTORY: feature-builder
 
-The **third factory**: issue → PR autonomous build, in **strict shadow /
-draft-PR mode**. You author a feature spec for your own project (or an OSS
+The **third factory**: issue → pull request under a per-repo autonomy ceiling. You author a feature spec for your own project (or an OSS
 repo); a pluggable coding agent (Hermes, Claude Code, Codex — anything that
 reads `prompt.md`) implements it under the discipline encoded in the prompt.
 
@@ -18,51 +17,31 @@ Two settings, not one ladder everyone climbs. The ceiling is per repo.
 
 - **trigger:** `on-demand` (default) or `watch`. Watch may assemble open
   authored issues tagged `feature-spec` when a scheduler runs
-  `stead factory watch`. Flagged specs are skipped. On-demand repos are skipped.
-- **reach:** `ghost`, `shadow` (default), `draft-pr`, `pr`, or `merge`. A run
-  may ask for less. It may not ask for more.
+  `stead factory watch`. Flagged specs and on-demand repos are skipped.
+- **reach:** `observe` (default), `spec`, `build`, or `deliver`. A run may ask
+  for less, never more. Deliver must be set explicitly on the repo; it cannot
+  be an install default.
 
-An install default in gitignored `stead.json` can be `ghost`, `shadow`,
-`draft-pr`, or `pr`. Merge is never inherited. The repo file has to say
-`reach: merge`. A fresh install starts at on-demand and shadow.
+## Autonomy ladder
 
-Assembly stays on disk. `stead factory publish` pushes an isolated branch
-and opens a pull request when the ceiling allows `draft-pr`, `pr`, or
-`merge`. It refuses the default branch. It does not merge.
-`stead factory merge` is a separate command. The repo file must say
-`reach: merge`. The checks must be green. It does not bypass branch
-protection, and it does not push the default branch.
+1. **Observe** (`shadow`): assemble a bundle or build and check an isolated
+   local branch. No remote writes.
+2. **Spec**: publish only a documentation diff. Source-code changes are refused.
+3. **Build** (`pr`): publish code on an isolated branch and open a pull request.
+   A person merges it.
+4. **Deliver** (`merge`): merge only after the [merge gates](../../docs/trust.md)
+   pass. Never bypass branch protection or push the default branch.
 
-## Autonomy ladder (incremental trust — never skip a rung)
-
-The reaches above are the rungs. A repo may sit on any rung.
-
-1. **GHOST.** Purely **spec, docs, and a code plan**, for human approval.
-   The build plans first and may write or delete markdown spec/doc files
-   only; code snippets inside the plan or docs are fine. ZERO code is
-   applied to the checkout: no source, test, or CI edits, no checks run,
-   no push, no PR. A human approves before any code is written.
-2. **SHADOW (default, current).** The agent reads `prompt.md` and proposes a
-   **plan + proposed diff only**. NO remote writes, NO push, NO PR/issue/
-   comment/label creation. A human reviews the plan and diff locally before
-   anything is applied.
-3. **DRAFT-PR.** When the repo ceiling allows it, `stead factory publish`
-   pushes an isolated feature branch and opens a **DRAFT PR**. A **HUMAN
-   reviews and merges**. The command never marks the PR ready-for-review,
-   never merges, and never pushes the default branch.
-4. **PULL REQUEST.** `stead factory publish` opens a normal pull request.
-   A human still merges, unless the repo file says `reach: merge`.
-5. **TRUSTED (explicit per repo, never the default).** `stead factory merge`
-   only after ALL of: the repo file says `reach: merge`, the checks are
-   actually green, and GitHub accepts the merge. Branch protection is not
-   bypassed. A factory run does not call it. Nothing merges a red check.
+Legacy `ghost` limits work to a local plan and docs with no checks or publishing;
+`draft-pr` publishes a draft pull request for a human to review and merge.
+`stead factory publish` never merges. `stead factory merge` is separate; a
+plain `factory run` never calls either command.
 
 ## Hard safety rules (every rung, every mode)
 
 - **Never push to main / the default branch directly.** All work happens on
   an isolated feature branch cut from the default branch.
-- **Never auto-merge by default.** Merging is a human action (rung 3 is an
-  explicit, gated exception — not a default).
+- **Never auto-merge by default.** Deliver is the explicit, gated exception.
 - **Human review gate before anything consequential.** Shadow output is a
   draft; a draft PR is a request for review, not a delivery.
 - **Vague or large specs are flagged for decomposition, never guessed.** The
@@ -156,19 +135,18 @@ local, and network-free for both. Full flow, install, and own-vs-OSS rules:
 
 Python 3.11+ standard library only (`python -m stead`). External open-source
 tools used by the *generation* step (not by assembly): `git` (branching,
-audit), `gh` (read-only context; draft-PR creation only in draft-PR mode),
-and optionally `specify` (Spec Kit CLI, when `method` is `spec-kit`). `ctx`
-never invokes `specify`. No provider is hardwired; no API key is required
+audit), `gh` or `glab` (forge operations, depending on the repo; local Git
+needs neither), and optionally `specify` (Spec Kit CLI used for onboarding).
+Factory assembly never invokes `specify`. No provider is hardwired; no API key is required
 by this repo.
 
 ## Risk level & incremental rollout
 
 **High-consequence factory, shadow-first, hard gates.** Unlike the digest
 (draft text only), this factory's downstream output is code. That is why the
-autonomy ladder is explicit and rung 1 (shadow) is the default and the only
-mode enabled today. Promotion between rungs requires reviewed runs with
-`approved` verdicts, passing evals, and an explicit human decision — never an
-agent's own judgement.
+autonomy ladder is explicit and Observe is the default. Review real runs and
+eval results before raising a repo’s ceiling; raising it is an explicit human
+decision, not an agent’s judgment.
 
 ## Scrutiny
 

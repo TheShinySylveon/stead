@@ -62,12 +62,10 @@ notes: ...                           # optional, short scalar
 project: project-shared-context-rollout  # optional; set by stead onboard
 trigger: on-demand                   # optional: on-demand | watch. Default on-demand.
 code_path: /path/to/the/checkout   # optional local git checkout for publish
-reach: shadow                        # optional ceiling: ghost | shadow | draft-pr | pr | merge.
-                                     # ghost = purely spec, docs, and a code plan for approval;
-                                     # zero code applied. merge is never inherited from the
-                                     # install default.
-auto_publish: false                  # optional: true makes a successful build open a pull
-                                     # request (when reach is draft-pr | pr | merge). Default false.
+reach: observe                       # optional ceiling: observe | spec | build | deliver.
+                                     # Legacy values are accepted. deliver is never inherited.
+auto_publish: false                  # optional: true lets a successful build open a PR
+                                     # when reach permits it (spec is docs-only). Default false.
 checks: python -m pytest -q          # optional command `stead build` runs before it commits
 ---
 ```
@@ -176,17 +174,15 @@ The assembler applies **deterministic quality flags** (no LLM):
 means **NEEDS DECOMPOSITION** — an agent must produce a decomposition /
 clarification plan, never guess and build.
 
-Build it (shadow by default — plan + proposed diff only, no remote writes):
+Preview the build bundle (local assembly only, no remote writes):
 
 ```bash
 python -m stead factory run --factory feature-builder \
     --contribution contribution-example-org-example-repo-issue-201 --shadow
 ```
 
-Safety is governed by the autonomy ladder in
-`factories/feature-builder/FACTORY.md`: shadow → draft-PR (human merges) →
-trusted (never the default). Never push to the default branch; never
-auto-merge by default.
+Safety is governed by the [autonomy ladder](docs/concepts.md#one-ladder-one-vocabulary).
+Never push to the default branch; never auto-merge by default.
 
 ### Supported YAML subset
 
