@@ -2,13 +2,81 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
 import tempfile
+import threading
+from collections.abc import Iterator
 from pathlib import Path
 
 _SLUG_RE = re.compile(r"[^a-z0-9]+")
+_THREAD_LOCKS_GUARD = threading.Lock()
+_THREAD_LOCKS: dict[str, threading.Lock] = {}
+
+
+def _thread_lock_for(path: Path) -> threading.Lock:
+    key = os.path.normcase(str(path.resolve()))
+    with _THREAD_LOCKS_GUARD:
+        lock = _THREAD_LOCKS.get(key)
+        if lock is None:
+            lock = threading.Lock()
+            _THREAD_LOCKS[key] = lock
+        return lock
+
+
+@contextlib.contextmanager
+def file_lock(lock_path: Path) -> Iterator[None]:
+    """Cross-platform in-process + advisory OS file lock for safe JSON RMW & appends."""
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    tlock = _thread_lock_for(lock_path)
+    with tlock:
+        fh = open(lock_path, "a+", encoding="utf-8")
+        try:
+            if os.name == "nt":
+                import msvcrt
+                fh.seek(0)
+                if fh.tell() == 0:
+                    fh.write(" ")
+                    fh.flush()
+                fh.seek(0)
+                msvcrt.locking(fh.fileno(), msvcrt.LK_LOCK, 1)
+                try:
+                    yield
+                finally:
+                    fh.seek(0)
+                    msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+                try:
+                    yield
+                finally:
+                    fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+        finally:
+            fh.close()
+
+
+def locked_append_jsonl(path: Path, entry: dict, *, mode: int = 0o600) -> None:
+    """Append one JSON object line safely under a cross-process file lock."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lock_path = path.parent / f".{path.name}.lock"
+    line = json.dumps(entry, ensure_ascii=False) + "\n"
+    with file_lock(lock_path):
+        flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND
+        fd = os.open(str(path), flags, mode or 0o600)
+        try:
+            with os.fdopen(fd, "a", encoding="utf-8", newline="\n") as handle:
+                handle.write(line)
+            if os.name != "nt" and mode:
+                os.chmod(path, mode)
+        except BaseException:
+            try:
+                os.close(fd)
+            except OSError:
+                pass  # fd already closed by fdopen
+            raise
 
 
 def slugify(text: str, *, fallback: str = "item", max_len: int = 64) -> str:

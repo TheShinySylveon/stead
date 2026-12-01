@@ -738,20 +738,101 @@ def _version() -> str:
     return __version__
 
 
+def _item_repo_refs(item: dict) -> set[str]:
+    """Collect repo IDs referenced by frontmatter/summary ``repo`` or ``repo:<id>`` tags."""
+    refs: set[str] = set()
+    raw_repo = item.get("repo")
+    vals = raw_repo if isinstance(raw_repo, list) else ([raw_repo] if raw_repo else [])
+    for val in vals:
+        s = str(val or "").strip()
+        if s:
+            refs.add(s)
+    for tag in _tags(item):
+        t = str(tag or "").strip()
+        if t.lower().startswith("repo:") and len(t) > 5:
+            refs.add(t[5:].strip())
+    return refs
+
+
+def _project_repo_map(root: Path) -> dict[str, set[str]]:
+    """Map project IDs to their linked repo IDs (from project or repo frontmatter)."""
+    mapping: dict[str, set[str]] = {}
+    for _path, meta, _body in objects.iter_objects(root, "project"):
+        pid = str(meta.get("id") or "").strip()
+        if pid:
+            refs = _item_repo_refs(meta)
+            if refs:
+                mapping.setdefault(pid, set()).update(refs)
+    for _path, meta, _body in objects.iter_objects(root, "repo"):
+        rid = str(meta.get("id") or "").strip()
+        proj = meta.get("project")
+        projs = proj if isinstance(proj, list) else ([proj] if proj else [])
+        for p in projs:
+            pid = str(p or "").strip()
+            if pid and rid:
+                mapping.setdefault(pid, set()).add(rid)
+    return mapping
+
+
+def _object_visible(
+    otype: str,
+    item: dict,
+    allowed_repos: set[str] | None,
+    proj_repos: dict[str, set[str]],
+) -> bool:
+    """Return True when ``item`` is accessible under ``allowed_repos`` ACL."""
+    if allowed_repos is None:
+        return True
+    if otype == "repo":
+        return str(item.get("id") or "") in allowed_repos
+    if otype == "actor":
+        return True
+    refs = _item_repo_refs(item)
+    proj = item.get("project")
+    projs = proj if isinstance(proj, list) else ([proj] if proj else [])
+    for p in projs:
+        pid = str(p or "").strip()
+        if pid and pid in proj_repos:
+            refs.update(proj_repos[pid])
+    if otype == "project":
+        pid = str(item.get("id") or "").strip()
+        if pid in proj_repos:
+            refs.update(proj_repos[pid])
+    if refs:
+        return bool(refs & allowed_repos)
+    # Private unlinked documents/meetings/tasks are hidden from repo-scoped accounts;
+    # explicitly public unlinked objects remain readable.
+    vis = str(item.get("visibility") or "private").strip().lower()
+    if otype in ("document", "meeting", "task", "project"):
+        return vis == "public"
+    return False
+
+
 def snapshot(root: Path, port: int | None = None, session_actor: str = "", *,
-             session_role: str = "admin", tls_enabled: bool = False) -> dict:
+             session_role: str = "admin", tls_enabled: bool = False,
+             allowed_repos: set[str] | None = None) -> dict:
     """Everything the page needs, except object bodies (loaded on open)."""
     ui = _ui()
     shared = ui.shared_server(root)
     role = (session_role or "admin").strip().lower() if shared else "admin"
-    tasks = _list(root, "task")
-    contribs = _list(root, "contribution")
-    pipeline = _pipeline_contribs(root)
-    inbox = list_inbox(root)
+    proj_repos = _project_repo_map(root) if allowed_repos is not None else {}
+
+    def _keep(otype: str, items: list[dict]) -> list[dict]:
+        if allowed_repos is None:
+            return items
+        return [it for it in items if _object_visible(otype, it, allowed_repos, proj_repos)]
+
+    tasks = _keep("task", _list(root, "task"))
+    contribs = _keep("contribution", _list(root, "contribution"))
+    pipeline = _keep("contribution", _pipeline_contribs(root))
+    documents = _keep("document", _list(root, "document"))
+    meetings = _keep("meeting", _list(root, "meeting"))
+    repos = _keep("repo", _list(root, "repo"))
+    inbox = [] if allowed_repos is not None else list_inbox(root)
     from ctx import safety, writeback
-    improvements = writeback.list_improvements(root)
+    improvements = [] if allowed_repos is not None else writeback.list_improvements(root)
     runs = _runs(root)
-    projects = _list(root, "project")
+    projects = _keep("project", _list(root, "project"))
     by_project: dict[str, dict[str, int]] = {}
     for task in tasks:
         bucket = by_project.setdefault(task.get("project") or "", {s: 0 for s in commands.TASK_STATUSES})
@@ -765,6 +846,13 @@ def snapshot(root: Path, port: int | None = None, session_actor: str = "", *,
     for item in factories:
         for prompt in item["prompts"]:
             prompt["status"] = statuses.get((item["name"], prompt["version"]), "unindexed")
+
+    raw_timeline = __import__("ctx.stead_publish", fromlist=["timeline"]).timeline(root, limit=30)
+    if allowed_repos is not None:
+        raw_timeline = [
+            e for e in raw_timeline
+            if str(e.get("repo") or "") in allowed_repos
+        ]
 
     attention = _attention(tasks, contribs, inbox)
     open_tasks = sum(1 for t in tasks if t.get("status") != "done")
@@ -789,7 +877,7 @@ def snapshot(root: Path, port: int | None = None, session_actor: str = "", *,
         "trusted_proxies": [
             p.strip() for p in (os.environ.get("STEAD_TRUSTED_PROXIES") or "").split(",") if p.strip()
         ],
-        "timeline": __import__("ctx.stead_publish", fromlist=["timeline"]).timeline(root, limit=30),
+        "timeline": raw_timeline,
         "actor": _current_actor(root),
         "signed_in": session_actor,
         "actors": _list(root, "actor"),
@@ -806,9 +894,9 @@ def snapshot(root: Path, port: int | None = None, session_actor: str = "", *,
         "attention": attention,
         "projects": projects,
         "tasks": tasks,
-        "documents": _list(root, "document"),
-        "meetings": _list(root, "meeting"),
-        "repos": _list(root, "repo"),
+        "documents": documents,
+        "meetings": meetings,
+        "repos": repos,
         "contributions": contribs,
         "pipeline": pipeline,
         "inbox": inbox,
@@ -846,7 +934,8 @@ def _schedule_health(root: Path) -> dict:
     return job_status(root, limit=10)
 
 
-def object_detail(root: Path, otype: str, ref: str) -> dict:
+def object_detail(root: Path, otype: str, ref: str, *,
+                  allowed_repos: set[str] | None = None) -> dict:
     ui = _ui()
     if otype not in objects.TYPE_DIRS:
         raise ui.UiError("unknown object type", 404)
@@ -854,11 +943,17 @@ def object_detail(root: Path, otype: str, ref: str) -> dict:
     if found is None:
         raise ui.UiError(f"{otype} not found: {ref}", 404)
     path, meta, body = found
+    if allowed_repos is not None:
+        proj_repos = _project_repo_map(root)
+        if not _object_visible(otype, meta, allowed_repos, proj_repos):
+            raise ui.UiError("access denied for this repository", 403)
     detail = {
         "type": otype,
         "id": meta.get("id", path.stem),
         "title": meta.get("title", path.stem),
         "path": ui._rel(root, path),
+        "updated": str(meta.get("updated") or ""),
+        "content_sha": ui._content_sha(path),
         "meta": {k: v for k, v in meta.items() if k != "title"},
         "body": body,
     }
@@ -897,8 +992,14 @@ def _project_rollup(root: Path, project_id: str) -> dict:
     return {"counts": counts, "documents": docs, "meetings": meetings, "runs": runs}
 
 
-def wiki_view(root: Path, repo: str, page: str = "") -> dict:
+def wiki_view(root: Path, repo: str, page: str = "", *,
+              allowed_repos: set[str] | None = None) -> dict:
     ui = _ui()
+    if allowed_repos is not None:
+        found_repo = objects.find(root, "repo", repo or "")
+        rid = str(found_repo[1].get("id") or "") if found_repo else (repo or "")
+        if rid and rid not in allowed_repos:
+            raise ui.UiError("access denied for this repository", 403)
     from ctx.wiki import WikiError, index, page as wiki_page
     try:
         return wiki_page(root, repo, page) if page else index(root, repo)
@@ -920,10 +1021,28 @@ def doctor_report(root: Path) -> dict:
     return doctor.run(root)
 
 
-def search_objects(root: Path, query: str, repo: str = "") -> list[dict]:
+def search_objects(root: Path, query: str, repo: str = "", *,
+                   allowed_repos: set[str] | None = None) -> list[dict]:
     ui = _ui()
     from ctx import search
+    if allowed_repos is not None and repo:
+        found_repo = objects.find(root, "repo", repo)
+        rid = str(found_repo[1].get("id") or repo) if found_repo else repo
+        if rid not in allowed_repos:
+            return []
     try:
-        return search.search(root, query, repo=repo or None)
+        hits = search.search(root, query, repo=repo or None)
     except ValueError as exc:
         raise ui.UiError(str(exc)) from exc
+    if allowed_repos is None:
+        return hits
+    proj_repos = _project_repo_map(root)
+    filtered: list[dict] = []
+    for hit in hits:
+        otype = str(hit.get("type") or "")
+        oid = str(hit.get("id") or "")
+        found = objects.find(root, otype, oid) if otype in objects.TYPE_DIRS else None
+        meta = found[1] if found else hit
+        if _object_visible(otype, meta, allowed_repos, proj_repos):
+            filtered.append(hit)
+    return filtered

@@ -597,7 +597,7 @@ function renderSettings() {
         ${field("Role", `<select name="role"><option value="viewer">viewer</option><option value="editor"${(state.snap.accounts || []).length ? " selected" : ""}>editor</option><option value="admin"${(state.snap.accounts || []).length ? "" : " selected"}>admin</option></select>`)}
         <button class="quiet" type="submit" ${(state.snap.actors || []).length ? "" : "disabled"}>Add sign-in</button>
       </form>
-      ${(state.snap.accounts || []).length ? `<div class="list" style="margin-top:12px">${state.snap.accounts.map(a => `<div class="row"><span><strong>${esc(a.name)}</strong>${a.disabled ? ` ${chip("disabled", "bad")}` : ""}<br><small>${esc(objectTitle("actor", a.actor))}</small></span><span class="chips"><select aria-label="Role for ${esc(a.name)}" data-account-role="${esc(a.name)}">${options(["viewer", "editor", "admin"], a.role || "admin")}</select><button type="button" class="quiet" data-account-reset="${esc(a.name)}">Reset password</button><button type="button" class="quiet" data-account-disable="${esc(a.name)}" data-disabled="${a.disabled ? "0" : "1"}">${a.disabled ? "Enable" : "Disable"}</button><button type="button" class="danger" data-account-delete="${esc(a.name)}">Delete</button></span></div>`).join("")}</div>` : ""}
+      ${(state.snap.accounts || []).length ? `<div class="list" style="margin-top:12px">${state.snap.accounts.map(a => `<div class="row"><span><strong>${esc(a.name)}</strong>${a.disabled ? ` ${chip("disabled", "bad")}` : ""}${(a.allowed_repos || []).length ? ` ${chip(a.allowed_repos.length + " repo" + (a.allowed_repos.length === 1 ? "" : "s"))}` : ""}<br><small>${esc(objectTitle("actor", a.actor))}${(a.allowed_repos || []).length ? " · repos: " + esc(a.allowed_repos.join(", ")) : " · all repos"}</small></span><span class="chips"><select aria-label="Role for ${esc(a.name)}" data-account-role="${esc(a.name)}">${options(["viewer", "editor", "admin"], a.role || "admin")}</select><button type="button" class="quiet" data-account-repos="${esc(a.name)}" data-current-repos="${esc((a.allowed_repos || []).join(","))}">Repos</button><button type="button" class="quiet" data-account-reset="${esc(a.name)}">Reset password</button><button type="button" class="quiet" data-account-disable="${esc(a.name)}" data-disabled="${a.disabled ? "0" : "1"}">${a.disabled ? "Enable" : "Disable"}</button><button type="button" class="danger" data-account-delete="${esc(a.name)}">Delete</button></span></div>`).join("")}</div>` : ""}
     </div>
     ${d.deployment === "multi" && state.snap.signed_in ? `<div class="section-title">Change my password</div>
     <div class="panel" style="padding:14px 16px;margin-bottom:16px">
@@ -615,6 +615,14 @@ function renderSettings() {
         <button type="button" class="danger" data-sessions-revoke-all>Revoke all sessions</button>
       </div>
       <div id="sessions-list">${Array.isArray(state.sessions) ? (state.sessions.length ? `<div class="list">${state.sessions.map(s => `<div class="row"><span><strong>${esc(s.account_name || s.actor)}</strong> <code>${esc(s.id)}</code><br><small>Last seen ${esc(s.last_seen || "")} · expires ${esc(s.expires || "")}</small></span><button type="button" class="quiet" data-session-revoke="${esc(s.id)}">Revoke</button></div>`).join("")}</div>` : `<div class="meta">No active sessions.</div>`) : ""}</div>
+    </div>
+    <div class="section-title">Mutation audit log</div>
+    <div class="panel" style="padding:14px 16px;margin-bottom:16px">
+      <p class="meta" style="margin-top:0">Append-only shared-server mutation log stored in gitignored <code>private/audit.jsonl</code> (admin only).</p>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">
+        <button type="button" class="quiet" data-audit-load>Load recent audit entries</button>
+      </div>
+      <div id="audit-list">${Array.isArray(state.auditEntries) ? (state.auditEntries.length ? `<div class="list">${state.auditEntries.map(e => `<div class="row"><span><strong>${esc(e.method || "POST")} ${esc(e.path || "")}</strong> ${chip(String(e.status || ""), Number(e.status) >= 400 ? "bad" : "ok")}<br><small>${esc(e.ts || "")} · ${esc(e.account || e.actor || "-")} (${esc(e.role || "-")}) · ${esc(e.client_ip || "")}${e.target ? " · " + esc(e.target) : ""}</small></span></div>`).join("")}</div>` : `<div class="meta">No audit entries recorded yet.</div>`) : ""}</div>
     </div>
     ${actors.length ? `<div class="list">${actors.map(a => `
       <div class="row"><span><strong>${esc(a.title)}</strong><br><small>${esc(a.id)}</small></span>${chip(a.kind || "human")}</div>`).join("")}</div>`
@@ -764,7 +772,7 @@ function renderReaderObject() {
     </div>` : "";
   const mainBody = editing ? `
     <p class="dirty-notice" id="reader-dirty-msg" role="alert">You have unsaved changes. Save them or discard to close.</p>
-    <form class="stack" id="save-object" data-type="${esc(type)}" data-id="${esc(data.id || id)}" data-orig-title="${esc(title)}">
+    <form class="stack" id="save-object" data-type="${esc(type)}" data-id="${esc(data.id || id)}" data-orig-title="${esc(title)}" data-expected-updated="${esc(data.updated || "")}" data-expected-sha="${esc(data.content_sha || "")}">
       ${field("Title", `<input type="text" name="title" value="${esc(title)}" required>`)}
       <div class="tablist" role="tablist" aria-label="Editor view" style="margin-bottom:4px">
         <button type="button" role="tab" data-reader-tab="write" aria-selected="true" tabindex="0">Write</button>

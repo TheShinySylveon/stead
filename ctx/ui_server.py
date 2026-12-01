@@ -113,7 +113,11 @@ ADMIN_ONLY_PATHS = frozenset({
     "/api/account/role",
     "/api/account/delete",
     "/api/account/disable",
+    "/api/account/repos",
     "/api/account/sessions/revoke",
+    "/api/audit",
+    "/api/actor",
+    "/api/actor/use",
     "/api/settings",
     "/api/settings/ui",
     "/api/hook",
@@ -122,21 +126,35 @@ ADMIN_ONLY_PATHS = frozenset({
     "/api/model/bench",
     "/api/model/role",
     "/api/model/remove",
+    "/api/model/test",
+    "/api/model/list",
     "/api/factory/defaults",
     "/api/factory/new",
     "/api/factory/delete",
     "/api/factory/stop",
     "/api/factory/start",
     "/api/factory/watch",
+    "/api/factory/publish",
+    "/api/factory/merge",
+    "/api/factory/comment",
+    "/api/contribution/file",
     "/api/prompt/promote",
     "/api/eval/judge",
     "/api/eval/replay",
     "/api/spec/draft",
     "/api/spec/draft-all",
+    "/api/spec/approve",
+    "/api/spec/acceptance",
+    "/api/build",
+    "/api/build/lock/remove",
     "/api/review",
+    "/api/review/address",
     "/api/repair",
     "/api/repo/detect-checks",
-    "/api/build/lock/remove",
+    "/api/improve/accept",
+    "/api/improve/reject",
+    "/api/improve/edit",
+    "/api/task/cancel",
     "/api/context/publish",
     "/api/context/compact",
     "/api/schedule",
@@ -144,6 +162,7 @@ ADMIN_ONLY_PATHS = frozenset({
     "/api/backup",
     "/api/init",
     "/api/doctor/fix",
+    "/api/sync",
     "/api/sync/context",
 })
 
@@ -151,6 +170,8 @@ ADMIN_ONLY_PATHS = frozenset({
 def check_permission(role: str, method: str, path: str) -> str | None:
     """Return an error message if ``role`` may not perform ``method`` on ``path``."""
     r = (role or "admin").strip().lower()
+    if path == "/api/audit" and r != "admin":
+        return "admin role required for this action"
     if method != "POST" or path in ("/api/session/end", "/api/account/password"):
         return None
     if r == "viewer":
@@ -161,9 +182,9 @@ def check_permission(role: str, method: str, path: str) -> str | None:
 
 
 class RateLimiter:
-    """Pure-stdlib sliding-window rate limiter keyed by (client_ip, bucket)."""
+    """Pure-stdlib sliding-window rate limiter keyed by (client_key, bucket)."""
 
-    LIMITS = {"auth": (10, 60.0), "write": (60, 60.0)}
+    LIMITS = {"auth": (10, 60.0), "write": (60, 60.0), "read": (300, 60.0)}
     MAX_KEYS = 10_000
 
     def __init__(self, limits: dict[str, tuple[int, float]] | None = None):
@@ -556,20 +577,23 @@ class CockpitHandler(BaseHTTPRequestHandler):
 
         limiter = getattr(self.server, "rate_limiter", None)
         client_ip = self._client_ip()
-        if limiter is not None and method == "POST":
-            bucket = "auth" if parsed.path == "/api/session" else (
-                "write" if getattr(self.server, "deployment", "single") == "multi" else "")
-            if bucket:
-                allowed, retry_after = limiter.allow(client_ip, bucket)
-                if not allowed:
-                    self._send(
-                        429,
-                        ui._json({"error": "rate limit exceeded; slow down and try again"}),
-                        "application/json; charset=utf-8",
-                        extra_headers=[("Retry-After", str(max(1, int(retry_after))))],
-                        force_close=True,
-                    )
-                    return
+        is_multi = getattr(self.server, "deployment", "single") == "multi"
+        bucket = ""
+        if method == "POST":
+            bucket = "auth" if parsed.path == "/api/session" else ("write" if is_multi else "")
+        elif method == "GET" and is_multi:
+            bucket = "read"
+        if limiter is not None and bucket:
+            allowed, retry_after = limiter.allow(client_ip, bucket)
+            if not allowed:
+                self._send(
+                    429,
+                    ui._json({"error": "rate limit exceeded; slow down and try again"}),
+                    "application/json; charset=utf-8",
+                    extra_headers=[("Retry-After", str(max(1, int(retry_after))))],
+                    force_close=True,
+                )
+                return
 
         if not self._access_ok():
             if method == "GET" and parsed.path == "/":
@@ -582,10 +606,25 @@ class CockpitHandler(BaseHTTPRequestHandler):
             self._reject(401, "sign in required", force_close=(method == "POST"))
             return
 
-        if (getattr(self.server, "deployment", "single") == "multi"
-                and self._session_actor()):
+        # Per-account sliding-window rate limit for authenticated multi-user traffic.
+        acct_name = self._session_account()
+        if limiter is not None and is_multi and acct_name and bucket in ("read", "write"):
+            allowed, retry_after = limiter.allow(f"acct:{acct_name}", bucket)
+            if not allowed:
+                self._send(
+                    429,
+                    ui._json({"error": "account rate limit exceeded; slow down and try again"}),
+                    "application/json; charset=utf-8",
+                    extra_headers=[("Retry-After", str(max(1, int(retry_after))))],
+                    force_close=True,
+                )
+                return
+
+        if is_multi and self._session_actor():
             perm_err = check_permission(self._session_role(), method, parsed.path)
             if perm_err:
+                if method == "POST":
+                    self._record_audit(method, parsed.path, 403)
                 self._reject(403, perm_err, force_close=(method == "POST"))
                 return
 
@@ -598,6 +637,14 @@ class CockpitHandler(BaseHTTPRequestHandler):
         if method == "GET" and parsed.path == "/api/task/stream":
             self._stream_task()
             return
+
+        allowed_repos: set[str] | None = None
+        if is_multi and acct_name:
+            from ctx.accounts import AccountError, allowed_repos_for
+            try:
+                allowed_repos = allowed_repos_for(self.server.root, acct_name)
+            except AccountError:
+                allowed_repos = None
 
         from ctx.actors import bind, unbind
         bound = bind(self._session_actor())
@@ -615,9 +662,12 @@ class CockpitHandler(BaseHTTPRequestHandler):
                 port=self.server.server_address[1],
                 session_actor=self._session_actor(),
                 session_role=self._session_role(),
-                session_account=self._session_account(),
+                session_account=acct_name,
+                allowed_repos=allowed_repos,
                 tasks=getattr(self.server, "tasks", None),
                 tls_enabled=self._is_https())
+            if is_multi and method == "POST":
+                self._record_audit(method, parsed.path, status, payload=payload)
             if status == 200 and method == "POST":
                 if parsed.path == "/api/settings" and payload and payload.get("rotate"):
                     try:
@@ -647,6 +697,27 @@ class CockpitHandler(BaseHTTPRequestHandler):
         finally:
             ui._SERVER_DEPLOYMENT.reset(dep_token)
             unbind(bound)
+
+    def _record_audit(self, method: str, path: str, status: int, *,
+                      payload: dict | None = None, target: str = "",
+                      account: str | None = None, actor: str | None = None,
+                      role: str | None = None) -> None:
+        from ctx.audit import record_audit
+        try:
+            record_audit(
+                self.server.root,
+                account=self._session_account() if account is None else account,
+                actor=self._session_actor() if actor is None else actor,
+                role=self._session_role() if role is None else role,
+                client_ip=self._client_ip(),
+                method=method,
+                path=path,
+                status=status,
+                target=target,
+                payload=payload,
+            )
+        except OSError:
+            pass  # audit log is best-effort; do not break an already-completed request
 
     def _clear_mem_sessions(self, *, account_name: str = "") -> None:
         sessions_map = getattr(self.server, "sessions", None)
@@ -850,11 +921,15 @@ class CockpitHandler(BaseHTTPRequestHandler):
             from ctx.accounts import verify
             person = verify(self.server.root, fields.get("name") or "", fields.get("password") or "")
             if not person or not person.get("actor"):
+                self._record_audit("POST", "/api/session", 401, target=str(fields.get("name") or ""),
+                                   account=str(fields.get("name") or ""), actor="", role="")
                 self._reject(401, "name or password is wrong")
                 return
             created = session_store.create_session(
                 self.server.root, person["name"], person["actor"], ttl=SESSION_TTL,
             )
+            self._record_audit("POST", "/api/session", 200, target=person["name"],
+                               account=person["name"], actor=person["actor"], role=person.get("role", ""))
             cookie = (
                 f"stead_session={created['token']}; HttpOnly; SameSite=Strict; "
                 f"Path=/; Max-Age={SESSION_TTL}{secure_attr}"

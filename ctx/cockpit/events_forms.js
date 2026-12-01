@@ -321,13 +321,19 @@ async function handleSubmit(event) {
       toast("Added to the local cache");
       form.reset();
     } else if (form.id === "save-object") {
+      let expUpdated = form.dataset.expectedUpdated || "";
+      let expSha = form.dataset.expectedSha || "";
       if (data.title && data.title !== form.dataset.origTitle) {
-        await api("/api/title", {method: "POST", body: JSON.stringify({
+        const titleRes = await api("/api/title", {method: "POST", body: JSON.stringify({
           type: form.dataset.type, id: form.dataset.id, title: data.title,
+          expected_updated: expUpdated, expected_sha: expSha,
         })});
+        if (titleRes && titleRes.updated) expUpdated = titleRes.updated;
+        if (titleRes && titleRes.content_sha) expSha = titleRes.content_sha;
       }
       await api("/api/object/body", {method: "POST", body: JSON.stringify({
         type: form.dataset.type, id: form.dataset.id, body: data.body,
+        expected_updated: expUpdated, expected_sha: expSha,
       })});
       setReaderDirty(false);
       toast("Saved");
@@ -337,6 +343,8 @@ async function handleSubmit(event) {
     } else if (form.id === "save-spec") {
       await api("/api/contribution/body", {method: "POST", body: JSON.stringify({
         id: form.dataset.id, body: data.body,
+        expected_updated: form.dataset.expectedUpdated || "",
+        expected_sha: form.dataset.expectedSha || "",
       })});
       setReaderDirty(false);
       toast("Public spec saved");

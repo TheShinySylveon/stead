@@ -588,6 +588,17 @@ def build_parser() -> argparse.ArgumentParser:
     asess.add_argument("--revoke-all", action="store_true", dest="revoke_all",
                        help="revoke every active session on this server")
     asess.add_argument("--json", action="store_true", help="emit JSON")
+    arepos = account.add_parser("repos", help="set or clear per-repo ACL scoping for a shared-server account")
+    arepos.add_argument("--name", required=True)
+    arepos.add_argument("--repos", default="", help="comma-separated repo ids (omit or use --all for all repos)")
+    arepos.add_argument("--all", action="store_true", dest="all_repos", help="clear repo restriction (grant all repos)")
+
+    audit_p = sub.add_parser("audit", help="inspect the shared-server mutation audit log").add_subparsers(dest="sub", required=True)
+    aud_l = audit_p.add_parser("list", help="list recent shared-server POST mutations from private/audit.jsonl")
+    aud_l.add_argument("--limit", type=int, default=50, help="max entries (default 50)")
+    aud_l.add_argument("--account", default="", help="filter to one account name")
+    aud_l.add_argument("--path", default="", help="filter by path prefix (e.g. /api/account)")
+    aud_l.add_argument("--json", action="store_true", help="emit JSON")
 
     inbox = sub.add_parser("inbox", help="unsorted capture").add_subparsers(dest="sub", required=True)
     imported = inbox.add_parser("import", help="copy a local .eml, .ics, .md, or .txt file into inbox/")
@@ -1240,6 +1251,7 @@ def main(argv: list[str] | None = None) -> int:
         "restore": handlers._handle_restore,
         "factory": handlers._handle_factory,
         "account": handlers._handle_account,
+        "audit": handlers._handle_audit,
         "lock": handlers._handle_lock,
         "settings": handlers._handle_settings,
         "delete": handlers._handle_delete,

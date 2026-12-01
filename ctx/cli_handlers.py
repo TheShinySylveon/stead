@@ -942,7 +942,8 @@ def _handle_account(args, root: Path) -> int:
     import getpass
     from ctx import sessions as session_store
     from ctx.accounts import (
-        AccountError, add, change_password, delete, public_list, reset, set_disabled, set_role,
+        AccountError, add, change_password, delete, public_list, reset,
+        set_allowed_repos, set_disabled, set_role,
     )
     try:
         if args.sub == "add":
@@ -1016,11 +1017,35 @@ def _handle_account(args, root: Path) -> int:
             for s in rows:
                 print(f"{s['id']}  {s['account_name']}  {s['actor']}  last={s['last_seen']}  exp={s['expires']}")
             return 0
+        if args.sub == "repos":
+            repos_val = [] if args.all_repos else args.repos
+            updated = set_allowed_repos(root, args.name, repos_val)
+            scope = ", ".join(updated["allowed_repos"]) if updated["allowed_repos"] else "all repos"
+            print(f"account {updated['name']} repo scope set to: {scope}")
+            return 0
     except AccountError as exc:
         raise SystemExit(str(exc)) from exc
     for item in public_list(root):
         suffix = "  [disabled]" if item.get("disabled") else ""
+        if item.get("allowed_repos"):
+            suffix += f"  repos={','.join(item['allowed_repos'])}"
         print(f"{item['name']}  {item['actor']}  {item.get('role', 'admin')}{suffix}")
+    return 0
+
+
+def _handle_audit(args, root: Path) -> int:
+    from ctx.audit import read_audit
+    rows = read_audit(root, limit=args.limit, account=args.account, path_prefix=args.path)
+    if args.json:
+        print(json.dumps(rows, indent=2))
+        return 0
+    if not rows:
+        print("no audit entries")
+        return 0
+    for r in rows:
+        tgt = f"  target={r['target']}" if r.get("target") else ""
+        print(f"{r.get('ts', '')}  {r.get('status', '')}  {r.get('account') or r.get('actor') or '-'}  "
+              f"{r.get('method', '')} {r.get('path', '')}{tgt}")
     return 0
 
 
