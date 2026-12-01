@@ -269,9 +269,10 @@ def _retired_branch(run, anchor: Path, branch: str) -> str:
     return candidate
 
 
-def _marker_path(root: Path, body: str, acceptance: str = "") -> Path:
+def _marker_path(root: Path, body: str, acceptance: str = "",
+                 profile: str = "standard") -> Path:
     from ctx import spec as spec_approval
-    digest = spec_approval.body_hash(body, acceptance)
+    digest = spec_approval.body_hash(body, acceptance, profile=profile)
     folder = root / "factories" / "feature-builder" / "runs"
     return folder / f".build-started-{digest[:16]}.json"
 
@@ -282,7 +283,8 @@ def _write_started(root: Path, spec: dict, body: str, *, worktree: str = "") -> 
     behind; the next run reclaims it as an infrastructure failure record and
     removes the worktree it records."""
     try:
-        path = _marker_path(root, body, str(spec.get("acceptance") or ""))
+        profile = str(spec.get("profile") or "standard").strip().lower()
+        path = _marker_path(root, body, str(spec.get("acceptance") or ""), profile=profile)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps({
             "pid": os.getpid(),
@@ -295,12 +297,14 @@ def _write_started(root: Path, spec: dict, body: str, *, worktree: str = "") -> 
         pass  # a missing marker only means a hard kill cannot be detected
 
 
-def _clear_started(root: Path, body: str, acceptance: str = "") -> None:
+def _clear_started(root: Path, body: str, acceptance: str = "",
+                   profile: str = "standard") -> None:
     for acc in ({acceptance, ""} if acceptance else {""}):
-        try:
-            _marker_path(root, body, acc).unlink()
-        except OSError:
-            pass  # marker already removed or missing
+        for prof in ({profile, "standard"} if profile != "standard" else {"standard"}):
+            try:
+                _marker_path(root, body, acc, profile=prof).unlink()
+            except OSError:
+                pass  # marker already removed or missing
 
 
 def _reclaim_stale_started(run, anchor: Path, root: Path, spec: dict,
@@ -315,8 +319,9 @@ def _reclaim_stale_started(run, anchor: Path, root: Path, spec: dict,
     running, so an alive PID is a reused one)."""
     BuildError = _agent().BuildError
     acceptance = str(spec.get("acceptance") or "")
-    path = _marker_path(root, body, acceptance)
-    if not path.is_file() and acceptance:
+    profile = str(spec.get("profile") or "standard").strip().lower()
+    path = _marker_path(root, body, acceptance, profile=profile)
+    if not path.is_file() and (acceptance or profile != "standard"):
         path = _marker_path(root, body)
     if not path.is_file():
         return

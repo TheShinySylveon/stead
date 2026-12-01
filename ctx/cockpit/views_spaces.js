@@ -319,6 +319,7 @@ function renderFactories() {
         </div>
         <div style="display:flex;gap:6px;align-items:center">
           ${chip(t.status, tone)}
+          ${t.status === "running" && t.kind === "build" && t.target && !state.snap.shared_server && !isViewer() ? `<button type="button" class="quiet" data-steer-build="${esc(t.target)}">Steer</button>` : ""}
           ${t.status === "running" ? `<button type="button" class="danger" data-cancel-task="${esc(t.id)}">Cancel</button>` : ""}
         </div>
       </div>`;

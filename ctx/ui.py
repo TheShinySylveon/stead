@@ -426,6 +426,7 @@ def create_contribution(root: Path, payload: dict) -> dict:
                 "approve specs on the machine that runs builds.")
     kind = payload.get("kind") or "issue"
     method = payload.get("method") or "spec-kit"
+    profile = payload.get("profile") or "standard"
     role = payload.get("role") or ("assignee" if shared_server(root) else "author")
     found_repo = objects.find(root, "repo", repo)
     if found_repo is None:
@@ -439,7 +440,7 @@ def create_contribution(root: Path, payload: dict) -> dict:
     else:
         ref = f"contribution-{repo_stem}-{kind}-{number}"
     _call(commands.cmd_contribution_add, root, title, repo, kind, number, None,
-          role, "open", "none", "none", method)
+          role, "open", "none", "none", method, profile=profile)
     description = payload.get("description") or ""
     criteria = payload.get("criteria") or ""
     if description.strip() or criteria.strip():
@@ -971,7 +972,8 @@ def build_task(root: Path, contribution: str, max_minutes: int | None,
                wait: bool = False, wait_minutes: int | None = None,
                repair_rounds: int | None = None,
                reach: str | None = None,
-               include_proof: bool = False) -> dict:
+               include_proof: bool = False,
+               steer_note: str = "") -> dict:
     """Build off the request; poll /api/task. The repo's auto_publish setting
     opens a PR after a successful build when its reach allows it."""
     require_local_execution(root)
@@ -1001,6 +1003,8 @@ def build_task(root: Path, contribution: str, max_minutes: int | None,
             kwargs["wait_minutes"] = wait_minutes
         if repair_rounds is not None:
             kwargs["repair_rounds"] = max(0, repair_rounds)
+        if steer_note and steer_note.strip():
+            kwargs["steer_note"] = steer_note.strip()
         try:
             return build(root, contribution, **kwargs)
         except (BuildError, ModelError) as exc:
@@ -1008,6 +1012,24 @@ def build_task(root: Path, contribution: str, max_minutes: int | None,
         except TimeoutError:
             raise UiError(BUILD_TIMEOUT_FALLBACK) from None
     return {"ok": True, "task": tasks.start("build", contribution, run)}
+
+
+def steer_build(root: Path, contribution: str, note: str,
+                tasks: TaskRunner | None = None, *, resume: bool = False) -> dict:
+    """Queue a trusted operator steering note and optionally resume the build."""
+    require_local_execution(root)
+    from ctx.steer import SteerError, queue_steer
+    try:
+        res = queue_steer(root, contribution, note)
+    except SteerError as exc:
+        raise UiError(str(exc)) from exc
+    if resume:
+        if tasks is None:
+            raise UiError("task runner is required to resume a build")
+        started = build_task(
+            root, res["contribution"], None, None, None, None, tasks, resume=True)
+        return {**res, **started}
+    return res
 
 
 def draft_all_specs_task(root: Path, tasks: TaskRunner) -> dict:
@@ -1067,14 +1089,14 @@ def clear_build_lock(root: Path, contribution: str, force: bool = False) -> dict
 
 
 def draft_spec_task(root: Path, contribution: str, redraft: bool,
-                    tasks: TaskRunner) -> dict:
+                    tasks: TaskRunner, *, profile: str | None = None) -> dict:
     """Draft a spec off the request; poll /api/task. Never approves."""
     from ctx.models import ModelError
     from ctx.spec import SpecError, draft_spec
 
     def run(_progress):
         try:
-            return draft_spec(root, contribution, redraft=redraft)
+            return draft_spec(root, contribution, redraft=redraft, profile=profile)
         except (SpecError, ModelError, TimeoutError) as exc:
             raise UiError(str(exc)) from exc
     return {"ok": True, "task": tasks.start("draft", contribution, run)}
@@ -1328,7 +1350,7 @@ def set_contribution(root: Path, payload: dict) -> dict:
     ref = payload.get("id")
     if not ref:
         raise UiError("contribution id is required")
-    fields = ("state", "ci", "review", "role", "method")
+    fields = ("state", "ci", "review", "role", "method", "profile")
     updates = {key: payload[key] for key in fields if payload.get(key)}
     has_acceptance = "acceptance" in payload
     has_depends_on = "depends_on" in payload
@@ -1342,7 +1364,8 @@ def set_contribution(root: Path, payload: dict) -> dict:
           updates.get("state"), updates.get("ci"), updates.get("review"),
           updates.get("role"), updates.get("method"),
           acceptance=str(payload["acceptance"]) if has_acceptance else None,
-          depends_on=payload["depends_on"] if has_depends_on else None)
+          depends_on=payload["depends_on"] if has_depends_on else None,
+          profile=updates.get("profile"))
     return {"ok": True}
 
 

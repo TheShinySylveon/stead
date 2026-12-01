@@ -1755,3 +1755,58 @@ test("77. Phase 21B: pipeline Blocked by chip, max_diff_lines in repoSafetyField
   assert.equal(await ctx.handlePipelineClick({ target: splitBtn }), true);
   assert.deepEqual(plain(calls[0]), ["/api/spec/split", { contribution: "c-big", max_slices: 3 }]);
 });
+
+test("78. Phase 21A: profile selector, micro chip, and data-steer-build posts to /api/build/steer", async () => {
+  const ctx = loadCockpit();
+  ctx.state.snap = makeBaseSnap({
+    repos: [{ id: "repo-org-stead", title: "stead", kind: "own", status: "active", factory_reach: "build" }],
+    pipeline: [
+      {
+        id: "c-micro-1",
+        act_id: "c-micro-1",
+        title: "Tighten parser",
+        repo: "repo-org-stead",
+        kind: "issue",
+        number: 77,
+        profile: "micro",
+        stage: "approved",
+        stage_label: "Approved",
+        actions: [{ key: "build", label: "Build", tone: "primary" }],
+      },
+    ],
+  });
+  ctx.state.snap.choices.spec_profile = ["standard", "micro"];
+  ctx.state.activity = { contribution: "c-micro-1", taskId: "tsk-77", line: "step 1/300" };
+
+  const reposHtml = ctx.renderRepos();
+  assert.match(reposHtml, /<select name="profile">/);
+  assert.match(reposHtml, />micro</);
+  assert.match(reposHtml, /data-steer-build="c-micro-1"/);
+
+  const detailHtml = ctx.contributionDetail({
+    id: "c-micro-1",
+    body: "# Tighten parser",
+    meta: { kind: "issue", repo: "repo-org-stead", profile: "micro" },
+    spec_summary: { profile: "micro", criteria_count: 1, gate_warnings: [], approved: true },
+    flow: { stage: "approved", stage_label: "Approved", act_id: "c-micro-1", actions: [] },
+  }, "Tighten parser", "c-micro-1");
+  assert.match(detailHtml, /data-set-contrib data-id="c-micro-1" data-field="profile"/);
+  assert.match(detailHtml, /name="steer"/);
+  assert.match(detailHtml, /data-steer-build="c-micro-1"/);
+
+  const calls = [];
+  ctx.promptDialog = async () => "Keep legacy alias intact";
+  ctx.api = async (url, opts) => {
+    calls.push([url, opts && opts.body ? JSON.parse(opts.body) : null]);
+    return { ok: true, pending_count: 1 };
+  };
+  const steerBtn = makeMockEl({
+    dataset: { steerBuild: "c-micro-1" },
+    closest: (sel) => (sel === "[data-steer-build]" ? steerBtn : null),
+  });
+  assert.equal(await ctx.handlePipelineClick({ target: steerBtn }), true);
+  assert.deepEqual(plain(calls[0]), [
+    "/api/build/steer",
+    { contribution: "c-micro-1", note: "Keep legacy alias intact" },
+  ]);
+});

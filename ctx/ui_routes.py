@@ -247,6 +247,34 @@ def _get_build_diff(ctx: RequestContext) -> tuple[int, bytes, str]:
     ))
 
 
+def _get_build_steer(ctx: RequestContext) -> tuple[int, bytes, str]:
+    ui = _ui()
+    from ctx.steer import SteerError, list_steers
+    cid = ctx.query.get("contribution", "").strip()
+    if not cid:
+        raise ui.UiError("contribution is required")
+    found = objects.find(ctx.root, "contribution", cid)
+    if found is None:
+        raise ui.UiError(f"contribution not found: {cid}", 404)
+    if ctx.allowed_repos is not None:
+        from ctx import ui_snapshot
+        if not ui_snapshot._object_visible("contribution", found[1], ctx.allowed_repos, {}):
+            raise ui.UiError("access denied for this repository", 403)
+    canonical = str(found[1].get("id") or cid)
+    pending_only = str(ctx.query.get("pending", "")).strip().lower() in ("1", "true", "yes")
+    try:
+        items = list_steers(ctx.root, canonical, pending_only=pending_only)
+    except SteerError as exc:
+        raise ui.UiError(str(exc)) from exc
+    pending_count = sum(1 for item in items if not item.get("consumed"))
+    return _json_resp(ui, {
+        "ok": True,
+        "contribution": canonical,
+        "steers": items,
+        "pending_count": pending_count,
+    })
+
+
 def _get_account_sessions(ctx: RequestContext) -> tuple[int, bytes, str]:
     from ctx import sessions as session_store
     acct_filter = ""
@@ -327,6 +355,7 @@ GET_ROUTES: dict[str, Callable[[RequestContext], tuple[int, bytes, str]]] = {
     "/api/schedule/status": _get_schedule_status,
     "/api/build/lock": _get_build_lock,
     "/api/build/diff": _get_build_diff,
+    "/api/build/steer": _get_build_steer,
     "/api/account/sessions": _get_account_sessions,
     "/api/audit": _get_audit,
     "/api/mcp/config": _get_mcp_config,
@@ -978,7 +1007,10 @@ def _post_spec_split(ctx: RequestContext) -> dict:
 
 def _post_spec_draft(ctx: RequestContext) -> dict:
     p = ctx.payload
-    return _ui().draft_spec_task(ctx.root, p.get("contribution") or "", bool(p.get("redraft")), ctx.tasks)
+    prof = str(p.get("profile") or "").strip().lower() or None
+    return _ui().draft_spec_task(
+        ctx.root, p.get("contribution") or "", bool(p.get("redraft")),
+        ctx.tasks, profile=prof)
 
 
 def _post_spec_draft_all(ctx: RequestContext) -> dict:
@@ -1007,6 +1039,18 @@ def _post_build(ctx: RequestContext) -> dict:
         repair_rounds=ui._opt_int(p, "repair_rounds"),
         reach=p.get("reach") or None,
         include_proof=bool(p.get("include_proof")),
+        steer_note=str(p.get("steer") or p.get("steer_note") or ""),
+    )
+
+
+def _post_build_steer(ctx: RequestContext) -> dict:
+    p = ctx.payload
+    return _ui().steer_build(
+        ctx.root,
+        str(p.get("contribution") or ""),
+        str(p.get("note") or ""),
+        ctx.tasks,
+        resume=bool(p.get("resume")),
     )
 
 
@@ -1535,6 +1579,7 @@ POST_ROUTES: dict[str, Callable[[RequestContext], dict]] = {
     "/api/spec/draft": _post_spec_draft,
     "/api/spec/draft-all": _post_spec_draft_all,
     "/api/build": _post_build,
+    "/api/build/steer": _post_build_steer,
     "/api/build/lock/remove": _post_build_lock_remove,
     "/api/repair": _post_repair,
     "/api/review": _post_review,
