@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import importlib
 import os
 import tempfile
 from pathlib import Path
-from typing import Iterator
+from typing import Callable, Iterator
 
 from ctx import frontmatter
 
@@ -63,20 +64,43 @@ def atomic_write_text(path: Path, text: str) -> None:
         try:
             tmp_path.unlink(missing_ok=True)
         except OSError:
-            pass
+            pass  # best-effort cleanup of temp file before re-raising
         raise
+
+
+_INDEX_UPSERT: Callable[[Path, str, Path, dict, str], None] | None = None
+_INDEX_DELETE: Callable[[Path, str], None] | None = None
+
+
+def register_index_hooks(
+    upsert: Callable[[Path, str, Path, dict, str], None],
+    delete: Callable[[Path, str], None],
+) -> None:
+    """Register SQLite incremental index callbacks (called by ``ctx.db``)."""
+    global _INDEX_UPSERT, _INDEX_DELETE
+    _INDEX_UPSERT = upsert
+    _INDEX_DELETE = delete
+
+
+def _ensure_index_hooks(root: Path) -> bool:
+    if _INDEX_UPSERT is not None and _INDEX_DELETE is not None:
+        return True
+    if not (root / "state.db").is_file():
+        return False
+    importlib.import_module("ctx.db")
+    return _INDEX_UPSERT is not None and _INDEX_DELETE is not None
 
 
 def write_object(root: Path, otype: str, path: Path, meta: dict, body: str) -> None:
     """Atomically write a markdown object and update the incremental SQLite/FTS5 index."""
     atomic_write_text(path, frontmatter.dumps(meta, body))
-    from ctx import db
-    db.upsert_object(root, otype, path, meta, body)
+    if _ensure_index_hooks(root) and _INDEX_UPSERT is not None:
+        _INDEX_UPSERT(root, otype, path, meta, body)
 
 
 def remove_object(root: Path, path: Path) -> None:
     """Delete a markdown object and remove its row from the SQLite/FTS5/relations index."""
     rel = path.relative_to(root).as_posix()
     path.unlink(missing_ok=True)
-    from ctx import db
-    db.delete_object_index(root, rel)
+    if _ensure_index_hooks(root) and _INDEX_DELETE is not None:
+        _INDEX_DELETE(root, rel)

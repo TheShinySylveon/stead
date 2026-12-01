@@ -402,7 +402,7 @@ def delete_object_index(root: Path, rel_path: str) -> None:
             try:
                 conn.execute("DELETE FROM relations WHERE src_path = ?", (rel_path,))
             except sqlite3.OperationalError:
-                pass
+                pass  # relations table may not exist on older state.db schemas
             conn.commit()
         finally:
             conn.close()
@@ -500,3 +500,6 @@ def forget_factory(root: Path, name: str) -> None:
         conn.commit()
     finally:
         conn.close()
+
+
+objects.register_index_hooks(upsert_object, delete_object_index)
