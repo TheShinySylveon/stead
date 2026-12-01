@@ -948,13 +948,23 @@ def _is_shared_server_process() -> bool:
         return False
 
 
-def _is_metadata_ip(addr_str: str) -> bool:
+def _is_blocked_shared_ip(addr_str: str, *, allow_private: bool = False) -> bool:
     import ipaddress
     try:
         ip = ipaddress.ip_address(addr_str)
     except ValueError:
         return False
-    return ip.is_link_local or str(ip) in _METADATA_HOSTS
+    if getattr(ip, "ipv4_mapped", None) is not None:
+        ip = ip.ipv4_mapped
+    if ip.is_link_local or str(ip) in _METADATA_HOSTS:
+        return True
+    if not allow_private and (ip.is_private or ip.is_loopback or ip.is_multicast or ip.is_reserved):
+        return True
+    return False
+
+
+def _is_metadata_ip(addr_str: str) -> bool:
+    return _is_blocked_shared_ip(addr_str, allow_private=True)
 
 
 def _check_url(url: str) -> str:
@@ -963,10 +973,23 @@ def _check_url(url: str) -> str:
         raise ModelError("model base URL must be http or https")
     if _is_shared_server_process():
         host = (parsed.hostname or "").strip("[]").rstrip(".").lower()
-        if host in _METADATA_HOSTS or host.startswith("169.254.") or _is_metadata_ip(host):
+        allow_priv = os.environ.get("STEAD_ALLOW_PRIVATE_MODEL_URL", "").strip() == "1"
+        if host in _METADATA_HOSTS or host.startswith("169.254.") or _is_blocked_shared_ip(host, allow_private=allow_priv):
             raise ModelError(
-                f"refusing model base URL targeting cloud metadata host {host!r} on a shared server"
+                f"refusing model base URL targeting restricted host {host!r} on a shared server"
             )
+        # Resolve DNS to guard against domains pointing at metadata/RFC1918/loopback IPs.
+        import socket
+        try:
+            infos = socket.getaddrinfo(host, parsed.port or (443 if parsed.scheme == "https" else 80))
+        except OSError:
+            infos = []
+        for _fam, _type, _proto, _canon, sockaddr in infos:
+            ip_str = str(sockaddr[0])
+            if _is_blocked_shared_ip(ip_str, allow_private=allow_priv):
+                raise ModelError(
+                    f"refusing model base URL {host!r} resolving to restricted address {ip_str!r} on a shared server"
+                )
     return url.rstrip("/")
 
 

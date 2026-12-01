@@ -474,6 +474,8 @@ def build_parser() -> argparse.ArgumentParser:
     cpub.add_argument("--repo", required=True, help="repo id or slug")
     cpub.add_argument("--dir", dest="target_dir", default=None,
                       help="optional output directory (defaults to <code_path>/.stead)")
+    cpub.add_argument("--dry-run", action="store_true",
+                      help="validate DLP and preview files without writing")
     ctim = ctx.add_parser("timeline", help="chronological timeline across all context and runs")
     ctim.add_argument("--since", default="", help="earliest YYYY-MM-DD date")
     ctim.add_argument("--repo", default="", help="filter to a repo id")
