@@ -1082,7 +1082,7 @@ def main(argv: list[str] | None = None) -> int:
                           "It falls back to the builder model when unset.")
                     return 0
                 print("model saved in stead.json (gitignored). The key was not printed.")
-            if args.sub == "profiles":
+            elif args.sub == "profiles":
                 view = models.profiles_view(root)
                 for role in models.MODEL_ROLES:
                     print(f"{role}: {view['roles'][role] or '(default)'}")
@@ -1093,7 +1093,7 @@ def main(argv: list[str] | None = None) -> int:
                 if not view["profiles"]:
                     print("(no saved profiles)")
                 return 0
-            if args.sub == "add":
+            elif args.sub == "add":
                 add_kwargs: dict = {
                     "provider": args.provider, "name": args.name,
                     "base_url": args.base_url or "", "api_key": args.key,
@@ -1111,11 +1111,11 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"profile {args.profile} saved in stead.json (gitignored). "
                       "Bind it with `stead model role <job> <profile>`.")
                 return 0
-            if args.sub == "remove":
+            elif args.sub == "remove":
                 models.remove_model(root, args.profile)
                 print(f"profile {args.profile} removed")
                 return 0
-            if args.sub == "role":
+            elif args.sub == "role":
                 profile = "" if args.profile == "-" else args.profile
                 models.set_role(root, args.role, profile)
                 print(f"{args.role} -> {profile or '(default)'}")

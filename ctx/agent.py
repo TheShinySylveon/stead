@@ -1024,7 +1024,8 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
                     cand = (root / ref_path).resolve() if ref_path.startswith("context/") else (ctx_root / ref_path).resolve()
                     if cand.is_relative_to(ctx_root) and cand.is_file() and cand.suffix.lower() == ".md":
                         try:
-                            cmeta, cbody = frontmatter.parse(cand.read_text(encoding="utf-8"))
+                            from ctx import frontmatter as ctx_frontmatter
+                            cmeta, cbody = ctx_frontmatter.parse(cand.read_text(encoding="utf-8"))
                             found_ctx = (cand, cmeta, cbody)
                             found_type = str(cmeta.get("type") or cand.parent.name.rstrip("s"))
                         except (OSError, ValueError):
