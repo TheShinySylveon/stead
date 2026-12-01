@@ -983,13 +983,17 @@ def _handle_delete(args, root: Path) -> int:
 
 
 def _handle_hook(args, root: Path) -> int:
-    from ctx.config import hook_token, set_hook_token
+    from ctx.config import clear_hook_token, hook_token, set_hook_token
     if args.sub == "set":
         token = set_hook_token(root)
         print("webhook token, shown once:")
         print(token)
-        print("stored in stead.json. POST /hook with header X-Stead-Hook.")
-        print("It only writes inbox/. It does not run a factory.")
+        print("stored in stead.json. POST /hook with X-Stead-Hook, X-Hub-Signature-256, or X-Gitlab-Token.")
+        print("It only writes inbox/ and events.jsonl. It does not run a factory.")
+        return 0
+    if args.sub == "revoke":
+        had = clear_hook_token(root)
+        print("webhook token revoked." if had else "webhook token was already unset.")
         return 0
     print("webhook token: set" if hook_token(root) else "webhook token: not set")
     return 0

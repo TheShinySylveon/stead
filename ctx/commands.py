@@ -97,23 +97,37 @@ def cmd_task_set(root: Path, task_id: str, status: str) -> int:
     return 0
 
 
+_KNOWN_SLUG_HOSTS = frozenset({"github.com", "gitlab.com", "codeberg.org"})
+
+
 def _repo_slug(title: str, url: str | None) -> str:
     if not url:
         return _slugify(title)
     url = url.strip()
+    host = ""
+    path = ""
     authority, separator, location = url.partition(":")
-    if separator and authority.lower() in ("git@github.com", "github.com"):
-        path = location
+    if separator and "://" not in url and "@" in authority:
+        host = authority.rsplit("@", 1)[-1].lower()
+        path = location.strip("/")
+    elif separator and authority.lower() in _KNOWN_SLUG_HOSTS:
+        host = authority.lower()
+        path = location.strip("/")
     else:
         try:
             remote = urlsplit(url if "://" in url or url.startswith("//") else f"//{url}")
-            path = remote.path.removeprefix("/") if remote.hostname == "github.com" else ""
+            host = (remote.hostname or "").lower()
+            path = remote.path.strip("/")
         except ValueError:
-            path = ""
-    owner, _, repo = path.removesuffix("/").partition("/")
-    repo = repo.removesuffix(".git")
-    if re.fullmatch(r"[A-Za-z0-9_-]+", owner) and re.fullmatch(r"[A-Za-z0-9_.-]+", repo):
-        return _slugify(f"{owner}-{repo}")
+            return _slugify(title)
+    if host not in _KNOWN_SLUG_HOSTS:
+        return _slugify(title)
+    parts = [p for p in path.removesuffix(".git").split("/") if p]
+    if host == "gitlab.com":
+        if len(parts) >= 2 and all(re.fullmatch(r"[A-Za-z0-9_.-]+", p) for p in parts):
+            return _slugify("-".join(parts))
+    elif len(parts) == 2 and re.fullmatch(r"[A-Za-z0-9_-]+", parts[0]) and re.fullmatch(r"[A-Za-z0-9_.-]+", parts[1]):
+        return _slugify(f"{parts[0]}-{parts[1]}")
     return _slugify(title)
 
 

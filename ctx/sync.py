@@ -485,3 +485,123 @@ def sync_github(root: Path, author: str = "@me", limit: int = 30,
             "reconciled_prs": reconciled_prs,
             "issues_removed": len(issue_report["removed"]),
             "issues_closed": len(issue_report["closed"]), **counts}
+
+
+def _glab_json(argv: list[str], cwd: Path, runner=None) -> list | dict:
+    if runner is not None:
+        raw = str(runner(["glab", *argv], cwd))
+    else:
+        try:
+            done = subprocess.run(
+                ["glab", *argv], cwd=cwd, check=True, capture_output=True,
+                text=True, encoding="utf-8", errors="replace", timeout=60,
+            )
+        except FileNotFoundError as exc:
+            raise SystemExit("glab CLI not found on PATH — install glab or use --offline.") from exc
+        except subprocess.CalledProcessError as exc:
+            detail = (exc.stderr or exc.stdout or "").strip()
+            raise SystemExit(f"glab {' '.join(argv[:2])} failed: {detail}") from exc
+        raw = done.stdout or ""
+    try:
+        return json.loads(raw or "[]")
+    except json.JSONDecodeError as exc:
+        raise SystemExit(f"could not parse glab JSON output: {exc}") from exc
+
+
+def sync_gitlab(root: Path, *, offline: bool = False,
+                repos: list[str] | None = None, runner=None) -> dict:
+    """Read-only GitLab sync via ``glab`` CLI for repos configured with ``forge: gitlab``.
+
+    Caches open merge requests and open issues into ``context/contributions/``
+    (public layer only) and refreshes ``state.db``. Never writes to GitLab.
+    """
+    db.require_db(root)
+    today = date.today().isoformat()
+    wanted = {r.strip().lower() for r in (repos or []) if str(r).strip()}
+    n_new = n_updated = fetched = 0
+    synced_repos: list[str] = []
+
+    if not offline:
+        from ctx import forge
+        for _rpath, rmeta, _rbody in objects.iter_objects(root, "repo"):
+            if forge.adapter_for_repo(rmeta).kind != "gitlab":
+                continue
+            rid = str(rmeta.get("id") or "")
+            rurl = str(rmeta.get("url") or "").strip().rstrip("/")
+            if wanted and rid.lower() not in wanted and not any(w in rurl.lower() for w in wanted):
+                continue
+            code = Path(rmeta.get("code_path") or "")
+            cwd = code if code.is_dir() else root
+            synced_repos.append(rid)
+            mrs = _glab_json(["mr", "list", "--state", "opened", "--output", "json"], cwd, runner=runner)
+            issues = _glab_json(["issue", "list", "--state", "opened", "--output", "json"], cwd, runner=runner)
+            repo_slug = rid.removeprefix("repo-")
+            for kind, raw_items in (("pr", mrs), ("issue", issues)):
+                if not isinstance(raw_items, list):
+                    continue
+                for item in raw_items:
+                    if not isinstance(item, dict):
+                        continue
+                    num = int(item.get("iid") or item.get("id") or 0)
+                    if num <= 0:
+                        continue
+                    fetched += 1
+                    title = str(item.get("title") or f"{kind} #{num}").strip()
+                    url = str(item.get("web_url") or "").strip()
+                    desc = str(item.get("description") or "").strip()
+                    labels = [str(lb).strip().lower() for lb in (item.get("labels") or []) if str(lb).strip()]
+                    stem = f"{repo_slug}-{kind}-{num}"
+                    cpath = root / "context" / "contributions" / f"{stem}.md"
+                    existed = cpath.is_file()
+                    if existed:
+                        old_meta, old_body = frontmatter.parse(cpath.read_text(encoding="utf-8"))
+                    else:
+                        old_meta, old_body = {}, ""
+                    tags = list(old_meta.get("tags") or []) if isinstance(old_meta.get("tags"), list) else []
+                    for lb in labels:
+                        if lb not in tags:
+                            tags.append(lb)
+                    meta = {
+                        **old_meta,
+                        "id": old_meta.get("id") or f"contribution-{stem}",
+                        "type": "contribution",
+                        "title": title,
+                        "created": old_meta.get("created") or today,
+                        "updated": today,
+                        "repo": rid,
+                        "kind": kind,
+                        "number": num,
+                        "role": old_meta.get("role") or "author",
+                        "state": "open",
+                        "ci": old_meta.get("ci") or "none",
+                        "review": old_meta.get("review") or "none",
+                        "method": old_meta.get("method") or "spec-kit",
+                        "visibility": "public",
+                    }
+                    if url:
+                        meta["url"] = url
+                    if tags:
+                        meta["tags"] = tags
+                    body = old_body if existed and old_body.strip() else (f"# {title}\n\n{desc}\n" if desc else f"# {title}\n")
+                    cpath.parent.mkdir(parents=True, exist_ok=True)
+                    cpath.write_text(frontmatter.dumps(meta, body), encoding="utf-8")
+                    if existed:
+                        n_updated += 1
+                    else:
+                        n_new += 1
+
+    conn = db.connect(root)
+    try:
+        counts = db.reindex_github(conn, root)
+        conn.commit()
+    finally:
+        conn.close()
+    return {
+        "forge": "gitlab",
+        "offline": offline,
+        "repos": synced_repos,
+        "fetched": fetched,
+        "new": n_new,
+        "updated": n_updated,
+        **counts,
+    }
