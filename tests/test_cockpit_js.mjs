@@ -1609,3 +1609,89 @@ test("75. repoSafetyFields exposes allow_smoke_only_tests, renderReviewResult sh
   assert.match(slot.innerHTML, /tautological-assert/);
 });
 
+test("76. renderSettings maintenance renders Anti-Slop Rules card, #add-slop-rule submit, remove, and quick check", async () => {
+  const ctx = loadCockpit();
+  ctx.state.settingsTab = "maintenance";
+  ctx.state.snap = makeBaseSnap({
+    slop_rules: [
+      { id: "no-eval", extensions: [".py", ".js"], pattern: "\\beval\\s*\\(", message: "avoid eval()", hard: true },
+    ],
+  });
+  const html = ctx.renderSettings();
+  assert.match(html, /id="slop-rules-card"/);
+  assert.match(html, /id="add-slop-rule"/);
+  assert.match(html, /data-slop-remove="no-eval"/);
+  assert.match(html, /data-slop-check/);
+
+  // Improvements tab renders slop-rule type nicely
+  ctx.state.snap.improvements = [
+    { name: "propose-improvement-no-eval.md", improvement_type: "slop-rule", title: "Disallow eval", rationale: "unsafe", change: "{}" },
+  ];
+  assert.match(ctx.renderImprovements(), /Anti-slop rule/);
+
+  // Submit #add-slop-rule
+  const calls = [];
+  ctx.load = async () => {};
+  ctx.api = async (url, opts) => {
+    const body = opts && opts.body ? JSON.parse(opts.body) : null;
+    calls.push([url, body]);
+    if (url === "/api/slop/rules") {
+      return { ok: true, builtin: [{ id: "bare-except" }], custom: [{ id: "no-exec", extensions: [".py"], pattern: "\\bexec\\s*\\(", message: "avoid exec()", hard: true }] };
+    }
+    if (url === "/api/slop/check") {
+      return { ok: false, mode: "snippet", hard_count: 1, advisory_count: 0, findings: [{ path: "snippet.py", rule: "no-exec", count: 1, hard: true, message: "avoid exec()" }] };
+    }
+    return { ok: true };
+  };
+
+  const advisoryBox = makeMockEl({ checked: false });
+  const formEl = makeMockEl({
+    id: "add-slop-rule",
+    tagName: "FORM",
+    dataset: {},
+    matches: () => false,
+    querySelector: (sel) => (sel === '[name="advisory"]' ? advisoryBox : null),
+  });
+  formEl[Symbol.iterator] = undefined;
+  const origFormData = ctx.FormData;
+  ctx.FormData = class {
+    entries() {
+      return [
+        ["id", "no-exec"],
+        ["extensions", ".py"],
+        ["pattern", "\\bexec\\s*\\("],
+        ["message", "avoid exec()"],
+      ][Symbol.iterator]();
+    }
+  };
+  await ctx.handleSubmit({ target: formEl, preventDefault() {}, submitter: makeMockEl() });
+  ctx.FormData = origFormData;
+  assert.deepEqual(plain(calls[0]), [
+    "/api/slop/rules/add",
+    { id: "no-exec", extensions: ".py", pattern: "\\bexec\\s*\\(", message: "avoid exec()", hard: true },
+  ]);
+  assert.equal(calls[1][0], "/api/slop/rules");
+
+  // Click data-slop-remove
+  const remBtn = makeMockEl({
+    dataset: { slopRemove: "no-exec" },
+    closest: (s) => (s === "[data-slop-remove]" ? remBtn : null),
+  });
+  assert.equal(await ctx.handleUiClick({ target: remBtn }), true);
+  assert.deepEqual(plain(calls[2]), ["/api/slop/rules/remove", { id: "no-exec" }]);
+
+  // Click data-slop-check with snippet
+  ctx.document.getElementById = (id) => {
+    if (id === "slop-check-contribution") return { value: "" };
+    if (id === "slop-check-filename") return { value: "snippet.py" };
+    if (id === "slop-check-text") return { value: "exec('1')\n" };
+    return makeMockEl({ id });
+  };
+  const chkBtn = makeMockEl({
+    closest: (s) => (s === "[data-slop-check]" ? chkBtn : null),
+  });
+  assert.equal(await ctx.handleUiClick({ target: chkBtn }), true);
+  assert.deepEqual(plain(calls[4]), ["/api/slop/check", { text: "exec('1')\n", rel_path: "snippet.py" }]);
+  assert.equal(ctx.state.slopCheckResult.hard_count, 1);
+  assert.match(ctx.renderSettings(), /no-exec/);
+});

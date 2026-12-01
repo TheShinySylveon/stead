@@ -459,6 +459,73 @@ def _handle_improve(args, root: Path) -> int:
         raise SystemExit(str(exc)) from exc
 
 
+def _handle_slop(args, root: Path) -> int:
+    from ctx import slop
+
+    try:
+        if args.sub == "rules":
+            res = slop.rules_view(root, repo=getattr(args, "repo", "") or "")
+            if getattr(args, "json", False):
+                print(json.dumps(res, indent=2))
+                return 0
+            print(f"built-in rules ({len(res['builtin'])}):")
+            for r in res["builtin"]:
+                kind = "hard" if r["hard"] else "advisory"
+                exts = ",".join(r["extensions"]) or "*"
+                print(f"  {r['id']}  [{kind}]  ({exts})  {r['message']}")
+            print(f"\ncustom rules ({len(res['custom'])}) [{res['rules_path']}]:")
+            if not res["custom"]:
+                print("  (none)")
+            for r in res["custom"]:
+                kind = "hard" if r["hard"] else "advisory"
+                exts = ",".join(r["extensions"]) or "*"
+                print(f"  {r['id']}  [{kind}]  ({exts})  {r['pattern']}  — {r['message']}")
+            return 0
+        if args.sub == "add":
+            res = slop.add_rule_from_payload(root, {
+                "id": args.id,
+                "pattern": args.pattern,
+                "message": args.message,
+                "extensions": args.ext,
+                "advisory": bool(args.advisory),
+            })
+            if getattr(args, "json", False):
+                print(json.dumps(res, indent=2))
+                return 0
+            r = res["rule"]
+            kind = "hard" if r["hard"] else "advisory"
+            print(f"saved {r['id']} [{kind}] -> {res['rules_path']}")
+            return 0
+        if args.sub == "remove":
+            res = slop.remove_rule_by_id(root, args.id)
+            if getattr(args, "json", False):
+                print(json.dumps(res, indent=2))
+                return 0
+            print(f"removed {res['id']} from {res['rules_path']}")
+            return 0
+        if args.sub == "check":
+            res = slop.check_target(
+                root,
+                contribution=getattr(args, "contribution", "") or "",
+                path=getattr(args, "path", "") or "",
+                allow_arbitrary_path=True,
+            )
+            if getattr(args, "json", False):
+                print(json.dumps(res, indent=2))
+                return 0 if res["ok"] else 1
+            findings = res["findings"]
+            if not findings:
+                print(f"clean ({res['mode']})")
+                return 0
+            for f in findings:
+                kind = "hard" if f["hard"] else "advisory"
+                print(f"  [{kind}] {f['path']} {f['rule']} ({f['count']}x): {f['message']}")
+            return 0 if res["ok"] else 1
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from exc
+    raise SystemExit(f"unhandled slop subcommand: {args.sub}")
+
+
 def _handle_spec(args, root: Path) -> int:
     if args.sub == "acceptance":
         from ctx.spec import SpecError, run_acceptance

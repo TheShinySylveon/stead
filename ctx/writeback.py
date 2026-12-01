@@ -696,11 +696,30 @@ def mark_correct(root: Path, record_ref: str, correct: bool, rule: str = "") -> 
     _patch(root, "document", meta.get("id") or path.stem, {"correct": verdict})
     result = {"id": meta.get("id") or path.stem, "correct": verdict}
     if rule and rule.strip():
+        rec_id = str(meta.get("id") or path.stem)
+        raw_rule = rule.strip()
         note = propose_note(
             root, "rule",
-            f"Anti-slop rule from {meta.get('id') or path.stem}",
-            rule.strip(), source=meta.get("id") or path.stem)
+            f"Anti-slop rule from {rec_id}",
+            raw_rule, source=rec_id)
         result["rule_note"] = note["path"]
+        try:
+            _parse_slop_rule_change(
+                raw_rule, title=f"Anti-slop rule from {rec_id}", source=rec_id)
+            change_text = raw_rule
+        except WritebackError:
+            change_text = (
+                "# Fill in a regex pattern before accepting\n"
+                f"pattern: \nextensions: *\nhard: true\nmessage: {raw_rule}\n"
+            )
+        imp = propose_improvement(
+            root, "slop-rule",
+            f"Anti-slop rule from {rec_id}",
+            raw_rule,
+            change_text,
+            source=rec_id,
+        )
+        result["improvement_path"] = imp["path"]
     return result
 
 
@@ -942,7 +961,7 @@ def propose_note(root: Path, kind: str, title: str, text: str,
 # goes through the normal build/PR containment. Nothing is applied without a
 # person.
 
-IMPROVEMENT_TYPES = ("eval-case", "pipeline-eval", "prompt", "code")
+IMPROVEMENT_TYPES = ("eval-case", "pipeline-eval", "prompt", "code", "slop-rule")
 
 
 def _safe_component(value: str, label: str) -> str:
@@ -1064,6 +1083,17 @@ def accept_improvement(root: Path, name: str) -> dict:
             result["path"] = _write_pipeline_eval(root, factory, title, rationale, change)
         else:
             result["path"] = _write_eval_case(root, factory, title, rationale, change)
+    elif itype == "slop-rule":
+        from ctx import slop
+        rule_obj = _parse_slop_rule_change(
+            change,
+            title=title,
+            rationale=rationale,
+            source=str(meta.get("source") or ""),
+        )
+        saved = slop.add_custom_rule(root, rule_obj)
+        result["path"] = slop.rules_path(root).relative_to(root).as_posix()
+        result["rule"] = saved
     elif itype == "prompt":
         result["path"] = _write_prompt(root, factory, change)
         from ctx import models as models_mod
@@ -1117,6 +1147,83 @@ def edit_improvement(root: Path, name: str, change: str) -> dict:
                 f"## Change\n\n{(change or '').strip()}\n")
     path.write_text(frontmatter.dumps(meta, new_body), encoding="utf-8")
     return {"name": name, "change": (change or "").strip()}
+
+
+def _parse_slop_rule_change(change: str, *, title: str = "", rationale: str = "",
+                            source: str = "") -> dict:
+    from ctx import slop
+    text = (change or "").strip()
+    if text.startswith("```"):
+        lines = text.splitlines()
+        if len(lines) >= 3 and lines[-1].strip() == "```":
+            text = "\n".join(lines[1:-1]).strip()
+    slug = re.sub(r"[^a-z0-9]+", "-", (title or "custom-rule").lower()).strip("-")
+    if len(slug) < 2 or not slug[0].isalnum():
+        slug = "custom-rule"
+    default_id = slug[:64].rstrip("-_") or "custom-rule"
+    if len(default_id) < 2:
+        default_id = "custom-rule"
+    payload: dict | None = None
+    if text.startswith("{"):
+        try:
+            parsed = json.loads(text)
+        except json.JSONDecodeError as exc:
+            raise WritebackError(f"invalid slop-rule JSON: {exc}") from exc
+        if not isinstance(parsed, dict):
+            raise WritebackError("slop-rule JSON must be an object")
+        payload = dict(parsed)
+    else:
+        kv: dict[str, str] = {}
+        for line in text.splitlines():
+            stripped = line.strip()
+            if not stripped or stripped.startswith("#") or ":" not in stripped:
+                continue
+            key, val = stripped.split(":", 1)
+            k = key.strip().lower()
+            if k in {"id", "pattern", "extensions", "message", "hard", "source"}:
+                kv[k] = val.strip()
+        if kv.get("pattern"):
+            payload = {}
+            if kv.get("id"):
+                payload["id"] = kv["id"]
+            payload["pattern"] = kv["pattern"]
+            if kv.get("message"):
+                payload["message"] = kv["message"]
+            if "extensions" in kv:
+                raw_ext = kv["extensions"].strip()
+                if not raw_ext or raw_ext == "*":
+                    payload["extensions"] = ["*"]
+                else:
+                    payload["extensions"] = [e.strip() for e in raw_ext.split(",") if e.strip()]
+            if "hard" in kv:
+                hv = kv["hard"].strip().lower()
+                if hv in {"true", "1", "yes", "on"}:
+                    payload["hard"] = True
+                elif hv in {"false", "0", "no", "off"}:
+                    payload["hard"] = False
+                else:
+                    raise WritebackError(f"invalid slop-rule hard boolean: {kv['hard']!r}")
+            if kv.get("source"):
+                payload["source"] = kv["source"]
+    if payload is None:
+        raise WritebackError(
+            "slop-rule change must be JSON {id, extensions, pattern, message, hard} "
+            "or include 'pattern: <regex>'"
+        )
+    if not payload.get("id"):
+        payload["id"] = default_id
+    if "extensions" not in payload:
+        payload["extensions"] = ["*"]
+    if "hard" not in payload:
+        payload["hard"] = True
+    if not payload.get("message"):
+        payload["message"] = (rationale or title or "").strip()[:300]
+    if source and not payload.get("source"):
+        payload["source"] = source
+    try:
+        return slop.validate_custom_rule(payload)
+    except ValueError as exc:
+        raise WritebackError(str(exc)) from exc
 
 
 def _parse_pipeline_eval_json(change: str) -> dict | None:
