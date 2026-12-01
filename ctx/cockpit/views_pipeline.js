@@ -358,6 +358,8 @@ function contributionDetail(data, title, id) {
     ? `<button type="button" class="quiet" data-build-diff="${esc(actId)}">View diff</button>` : "";
   const redraft = metaFields.kind === "issue" && stage && !done
     ? `<button type="button" class="quiet" data-action="redraft" data-id="${esc(sourceId)}" data-title="${esc(title)}">Redraft</button>` : "";
+  const rejectSpec = metaFields.kind === "issue" && !done && !isViewer()
+    ? `<button type="button" class="danger" data-spec-reject="${esc(targetId)}" data-title="${esc(title)}">Reject &amp; remember dead-end</button>` : "";
   const fileUpstream = metaFields.kind === "issue" && !metaFields.url
     ? `<span class="inline" style="gap:4px;margin:0"><input type="text" data-file-issue-labels aria-label="GitHub labels (comma-separated)" placeholder="labels (optional)" style="width:130px"><button type="button" class="quiet" data-file-issue="${esc(targetId)}" data-title="${esc(title)}">File upstream</button></span>` : "";
   const pipe = (state.snap.pipeline || []).find(x => x.act_id === actId) || {};
@@ -423,6 +425,7 @@ function contributionDetail(data, title, id) {
           ${viewDiff}
           ${review}
           ${redraft}
+          ${rejectSpec}
           ${fileUpstream}
         </div>
         ${failureHtml}

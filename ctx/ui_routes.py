@@ -121,7 +121,9 @@ def _get_metrics(ctx: RequestContext) -> tuple[int, bytes, str]:
 
 def _get_doctor(ctx: RequestContext) -> tuple[int, bytes, str]:
     ui = _ui()
-    return _json_resp(ui, ui.doctor_report(ctx.root))
+    drift = ctx.query.get("drift", "").lower() in ("1", "true", "yes")
+    repo = ctx.query.get("repo", "")
+    return _json_resp(ui, ui.doctor_report(ctx.root, drift=drift, repo=repo))
 
 
 def _get_search(ctx: RequestContext) -> tuple[int, bytes, str]:
@@ -742,7 +744,10 @@ def _post_factory_run(ctx: RequestContext) -> dict:
 
 def _post_run_verdict(ctx: RequestContext) -> dict:
     p = ctx.payload
-    return _ui().set_run_verdict(ctx.root, p.get("id"), p.get("verdict") or "", p.get("output"))
+    return _ui().set_run_verdict(
+        ctx.root, p.get("id"), p.get("verdict") or "", p.get("output"),
+        remember=bool(p.get("remember")),
+    )
 
 
 def _post_run_log(ctx: RequestContext) -> dict:
@@ -923,6 +928,12 @@ def _post_spec_acceptance(ctx: RequestContext) -> dict:
     p = ctx.payload
     return _ui().run_spec_acceptance(
         ctx.root, p.get("contribution") or "", code_path=str(p.get("path") or ""))
+
+
+def _post_spec_reject(ctx: RequestContext) -> dict:
+    p = ctx.payload
+    return _ui().reject_spec(
+        ctx.root, p.get("contribution") or "", p.get("reason") or "")
 
 
 def _post_spec_draft(ctx: RequestContext) -> dict:
@@ -1240,7 +1251,13 @@ def _post_upgrade(ctx: RequestContext) -> dict:
 
 
 def _post_doctor_fix(ctx: RequestContext) -> dict:
-    return _ui().doctor_fix(ctx.root, dry_run=bool(ctx.payload.get("dry_run")))
+    p = ctx.payload
+    return _ui().doctor_fix(
+        ctx.root,
+        dry_run=bool(p.get("dry_run")),
+        drift=bool(p.get("drift")),
+        repo=str(p.get("repo") or ""),
+    )
 
 
 def _post_gc(ctx: RequestContext) -> dict:
@@ -1370,6 +1387,7 @@ POST_ROUTES: dict[str, Callable[[RequestContext], dict]] = {
     "/api/run/file": _post_run_file,
     "/api/task/cancel": _post_task_cancel,
     "/api/spec/approve": _post_spec_approve,
+    "/api/spec/reject": _post_spec_reject,
     "/api/spec/acceptance": _post_spec_acceptance,
     "/api/spec/draft": _post_spec_draft,
     "/api/spec/draft-all": _post_spec_draft_all,

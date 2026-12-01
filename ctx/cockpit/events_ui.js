@@ -160,12 +160,22 @@ async function handleUiClick(event) {
   const verdict = event.target.closest("[data-verdict]");
   if (verdict) {
     try {
-      const note = verdict.parentElement && verdict.parentElement.querySelector("[data-run-note]");
+      const container = verdict.parentElement;
+      const note = container && container.querySelector("[data-run-note]");
+      const rememberEl = container && container.querySelector("[data-run-remember]");
       const runId = Number(verdict.dataset.run);
-      await api("/api/run/verdict", {method: "POST", body: JSON.stringify({
-        id: runId, verdict: verdict.dataset.verdict, output: note ? note.value : "",
-      })});
-      toast(verdict.dataset.verdict === "approved" ? "Run approved" : "Run rejected");
+      const payload = {
+        id: runId,
+        verdict: verdict.dataset.verdict,
+        output: note ? note.value : "",
+      };
+      if (verdict.dataset.verdict === "rejected" && rememberEl && rememberEl.checked) {
+        payload.remember = true;
+      }
+      const res = await api("/api/run/verdict", {method: "POST", body: JSON.stringify(payload)});
+      toast(verdict.dataset.verdict === "approved"
+        ? "Run approved"
+        : (res && res.document_id ? "Run rejected & dead-end saved" : "Run rejected"));
       await load();
       if (document.getElementById("reader").open && state.readerObj && state.readerObj.type === "run") {
         await openRun(runId);
@@ -387,7 +397,9 @@ async function handleUiClick(event) {
   if (event.target.closest("[data-doctor]")) {
     const out = document.getElementById("doctor-result");
     try {
-      const report = await api("/api/doctor");
+      const driftEl = document.getElementById("doctor-drift") || document.querySelector("[data-doctor-drift]");
+      const drift = Boolean(driftEl && driftEl.checked);
+      const report = await api(drift ? "/api/doctor?drift=1" : "/api/doctor");
       if (out) out.innerHTML = renderDoctorReport(report);
     } catch (err) { if (out) out.textContent = err.message; toast(err.message); }
     return true;
@@ -396,12 +408,14 @@ async function handleUiClick(event) {
   if (doctorFixBtn) {
     const dryRun = doctorFixBtn.hasAttribute("data-doctor-preview");
     try {
+      const driftEl = document.getElementById("doctor-drift") || document.querySelector("[data-doctor-drift]");
+      const drift = Boolean(driftEl && driftEl.checked);
       const result = await api("/api/doctor/fix", {
         method: "POST",
-        body: JSON.stringify({dry_run: dryRun}),
+        body: JSON.stringify({dry_run: dryRun, drift}),
       });
       const fixed = result.fixed || [];
-      const report = result.report || await api("/api/doctor");
+      const report = result.report || await api(drift ? "/api/doctor?drift=1" : "/api/doctor");
       toast(fixed.length
         ? (dryRun ? "Preview: " : "Fixed ") + fixed.length + " file(s)"
         : "No safe fixes needed");

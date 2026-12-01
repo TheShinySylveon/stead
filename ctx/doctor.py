@@ -20,6 +20,7 @@ REQUIRED = ("id", "type", "title", "created", "updated")
 STATUSES = {
     "task": {"to-do", "doing", "done", "blocked"},
     "project": {"active", "paused", "done"},
+    "document": {"active", "draft", "superseded", "rejected"},
     "repo": {"active", "paused", "archived"},
     "contribution": {"open", "closed", "merged"},
 }
@@ -27,7 +28,7 @@ REQUIRED_RELATIONS = {"task": ("project",), "contribution": ("repo",)}
 OPTIONAL_RELATIONS = {"document": ("project",), "meeting": ("project",)}
 
 
-def run(root: Path) -> dict:
+def run(root: Path, *, drift: bool = False, repo: str | None = None) -> dict:
     errors: list[dict] = []
     warnings: list[dict] = []
     ids: dict[str, Path] = {}
@@ -112,7 +113,21 @@ def run(root: Path) -> dict:
                 if raw_code and Path(raw_code).is_dir():
                     for msg in safety.runner_warnings(Path(raw_code), meta):
                         warnings.append(_issue(relative, msg, otype, identifier))
-    return {"checked": checked, "errors": errors, "warnings": warnings}
+    report: dict = {"checked": checked, "errors": errors, "warnings": warnings}
+    if drift:
+        from ctx import drift as drift_mod
+        drift_items = drift_mod.check_drift(root, repo_id=repo)
+        report["drift"] = drift_items
+        for item in drift_items:
+            warn = {
+                "path": item["path"],
+                "message": f"[{item['kind']}] {item['message']}",
+                "kind": item["kind"],
+            }
+            if item.get("repo"):
+                warn["repo"] = item["repo"]
+            warnings.append(warn)
+    return report
 
 
 def _all_ids(root: Path, otype: str) -> set[str]:
@@ -193,7 +208,8 @@ def _patch_frontmatter(raw_text: str, updates: dict[str, str]) -> str:
     return "".join([lines[0], *fm_lines, *lines[end:]])
 
 
-def fix(root: Path, *, dry_run: bool = False) -> dict:
+def fix(root: Path, *, dry_run: bool = False, drift: bool = False,
+        repo: str | None = None) -> dict:
     """Safely repair mechanical frontmatter/index drift without altering semantic content.
 
     Only fills:
@@ -254,7 +270,7 @@ def fix(root: Path, *, dry_run: bool = False) -> dict:
             reindexed = False
             reindex_error = str(exc)
 
-    report = run(root)
+    report = run(root, drift=drift, repo=repo)
     if reindex_error:
         report["errors"].append(_issue("state.db", f"index rebuild failed: {reindex_error}"))
 

@@ -335,7 +335,7 @@ def _extract_relations(meta: dict) -> list[tuple[str, str]]:
             seen.add((d, rtype))
             pairs.append((d, rtype))
 
-    for key in ("project", "repo", "contribution", "related"):
+    for key in ("project", "repo", "contribution", "related", "superseded_by"):
         val = meta.get(key)
         vals = val if isinstance(val, list) else ([val] if val is not None else [])
         for item in vals:

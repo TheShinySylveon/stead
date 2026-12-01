@@ -351,10 +351,15 @@ def _handle_run(args, root: Path) -> int:
     if args.sub == "verdict":
         from ctx.ui import UiError, set_run_verdict
         try:
-            updated = set_run_verdict(root, args.run, args.verdict, args.note)
+            updated = set_run_verdict(
+                root, args.run, args.verdict, args.note,
+                remember=bool(getattr(args, "remember", False)),
+            )
         except UiError as exc:
             raise SystemExit(str(exc)) from exc
         print(f"run #{updated['id']}: {updated['verdict']}")
+        if updated.get("document_id"):
+            print(f"remembered dead-end -> {updated['path']} ({updated['document_id']})")
         return 0
     if args.sub == "show":
         from ctx.ui import UiError, run_detail
@@ -466,6 +471,18 @@ def _handle_spec(args, root: Path) -> int:
         if res["output"]:
             print(res["output"].rstrip())
         return 0 if res["ok"] else 1
+    if args.sub == "reject":
+        from ctx.spec import SpecError, reject
+        try:
+            rejected = reject(root, args.contribution, args.reason)
+        except SpecError as exc:
+            raise SystemExit(str(exc)) from exc
+        if getattr(args, "json", False):
+            print(json.dumps(rejected, indent=2))
+            return 0
+        print(f"rejected {rejected['contribution']}")
+        print(f"dead-end memory -> {rejected['path']} ({rejected['document_id']})")
+        return 0
     if args.sub == "approve":
         from ctx.spec import SpecError, approve, source_changed_note
         found = objects.find(root, "contribution", args.contribution)

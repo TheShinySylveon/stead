@@ -631,7 +631,7 @@ def feature_build_context(root: Path, spec_meta: dict, spec_body: str,
             b = bundle_mod.assemble_bundle(root, cid, budget=min(budget, remaining + 4000))
             extra_items = [
                 it for it in b.get("items", [])
-                if it.get("tier") == "relevant" or it.get("why") == "repository glossary"
+                if it.get("tier") in ("relevant", "dead-end") or it.get("why") == "repository glossary"
             ]
             if extra_items:
                 parts += ["", "### Retrieved context (FTS5 & glossary)"]
@@ -942,6 +942,12 @@ def assemble_maintenance(root: Path, factory: str = MAINTENANCE_FACTORY,
         f"- {otype} {title!r}: {', '.join(ids)}"
         for (otype, title), ids in sorted(seen.items()) if len(ids) > 1
     ]
+    from ctx import drift
+    drift_items = drift.check_drift(root)
+    drift_lines = [
+        f"- [{item['kind']}] {item['path']}: {item['message']}"
+        for item in drift_items
+    ]
     counts = {"inbox": len(inbox), "broken": len(broken), "stale": len(stale),
               "duplicates": len(duplicates)}
     conn = db.connect(root)
@@ -959,6 +965,7 @@ def assemble_maintenance(root: Path, factory: str = MAINTENANCE_FACTORY,
             f"- broken relations: {counts['broken']}",
             f"- stale objects: {counts['stale']}",
             f"- duplicate titles: {counts['duplicates']}",
+            f"- context drift: {len(drift_items)}",
             "",
             "Assembly did not edit these files. It did not post, push, or merge.",
             "",
@@ -971,6 +978,8 @@ def assemble_maintenance(root: Path, factory: str = MAINTENANCE_FACTORY,
         parts.extend(stale or ["_None._"])
         parts.extend(["", "## Duplicates"])
         parts.extend(duplicates or ["_None._"])
+        parts.extend(["", "## Context drift"])
+        parts.extend(drift_lines or ["_None._"])
         bundle = "\n".join(parts) + "\n"
         assembled_prompt = prompt_text.rstrip() + "\n\n---\n\n" + bundle
         (run_dir / "bundle.md").write_text(bundle, encoding="utf-8")
@@ -983,6 +992,7 @@ def assemble_maintenance(root: Path, factory: str = MAINTENANCE_FACTORY,
             "mode": mode,
             "created": created,
             "counts": counts,
+            "drift": drift_items,
             "verdict": "pending",
             "note": "Deterministic assembly. No file edits, no network, no remote writes.",
         }

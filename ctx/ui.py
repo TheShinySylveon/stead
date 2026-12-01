@@ -900,6 +900,14 @@ def approve_spec(root: Path, ref: str) -> dict:
     return result
 
 
+def reject_spec(root: Path, ref: str, reason: str) -> dict:
+    from ctx.spec import SpecError, reject
+    try:
+        return reject(root, ref, reason)
+    except SpecError as exc:
+        raise UiError(str(exc)) from exc
+
+
 def _opt_int(payload: dict, key: str) -> int | None:
     raw = payload.get(key)
     if raw in (None, ""):
@@ -1191,9 +1199,10 @@ def rebuild_index(root: Path, *, reset: bool = False) -> dict:
     return {"ok": True, **counts}
 
 
-def doctor_fix(root: Path, *, dry_run: bool = False) -> dict:
+def doctor_fix(root: Path, *, dry_run: bool = False, drift: bool = False,
+               repo: str = "") -> dict:
     from ctx import doctor
-    return doctor.fix(root, dry_run=dry_run)
+    return doctor.fix(root, dry_run=dry_run, drift=drift, repo=repo or None)
 
 
 def hook_view(root: Path) -> dict:
@@ -1382,7 +1391,7 @@ _REVIEW_VERDICTS = ("approved", "rejected")
 
 
 def set_run_verdict(root: Path, run_id: object, verdict: str,
-                    output: str | None = None) -> dict:
+                    output: str | None = None, *, remember: bool = False) -> dict:
     """Record a human review on an existing run. Does not create a new row."""
     if verdict not in _REVIEW_VERDICTS:
         raise UiError("verdict must be approved or rejected")
@@ -1398,18 +1407,46 @@ def set_run_verdict(root: Path, run_id: object, verdict: str,
     conn = db.connect(root)
     try:
         _ensure_note_column(conn)
-        if note:
-            cur = conn.execute("UPDATE runs SET verdict = ?, note = ? WHERE id = ?",
-                               (verdict, note, rid))
-        else:
-            cur = conn.execute("UPDATE runs SET verdict = ?, note = '' WHERE id = ?",
-                               (verdict, rid))
-        conn.commit()
-        if cur.rowcount != 1:
+        run_row = conn.execute(
+            "SELECT factory, task_ref, project FROM runs WHERE id = ?", (rid,)
+        ).fetchone()
+        if run_row is None:
             raise UiError(f"run not found: {rid}", 404)
+        if note:
+            conn.execute("UPDATE runs SET verdict = ?, note = ? WHERE id = ?",
+                         (verdict, note, rid))
+        else:
+            conn.execute("UPDATE runs SET verdict = ?, note = '' WHERE id = ?",
+                         (verdict, rid))
+        conn.commit()
     finally:
         conn.close()
-    return {"ok": True, "id": rid, "verdict": verdict}
+    res: dict = {"ok": True, "id": rid, "verdict": verdict}
+    if remember and verdict == "rejected" and note:
+        from ctx.drift import record_rejection_memory
+        task_ref = str(run_row["task_ref"] or "").strip()
+        proj_id = str(run_row["project"] or "").strip()
+        repo_id = ""
+        title = f"Rejected run #{rid}: {run_row['factory']} ({task_ref or 'run'})"
+        source_ref = task_ref
+        if task_ref:
+            found_c = objects.find(root, "contribution", task_ref)
+            if found_c is not None:
+                cmeta = found_c[1]
+                repo_id = str(cmeta.get("repo") or "").strip()
+                title = f"Rejected: {cmeta.get('title') or task_ref}"
+                source_ref = str(cmeta.get("id") or task_ref)
+        mem = record_rejection_memory(
+            root,
+            title=title,
+            reason=note,
+            repo=repo_id,
+            project=proj_id,
+            source_ref=source_ref,
+        )
+        res["document_id"] = mem["document_id"]
+        res["path"] = mem["path"]
+    return res
 
 
 def shadow_run(root: Path, payload: dict) -> dict:

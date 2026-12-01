@@ -334,7 +334,8 @@ def cmd_factory_run(root: Path, factory_name: str, project: str | None,
               f"prompt {info['prompt_version']}")
         c = info["counts"]
         print(f"bundle: {c['inbox']} inbox, {c['broken']} broken relations, "
-              f"{c['stale']} stale, {c['duplicates']} duplicate titles")
+              f"{c['stale']} stale, {c['duplicates']} duplicate titles, "
+              f"{len(info.get('drift') or [])} drift")
         print(f"run dir: {info['run_dir']}/ (bundle.md, prompt.md, run.json)")
         print("no files were edited. Nothing was posted, pushed, or merged.")
         _print_draft(info, generate)
@@ -382,6 +383,10 @@ def build_parser() -> argparse.ArgumentParser:
                      help="safely repair mechanical frontmatter/index drift")
     doc.add_argument("--dry-run", action="store_true",
                      help="preview --fix repairs without writing to disk")
+    doc.add_argument("--drift", action="store_true",
+                     help="check for context drift (dead paths/symbols, broken supersession chains)")
+    doc.add_argument("--repo", default="",
+                     help="with --drift, limit drift checks to one repo id")
     doc.add_argument("--json", action="store_true", help="machine-readable report")
     met = sub.add_parser("metrics", help="dogfood numbers from the build records")
     met.add_argument("--repo", help="only this repo id")
@@ -787,6 +792,10 @@ def build_parser() -> argparse.ArgumentParser:
     spx = sp.add_parser("acceptance", help="run a contribution's approved acceptance: check command")
     spx.add_argument("--contribution", required=True)
     spx.add_argument("--path", help="override repo checkout path (useful in CI)")
+    spr = sp.add_parser("reject", help="reject a spec and record its approach as a private dead-end memory")
+    spr.add_argument("--contribution", required=True)
+    spr.add_argument("--reason", required=True, help="why this spec/approach was rejected")
+    spr.add_argument("--json", action="store_true", help="emit machine-readable JSON")
 
     sy = sub.add_parser("sync", help="sync external context or git-sync local context").add_subparsers(dest="sub", required=True)
     sg = sy.add_parser("github", help="cache your GitHub PRs/reviews/issues via gh (READ-ONLY)")
@@ -935,6 +944,8 @@ def build_parser() -> argparse.ArgumentParser:
     rv.add_argument("--run", required=True)
     rv.add_argument("--verdict", required=True, choices=("approved", "rejected"))
     rv.add_argument("--note", default="", help="optional review note")
+    rv.add_argument("--remember", action="store_true",
+                    help="when rejecting with --note, also save a private rejection-memory document")
     rt = run.add_parser("tasks", help="list recent persisted background tasks and metrics")
     rt.add_argument("--limit", type=int, default=20, help="max tasks to display (default 20)")
     rt.add_argument("--json", action="store_true", help="emit JSON")
@@ -1116,10 +1127,18 @@ def main(argv: list[str] | None = None) -> int:
         import json as _json
         from ctx import doctor
         if args.fix:
-            result = doctor.fix(root, dry_run=args.dry_run)
+            result = doctor.fix(
+                root, dry_run=args.dry_run,
+                drift=bool(getattr(args, "drift", False)),
+                repo=(getattr(args, "repo", "") or None),
+            )
             print(_json.dumps(result, indent=2) if args.json else doctor.render_fix(result))
             return 1 if result["report"]["errors"] else 0
-        report = doctor.run(root)
+        report = doctor.run(
+            root,
+            drift=bool(getattr(args, "drift", False)),
+            repo=(getattr(args, "repo", "") or None),
+        )
         print(_json.dumps(report, indent=2) if args.json else doctor.render(report))
         return 1 if report["errors"] else 0
     if args.command == "metrics":
