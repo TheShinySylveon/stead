@@ -102,19 +102,24 @@ def _repo_slug(title: str, url: str | None) -> str:
     if not url:
         return _slugify(title)
     url = url.strip()
-    authority, separator, location = url.partition(":")
-    if separator and authority.lower() in ("git@github.com", "github.com"):
-        path = location
-    else:
+    path = ""
+    if "://" in url or url.startswith("//"):
         try:
-            remote = urlsplit(url if "://" in url or url.startswith("//") else f"//{url}")
-            path = remote.path.removeprefix("/") if remote.hostname == "github.com" else ""
+            remote = urlsplit(url)
+            path = remote.path.strip("/") if remote.hostname else ""
         except ValueError:
             path = ""
-    owner, _, repo = path.removesuffix("/").partition("/")
-    repo = repo.removesuffix(".git")
-    if re.fullmatch(r"[A-Za-z0-9_-]+", owner) and re.fullmatch(r"[A-Za-z0-9_.-]+", repo):
-        return _slugify(f"{owner}-{repo}")
+    elif ":" in url and "@" in url.split(":", 1)[0]:
+        path = url.split(":", 1)[1].strip("/")
+    else:
+        try:
+            remote = urlsplit(f"//{url}")
+            path = remote.path.strip("/") if remote.hostname and "." in remote.hostname else ""
+        except ValueError:
+            path = ""
+    parts = [p for p in path.removesuffix(".git").split("/") if p]
+    if len(parts) >= 2 and all(re.fullmatch(r"[A-Za-z0-9_.-]+", p) for p in parts):
+        return _slugify("-".join(parts))
     return _slugify(title)
 
 

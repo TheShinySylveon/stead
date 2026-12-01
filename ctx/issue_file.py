@@ -11,16 +11,21 @@ Requires:
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import re
+import socket
 import subprocess
 import tempfile
+import time
 from datetime import date
 from pathlib import Path
+from urllib.parse import urlparse
 
 from ctx import db, frontmatter, objects, safety
 
-_ISSUE_URL_RE = re.compile(r"https://github\.com/([^/\s]+/[^/\s]+)/issues/(\d+)")
+_ISSUE_URL_RE = re.compile(r"https?://[^/\s]+/([^/\s]+(?:/[^/\s]+)+)/(?:-/)?issues/(\d+)")
+_STALE_FILE_LOCK_SECONDS = 3600
 
 
 class IssueFileError(Exception):
@@ -28,19 +33,56 @@ class IssueFileError(Exception):
         super().__init__(message)
 
 
+def _file_lock_reclaimable(lock: Path) -> bool:
+    try:
+        age = time.time() - lock.stat().st_mtime
+        raw = lock.read_text(encoding="utf-8").strip()
+    except OSError:
+        return True
+    if age > _STALE_FILE_LOCK_SECONDS:
+        return True
+    if not raw and age < 5.0:
+        return False
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError:
+        return age > 60.0
+    if not isinstance(data, dict):
+        return True
+    if str(data.get("host") or "") != socket.gethostname():
+        return False
+    try:
+        pid = int(data.get("pid") or 0)
+    except (TypeError, ValueError):
+        return True
+    from ctx.agent_git import _pid_alive
+    return not _pid_alive(pid)
+
+
 def _acquire_file_lock(contrib_path: Path) -> Path:
     key = hashlib.sha1(os.path.normcase(str(contrib_path.resolve())).encode("utf-8")).hexdigest()[:16]
     lock = Path(tempfile.gettempdir()) / f"stead-file-issue-{key}.lock"
-    try:
-        fd = os.open(str(lock), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-        os.close(fd)
-    except FileExistsError as exc:
-        raise IssueFileError("another process is already filing this issue; try again shortly") from exc
-    return lock
+    for attempt in range(2):
+        try:
+            fd = os.open(str(lock), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        except FileExistsError as exc:
+            if attempt == 0 and _file_lock_reclaimable(lock):
+                try:
+                    lock.unlink(missing_ok=True)
+                except OSError:
+                    pass
+                continue
+            raise IssueFileError("another process is already filing this issue; try again shortly") from exc
+        try:
+            os.write(fd, json.dumps({"pid": os.getpid(), "host": socket.gethostname()}).encode("utf-8"))
+        finally:
+            os.close(fd)
+        return lock
+    raise IssueFileError("another process is already filing this issue; try again shortly")
 
 
 def _owner_name(repo_meta: dict) -> str:
-    url = (repo_meta.get("url") or "").rstrip("/")
+    url = (repo_meta.get("url") or "").strip().rstrip("/")
     for prefix in ("https://github.com/", "http://github.com/",
                    "git@github.com:", "github.com/"):
         if url.startswith(prefix):
@@ -48,6 +90,18 @@ def _owner_name(repo_meta: dict) -> str:
             if rest.endswith(".git"):
                 rest = rest[:-4]
             return rest
+    if "://" in url:
+        path = urlparse(url).path.strip("/")
+        if path.endswith(".git"):
+            path = path[:-4]
+        if "/" in path:
+            return path
+    if ":" in url and "@" in url.split(":", 1)[0]:
+        path = url.split(":", 1)[1].strip("/")
+        if path.endswith(".git"):
+            path = path[:-4]
+        if "/" in path:
+            return path
     raise IssueFileError(f"cannot read the owner/name from the repo url: {url!r}")
 
 
@@ -113,33 +167,43 @@ def file_issue(root: Path, contribution_ref: str, *, labels: list[str] | None = 
         if _ISSUE_URL_RE.search(existing_url):
             raise IssueFileError(f"this issue is already filed upstream: {existing_url}")
 
-        argv = [
-            "gh", "issue", "create",
-            "--repo", owner_name,
-            "--title", title,
-            "--body", public_body,
-        ]
-        for lbl in (labels or []):
-            lbl = str(lbl).strip()
-            if lbl:
-                argv += ["--label", lbl]
-
+        from ctx import forge
+        try:
+            adapter = forge.adapter_for_repo(repo_meta)
+        except forge.ForgeError as exc:
+            raise IssueFileError(str(exc)) from exc
         run = safety.safe_runner(runner or _run)
-        raw = run(argv, cwd)
+        try:
+            raw = adapter.create_issue(
+                cwd,
+                repo_slug=owner_name,
+                title=title,
+                body=public_body,
+                labels=[str(lbl).strip() for lbl in (labels or []) if str(lbl).strip()],
+                runner=run,
+            )
+        except forge.ForgeError as exc:
+            raise IssueFileError(str(exc)) from exc
         match = _ISSUE_URL_RE.search(raw or "")
         if not match:
             raise IssueFileError(
-                f"gh issue create did not return a GitHub issue URL: {(raw or '').strip()[:200]}")
+                f"{adapter.kind} issue create did not return an issue URL: {(raw or '').strip()[:200]}")
         url = match.group(0)
         number = int(match.group(2))
 
-        # Re-read fresh before writing back so edits saved during the gh call are preserved.
+        # Re-read fresh before writing back so edits saved during the forge call are preserved.
         fresh_spec, fresh_body = frontmatter.parse(contrib_path.read_text(encoding="utf-8"))
         fresh_spec["url"] = url
         fresh_spec["number"] = number
         fresh_spec["updated"] = date.today().isoformat()
         contrib_path.write_text(frontmatter.dumps(fresh_spec, fresh_body), encoding="utf-8")
-        db.init_db(root)
+        if db.db_path(root).is_file():
+            conn = db.connect(root)
+            try:
+                db.index_contribution(conn, root, contrib_path, fresh_spec, fresh_spec["updated"], fresh_body)
+                conn.commit()
+            finally:
+                conn.close()
         from ctx import events as events_mod
         try:
             events_mod.record_event(

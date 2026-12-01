@@ -12,9 +12,9 @@ from __future__ import annotations
 import json
 from pathlib import Path
 from typing import Protocol
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 
-FORGES = ("github", "gitlab", "local")
+FORGES = ("github", "gitlab", "forgejo", "local")
 
 
 class ForgeError(Exception):
@@ -179,10 +179,12 @@ class GitLabCliAdapter:
                 rollup.append({"name": "gitlab-pipeline", "status": "COMPLETED", "conclusion": "FAILURE"})
             else:
                 rollup.append({"name": "gitlab-pipeline", "status": "IN_PROGRESS", "conclusion": ""})
+        raw_state = str(data.get("state") or "").strip().lower()
+        norm_state = "OPEN" if raw_state in ("opened", "open", "reopened") else raw_state.upper()
         return {
             "number": data.get("iid"),
             "url": data.get("web_url") or "",
-            "state": str(data.get("state") or "").upper(),
+            "state": norm_state,
             "isDraft": bool(data.get("draft") or data.get("work_in_progress")),
             "baseRefName": data.get("target_branch") or "",
             "headRefName": data.get("source_branch") or "",
@@ -221,7 +223,8 @@ class GitLabCliAdapter:
 
     def check_branch_protection(self, code: Path, *, default_branch: str, runner) -> bool:
         try:
-            raw_branch = str(runner(["glab", "api", f"projects/:id/protected_branches/{default_branch}"], code))
+            encoded_branch = quote(default_branch, safe="")
+            raw_branch = str(runner(["glab", "api", f"projects/:id/protected_branches/{encoded_branch}"], code))
             bdata = json.loads(raw_branch or "{}")
             if not (isinstance(bdata, dict) and bdata.get("name")):
                 return False
@@ -230,6 +233,74 @@ class GitLabCliAdapter:
             return isinstance(pdata, dict) and bool(pdata.get("only_allow_merge_if_pipeline_succeeds"))
         except Exception:
             return False
+
+
+class ForgejoCliAdapter:
+    """Adapter backed by the open-source ``tea`` CLI for Forgejo / Gitea repositories."""
+
+    kind = "forgejo"
+
+    def create_pr(self, code: Path, *, base: str, head: str, title: str,
+                  body: str, draft: bool, runner) -> str:
+        pr_title = f"WIP: {title}" if draft and not title.lower().startswith(("wip:", "draft:")) else title
+        argv = [
+            "tea", "pulls", "create",
+            "--base", base, "--head", head,
+            "--title", pr_title, "--description", body,
+        ]
+        return str(runner(argv, code)).strip()
+
+    def comment_issue(self, code: Path, *, number: int, body: str, runner) -> str:
+        return str(runner(["tea", "comment", str(number), body], code)).strip()
+
+    def view_pr(self, code: Path, *, branch: str, runner) -> dict:
+        raw = runner(["tea", "pulls", "list", "--state", "open", "--output", "json"], code)
+        try:
+            items = json.loads(raw or "[]")
+        except json.JSONDecodeError as exc:
+            raise ForgeError("could not parse tea pulls output") from exc
+        if not isinstance(items, list):
+            raise ForgeError("unexpected tea pulls payload")
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            head = item.get("head")
+            head_ref = head.get("ref") if isinstance(head, dict) else str(item.get("head_branch") or "")
+            if head_ref == branch:
+                base = item.get("base")
+                base_ref = base.get("ref") if isinstance(base, dict) else str(item.get("base_branch") or "")
+                head_sha = head.get("sha") if isinstance(head, dict) else str(item.get("head_sha") or "")
+                raw_state = str(item.get("state") or "open").strip().lower()
+                return {
+                    "number": item.get("index") or item.get("number"),
+                    "url": item.get("url") or item.get("html_url") or "",
+                    "state": "OPEN" if raw_state in ("open", "opened") else raw_state.upper(),
+                    "isDraft": bool(item.get("draft") or str(item.get("title") or "").lower().startswith(("wip:", "draft:"))),
+                    "baseRefName": base_ref,
+                    "headRefName": head_ref,
+                    "headRefOid": head_sha,
+                    "statusCheckRollup": [],
+                }
+        raise ForgeError(f"no open pull request found for branch {branch}")
+
+    def merge_pr(self, code: Path, *, number: int, method: str,
+                 expected_sha: str, runner) -> str:
+        style = method if method in ("merge", "squash", "rebase") else "merge"
+        argv = ["tea", "pulls", "merge", str(number), "--style", style]
+        return str(runner(argv, code)).strip()
+
+    def fetch_ci_logs(self, code: Path, *, branch: str, runner) -> dict:
+        return {"failed_checks": [], "log": ""}
+
+    def create_issue(self, code: Path, *, repo_slug: str, title: str,
+                     body: str, labels: list[str], runner) -> str:
+        argv = ["tea", "issues", "create", "--title", title, "--description", body]
+        if labels:
+            argv += ["--labels", ",".join(str(lbl).strip() for lbl in labels if str(lbl).strip())]
+        return str(runner(argv, code)).strip()
+
+    def check_branch_protection(self, code: Path, *, default_branch: str, runner) -> bool:
+        return False
 
 
 class LocalGitAdapter:
@@ -265,6 +336,7 @@ class LocalGitAdapter:
 _ADAPTERS: dict[str, ForgeAdapter] = {
     "github": GitHubCliAdapter(),
     "gitlab": GitLabCliAdapter(),
+    "forgejo": ForgejoCliAdapter(),
     "local": LocalGitAdapter(),
 }
 
@@ -281,4 +353,6 @@ def adapter_for_repo(repo_meta: dict) -> ForgeAdapter:
     host = (urlparse(url).hostname or "").lower()
     if host == "gitlab.com" or host.endswith(".gitlab.com"):
         return _ADAPTERS["gitlab"]
+    if host == "codeberg.org" or host.startswith(("forgejo.", "gitea.")):
+        return _ADAPTERS["forgejo"]
     return _ADAPTERS["github"]

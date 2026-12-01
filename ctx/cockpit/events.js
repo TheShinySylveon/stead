@@ -1397,6 +1397,21 @@ document.body.addEventListener("click", async (event) => {
     } catch (err) { toast(err.message); }
     return;
   }
+  if (event.target.closest("[data-hook-revoke]")) {
+    if (!(await confirmDialog({
+      title: "Revoke webhook token?",
+      message: "Disables POST /hook until you create a new token.",
+      confirmLabel: "Revoke",
+      danger: true,
+    }))) return;
+    try {
+      await api("/api/hook", {method: "POST", body: JSON.stringify({revoke: true})});
+      state.hookToken = "";
+      toast("Webhook token revoked");
+      await load();
+    } catch (err) { toast(err.message); }
+    return;
+  }
   const sched = event.target.closest("[data-schedule]");
   if (sched) {
     const picker = document.getElementById("schedule-project");
