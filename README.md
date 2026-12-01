@@ -101,7 +101,7 @@ is wrong, that verdict feeds back two ways:
 ## Safety
 
 Stead can run code and merge it. The threat model, the merge gates, and exactly
-what leaves the machine: **[docs/trust.md](docs/trust.md)**. It's 0.1.0 — the
+what leaves the machine: **[docs/trust.md](docs/trust.md)**. It's 0.1.1 — the
 known limits (shared-server roles, check sandboxing, reviewer strength) live
 there too.
 
