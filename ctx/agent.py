@@ -389,13 +389,14 @@ def _post_build_publish(
     wait: bool,
     wait_minutes: int,
     deadline: float,
+    include_proof: bool = False,
 ) -> None:
     """Optionally publish the build branch, comment on the issue, wait for CI, and merge."""
     if publish:
         _remain_running(root, deadline)
         from ctx.publish import PublishError, publish as publish_pr
         try:
-            opened = publish_pr(root, contribution_ref, code=code)
+            opened = publish_pr(root, contribution_ref, code=code, include_proof=include_proof)
         except PublishError as exc:
             raise BuildError(f"committed on {branch}, but publish failed: {exc}") from exc
         result["published"] = True
@@ -509,7 +510,8 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
           progress=None,
           repair_context: str = "",
           parallel_worktree: bool = False,
-          worker_slot: int | None = None) -> dict:
+          worker_slot: int | None = None,
+          include_proof: bool = False) -> dict:
     """Plan and implement one authored feature spec. Raises BuildError.
 
     Progress is written live to a log under the runs folder (and passed to
@@ -855,12 +857,27 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
                 except exec_mod.ExecutorError as exc:
                     raise BuildError(str(exc), reason="gate") from exc
             acceptance_cmd = str(spec.get("acceptance") or "").strip()
+            acc_ms = 0
+            acc_out = ""
             if acceptance_cmd and not ghost and not spec_only:
                 progress_log("running per-spec acceptance command")
+                acc_started = time.monotonic()
                 acc_ok, acc_out, _acc_mode = _run_checks(code, acceptance_cmd, exec_repo_meta, deadline)
+                acc_ms = int((time.monotonic() - acc_started) * 1000)
                 _verify_git_hygiene(code, git_before)
                 if _git(run, code, ["rev-parse", "HEAD"]).strip() != commit_base:
                     raise BuildError("acceptance command moved HEAD; refusing to commit", reason="tamper")
+                from ctx import proof as proof_mod
+                proof_mod.record_proof(
+                    root,
+                    str(spec.get("id") or contribution_ref),
+                    command=acceptance_cmd,
+                    exit_code=0 if acc_ok else 1,
+                    ok=acc_ok,
+                    duration_ms=acc_ms,
+                    output=acc_out,
+                    commit=commit_base,
+                )
                 if not acc_ok:
                     raise BuildError(
                         "per-spec acceptance command failed after CLI executor:\n"
@@ -881,6 +898,18 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
             commit_msg = f"stead: {spec.get('title') or contribution_ref} (cli executor)"
             _git(run, code, ["commit", "-m", commit_msg])
             commit_sha = _git(run, code, ["rev-parse", "HEAD"]).strip()
+            if acceptance_cmd and not ghost and not spec_only:
+                from ctx import proof as proof_mod
+                proof_mod.record_proof(
+                    root,
+                    str(spec.get("id") or contribution_ref),
+                    command=acceptance_cmd,
+                    exit_code=0,
+                    ok=True,
+                    duration_ms=acc_ms,
+                    output=acc_out,
+                    commit=commit_sha,
+                )
             range_changed, range_deleted = _range_changes(run, code, commit_base)
             if (set(range_changed) | set(range_deleted)
                     != set(staged_changed) | set(staged_deleted)):
@@ -918,7 +947,8 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
             _post_build_publish(
                 root, contribution_ref, code, branch, repo_meta, result,
                 publish=publish, merge=merge, wait=wait,
-                wait_minutes=wait_minutes, deadline=deadline)
+                wait_minutes=wait_minutes, deadline=deadline,
+                include_proof=include_proof)
             run_id = _record_run(root, spec, result, mode="live" if publish else "shadow",
                                  transcript=[exec_out[-2000:] if exec_out else ""], replies=[])
             progress_log.finish(root / result["run_dir"])
@@ -1346,12 +1376,27 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
                             (output_compress.compress_check_output(output) or "(no output)"))
                         continue
                 acceptance_cmd = str(spec.get("acceptance") or "").strip()
+                acc_ms = 0
+                acc_out = ""
                 if acceptance_cmd and not ghost:
                     progress_log("running per-spec acceptance command")
+                    acc_started = time.monotonic()
                     acc_ok, acc_out, _acc_mode = _run_checks(code, acceptance_cmd, exec_repo_meta, deadline)
+                    acc_ms = int((time.monotonic() - acc_started) * 1000)
                     _remain_running(root, deadline)
                     progress_log("acceptance command " + ("passed" if acc_ok else
                                                           f"failed (repair round {failures + 1})"))
+                    from ctx import proof as proof_mod
+                    proof_mod.record_proof(
+                        root,
+                        str(spec.get("id") or contribution_ref),
+                        command=acceptance_cmd,
+                        exit_code=0 if acc_ok else 1,
+                        ok=acc_ok,
+                        duration_ms=acc_ms,
+                        output=acc_out,
+                        commit=commit_base,
+                    )
                     if not acc_ok:
                         failures += 1
                         if failures > repair_rounds:
@@ -1376,6 +1421,18 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
                     commit, changed_actual, deleted_actual, leftovers = _commit_build_changes(
                         run, code, commit_base, branch, spec, repo_meta,
                         expected, progress_log, ignored_untracked=setup_untracked)
+                if acceptance_cmd and not ghost and commit:
+                    from ctx import proof as proof_mod
+                    proof_mod.record_proof(
+                        root,
+                        str(spec.get("id") or contribution_ref),
+                        command=acceptance_cmd,
+                        exit_code=0,
+                        ok=True,
+                        duration_ms=acc_ms,
+                        output=acc_out,
+                        commit=commit,
+                    )
                 record_changed = changed_actual
                 record_deleted = deleted_actual
                 if resume:
@@ -1415,7 +1472,8 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
                 _post_build_publish(
                     root, contribution_ref, code, branch, repo_meta, result,
                     publish=publish, merge=merge, wait=wait,
-                    wait_minutes=wait_minutes, deadline=deadline)
+                    wait_minutes=wait_minutes, deadline=deadline,
+                    include_proof=include_proof)
                 run_id = _record_run(root, spec, result, mode="live" if publish else "shadow",
                                      transcript=transcript, replies=replies)
                 if result.get("pr_checks_error"):

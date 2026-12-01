@@ -271,7 +271,7 @@ def _retired_branch(run, anchor: Path, branch: str) -> str:
 
 def _marker_path(root: Path, body: str, acceptance: str = "") -> Path:
     from ctx import spec as spec_approval
-    digest = spec_approval.content_hash(body, acceptance) if acceptance else spec_approval.body_hash(body)
+    digest = spec_approval.body_hash(body, acceptance)
     folder = root / "factories" / "feature-builder" / "runs"
     return folder / f".build-started-{digest[:16]}.json"
 

@@ -1502,3 +1502,60 @@ test("73. handlePipelineClick wires data-add-diff-note, data-delete-diff-note, a
   assert.equal(await ctx.handlePipelineClick({ target: addrBtn, preventDefault() {}, stopPropagation() {} }), true);
   assert.deepEqual(plain(taskCalls[0]), ["/api/address", { contribution: "c-10", local: true, no_push: true }]);
 });
+
+test("74. renderReviewResult renders walkthrough and proof, and contributionDetail forwards data-include-proof on publish", async () => {
+  const ctx = loadCockpit();
+  ctx.state.snap = makeBaseSnap();
+
+  const reviewHtml = ctx.renderReviewResult({
+    verdict: "approve",
+    reason: "Clean change.",
+    criteria: [{ criterion: "Works", status: "met", evidence: "app.py:1" }],
+    proof: { ok: true, command_sha: "abcdef1234567890", duration_ms: 120 },
+    walkthrough: [
+      { layer: "core", risk: "low", title: "Core update", summary: "Updated handler", files: ["ctx/app.py"] },
+      { layer: "tests", risk: "low", title: "Unit tests", summary: "Added test", files: ["tests/test_app.py"] },
+    ],
+  });
+  assert.match(reviewHtml, /data-review-result/);
+  assert.match(reviewHtml, /data-review-walkthrough/);
+  assert.match(reviewHtml, /\[core \| low\] Core update/);
+  assert.match(reviewHtml, /ctx\/app\.py/);
+  assert.match(reviewHtml, /Proof verified/);
+
+  const detailHtml = ctx.contributionDetail({
+    id: "contribution-org-stead-issue-1",
+    body: "# Add feature",
+    meta: { kind: "issue", repo: "repo-org-stead" },
+    proof: { ok: true, command_sha: "abcdef1234567890", duration_ms: 50 },
+    flow: {
+      stage: "built",
+      stage_label: "Built",
+      act_id: "contribution-org-stead-issue-1",
+      actions: [{ key: "publish", label: "Publish PR", tone: "primary" }],
+    },
+  }, "Add feature", "contribution-org-stead-issue-1");
+  assert.match(detailHtml, /Proof verified/);
+  assert.match(detailHtml, /data-include-proof/);
+
+  const calls = [];
+  ctx.confirmDialog = async () => true;
+  ctx.load = async () => {};
+  ctx.closeReader = async () => true;
+  ctx.api = async (url, opts) => {
+    calls.push([url, JSON.parse(opts.body)]);
+    return { ok: true, url: "https://github.com/org/stead/pull/9" };
+  };
+  const detailEl = makeMockEl({
+    children: { "[data-include-proof]": makeMockEl({ checked: true }) },
+  });
+  const pubBtn = makeMockEl({
+    dataset: { action: "publish", id: "contribution-org-stead-issue-1", title: "Add feature" },
+    closest: (sel) => (sel === "[data-action]" ? pubBtn : sel === ".contrib-detail" ? detailEl : null),
+  });
+  assert.equal(await ctx.handlePipelineClick({ target: pubBtn }), true);
+  assert.deepEqual(plain(calls[0]), [
+    "/api/factory/publish",
+    { contribution: "contribution-org-stead-issue-1", confirm: true, include_proof: true },
+  ]);
+});

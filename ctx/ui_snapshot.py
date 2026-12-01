@@ -973,6 +973,8 @@ def object_detail(root: Path, otype: str, ref: str, *,
         spec_summary = _spec_summary(root, meta, body)
         if spec_summary is not None:
             detail["spec_summary"] = spec_summary
+        from ctx import proof as proof_mod
+        detail["proof"] = proof_mod.load_proof(root, detail["id"])
     return detail
 
 

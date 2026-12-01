@@ -467,7 +467,14 @@ def _handle_spec(args, root: Path) -> int:
                                  code_path=Path(args.path) if args.path else None)
         except SpecError as exc:
             raise SystemExit(str(exc)) from exc
+        if getattr(args, "json", False):
+            print(json.dumps(res, indent=2))
+            return 0 if res["ok"] else 1
         print(f"acceptance ({res['mode']}): {'pass' if res['ok'] else 'fail'} — {res['command']}")
+        if res.get("proof"):
+            p = res["proof"]
+            print(f"proof: {'verified' if p.get('ok') else 'failed'} "
+                  f"(sha={p.get('command_sha')}, {p.get('duration_ms')}ms)")
         if res["output"]:
             print(res["output"].rstrip())
         return 0 if res["ok"] else 1
@@ -515,6 +522,7 @@ def _handle_spec(args, root: Path) -> int:
                 max_minutes=int(getattr(args, "max_minutes", 240) or 240),
                 max_tokens=getattr(args, "max_tokens", None),
                 max_cost=getattr(args, "max_cost", None),
+                include_proof=bool(getattr(args, "include_proof", False)),
             )
             return _handle_build(build_args, root)
         return 0
@@ -554,9 +562,13 @@ def _handle_review(args, root: Path) -> int:
     from ctx.review import ReviewError, review as run_review
     try:
         result = run_review(root, args.contribution,
-                            require_independent=bool(args.require_independent))
+                            require_independent=bool(args.require_independent),
+                            walkthrough=bool(getattr(args, "walkthrough", True)))
     except (ReviewError, ModelError) as exc:
         raise SystemExit(str(exc)) from exc
+    if getattr(args, "json", False):
+        print(json.dumps(result, indent=2))
+        return 0 if result["verdict"] == "approve" else 1
     print(f"verdict: {result['verdict']}")
     print(f"reason: {result['reason'] or '(none given)'}")
     if result.get("static_findings"):
@@ -570,6 +582,17 @@ def _handle_review(args, root: Path) -> int:
             mark = "x" if c.get("status") == "met" else " "
             ev = f" ({c['evidence']})" if c.get("evidence") else ""
             print(f"  - [{mark}] {c.get('criterion')}{ev}")
+    if result.get("walkthrough"):
+        print("walkthrough:")
+        for step in result["walkthrough"]:
+            files_s = ", ".join(step.get("files") or [])
+            print(f"  - [{step.get('layer')} | {step.get('risk')}] {step.get('title')} — {files_s}")
+            if step.get("summary"):
+                print(f"    {step['summary']}")
+    if result.get("proof"):
+        p = result["proof"]
+        print(f"proof: {'verified' if p.get('ok') else 'failed'} "
+              f"(sha={p.get('command_sha')}, {p.get('duration_ms')}ms)")
     if result.get("same_model"):
         print("note: reviewer ran on the same model as builder (`stead model set --review` for an independent model)")
     if result.get("record"):
@@ -709,6 +732,7 @@ def _handle_build(args, root: Path) -> int:
                            max_steps=max(1, args.steps),
                            max_minutes=max(1, args.max_minutes),
                            max_tokens=args.max_tokens, max_cost=args.max_cost,
+                           include_proof=bool(getattr(args, "include_proof", False)),
                            progress=lambda line: print(line, file=sys.stderr, flush=True))
     except BuildError as exc:
         reason = getattr(exc, "reason", "build") or "build"
@@ -944,7 +968,8 @@ def _handle_factory(args, root: Path) -> int:
     if args.sub == "publish":
         from ctx.publish import PublishError, publish
         try:
-            opened = publish(root, args.contribution)
+            opened = publish(root, args.contribution,
+                             include_proof=bool(getattr(args, "include_proof", False)))
         except PublishError as exc:
             raise SystemExit(str(exc)) from exc
         from ctx import writeback

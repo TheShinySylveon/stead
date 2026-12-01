@@ -149,6 +149,33 @@ function renderAddressSummary(s) {
   </div>`;
 }
 
+function renderReviewResult(result) {
+  if (!result || !result.verdict) return "";
+  const ok = result.verdict === "approve" || result.verdict === "pass";
+  const crit = Array.isArray(result.criteria) ? result.criteria : [];
+  const metCount = crit.filter(c => c && c.status === "met").length;
+  const critMeta = crit.length ? ` · ${metCount}/${crit.length} criteria met` : "";
+  const proofChip = result.proof
+    ? chip(result.proof.ok ? "Proof verified" : "Proof failed", result.proof.ok ? "done" : "fail")
+    : "";
+  const steps = Array.isArray(result.walkthrough) ? result.walkthrough : [];
+  const stepsHtml = steps.length
+    ? `<ol class="address-list" data-review-walkthrough>${steps.map(step => {
+        const files = Array.isArray(step.files) ? step.files : [];
+        const filesHtml = files.length ? ` — ${files.map(f => `<code>${esc(f)}</code>`).join(", ")}` : "";
+        const summaryHtml = step.summary ? `<div class="meta">${esc(step.summary)}</div>` : "";
+        return `<li><strong>[${esc(step.layer || "core")} | ${esc(step.risk || "low")}] ${esc(step.title || "")}</strong>${filesHtml}${summaryHtml}</li>`;
+      }).join("")}</ol>`
+    : "";
+  return `<div class="result-note ${ok ? "ok" : "bad"}" data-review-result role="status">
+    <div style="display:flex;justify-content:space-between;gap:8px;align-items:center;flex-wrap:wrap">
+      <span>${chip("review " + result.verdict, ok ? "done" : "fail")}${critMeta}${result.reason ? " · " + esc(result.reason) : ""}</span>
+      ${proofChip ? `<span class="chips">${proofChip}</span>` : ""}
+    </div>
+    ${stepsHtml}
+  </div>`;
+}
+
 function renderRepos() {
   const repos = state.snap.repos.filter(match);
   const allContribs = (state.snap.pipeline || []).filter(match);
@@ -364,6 +391,15 @@ function contributionDetail(data, title, id) {
     ? `<span class="inline" style="gap:4px;margin:0"><input type="text" data-file-issue-labels aria-label="GitHub labels (comma-separated)" placeholder="labels (optional)" style="width:130px"><button type="button" class="quiet" data-file-issue="${esc(targetId)}" data-title="${esc(title)}">File upstream</button></span>` : "";
   const pipe = (state.snap.pipeline || []).find(x => x.act_id === actId) || {};
   const repoId = pipe.repo || metaFields.repo || flow.repo || "";
+  const repoObj = (state.snap.repos || []).find(r => r.id === repoId);
+  const isOwnRepo = Boolean(repoObj && repoObj.kind === "own");
+  const hasPublish = (flow.actions || []).some(a => a.key === "publish");
+  const includeProofCtl = isOwnRepo && hasPublish && !state.snap.shared_server
+    ? `<label class="meta" style="display:inline-flex;gap:4px;align-items:center"><input type="checkbox" data-include-proof> Include proof in PR</label>`
+    : "";
+  const proofChip = data.proof
+    ? chip(data.proof.ok ? "Proof verified" : "Proof failed", data.proof.ok ? "done" : "fail")
+    : "";
   const ceiling = repoCeiling(repoId);
   const failureHtml = failureRecoveryBanner(flow.last_failure || data.last_failure, actId, repoId, title);
   const choices = state.snap.choices || {};
@@ -385,9 +421,10 @@ function contributionDetail(data, title, id) {
     </details>`;
   const result = state.results[actId];
   const addrSummary = (result && result.addressSummary) || flow.last_address || null;
+  const reviewSummary = result && result.reviewResult ? renderReviewResult(result.reviewResult) : "";
   const resultNote = addrSummary
     ? renderAddressSummary(addrSummary)
-    : (result ? `<div class="result-note ${result.ok ? "ok" : "bad"}" role="status">${esc(result.text)}</div>` : "");
+    : (reviewSummary ? "" : (result ? `<div class="result-note ${result.ok ? "ok" : "bad"}" role="status">${esc(result.text)}</div>` : ""));
   const buildOptions = ["approved", "built", "published"].includes(stage) ? `
     <details data-build-options style="margin-top:10px">
       <summary class="meta">Build options</summary>
@@ -420,7 +457,9 @@ function contributionDetail(data, title, id) {
       <div class="panel" style="padding:12px 14px;margin-top:12px">
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
           ${chip(flow.stage_label || "Ready to draft", done ? "done" : "doing")}
+          ${proofChip}
           ${primary}
+          ${includeProofCtl}
           ${approveAndBuild}
           ${viewDiff}
           ${review}
@@ -430,6 +469,7 @@ function contributionDetail(data, title, id) {
         </div>
         ${failureHtml}
         ${resultNote}
+        <div data-review-slot>${reviewSummary}</div>
         <div class="diff-viewer" data-diff-panel hidden></div>
         ${buildOptions}
         ${contribFields}

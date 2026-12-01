@@ -293,11 +293,75 @@ def record_review(root: Path, contribution_ref: str, result: dict) -> dict:
         ]
         if c_lines:
             sections.append("## Acceptance criteria check\n\n" + "\n".join(c_lines) + "\n")
+    walkthrough_items = result.get("walkthrough") or []
+    if walkthrough_items:
+        w_lines = []
+        for step in walkthrough_items:
+            if not isinstance(step, dict):
+                continue
+            layer = str(step.get("layer") or "core")
+            risk = str(step.get("risk") or "low")
+            w_title = str(step.get("title") or layer)
+            w_summary = str(step.get("summary") or "").strip()
+            w_files = ", ".join(f"`{f}`" for f in (step.get("files") or []) if f)
+            line = f"- **[{layer} | {risk}] {w_title}**"
+            if w_files:
+                line += f" ({w_files})"
+            if w_summary:
+                line += f": {w_summary}"
+            w_lines.append(line)
+        if w_lines:
+            sections.append("## Walkthrough\n\n" + "\n".join(w_lines) + "\n")
     sections.append(note)
     body = "\n".join(sections)
     objects.write_object(root, "document", path, meta, body)
     return {"id": doc_id, "path": path.relative_to(root).as_posix(),
             "verdict": verdict}
+
+
+def latest_review_record(root: Path, contribution_ref: str):
+    """The newest review-record document for one contribution, or None."""
+    wanted = _canonical_contribution_id(root, contribution_ref)
+    candidates = {wanted, str(contribution_ref or "")}
+    found = []
+    for path, meta, body in objects.iter_objects(root, "document"):
+        raw_tags = meta.get("tags") or []
+        if isinstance(raw_tags, str):
+            raw_tags = [raw_tags]
+        tags = {str(t).lower() for t in raw_tags}
+        if REVIEW_TAG not in tags:
+            continue
+        if str(meta.get("contribution") or "") not in candidates:
+            continue
+        found.append((path, meta, body))
+    found.sort(key=lambda item: (str(item[1].get("created") or ""),
+                                 _record_order(item[0])), reverse=True)
+    return found[0] if found else None
+
+
+def latest_review_walkthrough(root: Path, contribution_ref: str) -> str:
+    """Return the ``## Walkthrough`` section bullets from the latest review-record, or ''."""
+    latest = latest_review_record(root, contribution_ref)
+    if latest is None:
+        return ""
+    _path, _meta, body = latest
+    lines = (body or "").splitlines()
+    out: list[str] = []
+    active = False
+    for line in lines:
+        stripped = line.strip()
+        if not active:
+            if stripped.lower() == "## walkthrough":
+                active = True
+            continue
+        if stripped.startswith("## "):
+            break
+        if out and stripped and not stripped.startswith(("-", "*")):
+            break
+        if out or stripped:
+            if stripped.startswith(("-", "*")):
+                out.append(line)
+    return "\n".join(out).strip()
 
 
 _STAMP_RE = re.compile(r"(\d{8}T\d{6}Z)(?:-(\d+))?$")

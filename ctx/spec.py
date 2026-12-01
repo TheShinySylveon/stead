@@ -198,7 +198,9 @@ def is_approved(meta: dict, body: str) -> bool:
 def run_acceptance(root: Path, ref: str, *, code_path: Path | None = None,
                    timeout: float = 300) -> dict:
     """Run a contribution's approved ``acceptance:`` command under repo isolation."""
-    from ctx import safety
+    import subprocess
+    import time
+    from ctx import proof, safety
     found = objects.find(root, "contribution", ref)
     if found is None:
         raise SpecError(f"contribution not found: {ref}")
@@ -219,16 +221,39 @@ def run_acceptance(root: Path, ref: str, *, code_path: Path | None = None,
         raise SpecError(
             f"repo {repo_id or '(none)'} has no valid code_path. "
             "Pass --path DIR or set code_path on the repo.")
+    started = time.monotonic()
     try:
         ok, output, mode = safety.run_checks(raw_code, cmd, repo_meta, timeout=timeout)
     except safety.SafetyError as exc:
         raise SpecError(str(exc)) from exc
+    duration_ms = int((time.monotonic() - started) * 1000)
+    commit = ""
+    try:
+        with safety.hooks_disabled() as hooks_dir:
+            argv = safety.disable_hooks(["git", "rev-parse", "HEAD"], hooks_dir)
+            done = subprocess.run(argv, cwd=raw_code, capture_output=True, text=True,
+                                  encoding="utf-8", errors="replace", timeout=10)
+            if done.returncode == 0:
+                commit = (done.stdout or "").strip()
+    except (OSError, subprocess.SubprocessError):
+        commit = ""
+    cid = str(meta.get("id") or ref)
+    proof_rec = proof.record_proof(
+        root, cid,
+        command=cmd,
+        exit_code=0 if ok else 1,
+        ok=ok,
+        duration_ms=duration_ms,
+        output=output,
+        commit=commit,
+    )
     return {
         "ok": ok,
-        "contribution": str(meta.get("id") or ref),
+        "contribution": cid,
         "command": cmd,
         "mode": mode,
         "output": output,
+        "proof": proof_rec,
     }
 
 
