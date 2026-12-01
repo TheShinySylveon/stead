@@ -744,6 +744,8 @@ def build_parser() -> argparse.ArgumentParser:
     bld.add_argument("--max-cost", type=float,
                      help="USD budget for this build (needs model prices). "
                           "Defaults to the install default.")
+    bld.add_argument("--include-proof", action="store_true",
+                     help="with --publish on kind: own repos, include verified acceptance proof & walkthrough in PR body")
     df = sub.add_parser("diff", help="inspect the committed local git diff on a contribution's build branch")
     df.add_argument("--contribution", required=True)
     df.add_argument("--stat", action="store_true",
@@ -754,6 +756,10 @@ def build_parser() -> argparse.ArgumentParser:
     rev.add_argument("--contribution", required=True)
     rev.add_argument("--require-independent", action="store_true",
                      help="refuse to run unless the reviewer model is distinct from the builder model")
+    rev.add_argument("--walkthrough", action=argparse.BooleanOptionalAction, default=True,
+                     help="include intent-grouped diff walkthrough (default: on)")
+    rev.add_argument("--json", action="store_true",
+                     help="emit machine-readable JSON")
     adr = sub.add_parser("address", help="address the review comments on a published PR: fix, commit, push")
     adr.add_argument("--contribution", required=True)
     adr.add_argument("--no-push", action="store_true",
@@ -782,6 +788,8 @@ def build_parser() -> argparse.ArgumentParser:
     spa.add_argument("--max-minutes", type=int, default=240)
     spa.add_argument("--max-tokens", type=int, default=None)
     spa.add_argument("--max-cost", type=float, default=None)
+    spa.add_argument("--include-proof", action="store_true",
+                     help="with --build --publish on kind: own repos, include acceptance proof & walkthrough in PR body")
     spd = sp.add_parser("draft", help="draft a feature spec from a raw issue in one model call")
     spd.add_argument("--contribution",
                      help="the source issue id (mutually exclusive with --all)")
@@ -792,6 +800,7 @@ def build_parser() -> argparse.ArgumentParser:
     spx = sp.add_parser("acceptance", help="run a contribution's approved acceptance: check command")
     spx.add_argument("--contribution", required=True)
     spx.add_argument("--path", help="override repo checkout path (useful in CI)")
+    spx.add_argument("--json", action="store_true", help="emit machine-readable JSON")
     spr = sp.add_parser("reject", help="reject a spec and record its approach as a private dead-end memory")
     spr.add_argument("--contribution", required=True)
     spr.add_argument("--reason", required=True, help="why this spec/approach was rejected")
@@ -991,6 +1000,8 @@ def build_parser() -> argparse.ArgumentParser:
                       help="also delete a shipped factory or its run logs (audit trail)")
     fpub = fr.add_parser("publish", help="push an isolated branch and open a pull request. Never merges.")
     fpub.add_argument("--contribution", required=True)
+    fpub.add_argument("--include-proof", action="store_true",
+                      help="for kind: own repos, include verified acceptance proof & walkthrough in PR body")
     fmerge = fr.add_parser("merge", help="merge a green pull request. Repo must say reach: merge. Never bypasses protection.")
     fmerge.add_argument("--contribution", required=True)
     fmerge.add_argument("--cleanup", action="store_true",

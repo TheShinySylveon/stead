@@ -22,8 +22,48 @@ class PublishError(Exception):
         super().__init__(message)
 
 
+def _proof_walkthrough_block(root: Path, cid: str, repo_meta: dict) -> str:
+    """Build a DLP-scrubbed collapsible Verification & Walkthrough block for ``kind: own`` PRs."""
+    if repo_meta.get("kind") != "own":
+        return ""
+    from ctx import proof as proof_mod, writeback
+    proof_rec = proof_mod.load_proof(root, cid)
+    verified = proof_rec if (proof_rec and proof_rec.get("ok") is True) else None
+    walkthrough_md = writeback.latest_review_walkthrough(root, cid)
+    if not verified and not walkthrough_md:
+        return ""
+    parts: list[str] = []
+    if verified:
+        lines = [
+            "### Acceptance Proof-of-Work",
+            f"- Status: verified (`ok: true`, `exit_code: {verified.get('exit_code', 0)}`, `duration_ms: {verified.get('duration_ms', 0)}`)",
+            f"- Command SHA: `{verified.get('command_sha', '')}`",
+        ]
+        if verified.get("command"):
+            lines.append(f"- Command: `{verified['command']}`")
+        if verified.get("commit"):
+            lines.append(f"- Commit: `{verified['commit']}`")
+        excerpt = str(verified.get("output_excerpt") or "").strip()
+        if excerpt:
+            lines.append("")
+            lines.append("```text")
+            lines.append(excerpt)
+            lines.append("```")
+        parts.append("\n".join(lines))
+    if walkthrough_md:
+        parts.append("### Review Walkthrough\n" + walkthrough_md)
+    inner = "\n\n".join(parts)
+    block = (
+        "<details>\n"
+        "<summary>Verification & Walkthrough</summary>\n\n"
+        f"{inner}\n\n"
+        "</details>"
+    )
+    return safety.redact_secrets(block)
+
+
 def publish(root: Path, contribution_ref: str, *, runner=None,
-            code: Path | None = None) -> dict:
+            code: Path | None = None, include_proof: bool = False) -> dict:
     """Push an isolated branch and open a pull request. Raises PublishError.
 
     ``code`` names the checkout whose branch is published; a worktree build
@@ -136,6 +176,13 @@ def publish(root: Path, contribution_ref: str, *, runner=None,
     if ci:
         body += ("\n\nThis branch touches CI config (the repo allows it):\n"
                  + "\n".join(f"- {path}" for path in ci[:20]))
+    proof_included = False
+    if include_proof and repo_meta.get("kind") == "own":
+        cid = str(spec.get("id") or contribution_ref)
+        pw_block = _proof_walkthrough_block(root, cid, repo_meta)
+        if pw_block:
+            body += "\n\n" + pw_block
+            proof_included = True
     reused_existing = False
     try:
         url = adapter.create_pr(
@@ -170,6 +217,7 @@ def publish(root: Path, contribution_ref: str, *, runner=None,
         "url": url,
         "merged": False,
         "updated": reused_existing,
+        "proof_included": proof_included,
     }
 
 

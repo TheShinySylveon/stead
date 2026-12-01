@@ -23,6 +23,8 @@ function buildPayloadFrom(el, id, overrides = {}) {
     if (chk("resume")) payload.resume = true;
     if (chk("retry")) payload.retry = true;
     if (chk("wait")) payload.wait = true;
+    const incProof = detail.querySelector("[data-include-proof]");
+    if (incProof && incProof.checked) payload.include_proof = true;
   }
   return Object.assign(payload, overrides);
 }
@@ -330,12 +332,16 @@ async function handlePipelineClick(event) {
           toast(where);
         }
       } else if (act === "publish") {
+        const detail = actionBtn.closest(".contrib-detail");
+        const includeProof = Boolean(detail && detail.querySelector("[data-include-proof]") && detail.querySelector("[data-include-proof]").checked);
         if (!(await confirmDialog({
           title: "Publish pull request?",
           message: "This pushes an isolated branch and opens a PR on GitHub. It never merges.",
           confirmLabel: "Publish PR",
         }))) return true;
-        const published = await api("/api/factory/publish", {method: "POST", body: JSON.stringify({contribution: id, confirm: true})});
+        const pubPayload = {contribution: id, confirm: true};
+        if (includeProof) pubPayload.include_proof = true;
+        const published = await api("/api/factory/publish", {method: "POST", body: JSON.stringify(pubPayload)});
         state.results[id] = { ok: true, text: "Pull request opened" + (published && published.url ? ": " + published.url : ".") };
         toast("Published");
       } else if (act === "comment") {
@@ -633,11 +639,19 @@ async function handlePipelineClick(event) {
   if (reviewBtn) {
     try {
       reviewBtn.disabled = true;
+      const cid = reviewBtn.dataset.review;
       const detail = reviewBtn.closest(".contrib-detail");
       const reqIndep = Boolean(detail && detail.querySelector("[data-review-independent]") && detail.querySelector("[data-review-independent]").checked);
-      const payload = {contribution: reviewBtn.dataset.review};
+      const payload = {contribution: cid};
       if (reqIndep) payload.require_independent = true;
       const result = await awaitTask("/api/review", payload, "Review", logFor(reviewBtn));
+      state.results[cid] = {
+        ok: Boolean(result && result.verdict === "approve"),
+        text: (result && result.reason) || "Review finished",
+        reviewResult: result || null,
+      };
+      const reviewSlot = detail && detail.querySelector("[data-review-slot]");
+      if (reviewSlot && result) reviewSlot.innerHTML = renderReviewResult(result);
       const crit = Array.isArray(result && result.criteria) ? result.criteria : [];
       const metCount = crit.filter(c => c && c.status === "met").length;
       const critSuffix = crit.length ? ` (${metCount}/${crit.length} criteria met)` : "";

@@ -857,7 +857,10 @@ def _post_factory_start(ctx: RequestContext) -> dict:
 def _post_factory_publish(ctx: RequestContext) -> dict:
     ui = _ui()
     ui._require_confirm(ctx.payload, "publish")
-    return ui.publish_contribution(ctx.root, ctx.payload.get("contribution") or "")
+    return ui.publish_contribution(
+        ctx.root, ctx.payload.get("contribution") or "",
+        include_proof=bool(ctx.payload.get("include_proof")),
+    )
 
 
 def _post_factory_merge(ctx: RequestContext) -> dict:
@@ -919,6 +922,7 @@ def _post_spec_approve(ctx: RequestContext) -> dict:
             wait_minutes=build_opts[4],
             repair_rounds=build_opts[5],
             reach=p.get("reach") or None,
+            include_proof=bool(p.get("include_proof")),
         )
         result = {**result, **started}
     return result
@@ -966,6 +970,7 @@ def _post_build(ctx: RequestContext) -> dict:
         wait_minutes=ui._opt_int(p, "wait_minutes"),
         repair_rounds=ui._opt_int(p, "repair_rounds"),
         reach=p.get("reach") or None,
+        include_proof=bool(p.get("include_proof")),
     )
 
 
@@ -1024,6 +1029,7 @@ def _post_review(ctx: RequestContext) -> dict:
     return _ui().review_task(
         ctx.root, p.get("contribution") or "", ctx.tasks,
         require_independent=bool(p.get("require_independent")),
+        walkthrough=bool(p.get("walkthrough", True)),
     )
 
 

@@ -105,6 +105,21 @@ def scan_secrets(text: str) -> list[dict]:
                 hits.append({"rule": rule, "line": lineno})
     return hits
 
+
+_PEM_BLOCK_RE = re.compile(
+    r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----"
+)
+
+
+def redact_secrets(text: str, replacement: str = "[REDACTED]") -> str:
+    """Scrub secret/token matches from text using ``_SECRET_CONTENT_PATTERNS``."""
+    if not text:
+        return ""
+    out = _PEM_BLOCK_RE.sub(replacement, text)
+    for _rule, pattern in _SECRET_CONTENT_PATTERNS:
+        out = pattern.sub(replacement, out)
+    return out
+
 # Enough to run a compiler or interpreter. Everything else is dropped so a
 # model-written test cannot read the model key, GH_TOKEN, cloud credentials, or
 # the Stead deployment token out of the environment.

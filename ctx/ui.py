@@ -957,7 +957,8 @@ def build_task(root: Path, contribution: str, max_minutes: int | None,
                publish: bool | None = None, merge: bool = False,
                wait: bool = False, wait_minutes: int | None = None,
                repair_rounds: int | None = None,
-               reach: str | None = None) -> dict:
+               reach: str | None = None,
+               include_proof: bool = False) -> dict:
     """Build off the request; poll /api/task. The repo's auto_publish setting
     opens a PR after a successful build when its reach allows it."""
     require_local_execution(root)
@@ -972,7 +973,8 @@ def build_task(root: Path, contribution: str, max_minutes: int | None,
     def run(progress):
         kwargs = {
             "publish": do_publish, "merge": bool(merge), "resume": bool(resume),
-            "retry": bool(retry), "wait": bool(wait), "progress": progress,
+            "retry": bool(retry), "wait": bool(wait),
+            "include_proof": bool(include_proof), "progress": progress,
         }
         if max_minutes:
             kwargs["max_minutes"] = max_minutes
@@ -1066,7 +1068,8 @@ def draft_spec_task(root: Path, contribution: str, redraft: bool,
 
 
 def review_task(root: Path, contribution: str, tasks: TaskRunner, *,
-                require_independent: bool = False) -> dict:
+                require_independent: bool = False,
+                walkthrough: bool = True) -> dict:
     """Run the independent reviewer off the request; poll /api/task."""
     from ctx.models import ModelError
     from ctx.review import ReviewError, review as run_review
@@ -1074,7 +1077,8 @@ def review_task(root: Path, contribution: str, tasks: TaskRunner, *,
     def run(_progress):
         try:
             return run_review(root, contribution,
-                              require_independent=require_independent)
+                              require_independent=require_independent,
+                              walkthrough=walkthrough)
         except (ReviewError, ModelError, TimeoutError) as exc:
             raise UiError(str(exc)) from exc
     return {"ok": True, "task": tasks.start("review", contribution, run)}
@@ -1108,11 +1112,11 @@ def set_stopped(root: Path, stopped: bool) -> dict:
     return {"ok": True, **safety.set_stopped(root, stopped)}
 
 
-def publish_contribution(root: Path, contribution: str) -> dict:
+def publish_contribution(root: Path, contribution: str, *, include_proof: bool = False) -> dict:
     _refuse_shared_remote(root)
     from ctx.publish import PublishError, publish
     try:
-        result = publish(root, contribution)
+        result = publish(root, contribution, include_proof=include_proof)
     except PublishError as exc:
         raise UiError(str(exc)) from exc
     # Point the branch's build record at the PR, so the pipeline advances past
