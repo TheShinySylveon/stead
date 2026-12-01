@@ -48,50 +48,50 @@ def run(root: Path) -> dict:
                 errors.append(_issue(relative, f"cannot read frontmatter: {exc}"))
                 continue
             if not meta:
-                errors.append(_issue(relative, "no frontmatter block"))
+                errors.append(_issue(relative, "no frontmatter block", otype))
                 continue
+            identifier = str(meta.get("id") or "")
             for key in REQUIRED:
                 if not str(meta.get(key) or "").strip():
-                    errors.append(_issue(relative, f"missing {key}"))
+                    errors.append(_issue(relative, f"missing {key}", otype, identifier))
             if meta.get("type") and meta.get("type") != otype:
                 errors.append(_issue(
-                    relative, f"type is {meta.get('type')!r}, folder is {otype!r}"))
-            identifier = str(meta.get("id") or "")
+                    relative, f"type is {meta.get('type')!r}, folder is {otype!r}", otype, identifier))
             if identifier:
                 if identifier in ids:
                     errors.append(_issue(
-                        relative, f"duplicate id {identifier} (also {ids[identifier]})"))
+                        relative, f"duplicate id {identifier} (also {ids[identifier]})", otype, identifier))
                 ids[identifier] = path
                 known[identifier] = path
             for key in ("created", "updated"):
                 value = str(meta.get(key) or "")
                 if value and not _is_date(value):
-                    errors.append(_issue(relative, f"{key} is not an ISO date: {value!r}"))
+                    errors.append(_issue(relative, f"{key} is not an ISO date: {value!r}", otype, identifier))
             status_key = "state" if otype == "contribution" else "status"
             status = meta.get(status_key)
             if status and otype in STATUSES and status not in STATUSES[otype]:
-                warnings.append(_issue(relative, f"unusual {status_key} {status!r}"))
+                warnings.append(_issue(relative, f"unusual {status_key} {status!r}", otype, identifier))
             for relation in REQUIRED_RELATIONS.get(otype, ()):
                 target = str(meta.get(relation) or "")
                 if not target:
-                    errors.append(_issue(relative, f"missing {relation} relation"))
+                    errors.append(_issue(relative, f"missing {relation} relation", otype, identifier))
                 elif target not in id_cache.setdefault(relation, _all_ids(root, relation)):
                     errors.append(_issue(
-                        relative, f"{relation} points at missing object {target!r}"))
+                        relative, f"{relation} points at missing object {target!r}", otype, identifier))
             for relation in OPTIONAL_RELATIONS.get(otype, ()):
                 target = str(meta.get(relation) or "")
                 if target and target not in id_cache.setdefault(relation, _all_ids(root, relation)):
                     errors.append(_issue(
-                        relative, f"{relation} points at missing object {target!r}"))
+                        relative, f"{relation} points at missing object {target!r}", otype, identifier))
             if not body.strip():
-                warnings.append(_issue(relative, "empty body"))
+                warnings.append(_issue(relative, "empty body", otype, identifier))
             if otype == "contribution":
                 body_sha = str(meta.get("body_sha") or "")
                 upstream = str(meta.get("upstream_body_sha") or "")
                 if body_sha and upstream and body_sha != upstream:
                     warnings.append(_issue(
                         relative, "the synced issue changed after it was stored "
-                                  "(body_sha != upstream_body_sha)"))
+                                  "(body_sha != upstream_body_sha)", otype, identifier))
                 raw_tags = meta.get("tags") or []
                 if isinstance(raw_tags, str):
                     raw_tags = [raw_tags]
@@ -99,19 +99,19 @@ def run(root: Path) -> dict:
                 if tag_set & {"stead-build", "feature-spec"}:
                     spec_sha = str(meta.get("spec_sha") or "")
                     if not spec_sha:
-                        warnings.append(_issue(relative, "no spec_sha (unapproved)"))
+                        warnings.append(_issue(relative, "no spec_sha (unapproved)", otype, identifier))
                     elif spec_sha != _body_hash(body, str(meta.get("acceptance") or "")):
                         warnings.append(_issue(
-                            relative, "body changed (spec_sha mismatch)"))
+                            relative, "body changed (spec_sha mismatch)", otype, identifier))
             if otype == "repo":
                 from ctx import safety
                 preflight = safety.check_isolation_preflight(meta)
                 for msg in preflight["issues"]:
-                    warnings.append(_issue(relative, msg))
+                    warnings.append(_issue(relative, msg, otype, identifier))
                 raw_code = str(meta.get("code_path") or "").strip()
                 if raw_code and Path(raw_code).is_dir():
                     for msg in safety.runner_warnings(Path(raw_code), meta):
-                        warnings.append(_issue(relative, msg))
+                        warnings.append(_issue(relative, msg, otype, identifier))
     return {"checked": checked, "errors": errors, "warnings": warnings}
 
 
@@ -138,8 +138,13 @@ def _is_date(value: str) -> bool:
     return len(value) == 10
 
 
-def _issue(path: str, message: str) -> dict:
-    return {"path": path, "message": message}
+def _issue(path: str, message: str, otype: str = "", obj_id: str = "") -> dict:
+    item = {"path": path, "message": message}
+    if otype:
+        item["type"] = otype
+    if obj_id:
+        item["id"] = obj_id
+    return item
 
 
 def _body_hash(body: str, acceptance: str = "") -> str:

@@ -502,6 +502,18 @@
   .diff-del { background: var(--color-bad-soft); color: var(--color-bad); }
   .diff-hunk { background: var(--color-cool-soft); color: var(--color-cool); }
   .diff-file { color: var(--color-ink); font-weight: 600; padding-top: var(--space-2xs); }
+  .diff-ln {
+    display: inline-block;
+    min-width: 3.2em;
+    padding-right: var(--space-xs);
+    margin-right: var(--space-xs);
+    text-align: right;
+    color: var(--color-muted);
+    user-select: none;
+    border-right: var(--rule-hair) solid var(--color-rule);
+  }
+  .diff-details > summary { cursor: pointer; list-style: none; }
+  .diff-details > summary::-webkit-details-marker { display: none; }
   /* Everyday content first, manual "add/manage" forms collapsed behind a toggle. */
   details.disclose { margin-top: var(--space-lg); border-top: var(--rule-hair) solid var(--color-rule); padding-top: var(--space-sm); }
   details.disclose > summary {

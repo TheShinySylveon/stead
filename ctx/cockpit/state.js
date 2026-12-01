@@ -23,6 +23,9 @@ const state = { snap: null, view: "home", q: "", onboardResult: null,
   logs: {}, results: {},
   wikiRepo: "", wiki: null, wikiPath: "", wikiPageData: null,
   wikiArrange: false, wikiRequestForm: false, detailId: null, detail: null,
+  wikiSearchQ: "", wikiSearchResults: null,
+  timelineKind: "", timelineRepo: "", timelineSince: "", timelineItems: null,
+  inboxKind: "", lastFocus: null, attachedTasks: new Set(),
   activity: null,
   settingsTab: "models", reposTab: "pipeline", taskProject: "", pipelineRepo: "",
   readerMode: "read", readerEditTab: "write", readerObj: null, openDetails: new Set(),
@@ -201,6 +204,9 @@ function hideToast() {
   try { if (el.matches && el.matches(":popover-open")) el.hidePopover(); } catch {}
   el.hidden = true;
 }
+function isViewer() {
+  return ((state.snap && state.snap.session_role) || "admin") === "viewer";
+}
 function toast(message, opts) {
   const cfg = typeof opts === "number" ? { ms: opts } : (opts || {});
   const el = document.getElementById("toast");
@@ -208,6 +214,8 @@ function toast(message, opts) {
   const undoBtn = document.getElementById("toast-undo");
   const isError = /fail|error|refus|missing|wrong|cannot|too |invalid|not found/i.test(String(message));
   el.hidden = false;
+  el.setAttribute("role", isError ? "alert" : "status");
+  el.setAttribute("aria-live", isError ? "assertive" : "polite");
   el.classList.toggle("toast-error", isError);
   if (textEl) textEl.textContent = message;
   else el.textContent = message;
@@ -383,16 +391,12 @@ function formatTaskMetrics(snap) {
   }
   return parts.join(" · ");
 }
-async function awaitTask(path, payload, verb, logEl) {
-  const contribution = payload.contribution || "";
-  if (contribution) { state.logs[contribution] = []; delete state.results[contribution]; }
-  const started = await api(path, {method: "POST", body: JSON.stringify(payload)});
-  const taskId = started.task;
-  if (!taskId) throw new Error(verb + " did not start");
-  loadTasks().then(() => { if (state.view === "factories") render(); });
+async function attachToTask(taskId, contribution, verb, logEl, { reattach = false } = {}) {
+  state.attachedTasks.add(taskId);
+  if (contribution && !state.logs[contribution]) state.logs[contribution] = [];
   const setActivityLine = (text) => {
     if (!contribution) return;
-    state.activity = { contribution, verb, line: text };
+    state.activity = { contribution, verb, line: text, taskId };
     const lineEl = Array.from(document.querySelectorAll("[data-activity]"))
       .find(el => el.dataset.activity === contribution);
     if (lineEl) lineEl.textContent = text;
@@ -406,7 +410,7 @@ async function awaitTask(path, payload, verb, logEl) {
     for (const live of targets) { live.hidden = false; live.textContent += text + "\n"; live.scrollTop = live.scrollHeight; }
     setActivityLine(metricsText ? `${metricsText} — ${text}` : text);
   };
-  write(verb + " started…");
+  write(reattach ? verb + " resumed stream…" : verb + " started…");
   let seen = 0;
   const consumeSnap = (snap) => {
     const metricsText = formatTaskMetrics(snap);
@@ -511,12 +515,33 @@ async function awaitTask(path, payload, verb, logEl) {
       }
     }
   } finally {
-    if (contribution && state.activity && state.activity.contribution === contribution) {
+    state.attachedTasks.delete(taskId);
+    if (contribution && state.activity && state.activity.taskId === taskId) {
       state.activity = null;
       const lineEl = Array.from(document.querySelectorAll("[data-activity]"))
         .find(el => el.dataset.activity === contribution);
       if (lineEl) lineEl.textContent = "";
     }
+  }
+}
+async function awaitTask(path, payload, verb, logEl) {
+  const contribution = payload.contribution || "";
+  if (contribution) { state.logs[contribution] = []; delete state.results[contribution]; }
+  const started = await api(path, {method: "POST", body: JSON.stringify(payload)});
+  const taskId = started.task;
+  if (!taskId) throw new Error(verb + " did not start");
+  loadTasks().then(() => { if (state.view === "factories" || state.view === "repos") render(); });
+  return attachToTask(taskId, contribution, verb, logEl);
+}
+function reattachActiveTasks() {
+  const running = (state.tasksList || []).filter(t => t && t.status === "running" && t.id && !state.attachedTasks.has(t.id));
+  for (const t of running) {
+    const target = String(t.target || "");
+    const contribution = target.startsWith("contribution-") ? target : "";
+    const verb = String(t.kind || "Task");
+    attachToTask(t.id, contribution, verb, null, { reattach: true })
+      .then(() => { toast(verb + " finished"); load(); })
+      .catch((err) => { if (err && err.message) toast(err.message); load(); });
   }
 }
 async function loadTasks() {
@@ -544,4 +569,5 @@ async function load() {
   if (version) version.textContent = "v" + state.snap.version;
   window.scrollTo(0, y);
   if (state.detailId) toggleContrib(state.detailId);
+  reattachActiveTasks();
 }

@@ -326,6 +326,22 @@ def _handle_run(args, root: Path) -> int:
             raise SystemExit(str(exc)) from exc
         print(f"run #{updated['id']}: {updated['verdict']}")
         return 0
+    if args.sub == "show":
+        from ctx.ui import UiError, run_detail
+        try:
+            info = run_detail(root, args.id)
+        except UiError as exc:
+            raise SystemExit(str(exc)) from exc
+        if getattr(args, "json", False):
+            print(json.dumps(info, indent=2))
+            return 0
+        print(f"run #{info['id']}  {info['factory']}  {info['prompt_version']}  [{info['mode']}]  verdict={info['verdict']}")
+        print(f"task: {info.get('task_ref') or '(none)'}  created: {info.get('created') or ''}")
+        if info.get("note"):
+            print(f"note: {info['note']}")
+        if info.get("draft"):
+            print("\n" + str(info["draft"]).strip())
+        return 0
     raise SystemExit(f"unhandled run subcommand: {args.sub}")
 
 
@@ -1088,3 +1104,220 @@ def _handle_onboard(args, root: Path) -> int:
         print(f"command: {result['specify_command']}")
     print("no push, no pull request")
     return 0
+
+
+def _handle_project(args, root: Path) -> int:
+    from ctx.ui import UiError, create_object, set_project_status
+    try:
+        if args.sub == "add":
+            created = create_object(root, {
+                "type": "project",
+                "title": args.title,
+                "status": args.status,
+                "body": args.body,
+            })
+            print(f"created {created['id']} -> {created['path']}")
+            return 0
+        if args.sub == "set":
+            updated = set_project_status(root, args.id, args.status)
+            print(f"project {updated['id']}: {updated['status']}")
+            return 0
+        rows = []
+        for path, meta, _body in objects.iter_objects(root, "project"):
+            if args.status and meta.get("status") != args.status:
+                continue
+            rows.append({
+                "id": meta.get("id", path.stem),
+                "title": meta.get("title", path.stem),
+                "status": meta.get("status", "active"),
+                "updated": str(meta.get("updated", "")),
+                "path": _rel(root, path),
+            })
+        if args.json:
+            print(json.dumps(rows, indent=2))
+            return 0
+        if not rows:
+            print("(no projects)")
+            return 0
+        for row in rows:
+            print(f"{row['id']}  [{row['status']}]  {row['title']}")
+        return 0
+    except UiError as exc:
+        raise SystemExit(str(exc)) from exc
+
+
+def _handle_document(args, root: Path) -> int:
+    from ctx.ui import UiError, create_object
+    try:
+        if args.sub == "add":
+            created = create_object(root, {
+                "type": "document",
+                "title": args.title,
+                "project": args.project,
+                "repo": args.repo,
+                "visibility": args.visibility,
+                "tags": args.tags,
+                "body": args.body,
+            })
+            print(f"created {created['id']} -> {created['path']}")
+            return 0
+        proj_ref = ""
+        if args.project:
+            found_p = objects.find(root, "project", args.project)
+            proj_ref = found_p[1]["id"] if found_p else args.project
+        repo_ref = ""
+        if args.repo:
+            found_r = objects.find(root, "repo", args.repo)
+            repo_ref = found_r[1]["id"] if found_r else args.repo
+        rows = []
+        for path, meta, _body in objects.iter_objects(root, "document"):
+            if proj_ref and meta.get("project") != proj_ref:
+                continue
+            if repo_ref and meta.get("repo") != repo_ref:
+                continue
+            rows.append({
+                "id": meta.get("id", path.stem),
+                "title": meta.get("title", path.stem),
+                "project": str(meta.get("project") or ""),
+                "repo": str(meta.get("repo") or ""),
+                "visibility": str(meta.get("visibility") or "private"),
+                "updated": str(meta.get("updated") or ""),
+                "path": _rel(root, path),
+            })
+        if args.json:
+            print(json.dumps(rows, indent=2))
+            return 0
+        if not rows:
+            print("(no documents)")
+            return 0
+        for row in rows:
+            scope = row["repo"] or row["project"] or "-"
+            print(f"{row['id']}  [{row['visibility']}]  {scope}  {row['title']}")
+        return 0
+    except UiError as exc:
+        raise SystemExit(str(exc)) from exc
+
+
+def _handle_meeting(args, root: Path) -> int:
+    from ctx.ui import UiError, create_object
+    try:
+        if args.sub == "add":
+            created = create_object(root, {
+                "type": "meeting",
+                "title": args.title,
+                "project": args.project,
+                "date": args.date,
+                "body": args.body,
+            })
+            print(f"created {created['id']} -> {created['path']}")
+            return 0
+        proj_ref = ""
+        if args.project:
+            found_p = objects.find(root, "project", args.project)
+            proj_ref = found_p[1]["id"] if found_p else args.project
+        rows = []
+        for path, meta, _body in objects.iter_objects(root, "meeting"):
+            if proj_ref and meta.get("project") != proj_ref:
+                continue
+            rows.append({
+                "id": meta.get("id", path.stem),
+                "title": meta.get("title", path.stem),
+                "project": str(meta.get("project") or ""),
+                "date": str(meta.get("date") or meta.get("created") or ""),
+                "updated": str(meta.get("updated") or ""),
+                "path": _rel(root, path),
+            })
+        if args.json:
+            print(json.dumps(rows, indent=2))
+            return 0
+        if not rows:
+            print("(no meetings)")
+            return 0
+        for row in rows:
+            print(f"{row['id']}  {row['date']:10s}  {row['title']}")
+        return 0
+    except UiError as exc:
+        raise SystemExit(str(exc)) from exc
+
+
+def _handle_show(args, root: Path) -> int:
+    from ctx.ui import UiError, object_detail
+    try:
+        detail = object_detail(root, args.type, args.id)
+    except UiError as exc:
+        raise SystemExit(str(exc)) from exc
+    if args.json:
+        print(json.dumps(detail, indent=2))
+        return 0
+    print(f"{detail['type']} {detail['id']} — {detail['title']}")
+    print(f"path: {detail['path']}")
+    for k, v in (detail.get("meta") or {}).items():
+        if k == "id":
+            continue
+        print(f"  {k}: {v}")
+    if detail.get("body"):
+        print("\n" + str(detail["body"]).strip())
+    return 0
+
+
+def _handle_rename(args, root: Path) -> int:
+    from ctx.ui import UiError, set_title
+    try:
+        updated = set_title(root, args.type, args.id, args.title)
+    except UiError as exc:
+        raise SystemExit(str(exc)) from exc
+    print(f"renamed {args.type} {updated['id']} -> {updated['title']}")
+    return 0
+
+
+def _handle_wiki(args, root: Path) -> int:
+    from ctx.ui import UiError, wiki_action, wiki_view
+    try:
+        if args.sub == "show":
+            data = wiki_view(root, args.repo, args.page or "")
+            if args.json:
+                print(json.dumps(data, indent=2))
+                return 0
+            if args.page:
+                print(f"# {data.get('title') or args.page} ({data.get('path') or args.page})")
+                if data.get("summary"):
+                    print(data["summary"])
+                if data.get("body"):
+                    print("\n" + str(data["body"]).strip())
+            else:
+                repo = data.get("repo") or {}
+                print(f"Wiki: {repo.get('title') or args.repo} ({repo.get('id') or args.repo})")
+                for node in data.get("tree") or []:
+                    print(f"  {node['path']}  {node['title']}")
+                    for child in node.get("children") or []:
+                        print(f"    {child['path']}  {child['title']}")
+            return 0
+        if args.sub == "pin":
+            wiki_action(root, "pin", {
+                "repo": args.repo,
+                "path": args.page,
+                "pinned": not bool(args.unpin),
+            })
+            verb = "unpinned" if args.unpin else "pinned"
+            print(f"{verb} {args.page} in {args.repo}")
+            return 0
+        if args.sub == "move":
+            wiki_action(root, "move", {
+                "repo": args.repo,
+                "path": args.page,
+                "direction": args.direction,
+            })
+            print(f"moved {args.page} {args.direction} in {args.repo}")
+            return 0
+        if args.sub == "request":
+            created = wiki_action(root, "request", {
+                "repo": args.repo,
+                "page": args.page,
+                "title": args.title,
+                "text": args.text,
+            })
+            print(f"filed wiki request {created.get('id', '')} -> {created.get('path', '')}")
+            return 0
+    except UiError as exc:
+        raise SystemExit(str(exc)) from exc
+    raise SystemExit(f"unhandled wiki subcommand: {args.sub}")

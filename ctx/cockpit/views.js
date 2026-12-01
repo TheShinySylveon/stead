@@ -194,9 +194,10 @@ function renderHome() {
   const schedBanner = schedFailures.length
     ? `<div class="banner" role="alert" style="margin-bottom:12px"><span>Scheduled job attention: ${schedFailures.map(j => `${esc(j.job)} failed (${j.consecutive_failures}x${j.last_error ? ": " + esc(j.last_error) : ""})`).join(" · ")}</span><button type="button" class="quiet" data-nav="settings">View schedules</button></div>`
     : "";
+  const ro = isViewer() ? ' disabled title="Viewer role is read-only"' : "";
   return `
     <div class="tools">
-      <form id="capture"><input type="text" name="title" placeholder="Capture a thought for the inbox" required maxlength="200" aria-label="Quick capture"><button class="quiet" type="submit">Capture</button></form>
+      <form id="capture"><input type="text" name="title" placeholder="Capture a thought for the inbox" required maxlength="200" aria-label="Quick capture"${ro}><button class="quiet" type="submit"${ro}>Capture</button></form>
     </div>
     ${schedBanner}
     <div class="home-split">
@@ -232,7 +233,8 @@ function renderHome() {
           <button type="button" class="quiet" data-export-timeline>Export JSON</button>
         </div>
         ${(() => {
-          const tItems = (s.timeline || []).filter(item => {
+          const sourceTimeline = state.timelineItems !== null ? state.timelineItems : (s.timeline || []);
+          const tItems = sourceTimeline.filter(item => {
             if (state.timelineKind && item.type !== state.timelineKind) return false;
             if (state.timelineRepo && item.repo !== state.timelineRepo && item.id !== state.timelineRepo) return false;
             if (state.timelineSince && String(item.when || "").slice(0, 10) < state.timelineSince) return false;
@@ -275,11 +277,12 @@ function projectOptions(selected) {
 function projectCard(p) {
   const c = p.counts || {};
   const statuses = (state.snap.choices && state.snap.choices.project_status) || ["active", "paused", "done"];
+  const ro = isViewer() ? ' disabled title="Viewer role is read-only"' : "";
   return `<div class="card" style="display:block">
     <button type="button" class="linkish" data-open data-type="project" data-id="${esc(p.id)}">${esc(p.title)}</button>
     <div class="meta">${esc(c["doing"] || 0)} doing · ${esc(c["to-do"] || 0)} to do</div>
     <div style="margin-top:8px">
-      <select data-set-project data-id="${esc(p.id)}" data-prev="${esc(p.status || "active")}" aria-label="Status for ${esc(p.title)}">${options(statuses, p.status || "active")}</select>
+      <select data-set-project data-id="${esc(p.id)}" data-prev="${esc(p.status || "active")}" aria-label="Status for ${esc(p.title)}"${ro}>${options(statuses, p.status || "active")}</select>
     </div>
   </div>`;
 }
@@ -289,6 +292,7 @@ function renderTasks() {
   const order = ["to-do", "doing", "blocked", "done"];
   const choices = order.filter(s => rawChoices.includes(s)).concat(rawChoices.filter(s => !order.includes(s)));
   const projects = state.snap.projects;
+  const ro = isViewer() ? ' disabled title="Viewer role is read-only"' : "";
   const tasks = state.snap.tasks
     .filter(t => !state.taskProject || t.project === state.taskProject)
     .filter(match);
@@ -299,12 +303,12 @@ function renderTasks() {
       const cur = t.status || "to-do";
       const nxt = nextAction[cur];
       return `
-      <div class="card" draggable="true" data-task-drag="${esc(t.id)}" data-task-status="${esc(cur)}">
+      <div class="card" draggable="${isViewer() ? "false" : "true"}" data-task-drag="${esc(t.id)}" data-task-status="${esc(cur)}">
         <button type="button" class="linkish" data-open data-type="task" data-id="${esc(t.id)}">${esc(t.title)}</button>
         <div class="meta">${esc(projectName(t.project))}</div>
         <div class="card-actions">
-          <select data-set-status data-id="${esc(t.id)}" data-prev="${esc(cur)}" aria-label="Status for ${esc(t.title)}">${options(choices, cur)}</select>
-          ${nxt ? `<button type="button" class="quiet" data-quick-status="${esc(nxt[0])}" data-id="${esc(t.id)}" data-prev="${esc(cur)}" style="min-height:30px;padding:2px 8px;font-size:var(--text-xs)">${esc(nxt[1])}</button>` : ""}
+          <select data-set-status data-id="${esc(t.id)}" data-prev="${esc(cur)}" aria-label="Status for ${esc(t.title)}"${ro}>${options(choices, cur)}</select>
+          ${nxt ? `<button type="button" class="quiet" data-quick-status="${esc(nxt[0])}" data-id="${esc(t.id)}" data-prev="${esc(cur)}" style="min-height:30px;padding:2px 8px;font-size:var(--text-xs)"${ro}>${esc(nxt[1])}</button>` : ""}
         </div>
       </div>`;
     }).join("") : `<div class="col-empty">Drop or move tasks here</div>`}</div>`;
@@ -314,10 +318,10 @@ function renderTasks() {
   const toolbar = `
     <div style="display:flex;justify-content:space-between;align-items:flex-end;gap:12px;flex-wrap:wrap;margin-bottom:16px">
       ${projects.length ? `<form class="inline" id="add-task" style="margin:0;flex:1">
-        <input type="text" name="title" placeholder="Add a new task…" required aria-label="Task title" style="min-width:200px;flex:1;max-width:340px">
-        <select name="project" aria-label="Project">${projects.map(p => `<option value="${esc(p.id)}"${state.taskProject === p.id ? " selected" : ""}>${esc(p.title)}</option>`).join("")}</select>
-        <select name="status" aria-label="Status">${options(choices, "to-do")}</select>
-        <button class="primary" type="submit">Add task</button>
+        <input type="text" name="title" placeholder="Add a new task…" required aria-label="Task title" style="min-width:200px;flex:1;max-width:340px"${ro}>
+        <select name="project" aria-label="Project"${ro}>${projects.map(p => `<option value="${esc(p.id)}"${state.taskProject === p.id ? " selected" : ""}>${esc(p.title)}</option>`).join("")}</select>
+        <select name="status" aria-label="Status"${ro}>${options(choices, "to-do")}</select>
+        <button class="primary" type="submit"${ro}>Add task</button>
       </form>` : `<div class="empty" style="flex:1">Add a project first — tasks have to belong to one.</div>`}
       <div style="display:flex;align-items:flex-end;gap:8px;flex-wrap:wrap">
         ${projects.length > 1 ? `<label class="field"><span class="field__label">Filter by project</span><select id="task-project-filter" aria-label="Filter tasks by project"><option value="">All projects</option>${projOpts}</select></label>` : ""}
@@ -352,12 +356,13 @@ function renderProjects() {
       </div>
       <input type="text" name="url" placeholder="https://github.com/owner/name (optional)" aria-label="Repo URL">
       <input type="text" name="path" placeholder="Existing code directory (optional)" aria-label="Code directory">
-      <div><button class="primary" type="submit">Onboard project</button></div>
+      <label class="meta" style="display:inline-flex;gap:6px;align-items:center"><input type="checkbox" name="no_specify" value="1"> Skip specify init (<code>--no-specify</code>)</label>
+      <div><button class="primary" type="submit"${isViewer() ? ' disabled title="Viewer role is read-only"' : ""}>Onboard project</button></div>
     </form>
     <form class="inline" id="add-project">
       <input type="text" name="title" placeholder="Project only, no repo" required aria-label="Project title">
       <select name="status" aria-label="Project status">${options(statuses, "active")}</select>
-      <button class="quiet" type="submit">Add project</button>
+      <button class="quiet" type="submit"${isViewer() ? ' disabled title="Viewer role is read-only"' : ""}>Add project</button>
     </form>`;
   return `
     ${resultBox}
@@ -517,8 +522,14 @@ function renderRepos() {
     const unresolvedBadge = unresolved > 0
       ? `<span class="chip fail" data-unresolved-comments="${esc(unresolved)}">${esc(unresolved)} ${unresolved === 1 ? "comment" : "comments"}</span>`
       : "";
-    const running = state.activity && state.activity.contribution === c.act_id;
-    const actText = running ? "● " + (state.activity.line || "running…") : "";
+    const runningTask = (state.tasksList || []).find(t => t && t.status === "running" && t.target === c.act_id);
+    const running = (state.activity && state.activity.contribution === c.act_id) || !!runningTask;
+    const runningTaskId = (state.activity && state.activity.contribution === c.act_id && state.activity.taskId)
+      || (runningTask && runningTask.id) || "";
+    const actText = running ? "● " + ((state.activity && state.activity.contribution === c.act_id && state.activity.line) || (runningTask && (runningTask.kind + " running…")) || "running…") : "";
+    const cancelTaskBtn = runningTaskId && !isViewer()
+      ? `<button type="button" class="danger" data-cancel-task="${esc(runningTaskId)}" style="min-height:26px;padding:2px 8px;font-size:var(--text-xs)">Cancel</button>`
+      : "";
     const addrSummary = (state.results[c.act_id] && state.results[c.act_id].addressSummary) || c.last_address || null;
     const failureHtml = failureRecoveryBanner(c.last_failure, c.act_id, c.repo, c.title);
     return `
@@ -540,6 +551,7 @@ function renderRepos() {
         <button type="button" class="quiet" data-preview-bundle="${esc(c.act_id)}">Bundle</button>
         ${repairCiBtn}
         <span class="activity" data-activity="${esc(c.act_id)}">${esc(actText)}</span>
+        ${cancelTaskBtn}
         ${String(c.url || "").startsWith("https://") ? `<a href="${esc(c.url)}" target="_blank" rel="noopener">GitHub</a>` : ""}
       </div>
       ${addrSummary ? renderAddressSummary(addrSummary) : ""}
@@ -580,9 +592,10 @@ function renderRepos() {
   const doneHtml = doneList.length ? disclose(`Done (${doneList.length})`, doneList.map(contribRow).join(""), "repos-done") : "";
   return `${tabBar}
     <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px">
-      <button type="button" class="quiet" data-sync="0">Sync GitHub</button>
-      <button type="button" class="quiet" data-sync="1">Re-index offline</button>
-      <button type="button" class="quiet" data-draft-all ${state.draftAllBusy ? "disabled" : ""}>Draft all specs</button>
+      <button type="button" class="quiet" data-sync="0"${isViewer() ? ' disabled title="Viewer role is read-only"' : ""}>Sync GitHub</button>
+      <button type="button" class="quiet" data-sync="1"${isViewer() ? ' disabled title="Viewer role is read-only"' : ""}>Re-index offline</button>
+      <label class="meta" style="display:inline-flex;gap:4px;align-items:center"><input type="checkbox" id="sync-digest"> Digest</label>
+      <button type="button" class="quiet" data-draft-all ${state.draftAllBusy || isViewer() ? "disabled" : ""}>Draft all specs</button>
       <input type="text" id="sync-scope" placeholder="Scope: owner/name (optional)" aria-label="Sync scope" style="min-width:220px;max-width:300px;flex:1">
     </div>
     ${repoPills}
@@ -645,16 +658,30 @@ function renderWiki() {
   if (!state.wiki) return `<p class="meta">Loading ${esc(state.wikiRepo)}…</p>`;
   const data = state.wiki;
   const page = state.wikiPageData && state.wikiPageData.page;
+  const ro = isViewer() ? ' disabled title="Viewer role is read-only"' : "";
   const header = `
     <div class="inline" style="justify-content:space-between;margin-bottom:0">
       <div class="meta">${esc(data.repo.kind)} · ${esc(data.repo.status)}${data.repo.url ? " · " + esc(data.repo.url) : ""}</div>
       <div style="display:flex;gap:6px;flex-wrap:wrap">
         <button type="button" class="quiet" data-wiki-focus aria-pressed="${state.wikiFocus}">${state.wikiFocus ? "Show tree" : "Focus"}</button>
-        <button type="button" class="quiet" data-wiki-arrange>${state.wikiArrange ? "Done arranging" : "Arrange"}</button>
-        <button type="button" class="quiet" data-wiki-request-open>Request a change</button>
+        <button type="button" class="quiet" data-wiki-arrange${ro}>${state.wikiArrange ? "Done arranging" : "Arrange"}</button>
+        <button type="button" class="quiet" data-wiki-request-open${ro}>Request a change</button>
         <button type="button" class="quiet" data-wiki-picker>Change repo</button>
       </div>
-    </div>`;
+    </div>
+    <form class="inline" id="wiki-search" style="margin:8px 0 6px">
+      <input type="search" name="q" value="${esc(state.wikiSearchQ || "")}" placeholder="Search ${esc(data.repo.title)}…" aria-label="Search this repo wiki" style="flex:1;min-width:180px">
+      <button type="submit" class="quiet">Search wiki</button>
+      ${state.wikiSearchResults !== null ? `<button type="button" class="quiet" data-wiki-search-clear>Clear</button>` : ""}
+    </form>
+    ${state.wikiSearchResults !== null ? `<div class="panel" style="padding:10px 12px;margin-bottom:10px" data-wiki-search-results>
+      <div class="meta" style="margin-bottom:6px">Wiki search “${esc(state.wikiSearchQ)}”: ${state.wikiSearchResults.length} match${state.wikiSearchResults.length === 1 ? "" : "es"}</div>
+      ${state.wikiSearchResults.length ? `<div class="list">${state.wikiSearchResults.map(r => `
+        <button type="button" class="row" data-open data-type="${esc(r.type)}" data-id="${esc(r.id)}">
+          <span><strong>${esc(r.title || objectTitle(r.type, r.id))}</strong><br><small>${esc(r.snippet || "")}</small></span>
+          ${chip(TYPE_LABEL[r.type] || r.type)}
+        </button>`).join("")}</div>` : `<div class="empty">No matches in this repo.</div>`}
+    </div>` : ""}`;
   const requestForm = state.wikiRequestForm ? `
     <form class="stack" id="wiki-request" data-repo="${esc(data.repo.id)}" data-page="${esc(page ? page.path : "")}" style="margin-top:10px">
       <input type="text" name="title" maxlength="200" placeholder="Title (optional)" aria-label="Request title">
@@ -722,7 +749,10 @@ function renderWiki() {
     <div class="wiki${state.wikiFocus ? " wiki-focus" : ""}">
       ${nav}
       <div class="wiki-body">
-        <h2 style="font-size:var(--text-xl)">${esc(page.title)}</h2>
+        <div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px;flex-wrap:wrap">
+          <h2 style="font-size:var(--text-xl);margin:0">${esc(page.title)}</h2>
+          ${page.source_type && page.source_id ? `<button type="button" class="quiet" data-wiki-edit-source data-type="${esc(page.source_type)}" data-id="${esc(page.source_id)}"${ro}>Edit source</button>` : ""}
+        </div>
         <div class="meta">${esc(meta)}</div>
         ${labels ? `<div class="chips" style="margin:8px 0">${labels}</div>` : ""}
         ${page.path.startsWith("requests/") && (page.labels || []).includes("open")
@@ -737,41 +767,53 @@ function renderWiki() {
 }
 
 function renderInbox() {
-  const items = state.snap.inbox.filter(match);
+  const ro = isViewer() ? ' disabled title="Viewer role is read-only"' : "";
+  const allItems = state.snap.inbox.filter(match);
+  const kinds = ["", "decision", "glossary", "rule", "note"];
+  const items = state.inboxKind ? allItems.filter(item => (item.kind || "note") === state.inboxKind) : allItems;
+  const kindPills = `<div class="pill-bar" role="group" aria-label="Filter inbox by kind" style="margin-bottom:10px">
+    ${kinds.map(k => {
+      const count = k ? allItems.filter(item => (item.kind || "note") === k).length : allItems.length;
+      const label = k ? k[0].toUpperCase() + k.slice(1) : "All";
+      return `<button type="button" class="pill-btn" data-inbox-kind="${esc(k)}" aria-pressed="${state.inboxKind === k}">${esc(label)} (${count})</button>`;
+    }).join("")}
+  </div>`;
   return `
     <form class="stack" id="capture" style="margin-bottom:12px">
-      <input type="text" name="title" placeholder="Capture a thought" required maxlength="200" aria-label="Capture title">
+      <input type="text" name="title" placeholder="Capture a thought" required maxlength="200" aria-label="Capture title"${ro}>
       <div class="inline" style="margin:0">
-        <textarea name="body" maxlength="20000" placeholder="Optional detail. Lands in inbox/ for triage — not in a contribution file." aria-label="Capture body" style="min-height:44px;flex:1"></textarea>
-        <button class="primary" type="submit">Drop in inbox</button>
+        <textarea name="body" maxlength="20000" placeholder="Optional detail. Lands in inbox/ for triage — not in a contribution file." aria-label="Capture body" style="min-height:44px;flex:1"${ro}></textarea>
+        <button class="primary" type="submit"${ro}>Drop in inbox</button>
       </div>
     </form>
+    ${kindPills}
     <div class="panel-head"><span class="section-title" style="margin:0">Waiting</span><span class="meta">${items.length}</span></div>
     ${items.length ? `<div class="list">${items.map(item => `
       <div class="card" style="display:block">
         <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px">
           <div style="min-width:0">
             <button type="button" class="linkish" data-open data-type="inbox" data-id="${esc(item.name)}">${esc(item.title || item.name)}</button>
+            ${item.kind ? chip(item.kind) : ""}
             ${item.preview ? `<p class="inbox-preview">${esc(item.preview)}</p>` : ""}
             <div class="meta" style="margin-top:4px">${esc(item.name)} · ${esc(item.updated)} · ${esc(formatBytes(item.bytes))}</div>
           </div>
-          <button class="danger" type="button" data-delete-inbox="${esc(item.name)}" aria-label="Delete ${esc(item.title || item.name)}">Delete</button>
+          <button class="danger" type="button" data-delete-inbox="${esc(item.name)}" aria-label="Delete ${esc(item.title || item.name)}"${ro}>Delete</button>
         </div>
         <form class="inline" data-triage="${esc(item.name)}" style="margin-top:10px;margin-bottom:0">
-          <select name="type" aria-label="File destination for ${esc(item.title || item.name)}">
+          <select name="type" aria-label="File destination for ${esc(item.title || item.name)}"${ro}>
             <option value="document">Document</option>
             <option value="meeting">Meeting</option>
             <option value="task" ${state.snap.projects.length ? "" : "disabled"}>Task</option>
           </select>
-          <select name="project" aria-label="Project for ${esc(item.title || item.name)}">${projectOptions()}</select>
-          <input type="text" name="title" placeholder="Override title (optional)" aria-label="Filed title for ${esc(item.title || item.name)}" style="min-width:160px;flex:1;max-width:260px">
-          <button class="primary" type="submit">File</button>
+          <select name="project" aria-label="Project for ${esc(item.title || item.name)}"${ro}>${projectOptions()}</select>
+          <input type="text" name="title" placeholder="Override title (optional)" aria-label="Filed title for ${esc(item.title || item.name)}" style="min-width:160px;flex:1;max-width:260px"${ro}>
+          <button class="primary" type="submit"${ro}>File</button>
         </form>
-      </div>`).join("")}</div>` : `<div class="empty">Inbox is clear.</div>`}
+      </div>`).join("")}</div>` : `<div class="empty">${state.inboxKind ? "No " + esc(state.inboxKind) + " items in inbox." : "Inbox is clear."}</div>`}
     ${disclose("Import a file",
       `<form class="inline" id="import-inbox" style="margin:0">
-        <input type="file" name="file" accept=".eml,.ics,.md,.txt" required aria-label="Import a file">
-        <button class="quiet" type="submit">Import to inbox</button>
+        <input type="file" name="file" accept=".eml,.ics,.md,.txt" required aria-label="Import a file"${ro}>
+        <button class="quiet" type="submit"${ro}>Import to inbox</button>
         <span class="meta">.eml, .ics, .md, or .txt. Local only.</span>
       </form>`, "inbox-import")}`;
 }
@@ -795,9 +837,9 @@ function renderImprovements() {
           <pre class="meta" style="white-space:pre-wrap">${esc(item.change)}</pre>
         </details>
         <div class="inline" style="margin-top:8px">
-          <button type="button" class="primary" data-improve-accept="${esc(item.name)}">Accept</button>
-          <button type="button" class="quiet" data-improve-edit="${esc(item.name)}">Edit</button>
-          <button type="button" class="quiet" data-improve-reject="${esc(item.name)}">Reject</button>
+          <button type="button" class="primary" data-improve-accept="${esc(item.name)}"${isViewer() ? ' disabled title="Viewer role is read-only"' : ""}>Accept</button>
+          <button type="button" class="quiet" data-improve-edit="${esc(item.name)}"${isViewer() ? ' disabled title="Viewer role is read-only"' : ""}>Edit</button>
+          <button type="button" class="quiet" data-improve-reject="${esc(item.name)}"${isViewer() ? ' disabled title="Viewer role is read-only"' : ""}>Reject</button>
         </div>
       </div>`).join("")}</div>` : `<div class="empty">No proposed improvements. The model proposes them during a build when it notices a durable change worth making.</div>`}`;
 }
@@ -909,8 +951,10 @@ function renderFactories() {
       `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
         <button type="button" class="quiet" data-watch>Watch now</button>
         <label class="meta" style="display:inline-flex;gap:4px;align-items:center">Workers <input type="number" id="watch-workers" min="1" max="8" value="1" style="width:4em"></label>
-        <button type="button" class="quiet" data-watch-build ${state.watchBuildBusy ? "disabled" : ""}>Watch and build</button>
-        <span class="meta">Watch assembles bundles for watched repos. Watch and build uses the model, runs checks, and commits locally.</span>
+        <label class="meta" style="display:inline-flex;gap:4px;align-items:center"><input type="checkbox" id="watch-publish"> Publish</label>
+        <label class="meta" style="display:inline-flex;gap:4px;align-items:center"><input type="checkbox" id="watch-merge"> Merge</label>
+        <button type="button" class="quiet" data-watch-build ${state.watchBuildBusy || isViewer() ? "disabled" : ""}>Watch and build</button>
+        <span class="meta">Watch assembles bundles for watched repos. Watch and build uses the model, runs checks, and commits locally (or publishes/merges when checked and permitted).</span>
       </div>
       <form class="stack" id="new-factory" style="margin:0">
         <div class="section-title">New factory</div>
@@ -1081,6 +1125,8 @@ function renderSettings() {
       <p class="meta">Read-only sync, a digest if the cache changed, a maintenance draft${state.scheduleProject ? ", and " + esc(projectName(state.scheduleProject)) + "'s status" : ""}. Nothing is pushed.</p>
       <div class="inline fields" style="margin:0">
         ${field("Status project", `<select id="schedule-project"><option value="">No status project</option>${state.snap.projects.map(p => `<option value="${esc(p.id)}" ${state.scheduleProject === p.id ? "selected" : ""}>${esc(p.title)}</option>`).join("")}</select>`)}
+        <label class="meta" style="display:inline-flex;gap:4px;align-items:center"><input type="checkbox" id="schedule-watch"> Watch</label>
+        <label class="meta" style="display:inline-flex;gap:4px;align-items:center"><input type="checkbox" id="schedule-merge"> Merge</label>
         <button type="button" class="quiet" data-schedule="show">Show command</button>
         <button type="button" class="quiet" data-schedule="install" ${(state.snap.schedule || {}).platform === "windows" ? "" : "disabled"}>Install on Windows</button>
       </div>
@@ -1095,6 +1141,7 @@ function renderSettings() {
           <option value="hourly">Hourly</option>
           <option value="daily">Daily</option>
         </select>`)}
+        <label class="meta" style="display:inline-flex;gap:4px;align-items:center"><input type="checkbox" id="monitor-merge"> Allow merge</label>
         <button type="button" class="quiet" data-monitor="show">Show command</button>
         <button type="button" class="quiet" data-monitor="install" ${(state.snap.schedule || {}).platform === "windows" ? "" : "disabled"}>Install on Windows</button>
       </div>
@@ -1462,7 +1509,7 @@ function contributionDetail(data, title, id) {
   const targetId = data.id || id;
   const sourceId = metaFields.drafted_from || targetId;
   const review = ["built", "published"].includes(stage)
-    ? `<button type="button" class="quiet" data-review="${esc(actId)}">Review</button>` : "";
+    ? `<button type="button" class="quiet" data-review="${esc(actId)}">Review</button><label class="meta" style="display:inline-flex;gap:4px;align-items:center"><input type="checkbox" data-review-independent> Independent</label>` : "";
   const viewDiff = ["built", "published"].includes(stage) && !state.snap.shared_server
     ? `<button type="button" class="quiet" data-build-diff="${esc(actId)}">View diff</button>` : "";
   const redraft = metaFields.kind === "issue" && stage && !done
@@ -1503,12 +1550,15 @@ function contributionDetail(data, title, id) {
         ${field("Max steps", `<input type="number" name="max_steps" min="1" placeholder="auto" style="width:5.5em">`)}
         ${field("Max tokens", `<input type="number" name="max_tokens" min="0" placeholder="default" style="width:6.5em">`)}
         ${field("Max USD", `<input type="number" name="max_cost" min="0" step="0.01" placeholder="0" style="width:6em">`)}
+        ${field("Wait min", `<input type="number" name="wait_minutes" min="1" max="180" placeholder="30" style="width:5.5em">`)}
+        ${field("Repair rounds", `<input type="number" name="repair_rounds" min="0" max="5" placeholder="2" style="width:5.5em">`)}
         ${field("Autonomy", `<select name="reach" aria-label="Autonomy (repo limit: ${esc(reachChip(ceiling))})">${reachOptions(state.snap.choices.factory_reach, ceiling)}</select>`)}
       </div>
       <div class="inline" style="margin-top:4px;margin-bottom:0">
         <label class="meta" style="display:inline-flex;gap:4px;align-items:center"><input type="checkbox" name="resume"> Resume</label>
         <label class="meta" style="display:inline-flex;gap:4px;align-items:center"><input type="checkbox" name="retry"> Retry</label>
         <label class="meta" style="display:inline-flex;gap:4px;align-items:center"><input type="checkbox" name="wait"> Wait CI</label>
+        <label class="meta" style="display:inline-flex;gap:4px;align-items:center"><input type="checkbox" name="no_push" data-no-push> Local only (no push)</label>
         <button type="button" class="quiet" data-assemble="${esc(actId)}">Preview bundle</button>
       </div>
       <div data-build-lock="${esc(actId)}" style="margin-top:8px"></div>
@@ -1629,6 +1679,9 @@ function setReaderDirty(dirty) {
 }
 function showReaderPanel(label) {
   const panel = document.getElementById("reader");
+  if (!panel.open && document.activeElement && document.activeElement !== document.body) {
+    state.lastFocus = document.activeElement;
+  }
   panel.setAttribute("aria-label", label || "Details");
   setReaderDirty(false);
   if (!panel.open) panel.showModal();
@@ -1656,12 +1709,13 @@ function renderReaderObject() {
         `<button type="button" class="quiet" data-run-open="${esc(r.id)}">run ${esc(r.id)} · ${esc(r.factory)} · ${esc(r.verdict)}</button>`).join("")}</div>`
         : `<div class="meta">No factory runs for this project yet.</div>`}
     </div>` : "";
+  const ro = isViewer() ? ' disabled title="Viewer role is read-only"' : "";
   const deletable = ["project", "task", "document", "meeting", "repo", "actor", "contribution"].includes(type);
   const danger = deletable && !editing ? `
     <div class="panel danger-zone" style="padding:12px 14px;margin-top:20px">
       <strong>Delete ${esc(type)}</strong>
       <p class="meta">Removes the file from context/. Git history keeps the previous versions.</p>
-      <button type="button" class="danger" data-delete-object="${esc(data.id || id)}" data-delete-type="${esc(type)}">Delete ${esc(type)}</button>
+      <button type="button" class="danger" data-delete-object="${esc(data.id || id)}" data-delete-type="${esc(type)}"${ro}>Delete ${esc(type)}</button>
     </div>` : "";
   const mainBody = editing ? `
     <p class="dirty-notice" id="reader-dirty-msg" role="alert">You have unsaved changes. Save them or discard to close.</p>
@@ -1693,7 +1747,7 @@ function renderReaderObject() {
         ${path}
       </div>
       <div class="drawer-actions">
-        ${editable && !editing ? `<button type="button" class="quiet" data-reader-edit>Edit</button>` : ""}
+        ${editable && !editing ? `<button type="button" class="quiet" data-reader-edit${ro}>Edit</button>` : ""}
         ${type === "repo" ? `<button type="button" class="quiet" data-repo-settings="${esc(data.id || id)}">Configure</button>` : ""}
         <button type="button" class="quiet" id="close-reader">Close</button>
       </div>
@@ -1776,6 +1830,10 @@ async function closeReader(force) {
   state.readerObj = null;
   state.readerMode = "read";
   panel.close();
+  if (state.lastFocus && state.lastFocus.isConnected && typeof state.lastFocus.focus === "function") {
+    try { state.lastFocus.focus({ preventScroll: true }); } catch {}
+  }
+  state.lastFocus = null;
   return true;
 }
 function hydrateBuildLock(rootEl) {
@@ -1801,10 +1859,10 @@ function renderBuildLock(el, cid, info) {
     <span class="meta" style="color:var(--color-bad)">Build lock held${esc(who)} — ${live ? "a build may be running" : "looks stale"}.</span>
     <button type="button" class="danger" data-lock-remove="${esc(cid)}" data-live="${live ? "1" : "0"}">Remove lock</button>`;
 }
-function renderDiffPanel(el, data) {
+function renderDiffPanel(el, data, cid = "") {
   const raw = String(data.diff || "");
   const lines = raw ? raw.replace(/\r?\n$/, "").split(/\r?\n/) : [];
-  const diffHtml = lines.map(line => {
+  const diffHtml = lines.map((line, idx) => {
     let cls = "diff-ctx";
     if (line.startsWith("diff --git ") || line.startsWith("index ") || line.startsWith("--- ") || line.startsWith("+++ ")) {
       cls = "diff-file";
@@ -1815,7 +1873,7 @@ function renderDiffPanel(el, data) {
     } else if (line.startsWith("-")) {
       cls = "diff-del";
     }
-    return `<span class="diff-line ${cls}">${esc(line)}</span>`;
+    return `<span class="diff-line ${cls}"><span class="diff-ln" aria-hidden="true">${idx + 1}</span>${esc(line)}</span>`;
   }).join("");
   const trunc = data.truncated ? chip("Truncated", "doing") : "";
   const statHtml = data.stat
@@ -1824,13 +1882,63 @@ function renderDiffPanel(el, data) {
   const codeHtml = diffHtml
     ? `<pre class="diff-code"><code>${diffHtml}</code></pre>`
     : "";
+  const refreshBtn = cid
+    ? `<button type="button" class="quiet" data-diff-refresh="${esc(cid)}" style="min-height:24px;padding:1px 8px;font-size:var(--text-xs)">Refresh</button>`
+    : "";
+  const copyBtn = raw
+    ? `<button type="button" class="quiet" data-copy="${esc(raw)}" data-copy-label="Diff" style="min-height:24px;padding:1px 8px;font-size:var(--text-xs)">Copy</button>`
+    : "";
   el.innerHTML = `
-    <div class="diff-head">
-      <span><code>${esc(data.branch || "")}</code> &larr; <code>${esc(data.base || "")}</code></span>
-      <span class="chips">${trunc}</span>
-    </div>
-    ${statHtml}
-    ${codeHtml}`;
+    <details class="diff-details" open>
+      <summary class="diff-head">
+        <span><code>${esc(data.branch || "")}</code> &larr; <code>${esc(data.base || "")}</code>${lines.length ? ` · ${lines.length} lines` : ""}</span>
+        <span class="chips" style="display:inline-flex;align-items:center;gap:6px">${trunc}${refreshBtn}${copyBtn}</span>
+      </summary>
+      ${statHtml}
+      ${codeHtml}
+    </details>`;
+}
+function renderDoctorReport(report, fixedInfo = null) {
+  const errors = (report && report.errors) || [];
+  const warnings = (report && report.warnings) || [];
+  const dirToType = {
+    projects: "project", tasks: "task", documents: "document",
+    meetings: "meeting", repos: "repo", contributions: "contribution", actors: "actor",
+  };
+  const issueRow = (item, severity) => {
+    let otype = item.type || "";
+    let oid = item.id || "";
+    if ((!otype || !oid) && item.path) {
+      const m = String(item.path).match(/^context\/([^/]+)\/([^/]+)\.md$/);
+      if (m && dirToType[m[1]]) {
+        otype = otype || dirToType[m[1]];
+        oid = oid || (otype + "-" + m[2]);
+      }
+    }
+    const tone = severity === "error" ? "fail" : "doing";
+    const link = otype && oid
+      ? `<button type="button" class="linkish" data-open data-type="${esc(otype)}" data-id="${esc(oid)}">${esc(item.path || oid)}</button>`
+      : `<code>${esc(item.path || "(store)")}</code>`;
+    return `<div class="row" style="align-items:baseline">
+      <span>${link}<br><small>${esc(item.message || "")}</small></span>
+      ${chip(severity, tone)}
+    </div>`;
+  };
+  let fixBanner = "";
+  if (fixedInfo) {
+    const fixed = fixedInfo.fixed || [];
+    const verb = fixedInfo.dryRun ? "Would fix" : "Fixed";
+    const text = fixed.length
+      ? `${verb} ${fixed.length} file(s): ${fixed.slice(0, 4).map(f => f.path + " (" + (f.changes || []).join(", ") + ")").join("; ")}`
+      : "No safe fixes needed.";
+    fixBanner = `<p class="meta" style="margin:6px 0">${esc(text)}${fixedInfo.reindexed ? " Index rebuilt." : ""}</p>`;
+  }
+  const allRows = errors.map(e => issueRow(e, "error")).concat(warnings.map(w => issueRow(w, "warning")));
+  if (!allRows.length) {
+    return `${fixBanner}<div class="result-note ok" role="status">No problems found (${esc((report && report.checked) || 0)} checked).</div>`;
+  }
+  return `${fixBanner}<div class="meta" style="margin:6px 0">${errors.length} error(s) · ${warnings.length} warning(s) across ${esc((report && report.checked) || 0)} file(s)</div>
+    <div class="list" data-doctor-list>${allRows.join("")}</div>`;
 }
 async function openRun(id) {
   const panel = showReaderPanel("Factory run " + id);

@@ -15,6 +15,8 @@ function buildPayloadFrom(el, id, overrides = {}) {
     // 0 means "off" for tokens/cost and must reach the server; only an empty field is omitted.
     const mt = opt("max_tokens"); if (mt !== undefined) payload.max_tokens = mt;
     const mc = opt("max_cost"); if (mc !== undefined) payload.max_cost = mc;
+    const wm = opt("wait_minutes"); if (wm) payload.wait_minutes = wm;
+    const rr = opt("repair_rounds"); if (rr !== undefined) payload.repair_rounds = rr;
     const reachEl = detail.querySelector('[data-build-options] [name="reach"]');
     if (reachEl && reachEl.value) payload.reach = reachEl.value;
     if (chk("resume")) payload.resume = true;
@@ -42,6 +44,10 @@ document.getElementById("reader").addEventListener("close", () => {
   setReaderDirty(false);
   state.readerObj = null;
   state.readerMode = "read";
+  if (state.lastFocus && state.lastFocus.isConnected && typeof state.lastFocus.focus === "function") {
+    try { state.lastFocus.focus({ preventScroll: true }); } catch {}
+  }
+  state.lastFocus = null;
 });
 if (!("closedBy" in HTMLDialogElement.prototype)) {
   const outside = (e, dlg) => {
@@ -271,7 +277,8 @@ document.body.addEventListener("click", async (event) => {
   if (exportTasks) {
     try {
       exportTasks.disabled = true;
-      const rows = await api("/api/tasks/export");
+      const qs = state.taskProject ? "?project=" + encodeURIComponent(state.taskProject) : "";
+      const rows = await api("/api/tasks/export" + qs);
       const blob = new Blob([JSON.stringify(rows, null, 2)], {type: "application/json"});
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
@@ -286,6 +293,26 @@ document.body.addEventListener("click", async (event) => {
       toast(err.message);
     } finally {
       exportTasks.disabled = false;
+    }
+    return;
+  }
+  const diffRefresh = event.target.closest("[data-diff-refresh]");
+  if (diffRefresh) {
+    event.preventDefault();
+    event.stopPropagation();
+    const cid = diffRefresh.dataset.diffRefresh;
+    const panel = diffRefresh.closest("[data-diff-panel]");
+    if (!panel) return;
+    try {
+      diffRefresh.disabled = true;
+      const info = await api("/api/build/diff?contribution=" + encodeURIComponent(cid));
+      renderDiffPanel(panel, info, cid);
+      panel.dataset.loaded = "1";
+      toast("Diff refreshed");
+    } catch (err) {
+      toast(err.message);
+    } finally {
+      diffRefresh.disabled = false;
     }
     return;
   }
@@ -305,7 +332,7 @@ document.body.addEventListener("click", async (event) => {
       panel.hidden = false;
       panel.innerHTML = `<p class="meta" style="padding:8px 12px;margin:0">Loading diff…</p>`;
       const info = await api("/api/build/diff?contribution=" + encodeURIComponent(cid));
-      renderDiffPanel(panel, info);
+      renderDiffPanel(panel, info, cid);
       panel.dataset.loaded = "1";
       diffBtn.textContent = "Hide diff";
     } catch (err) {
@@ -386,7 +413,9 @@ document.body.addEventListener("click", async (event) => {
       sync.disabled = true;
       const scope = ((document.getElementById("sync-scope") || {}).value || "")
         .split(",").map(s => s.trim()).filter(Boolean);
+      const digest = Boolean(document.getElementById("sync-digest") && document.getElementById("sync-digest").checked);
       const body = {offline: sync.dataset.sync === "1"};
+      if (digest) body.digest = true;
       if (scope.length) { body.repos = scope; body.remember = true; }
       await api("/api/sync", {method: "POST", body: JSON.stringify(body)});
       toast(sync.dataset.sync === "1" ? "Re-indexed local cache" : "GitHub cache refreshed");
@@ -451,14 +480,19 @@ document.body.addEventListener("click", async (event) => {
   }
   const rejectImprove = event.target.closest("[data-improve-reject]");
   if (rejectImprove) {
-    if (!(await confirmDialog({
+    const reason = await promptDialog({
       title: "Reject improvement?",
-      message: "This dismisses the proposed improvement.",
+      message: "Dismiss this proposed improvement. Optional reason:",
+      placeholder: "Reason (optional)",
       confirmLabel: "Reject",
-      danger: true,
-    }))) return;
+      allowEmpty: true,
+    });
+    if (reason === null) return;
     try {
-      await api("/api/improve/reject", {method: "POST", body: JSON.stringify({name: rejectImprove.dataset.improveReject})});
+      await api("/api/improve/reject", {method: "POST", body: JSON.stringify({
+        name: rejectImprove.dataset.improveReject,
+        reason: reason.trim(),
+      })});
       toast("Rejected");
       await load();
     } catch (err) { toast(err.message); }
@@ -641,12 +675,17 @@ document.body.addEventListener("click", async (event) => {
         const commented = await api("/api/factory/comment", {method: "POST", body: JSON.stringify({contribution: id, confirm: true})});
         toast(commented && commented.skipped ? "Comment skipped: " + (commented.reason || "no upstream issue") : "Commented");
       } else if (act === "address") {
+        const detail = actionBtn.closest(".contrib-detail");
+        const noPush = Boolean(detail && detail.querySelector("[data-no-push]") && detail.querySelector("[data-no-push]").checked);
         if (!(await confirmDialog({
           title: "Address review comments?",
-          message: "Reads the PR review comments, fixes the code, commits, and pushes to the PR branch.",
+          message: noPush
+            ? "Reads the PR review comments, fixes the code, and commits locally (without pushing)."
+            : "Reads the PR review comments, fixes the code, commits, and pushes to the PR branch.",
           confirmLabel: "Address review",
         }))) return;
-        const result = await awaitTask("/api/review/address", {contribution: id, confirm: true}, "Address review", logFor(actionBtn));
+        const payload = noPush ? {contribution: id, no_push: true} : {contribution: id, confirm: true};
+        const result = await awaitTask("/api/review/address", payload, "Address review", logFor(actionBtn));
         const where = result && result.branch ? "Committed on " + result.branch : "Review addressed";
         state.results[id] = {
           ok: true,
@@ -806,14 +845,19 @@ document.body.addEventListener("click", async (event) => {
   const repairBtn = event.target.closest("[data-repair-ci]");
   if (repairBtn) {
     const cid = repairBtn.dataset.repairCi;
+    const detail = repairBtn.closest(".contrib-detail") || (slotFor(cid) && slotFor(cid).querySelector(".contrib-detail"));
+    const noPush = Boolean(detail && detail.querySelector("[data-no-push]") && detail.querySelector("[data-no-push]").checked);
     if (!(await confirmDialog({
       title: "Repair failing CI?",
-      message: "Fetch failing GitHub Actions logs, run a resumable repair build, and push fixes to the PR branch?",
+      message: noPush
+        ? "Fetch failing CI logs and run a resumable local repair build (without pushing)?"
+        : "Fetch failing GitHub Actions logs, run a resumable repair build, and push fixes to the PR branch?",
       confirmLabel: "Repair CI",
     }))) return;
     try {
       repairBtn.disabled = true;
-      await awaitTask("/api/repair", {contribution: cid, push: true, confirm: true}, "CI repair");
+      const payload = noPush ? {contribution: cid, no_push: true} : {contribution: cid, push: true, confirm: true};
+      await awaitTask("/api/repair", payload, "CI repair");
       toast("CI repair finished");
       await load();
     } catch (err) { toast(err.message); }
@@ -959,8 +1003,11 @@ document.body.addEventListener("click", async (event) => {
   if (reviewBtn) {
     try {
       reviewBtn.disabled = true;
-      const result = await awaitTask("/api/review",
-        {contribution: reviewBtn.dataset.review}, "Review", logFor(reviewBtn));
+      const detail = reviewBtn.closest(".contrib-detail");
+      const reqIndep = Boolean(detail && detail.querySelector("[data-review-independent]") && detail.querySelector("[data-review-independent]").checked);
+      const payload = {contribution: reviewBtn.dataset.review};
+      if (reqIndep) payload.require_independent = true;
+      const result = await awaitTask("/api/review", payload, "Review", logFor(reviewBtn));
       const crit = Array.isArray(result && result.criteria) ? result.criteria : [];
       const metCount = crit.filter(c => c && c.status === "met").length;
       const critSuffix = crit.length ? ` (${metCount}/${crit.length} criteria met)` : "";
@@ -1216,10 +1263,18 @@ document.body.addEventListener("click", async (event) => {
   const watchBuildBtn = event.target.closest("[data-watch-build]");
   if (watchBuildBtn) {
     if (state.watchBuildBusy) return;
+    const wantPublish = Boolean(document.getElementById("watch-publish")?.checked);
+    const wantMerge = Boolean(document.getElementById("watch-merge")?.checked);
+    const suffix = wantMerge
+      ? " Will also publish PRs and merge when a repo's ceiling is Deliver and gates pass."
+      : wantPublish
+        ? " Will also publish PRs for repos whose ceiling allows it."
+        : " Publish and merge stay separate actions.";
     if (!(await confirmDialog({
       title: "Build all watched specs?",
-      message: "Each build stays within its repo's autonomy ceiling and commits locally. Publish and merge stay separate actions.",
+      message: "Each build stays within its repo's autonomy ceiling and commits locally." + suffix,
       confirmLabel: "Watch and build",
+      danger: wantMerge,
     }))) return;
     const rawWorkers = (document.getElementById("watch-workers")?.value ?? "1").trim();
     const workers = Math.max(1, Math.min(8, Number(rawWorkers) || 1));
@@ -1227,9 +1282,12 @@ document.body.addEventListener("click", async (event) => {
       state.watchBuildBusy = true;
       state.globalActivity = "Running watched builds…";
       render();
+      const body = { build: true, workers, async: true };
+      if (wantPublish) { body.publish = true; body.confirm = true; }
+      if (wantMerge) { body.merge = true; body.confirm = true; }
       const result = await awaitTask(
         "/api/factory/watch",
-        { build: true, workers, async: true },
+        body,
         "Watched builds",
       );
       const ran = (result && result.ran) ? result.ran.length : 0;
@@ -1323,10 +1381,7 @@ document.body.addEventListener("click", async (event) => {
     const out = document.getElementById("doctor-result");
     try {
       const report = await api("/api/doctor");
-      const problems = (report.errors || []).concat(report.warnings || []);
-      if (out) out.textContent = problems.length
-        ? problems.slice(0, 6).map(e => e.message).join(" · ")
-        : "No problems found.";
+      if (out) out.innerHTML = renderDoctorReport(report);
     } catch (err) { if (out) out.textContent = err.message; toast(err.message); }
     return;
   }
@@ -1339,26 +1394,13 @@ document.body.addEventListener("click", async (event) => {
         body: JSON.stringify({dry_run: dryRun}),
       });
       const fixed = result.fixed || [];
-      const parts = [];
-      if (fixed.length) {
-        const verb = dryRun ? "Would fix " : "Fixed ";
-        parts.push(verb + fixed.length + " file(s): " +
-          fixed.slice(0, 4).map(f => f.path + " (" + (f.changes || []).join(", ") + ")").join("; "));
-      } else {
-        parts.push("No safe fixes needed.");
-      }
-      if (result.reindexed) parts.push("Index rebuilt.");
       const report = result.report || await api("/api/doctor");
-      const problems = (report.errors || []).concat(report.warnings || []);
-      parts.push(problems.length
-        ? problems.length + " remaining: " + problems.slice(0, 4).map(e => e.message).join(" · ")
-        : "No problems found.");
       toast(fixed.length
         ? (dryRun ? "Preview: " : "Fixed ") + fixed.length + " file(s)"
         : "No safe fixes needed");
       if (!dryRun && (fixed.length || result.reindexed)) await load();
       const out = document.getElementById("doctor-result");
-      if (out) out.textContent = parts.join(" ");
+      if (out) out.innerHTML = renderDoctorReport(report, { fixed, dryRun, reindexed: !!result.reindexed });
     } catch (err) {
       const out = document.getElementById("doctor-result");
       if (out) out.textContent = err.message;
@@ -1400,15 +1442,17 @@ document.body.addEventListener("click", async (event) => {
   if (monitor) {
     const interval = (document.getElementById("schedule-interval") || {}).value || "";
     if (!interval) { toast("Pick an interval first"); return; }
+    const merge = Boolean(document.getElementById("monitor-merge") && document.getElementById("monitor-merge").checked);
     const install = monitor.dataset.monitor === "install";
     if (install && !(await confirmDialog({
       title: "Install monitor task?",
-      message: "Install the " + interval + " monitor task? It syncs and builds + publishes watched specs on a schedule.",
+      message: "Install the " + interval + " monitor task? It syncs and builds + publishes watched specs on a schedule." + (merge ? " Merge is enabled for Deliver repos." : ""),
       confirmLabel: "Install",
+      danger: merge,
     }))) return;
     try {
       const result = await api("/api/schedule", {method: "POST", body: JSON.stringify({
-        interval, watch: true, install,
+        interval, watch: true, merge, install,
       })});
       if (install) { toast("Monitor task installed"); }
       else { state.scheduleText = result.text; render(); }
@@ -1443,12 +1487,14 @@ document.body.addEventListener("click", async (event) => {
   if (sched) {
     const picker = document.getElementById("schedule-project");
     const project = picker ? picker.value : "";
+    const watch = Boolean(document.getElementById("schedule-watch") && document.getElementById("schedule-watch").checked);
+    const merge = Boolean(document.getElementById("schedule-merge") && document.getElementById("schedule-merge").checked);
     try {
       if (sched.dataset.schedule === "install") {
-        await api("/api/schedule", {method: "POST", body: JSON.stringify({install: true, project})});
+        await api("/api/schedule", {method: "POST", body: JSON.stringify({install: true, project, watch, merge})});
         toast("Weekly task installed");
       } else {
-        const result = await api("/api/schedule", {method: "POST", body: JSON.stringify({project})});
+        const result = await api("/api/schedule", {method: "POST", body: JSON.stringify({project, watch, merge})});
         state.scheduleText = result.text;
         state.scheduleProject = project;
         render();
@@ -1490,12 +1536,37 @@ document.body.addEventListener("click", async (event) => {
     } catch (err) { toast(err.message); }
     return;
   }
-  if (wikiOpen) { await openWiki(wikiOpen.dataset.wikiOpen); return; }
+  const inboxKindBtn = event.target.closest("[data-inbox-kind]");
+  if (inboxKindBtn) {
+    state.inboxKind = inboxKindBtn.dataset.inboxKind || "";
+    render();
+    return;
+  }
+  if (event.target.closest("[data-wiki-search-clear]")) {
+    state.wikiSearchQ = "";
+    state.wikiSearchResults = null;
+    render();
+    return;
+  }
+  const wikiEditSrc = event.target.closest("[data-wiki-edit-source]");
+  if (wikiEditSrc) {
+    const stype = wikiEditSrc.dataset.type;
+    const sid = wikiEditSrc.dataset.id;
+    await openReader(stype, sid);
+    if (["project", "task", "document", "meeting"].includes(stype) && !isViewer()) {
+      state.readerMode = "edit";
+      renderReaderObject();
+    }
+    return;
+  }
+  if (wikiOpen) { state.wikiSearchQ = ""; state.wikiSearchResults = null; await openWiki(wikiOpen.dataset.wikiOpen); return; }
   if (event.target.closest("[data-wiki-picker]")) {
     state.wikiRepo = "";
     state.wiki = null;
     state.wikiPath = "";
     state.wikiPageData = null;
+    state.wikiSearchQ = "";
+    state.wikiSearchResults = null;
     syncWikiHash();
     render();
     return;
@@ -1571,20 +1642,37 @@ document.body.addEventListener("click", async (event) => {
   const open = event.target.closest("[data-open]");
   if (open && !event.target.closest("select")) openReader(open.dataset.type, open.dataset.id);
 });
+async function fetchTimeline() {
+  const qs = new URLSearchParams();
+  if (state.timelineKind) qs.set("kind", state.timelineKind);
+  if (state.timelineRepo) qs.set("repo", state.timelineRepo);
+  if (state.timelineSince) qs.set("since", state.timelineSince);
+  if (!qs.toString()) {
+    state.timelineItems = null;
+    render();
+    return;
+  }
+  try {
+    state.timelineItems = await api("/api/context/timeline?" + qs.toString());
+  } catch (err) {
+    toast(err.message);
+  }
+  render();
+}
 document.body.addEventListener("change", async (event) => {
   if (event.target.id === "timeline-kind") {
     state.timelineKind = event.target.value;
-    render();
+    await fetchTimeline();
     return;
   }
   if (event.target.id === "timeline-repo") {
     state.timelineRepo = event.target.value;
-    render();
+    await fetchTimeline();
     return;
   }
   if (event.target.id === "timeline-since") {
     state.timelineSince = event.target.value;
-    render();
+    await fetchTimeline();
     return;
   }
   const roleSel = event.target.closest("[data-account-role]");
@@ -1709,7 +1797,7 @@ document.body.addEventListener("submit", async (event) => {
     || form.id === "add-actor" || form.id === "use-actor" || form.id === "add-account" || form.id === "set-model" || form.id === "set-factory"
     || form.id === "add-model"
     || form.id === "new-factory" || form.id === "log-run" || form.id === "import-inbox" || form.dataset.promote
-    || form.id === "wiki-request"
+    || form.id === "wiki-request" || form.id === "wiki-search"
     || form.dataset.factory || form.dataset.triage;
   if (!handled) return;
   event.preventDefault();
@@ -1816,6 +1904,18 @@ document.body.addEventListener("submit", async (event) => {
       })});
       toast(result.version + " is production");
       await load();
+    } else if (form.id === "wiki-search") {
+      const q = String(data.q || "").trim();
+      state.wikiSearchQ = q;
+      if (!q) {
+        state.wikiSearchResults = null;
+      } else {
+        state.wikiSearchResults = await api(
+          "/api/search?q=" + encodeURIComponent(q) + "&repo=" + encodeURIComponent(state.wikiRepo || ""),
+        );
+      }
+      render();
+      return;
     } else if (form.id === "wiki-request") {
       const result = await api("/api/wiki/action", {method: "POST", body: JSON.stringify({
         action: "request", repo: form.dataset.repo, page: form.dataset.page,
@@ -1830,6 +1930,7 @@ document.body.addEventListener("submit", async (event) => {
       state.onboardResult = await api("/api/onboard", {method: "POST", body: JSON.stringify({
         title: data.title, kind: data.kind, url: data.url, path: data.path,
         method: data.method, integration: data.integration,
+        no_specify: data.no_specify === "1",
       })});
       toast("Onboarded " + state.onboardResult.project);
       form.reset();

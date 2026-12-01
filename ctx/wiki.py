@@ -330,8 +330,11 @@ def page(root: Path, repo_ref: str, path: str) -> dict:
     children: list[dict] = []
     title = group.title()
 
+    source_type = ""
+    source_id = ""
     if group == "overview" and not object_id:
         title = "Overview"
+        source_type, source_id = "repo", repo_id
         project = objects.find(root, "project", project_id) if project_id else None
         body = project[2] if project else ""
         markdown = (f"## What this repo is\n\n{body.strip() or 'No project description yet.'}\n\n"
@@ -356,6 +359,7 @@ def page(root: Path, repo_ref: str, path: str) -> dict:
         labels = _labels(m)
         updated = m.get("updated", "")
         author = m.get("actor", "")
+        source_type, source_id = "contribution", str(m.get("id") or p.stem)
     elif group == "decisions" and not object_id:
         title = "Decisions"
         markdown = "Architecture and product decisions, newest first."
@@ -373,6 +377,7 @@ def page(root: Path, repo_ref: str, path: str) -> dict:
         labels = _labels(m)
         updated = m.get("updated", "")
         author = m.get("actor", "")
+        source_type, source_id = "document", str(m.get("id") or p.stem)
     elif group == "glossary" and not object_id:
         title = "Glossary"
         markdown = "Shared vocabulary. Agents must not guess these terms."
@@ -388,6 +393,7 @@ def page(root: Path, repo_ref: str, path: str) -> dict:
         markdown = _without_title(b, title)
         labels = _labels(m)
         updated = m.get("updated", "")
+        source_type, source_id = "document", str(m.get("id") or p.stem)
     elif group == "tasks" and not object_id:
         title = "Tasks"
         markdown = "Open work for this repo's project."
@@ -402,6 +408,7 @@ def page(root: Path, repo_ref: str, path: str) -> dict:
         labels = _labels(m)
         updated = m.get("updated", "")
         author = m.get("actor", "")
+        source_type, source_id = "task", str(m.get("id") or p.stem)
     elif group == "history" and not object_id:
         title = "History"
         contributions = _contributions(root, repo_id)
@@ -438,6 +445,7 @@ def page(root: Path, repo_ref: str, path: str) -> dict:
         labels = _labels(m)
         updated = m.get("updated", "")
         author = m.get("actor", "")
+        source_type, source_id = "document", str(m.get("id") or p.stem)
     elif group == "requests" and not object_id:
         title = "Change requests"
         markdown = ("Ask for a change to the wiki, a spec, a decision, or the code. "
@@ -461,6 +469,7 @@ def page(root: Path, repo_ref: str, path: str) -> dict:
         labels = _labels(m)
         updated = m.get("updated", "")
         author = m.get("actor", "")
+        source_type, source_id = "document", str(m.get("id") or p.stem)
     else:
         raise WikiError(f"page not found: {path}")
 
@@ -475,6 +484,8 @@ def page(root: Path, repo_ref: str, path: str) -> dict:
             "labels": labels,
             "updated": updated,
             "author": author,
+            "source_type": source_type,
+            "source_id": source_id,
             "breadcrumb": _breadcrumb(tree, path),
             "children": children,
         },
