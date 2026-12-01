@@ -493,6 +493,55 @@ async function handleUiClick(event) {
     } catch (err) { toast(err.message); }
     return true;
   }
+  const disableBtn = event.target.closest("[data-account-disable]");
+  if (disableBtn) {
+    try {
+      const name = disableBtn.dataset.accountDisable;
+      const disabled = disableBtn.dataset.disabled === "1";
+      await api("/api/account/disable", {method: "POST", body: JSON.stringify({name, disabled})});
+      toast(`Account ${name} ${disabled ? "disabled" : "enabled"}`);
+      await load();
+    } catch (err) { toast(err.message); }
+    return true;
+  }
+  const delAcct = event.target.closest("[data-account-delete]");
+  if (delAcct) {
+    try {
+      const name = delAcct.dataset.accountDelete;
+      await api("/api/account/delete", {method: "POST", body: JSON.stringify({name})});
+      toast(`Account ${name} deleted`);
+      await load();
+    } catch (err) { toast(err.message); }
+    return true;
+  }
+  if (event.target.closest("[data-sessions-load]")) {
+    try {
+      const res = await api("/api/account/sessions");
+      state.sessions = res.sessions || [];
+      render();
+    } catch (err) { toast(err.message); }
+    return true;
+  }
+  const revokeOne = event.target.closest("[data-session-revoke]");
+  if (revokeOne) {
+    try {
+      await api("/api/account/sessions/revoke", {method: "POST", body: JSON.stringify({id: revokeOne.dataset.sessionRevoke})});
+      const res = await api("/api/account/sessions");
+      state.sessions = res.sessions || [];
+      toast("Session revoked");
+      render();
+    } catch (err) { toast(err.message); }
+    return true;
+  }
+  if (event.target.closest("[data-sessions-revoke-all]")) {
+    try {
+      const res = await api("/api/account/sessions/revoke", {method: "POST", body: JSON.stringify({all: true})});
+      state.sessions = [];
+      toast(`Revoked ${res.revoked || 0} session(s)`);
+      render();
+    } catch (err) { toast(err.message); }
+    return true;
+  }
   const nav = event.target.closest("[data-nav]");
   if (nav) {
     if (nav.dataset.settingsJump) state.settingsTab = nav.dataset.settingsJump;

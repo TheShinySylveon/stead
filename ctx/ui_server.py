@@ -10,6 +10,7 @@ import email.policy
 import errno
 import hashlib
 import hmac
+import importlib
 import json
 import os
 import secrets
@@ -21,11 +22,15 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
+from ctx import sessions as session_store
 from ctx.tasks import TaskRunner
 
 LOOPBACK = ("127.0.0.1", "localhost", "::1")
-SESSION_TTL = 24 * 60 * 60
-MAX_SESSIONS = 2048
+SESSION_TTL = session_store.SESSION_TTL
+MAX_SESSIONS = session_store.MAX_SESSIONS
+MAX_CONCURRENT_REQUESTS = 128
+SOCKET_TIMEOUT = 30.0
+_NON_HTML_CSP = "default-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
 
 _GATE_STYLE = """<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><title>Stead</title>
@@ -64,8 +69,7 @@ _GATE_STYLE = """<!DOCTYPE html>
 
 
 def _ui():
-    from ctx import ui
-    return ui
+    return importlib.import_module("ctx.ui")
 
 
 def _gate_page(people: bool) -> bytes:
@@ -86,10 +90,30 @@ def _gate_page(people: bool) -> bytes:
     return _GATE_STYLE.replace("__FIELDS__", fields).encode("utf-8")
 
 
+def _apply_html_csp(body: bytes) -> tuple[bytes, str]:
+    """Attach a per-response cryptographic nonce to inline <style>/<script> tags."""
+    nonce = secrets.token_urlsafe(16)
+    nonce_bytes = nonce.encode("ascii")
+    out = body.replace(b"<style>", b'<style nonce="' + nonce_bytes + b'">', 1)
+    out = out.replace(b"<script>", b'<script nonce="' + nonce_bytes + b'">', 1)
+    csp = (
+        f"default-src 'self'; "
+        f"script-src 'self' 'nonce-{nonce}'; "
+        f"style-src-elem 'self' 'nonce-{nonce}'; "
+        f"style-src-attr 'unsafe-inline'; "
+        f"img-src 'self' data:; "
+        f"frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+    )
+    return out, csp
+
+
 ADMIN_ONLY_PATHS = frozenset({
     "/api/account",
     "/api/account/reset",
     "/api/account/role",
+    "/api/account/delete",
+    "/api/account/disable",
+    "/api/account/sessions/revoke",
     "/api/settings",
     "/api/settings/ui",
     "/api/hook",
@@ -127,7 +151,7 @@ ADMIN_ONLY_PATHS = frozenset({
 def check_permission(role: str, method: str, path: str) -> str | None:
     """Return an error message if ``role`` may not perform ``method`` on ``path``."""
     r = (role or "admin").strip().lower()
-    if method != "POST" or path == "/api/session/end":
+    if method != "POST" or path in ("/api/session/end", "/api/account/password"):
         return None
     if r == "viewer":
         return "viewer accounts are read-only"
@@ -173,23 +197,86 @@ class RateLimiter:
             return True, 0.0
 
 
+def _parse_host(raw: str) -> tuple[str, str]:
+    """Return ``(hostname_lower, netloc_lower)`` for a Host header or URL."""
+    raw = (raw or "").strip()
+    if not raw:
+        return "", ""
+    try:
+        parsed = urlparse(raw if "://" in raw else f"//{raw}")
+    except ValueError:
+        return "", ""
+    host = (parsed.hostname or "").lower()
+    netloc = (parsed.netloc or "").lower()
+    return host, netloc
+
+
 class CockpitHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
     def log_message(self, fmt: str, *args) -> None:
         return
 
-    def _host_ok(self) -> bool:
-        if getattr(self.server, "deployment", "single") == "multi":
+    def _peer_ip(self) -> str:
+        return self.client_address[0] if self.client_address else "unknown"
+
+    def _from_trusted_proxy(self) -> bool:
+        trusted = getattr(self.server, "trusted_proxies", frozenset())
+        return bool(trusted and self._peer_ip() in trusted)
+
+    def _is_https(self) -> bool:
+        if getattr(self.server, "tls", False):
             return True
+        if self._from_trusted_proxy():
+            proto = (self.headers.get("X-Forwarded-Proto") or "").split(",")[0].strip().lower()
+            return proto == "https"
+        return False
+
+    def _host_ok(self, *, allow_loopback: bool = False) -> bool:
         raw_host = (self.headers.get("Host") or "").strip()
-        if not raw_host:
+        host, _netloc = _parse_host(raw_host)
+        if not host:
             return False
-        try:
-            host = urlparse(f"//{raw_host}").hostname or ""
-        except ValueError:
-            return False
+        if allow_loopback and host in LOOPBACK:
+            return True
+        if getattr(self.server, "deployment", "single") == "multi":
+            allowed = getattr(self.server, "allowed_hosts", frozenset())
+            if allowed:
+                return host in allowed
+            return True
         return host in LOOPBACK
+
+    def _origin_ok(self) -> bool:
+        """Verify ``Origin`` or ``Referer`` host matches request ``Host`` when present."""
+        raw_host = (self.headers.get("Host") or "").strip()
+        req_host, req_netloc = _parse_host(raw_host)
+        allowed = getattr(self.server, "allowed_hosts", frozenset())
+
+        origin = (self.headers.get("Origin") or "").strip()
+        if origin:
+            if origin.lower() == "null":
+                return False
+            o_host, o_netloc = _parse_host(origin)
+            if not o_host:
+                return False
+            if o_netloc == req_netloc or o_host == req_host:
+                return True
+            if allowed and o_host in allowed:
+                return True
+            return False
+
+        referer = (self.headers.get("Referer") or "").strip()
+        if referer:
+            r_host, r_netloc = _parse_host(referer)
+            if not r_host:
+                return False
+            if r_netloc == req_netloc or r_host == req_host:
+                return True
+            if allowed and r_host in allowed:
+                return True
+            return False
+
+        return True
 
     def _cookie(self, wanted: str) -> str:
         for part in (self.headers.get("Cookie") or "").split(";"):
@@ -206,14 +293,16 @@ class CockpitHandler(BaseHTTPRequestHandler):
             return 0
 
     def setup(self) -> None:
-        if getattr(self.server, "tls", False) and isinstance(self.connection, ssl.SSLSocket):
-            self.connection.settimeout(10.0)
-            self.connection.do_handshake()
-            self.connection.settimeout(None)
+        if getattr(self.server, "tls", False) and isinstance(self.request, ssl.SSLSocket):
+            self.request.settimeout(10.0)
+            self.request.do_handshake()
         super().setup()
+        timeout = getattr(self.server, "socket_timeout", SOCKET_TIMEOUT)
+        if timeout and self.connection is not None:
+            self.connection.settimeout(timeout)
 
     def _client_ip(self) -> str:
-        peer = (self.client_address[0] if self.client_address else "unknown")
+        peer = self._peer_ip()
         trusted = getattr(self.server, "trusted_proxies", frozenset())
         if trusted and peer in trusted:
             xff = (self.headers.get("X-Forwarded-For") or "").strip()
@@ -225,29 +314,87 @@ class CockpitHandler(BaseHTTPRequestHandler):
                 return parts[0]
         return peer
 
-    def _session_entry(self) -> tuple[str, str]:
-        """Return ``(actor, account_name)`` for the current session cookie, or ``("", "")``."""
+    def _session_info(self) -> dict | None:
+        """Resolve and cache the current authenticated session for this request."""
+        cached = getattr(self, "_cached_session", _UNSET)
+        if cached is not _UNSET:
+            return cached
+
+        info: dict | None = None
         token = self._cookie("stead_session")
-        if not token:
+        if token:
+            info = session_store.validate_session(
+                self.server.root, token, ttl=SESSION_TTL,
+            )
+            if info is None:
+                # Backward-compatible fallback for tests mutating server.sessions directly.
+                now = time.monotonic()
+                sessions_map = getattr(self.server, "sessions", None)
+                sessions_lock = getattr(self.server, "sessions_lock", None)
+                if sessions_map is not None and sessions_lock is not None:
+                    with sessions_lock:
+                        entry = sessions_map.get(token)
+                        if entry:
+                            if isinstance(entry, tuple):
+                                actor = str(entry[0])
+                                expires = float(entry[1])
+                                acct_name = str(entry[2]) if len(entry) >= 3 else ""
+                                csrf_tok = str(entry[3]) if len(entry) >= 4 else self.server.token
+                                if now > expires:
+                                    sessions_map.pop(token, None)
+                                else:
+                                    info = {
+                                        "account_name": acct_name,
+                                        "actor": actor,
+                                        "csrf_token": csrf_tok,
+                                    }
+                            else:
+                                info = {
+                                    "account_name": "",
+                                    "actor": str(entry),
+                                    "csrf_token": self.server.token,
+                                }
+
+        if (info is None
+                and getattr(self.server, "deployment", "single") == "multi"
+                and self._from_trusted_proxy()):
+            sso_hdr = getattr(self.server, "sso_header", "") or ""
+            if sso_hdr:
+                remote_user = (self.headers.get(sso_hdr) or "").strip()
+                if remote_user:
+                    from ctx.accounts import AccountError, find_active
+                    try:
+                        acct = find_active(self.server.root, remote_user)
+                    except AccountError:
+                        acct = None
+                    if acct and acct.get("actor"):
+                        derived_csrf = hmac.new(
+                            self.server.token.encode("utf-8"),
+                            f"sso:{acct['name']}".encode(),
+                            hashlib.sha256,
+                        ).hexdigest()[:32]
+                        info = {
+                            "account_name": acct["name"],
+                            "actor": acct["actor"],
+                            "csrf_token": derived_csrf,
+                            "sso": True,
+                        }
+
+        self._cached_session = info
+        return info
+
+    def _session_entry(self) -> tuple[str, str]:
+        """Return ``(actor, account_name)`` for the current session, or ``("", "")``."""
+        info = self._session_info()
+        if not info:
             return "", ""
-        now = time.monotonic()
-        with self.server.sessions_lock:
-            entry = self.server.sessions.get(token)
-            if not entry:
-                return "", ""
-            if isinstance(entry, tuple):
-                if len(entry) >= 3:
-                    actor, expires, acct_name = entry[0], entry[1], entry[2]
-                else:
-                    actor, expires, acct_name = entry[0], entry[1], ""
-                if now > expires:
-                    self.server.sessions.pop(token, None)
-                    return "", ""
-                return str(actor), str(acct_name)
-            return str(entry), ""
+        return str(info.get("actor") or ""), str(info.get("account_name") or "")
 
     def _session_actor(self) -> str:
         return self._session_entry()[0]
+
+    def _session_account(self) -> str:
+        return self._session_entry()[1]
 
     def _session_role(self) -> str:
         _actor, acct_name = self._session_entry()
@@ -258,6 +405,17 @@ class CockpitHandler(BaseHTTPRequestHandler):
             return role_for(self.server.root, acct_name)
         except AccountError:
             return "viewer"
+
+    def _expected_csrf(self) -> str:
+        info = self._session_info()
+        if info and info.get("csrf_token"):
+            return str(info["csrf_token"])
+        return self.server.token
+
+    def _csrf_ok(self) -> bool:
+        presented = self.headers.get("X-Ctx-Token", "")
+        expected = self._expected_csrf()
+        return bool(presented and expected and secrets.compare_digest(presented, expected))
 
     def _read_body(self, limit: int | None = None) -> bytes:
         ui = _ui()
@@ -287,27 +445,60 @@ class CockpitHandler(BaseHTTPRequestHandler):
             return False
         return secrets.compare_digest(presented, expected)
 
-    def _send(self, status: int, body: bytes, content_type: str) -> None:
+    def _should_keep_alive(self, *, force_close: bool = False) -> bool:
+        if force_close:
+            return False
+        conn_hdr = (self.headers.get("Connection") or "").lower()
+        if "close" in conn_hdr:
+            return False
+        if self.request_version >= "HTTP/1.1":
+            return True
+        return "keep-alive" in conn_hdr
+
+    def _send_security_headers(self, *, csp: str | None = None, is_sse: bool = False) -> None:
+        self.send_header("Cache-Control", "no-cache" if is_sse else "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Content-Security-Policy", csp or _NON_HTML_CSP)
+        self.send_header("Referrer-Policy", "no-referrer")
+        if self._is_https():
+            self.send_header("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+
+    def _send(
+        self,
+        status: int,
+        body: bytes,
+        content_type: str,
+        *,
+        csp: str | None = None,
+        extra_headers: list[tuple[str, str]] | None = None,
+        force_close: bool = False,
+    ) -> None:
+        keep_alive = self._should_keep_alive(force_close=force_close)
+        self.close_connection = not keep_alive
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
-        self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("X-Frame-Options", "DENY")
-        self.send_header(
-            "Content-Security-Policy",
-            "default-src 'self'; script-src 'self' 'unsafe-inline'; "
-            "style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
-            "frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
-        )
-        self.send_header("Referrer-Policy", "no-referrer")
-        self.send_header("Connection", "close")
+        self._send_security_headers(csp=csp)
+        for key, val in (extra_headers or ()):
+            self.send_header(key, val)
+        if keep_alive:
+            timeout = int(getattr(self.server, "socket_timeout", SOCKET_TIMEOUT) or SOCKET_TIMEOUT)
+            self.send_header("Connection", "keep-alive")
+            self.send_header("Keep-Alive", f"timeout={timeout}")
+        else:
+            self.send_header("Connection", "close")
         self.end_headers()
         if body:
             self.wfile.write(body)
 
-    def _reject(self, status: int, message: str) -> None:
-        self._send(status, _ui()._json({"error": message}), "application/json; charset=utf-8")
+    def _reject(self, status: int, message: str, *, force_close: bool = False) -> None:
+        self._send(
+            status,
+            _ui()._json({"error": message}),
+            "application/json; charset=utf-8",
+            force_close=force_close,
+        )
 
     def _query(self) -> dict[str, str]:
         parsed = urlparse(self.path)
@@ -329,10 +520,40 @@ class CockpitHandler(BaseHTTPRequestHandler):
 
     def _handle(self, method: str) -> None:
         ui = _ui()
-        if not self._host_ok():
-            self._reject(403, "cockpit only answers on loopback")
-            return
+        self._cached_session = _UNSET
         parsed = urlparse(self.path)
+
+        # Unauthenticated liveness probe for Docker HEALTHCHECK and load balancers.
+        if method == "GET" and parsed.path == "/healthz":
+            if not self._host_ok(allow_loopback=True):
+                self._reject(403, "host not allowed", force_close=True)
+                return
+            from ctx import __version__
+            self._send(
+                200,
+                ui._json({
+                    "ok": True,
+                    "version": __version__,
+                    "deployment": getattr(self.server, "deployment", "single"),
+                }),
+                "application/json; charset=utf-8",
+            )
+            return
+
+        if not self._host_ok():
+            msg = ("host not allowed" if getattr(self.server, "deployment", "single") == "multi"
+                   else "cockpit only answers on loopback")
+            self._reject(403, msg, force_close=True)
+            return
+
+        if method == "POST" and parsed.path == "/hook":
+            self._capture_hook()
+            return
+
+        if method == "POST" and not self._origin_ok():
+            self._reject(403, "cross-origin request blocked", force_close=True)
+            return
+
         limiter = getattr(self.server, "rate_limiter", None)
         client_ip = self._client_ip()
         if limiter is not None and method == "POST":
@@ -341,33 +562,33 @@ class CockpitHandler(BaseHTTPRequestHandler):
             if bucket:
                 allowed, retry_after = limiter.allow(client_ip, bucket)
                 if not allowed:
-                    self.send_response(429)
-                    body_429 = ui._json({"error": "rate limit exceeded; slow down and try again"})
-                    self.send_header("Content-Type", "application/json; charset=utf-8")
-                    self.send_header("Content-Length", str(len(body_429)))
-                    self.send_header("Retry-After", str(max(1, int(retry_after))))
-                    self.send_header("Connection", "close")
-                    self.end_headers()
-                    self.wfile.write(body_429)
+                    self._send(
+                        429,
+                        ui._json({"error": "rate limit exceeded; slow down and try again"}),
+                        "application/json; charset=utf-8",
+                        extra_headers=[("Retry-After", str(max(1, int(retry_after))))],
+                        force_close=True,
+                    )
                     return
-        if method == "POST" and parsed.path == "/hook":
-            self._capture_hook()
-            return
+
         if not self._access_ok():
             if method == "GET" and parsed.path == "/":
-                self._send(200, _gate_page(self._people() > 0), "text/html; charset=utf-8")
+                gate_body, gate_csp = _apply_html_csp(_gate_page(self._people() > 0))
+                self._send(200, gate_body, "text/html; charset=utf-8", csp=gate_csp)
                 return
             if method == "POST" and parsed.path == "/api/session":
                 self._open_session()
                 return
-            self._reject(401, "sign in required")
+            self._reject(401, "sign in required", force_close=(method == "POST"))
             return
+
         if (getattr(self.server, "deployment", "single") == "multi"
                 and self._session_actor()):
             perm_err = check_permission(self._session_role(), method, parsed.path)
             if perm_err:
-                self._reject(403, perm_err)
+                self._reject(403, perm_err, force_close=(method == "POST"))
                 return
+
         if method == "POST" and parsed.path == "/api/inbox/import":
             self._import_upload()
             return
@@ -377,16 +598,16 @@ class CockpitHandler(BaseHTTPRequestHandler):
         if method == "GET" and parsed.path == "/api/task/stream":
             self._stream_task()
             return
+
         from ctx.actors import bind, unbind
         bound = bind(self._session_actor())
         dep_token = ui._SERVER_DEPLOYMENT.set(getattr(self.server, "deployment", "single"))
         try:
-            token_ok = secrets.compare_digest(
-                self.headers.get("X-Ctx-Token", ""), self.server.token)
+            token_ok = self._csrf_ok()
             try:
                 payload = self._read_json() if method == "POST" else None
             except ui.UiError as exc:
-                self._reject(exc.status, str(exc))
+                self._reject(exc.status, str(exc), force_close=True)
                 return
             status, body, content_type = ui.dispatch(
                 self.server.root, method, parsed.path, self._query(), payload,
@@ -394,8 +615,9 @@ class CockpitHandler(BaseHTTPRequestHandler):
                 port=self.server.server_address[1],
                 session_actor=self._session_actor(),
                 session_role=self._session_role(),
+                session_account=self._session_account(),
                 tasks=getattr(self.server, "tasks", None),
-                tls_enabled=bool(getattr(self.server, "tls", False)))
+                tls_enabled=self._is_https())
             if status == 200 and method == "POST":
                 if parsed.path == "/api/settings" and payload and payload.get("rotate"):
                     try:
@@ -404,42 +626,75 @@ class CockpitHandler(BaseHTTPRequestHandler):
                             self.server.access_token = rotated
                     except (UnicodeDecodeError, json.JSONDecodeError, AttributeError):
                         pass  # token rotation response already succeeded; ignore parse noise
-                elif parsed.path in ("/api/account/reset", "/api/account/role") and payload and payload.get("name"):
+                elif parsed.path in ("/api/account/reset", "/api/account/role", "/api/account/delete") and payload and payload.get("name"):
                     self._revoke_account_sessions(str(payload.get("name") or ""))
+                elif parsed.path == "/api/account/disable" and payload and payload.get("name") and payload.get("disabled"):
+                    self._revoke_account_sessions(str(payload.get("name") or ""))
+                elif parsed.path == "/api/account/password":
+                    acct = self._session_account()
+                    if acct:
+                        self._revoke_account_sessions(acct, keep_token=self._cookie("stead_session"))
+                elif parsed.path == "/api/account/sessions/revoke" and payload:
+                    if payload.get("all"):
+                        self._clear_mem_sessions()
+                    elif payload.get("name"):
+                        self._clear_mem_sessions(account_name=str(payload.get("name") or ""))
+            csp = None
             if parsed.path == "/" and status == 200:
-                body = body.replace(b"__CTX_TOKEN__", self.server.token.encode("ascii"), 1)
-            self._send(status, body, content_type)
+                body = body.replace(b"__CTX_TOKEN__", self._expected_csrf().encode("ascii"), 1)
+                body, csp = _apply_html_csp(body)
+            self._send(status, body, content_type, csp=csp)
         finally:
             ui._SERVER_DEPLOYMENT.reset(dep_token)
             unbind(bound)
 
-    def _revoke_account_sessions(self, name: str) -> None:
-        from ctx.accounts import AccountError, public_list
-        wanted = name.strip().lower()
-        try:
-            actor = next((a["actor"] for a in public_list(self.server.root)
-                          if a.get("name") == wanted), "")
-        except AccountError:
-            actor = ""
-        if not actor:
+    def _clear_mem_sessions(self, *, account_name: str = "") -> None:
+        sessions_map = getattr(self.server, "sessions", None)
+        sessions_lock = getattr(self.server, "sessions_lock", None)
+        if sessions_map is None or sessions_lock is None:
             return
-        with self.server.sessions_lock:
-            stale = [tok for tok, entry in self.server.sessions.items()
-                     if (entry[0] if isinstance(entry, tuple) else entry) == actor]
+        wanted = account_name.strip().lower()
+        with sessions_lock:
+            if not wanted:
+                sessions_map.clear()
+                return
+            stale = [
+                tok for tok, entry in sessions_map.items()
+                if isinstance(entry, tuple) and len(entry) >= 3 and str(entry[2]).lower() == wanted
+            ]
             for tok in stale:
-                self.server.sessions.pop(tok, None)
+                sessions_map.pop(tok, None)
+
+    def _revoke_account_sessions(self, name: str, *, keep_token: str = "") -> None:
+        wanted = name.strip().lower()
+        if not wanted:
+            return
+        session_store.revoke_account_sessions(
+            self.server.root, wanted, keep_token=keep_token,
+        )
+        sessions_map = getattr(self.server, "sessions", None)
+        sessions_lock = getattr(self.server, "sessions_lock", None)
+        if sessions_map is not None and sessions_lock is not None:
+            with sessions_lock:
+                stale = [
+                    tok for tok, entry in sessions_map.items()
+                    if tok != keep_token
+                    and isinstance(entry, tuple) and len(entry) >= 3
+                    and str(entry[2]).lower() == wanted
+                ]
+                for tok in stale:
+                    sessions_map.pop(tok, None)
 
     def _import_upload(self) -> None:
         """Accept one .eml/.ics/.md/.txt file and put it in the inbox."""
         ui = _ui()
-        if not secrets.compare_digest(
-                self.headers.get("X-Ctx-Token", ""), self.server.token):
-            self._reject(403, "missing or invalid token")
+        if not self._csrf_ok():
+            self._reject(403, "missing or invalid token", force_close=True)
             return
         try:
             raw = self._read_body(ui.MAX_BODY)
         except ui.UiError as exc:
-            self._reject(exc.status, str(exc))
+            self._reject(exc.status, str(exc), force_close=True)
             return
         ctype = self.headers.get("Content-Type", "")
         if "multipart/form-data" not in ctype:
@@ -465,19 +720,22 @@ class CockpitHandler(BaseHTTPRequestHandler):
         """Forget this browser's session. Does nothing on this computer."""
         token = self._cookie("stead_session")
         if token:
-            with self.server.sessions_lock:
-                self.server.sessions.pop(token, None)
-        body = b'{"ok": true}'
-        self.send_response(200)
-        self.send_header("Content-Type", "application/json; charset=utf-8")
-        self.send_header("Content-Length", str(len(body)))
-        self.send_header("Set-Cookie",
-                         "stead_session=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0")
-        self.send_header("Set-Cookie",
-                         "stead_access=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0")
-        self.send_header("Connection", "close")
-        self.end_headers()
-        self.wfile.write(body)
+            session_store.revoke_session(self.server.root, token)
+            sessions_map = getattr(self.server, "sessions", None)
+            sessions_lock = getattr(self.server, "sessions_lock", None)
+            if sessions_map is not None and sessions_lock is not None:
+                with sessions_lock:
+                    sessions_map.pop(token, None)
+        secure_attr = "; Secure" if self._is_https() else ""
+        self._send(
+            200,
+            b'{"ok": true}',
+            "application/json; charset=utf-8",
+            extra_headers=[
+                ("Set-Cookie", f"stead_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0{secure_attr}"),
+                ("Set-Cookie", f"stead_access=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0{secure_attr}"),
+            ],
+        )
 
     def _capture_hook(self) -> None:
         """Accept signed GitHub/GitLab/Stead webhooks; write inbox note + event log."""
@@ -494,7 +752,7 @@ class CockpitHandler(BaseHTTPRequestHandler):
         try:
             raw = self._read_body(256 * 1024)
         except ui.UiError as exc:
-            self._reject(exc.status, str(exc))
+            self._reject(exc.status, str(exc), force_close=True)
             return
 
         # Support Stead static header, GitLab token header, or GitHub HMAC-SHA256 signature.
@@ -583,42 +841,36 @@ class CockpitHandler(BaseHTTPRequestHandler):
         try:
             raw = self._read_body(16 * 1024)
         except ui.UiError as exc:
-            self._reject(exc.status, str(exc))
+            self._reject(exc.status, str(exc), force_close=True)
             return
         ctype = self.headers.get("Content-Type", "")
         fields = self._session_fields(raw, ctype)
+        secure_attr = "; Secure" if self._is_https() else ""
         if self._people() > 0:
             from ctx.accounts import verify
             person = verify(self.server.root, fields.get("name") or "", fields.get("password") or "")
             if not person or not person.get("actor"):
                 self._reject(401, "name or password is wrong")
                 return
-            session = secrets.token_urlsafe(24)
-            now = time.monotonic()
-            with self.server.sessions_lock:
-                # Prune expired sessions and cap total sessions in memory.
-                expired = [k for k, v in self.server.sessions.items()
-                           if isinstance(v, tuple) and now > v[1]]
-                for k in expired:
-                    self.server.sessions.pop(k, None)
-                if len(self.server.sessions) >= MAX_SESSIONS:
-                    oldest = next(iter(self.server.sessions))
-                    self.server.sessions.pop(oldest, None)
-                self.server.sessions[session] = (
-                    person["actor"], now + SESSION_TTL, person["name"]
-                )
-            secure_attr = "; Secure" if getattr(self.server, "tls", False) else ""
-            cookie = f"stead_session={session}; HttpOnly; SameSite=Lax; Path=/{secure_attr}"
-            self._send_session(cookie, ctype)
+            created = session_store.create_session(
+                self.server.root, person["name"], person["actor"], ttl=SESSION_TTL,
+            )
+            cookie = (
+                f"stead_session={created['token']}; HttpOnly; SameSite=Strict; "
+                f"Path=/; Max-Age={SESSION_TTL}{secure_attr}"
+            )
+            self._send_session(cookie, ctype, csrf_token=created["csrf_token"])
             return
         expected = getattr(self.server, "access_token", "") or ""
         token = fields.get("token") or ""
         if not expected or not token or not secrets.compare_digest(token, expected):
             self._reject(401, "access token required")
             return
-        secure_attr = "; Secure" if getattr(self.server, "tls", False) else ""
-        cookie = f"stead_access={expected}; HttpOnly; SameSite=Lax; Path=/{secure_attr}"
-        self._send_session(cookie, ctype)
+        cookie = (
+            f"stead_access={expected}; HttpOnly; SameSite=Strict; "
+            f"Path=/; Max-Age={SESSION_TTL}{secure_attr}"
+        )
+        self._send_session(cookie, ctype, csrf_token=self.server.token)
 
     def _session_fields(self, raw: bytes, ctype: str) -> dict:
         if "application/json" in ctype:
@@ -630,23 +882,24 @@ class CockpitHandler(BaseHTTPRequestHandler):
         parsed = parse_qs(raw.decode("utf-8", errors="replace"))
         return {key: values[0] for key, values in parsed.items() if values}
 
-    def _send_session(self, cookie: str, ctype: str) -> None:
+    def _send_session(self, cookie: str, ctype: str, *, csrf_token: str = "") -> None:
         if "application/json" not in ctype:
-            self.send_response(303)
-            self.send_header("Location", "/")
-            self.send_header("Set-Cookie", cookie)
-            self.send_header("Content-Length", "0")
-            self.send_header("Connection", "close")
-            self.end_headers()
+            self._send(
+                303,
+                b"",
+                "text/plain; charset=utf-8",
+                extra_headers=[("Location", "/"), ("Set-Cookie", cookie)],
+            )
             return
-        body = b'{"ok": true}'
-        self.send_response(200)
-        self.send_header("Content-Type", "application/json; charset=utf-8")
-        self.send_header("Content-Length", str(len(body)))
-        self.send_header("Set-Cookie", cookie)
-        self.send_header("Connection", "close")
-        self.end_headers()
-        self.wfile.write(body)
+        payload: dict = {"ok": True}
+        if csrf_token:
+            payload["csrf_token"] = csrf_token
+        self._send(
+            200,
+            _ui()._json(payload),
+            "application/json; charset=utf-8",
+            extra_headers=[("Set-Cookie", cookie)],
+        )
 
     def _stream_task(self) -> None:
         task_id = self._query().get("id", "")
@@ -658,12 +911,13 @@ class CockpitHandler(BaseHTTPRequestHandler):
         if snap is None:
             self._reject(404, "task not found")
             return
+        self.close_connection = True
+        if self.connection is not None:
+            self.connection.settimeout(None)
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream; charset=utf-8")
-        self.send_header("Cache-Control", "no-cache")
         self.send_header("X-Accel-Buffering", "no")
-        self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("Referrer-Policy", "no-referrer")
+        self._send_security_headers(is_sse=True)
         self.send_header("Connection", "close")
         self.end_headers()
         raw_last = (self.headers.get("Last-Event-ID") or self._query().get("last_event_id") or "").strip()
@@ -700,13 +954,41 @@ class CockpitHandler(BaseHTTPRequestHandler):
         self._handle("POST")
 
 
+_UNSET = object()
+
+
 class CockpitServer(ThreadingHTTPServer):
-    def __init__(self, root: Path, address: tuple[str, int], token: str):
+    daemon_threads = True
+    request_queue_size = 64
+
+    def __init__(self, root: Path, address: tuple[str, int], token: str,
+                 *, max_concurrent: int = MAX_CONCURRENT_REQUESTS,
+                 socket_timeout: float = SOCKET_TIMEOUT):
         self.root = root
         self.token = token
         self.tls = False
+        self.deployment = "single"
+        self.access_token = ""
+        self.sessions: dict = {}
+        self.sessions_lock = threading.Lock()
+        self.rate_limiter = RateLimiter()
+        self.trusted_proxies: frozenset[str] = frozenset()
+        self.allowed_hosts: frozenset[str] = frozenset()
+        self.sso_header = ""
+        self.socket_timeout = float(socket_timeout)
+        self._conn_sem = threading.BoundedSemaphore(max(1, int(max_concurrent)))
         self.tasks = TaskRunner(root)
         super().__init__(address, CockpitHandler)
+
+    def process_request_thread(self, request, client_address) -> None:
+        acquired = self._conn_sem.acquire(blocking=True, timeout=5.0)
+        if not acquired:
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._conn_sem.release()
 
 
 def make_server(root: Path, host: str | None = None, port: int | None = None,
@@ -762,6 +1044,11 @@ def make_server(root: Path, host: str | None = None, port: int | None = None,
     httpd.rate_limiter = RateLimiter()
     raw_proxies = os.environ.get("STEAD_TRUSTED_PROXIES", "")
     httpd.trusted_proxies = frozenset(p.strip() for p in raw_proxies.split(",") if p.strip())
+    raw_hosts = os.environ.get("STEAD_ALLOWED_HOSTS", "")
+    httpd.allowed_hosts = frozenset(
+        _parse_host(h)[0] for h in raw_hosts.split(",") if _parse_host(h)[0]
+    )
+    httpd.sso_header = os.environ.get("STEAD_SSO_HEADER", "").strip()
     httpd.tasks = TaskRunner(root)
     return httpd
 

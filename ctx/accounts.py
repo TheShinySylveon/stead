@@ -57,11 +57,54 @@ def count(root: Path) -> int:
 
 def public_list(root: Path) -> list[dict]:
     """Names, actors, and roles only. Never salts or hashes."""
-    return [{
-        "name": item.get("name") or "",
-        "actor": item.get("actor") or "",
-        "role": (item.get("role") or DEFAULT_ROLE).strip().lower(),
-    } for item in load(root)]
+    out: list[dict] = []
+    for item in load(root):
+        entry: dict = {
+            "name": item.get("name") or "",
+            "actor": item.get("actor") or "",
+            "role": (item.get("role") or DEFAULT_ROLE).strip().lower(),
+        }
+        if item.get("disabled"):
+            entry["disabled"] = True
+        out.append(entry)
+    return out
+
+
+def _active_admin_count(accounts: list[dict]) -> int:
+    return sum(
+        1 for item in accounts
+        if not item.get("disabled")
+        and (item.get("role") or DEFAULT_ROLE).strip().lower() == "admin"
+    )
+
+
+def find_active(root: Path, name: str) -> dict | None:
+    """Return ``{name, actor, role}`` for an active (non-disabled) account, or None."""
+    wanted = (name or "").strip().lower()
+    if not wanted:
+        return None
+    for item in load(root):
+        if item.get("name") != wanted:
+            continue
+        if item.get("disabled"):
+            return None
+        return {
+            "name": wanted,
+            "actor": item.get("actor") or "",
+            "role": (item.get("role") or DEFAULT_ROLE).strip().lower(),
+        }
+    return None
+
+
+def is_disabled(root: Path, name: str) -> bool:
+    """Return True if ``name`` is disabled or no longer exists."""
+    wanted = (name or "").strip().lower()
+    if not wanted:
+        return True
+    for item in load(root):
+        if item.get("name") == wanted:
+            return bool(item.get("disabled"))
+    return True
 
 
 def add(root: Path, name: str, actor_id: str, password: str | None = None,
@@ -95,9 +138,74 @@ def set_role(root: Path, name: str, role: str) -> dict:
     found = next((item for item in accounts if item.get("name") == name), None)
     if found is None:
         raise AccountError(f"account not found: {name}")
+    current_role = (found.get("role") or DEFAULT_ROLE).strip().lower()
+    if current_role == "admin" and chosen_role != "admin" and not found.get("disabled"):
+        if _active_admin_count(accounts) <= 1:
+            raise AccountError("cannot demote the last active admin account")
     found["role"] = chosen_role
     _save(root, accounts)
     return {"name": name, "actor": found.get("actor") or "", "role": chosen_role}
+
+
+def set_disabled(root: Path, name: str, disabled: bool) -> dict:
+    """Disable or re-enable an existing shared-server account."""
+    name = _name(name)
+    accounts = load(root)
+    found = next((item for item in accounts if item.get("name") == name), None)
+    if found is None:
+        raise AccountError(f"account not found: {name}")
+    if disabled and not found.get("disabled"):
+        cur_role = (found.get("role") or DEFAULT_ROLE).strip().lower()
+        if cur_role == "admin" and _active_admin_count(accounts) <= 1:
+            raise AccountError("cannot disable the last active admin account")
+    if disabled:
+        found["disabled"] = True
+    else:
+        found.pop("disabled", None)
+    _save(root, accounts)
+    return {
+        "name": name,
+        "actor": found.get("actor") or "",
+        "role": (found.get("role") or DEFAULT_ROLE).strip().lower(),
+        "disabled": bool(disabled),
+    }
+
+
+def delete(root: Path, name: str) -> dict:
+    """Remove a shared-server account."""
+    name = _name(name)
+    accounts = load(root)
+    found = next((item for item in accounts if item.get("name") == name), None)
+    if found is None:
+        raise AccountError(f"account not found: {name}")
+    cur_role = (found.get("role") or DEFAULT_ROLE).strip().lower()
+    if (cur_role == "admin" and not found.get("disabled")
+            and len(accounts) > 1 and _active_admin_count(accounts) <= 1):
+        raise AccountError("cannot delete the last active admin account while other accounts exist")
+    remaining = [item for item in accounts if item.get("name") != name]
+    _save(root, remaining)
+    return {"name": name, "actor": found.get("actor") or "", "deleted": True}
+
+
+def change_password(root: Path, name: str, current_password: str, new_password: str) -> dict:
+    """Self-service password change: verifies ``current_password`` before replacing."""
+    name = _name(name)
+    if not current_password or not new_password:
+        raise AccountError("current password and new password are required")
+    if len(new_password) < 12:
+        raise AccountError("new password must be at least 12 characters")
+    verified = verify(root, name, current_password)
+    if verified is None:
+        raise AccountError("current password is incorrect")
+    accounts = load(root)
+    found = next((item for item in accounts if item.get("name") == name), None)
+    if found is None:
+        raise AccountError(f"account not found: {name}")
+    salt, digest = _hash(new_password)
+    found["salt"] = salt
+    found["hash"] = digest
+    _save(root, accounts)
+    return {"name": name, "actor": found.get("actor") or "", "changed": True}
 
 
 def role_for(root: Path, name: str) -> str:
@@ -137,6 +245,9 @@ def verify(root: Path, name: str, password: str) -> dict | None:
     for item in load(root):
         if item.get("name") != wanted:
             continue
+        if item.get("disabled"):
+            _hash(password, _DUMMY_SALT)
+            return None
         salt = item.get("salt") or ""
         expected = item.get("hash") or ""
         if not salt or not expected:

@@ -1392,6 +1392,7 @@ def dispatch(root: Path, method: str, path: str, query: dict,
              payload: dict | None, *, token_ok: bool, port: int | None = None,
              session_actor: str = "",
              session_role: str = "admin",
+             session_account: str = "",
              tasks: TaskRunner | None = None,
              tls_enabled: bool = False) -> tuple[int, bytes, str]:
     """Handle one cockpit request. Returns (status, body, content-type)."""
@@ -1399,7 +1400,8 @@ def dispatch(root: Path, method: str, path: str, query: dict,
     return dispatch_request(
         root, method, path, query, payload,
         token_ok=token_ok, port=port, session_actor=session_actor,
-        session_role=session_role, tasks=tasks, tls_enabled=tls_enabled,
+        session_role=session_role, session_account=session_account,
+        tasks=tasks, tls_enabled=tls_enabled,
     )
 
 

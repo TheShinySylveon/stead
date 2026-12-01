@@ -18,7 +18,7 @@ from ctx import objects
 PKG_DIR = Path(__file__).resolve().parent
 FIRST_FACTORY = "weekly-contribution-digest"
 LEGACY_FACTORY = "weekly-project-status"
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 _WAL_LOCK = threading.Lock()
 _WAL_READY: set[str] = set()
@@ -88,12 +88,20 @@ def ensure_migrations(conn: sqlite3.Connection) -> int:
         "error TEXT NOT NULL DEFAULT '', metrics TEXT NOT NULL DEFAULT '{}', "
         "result TEXT)"
     )
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS sessions ("
+        "token_hash TEXT PRIMARY KEY, account_name TEXT NOT NULL, "
+        "actor TEXT NOT NULL, csrf_token TEXT NOT NULL, "
+        "created REAL NOT NULL, last_seen REAL NOT NULL, expires REAL NOT NULL)"
+    )
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_sessions_account ON sessions(account_name)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions(expires)")
     try:
         cols = {r["name"] for r in conn.execute("PRAGMA table_info(runs)").fetchall()}
         if cols and "note" not in cols:
             conn.execute("ALTER TABLE runs ADD COLUMN note TEXT")
     except sqlite3.OperationalError:
-        pass
+        pass  # runs table may not exist yet during partial migration
     conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
     return SCHEMA_VERSION
 

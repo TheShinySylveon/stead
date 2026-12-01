@@ -69,47 +69,51 @@ class SharedServerHttpIntegrationTests(unittest.TestCase):
                 self.assertEqual(code, 401)
 
                 # 2. Viewer login -> read ok, write -> 403
-                code, hdrs, _d = _http_req(
+                code, hdrs, d = _http_req(
                     f"{base}/api/session", method="POST",
                     body={"name": "carol", "password": viewer_pw},
                 )
                 self.assertEqual(code, 200)
                 viewer_cookie = _extract_cookie(hdrs)
+                viewer_csrf = d.get("csrf_token", "")
                 self.assertTrue(viewer_cookie.startswith("stead_session="))
+                self.assertTrue(viewer_csrf)
                 code, _h, _d = _http_req(f"{base}/api/snapshot", headers={"Cookie": viewer_cookie})
                 self.assertEqual(code, 200)
                 code, _h, _d = _http_req(
                     f"{base}/api/task", method="POST",
                     body={"title": "Nope", "project": ""},
-                    headers={"Cookie": viewer_cookie, "X-Ctx-Token": "csrf-tok"},
+                    headers={"Cookie": viewer_cookie, "X-Ctx-Token": viewer_csrf},
                 )
                 self.assertEqual(code, 403)
 
                 # 3. Editor login -> admin-only route -> 403
-                code, hdrs, _d = _http_req(
+                code, hdrs, d = _http_req(
                     f"{base}/api/session", method="POST",
                     body={"name": "bob", "password": editor_pw},
                 )
                 self.assertEqual(code, 200)
                 editor_cookie = _extract_cookie(hdrs)
+                editor_csrf = d.get("csrf_token", "")
                 code, _h, _d = _http_req(
                     f"{base}/api/model/add", method="POST",
                     body={"profile": "p1", "provider": "openai", "name": "gpt-4o"},
-                    headers={"Cookie": editor_cookie, "X-Ctx-Token": "csrf-tok"},
+                    headers={"Cookie": editor_cookie, "X-Ctx-Token": editor_csrf},
                 )
                 self.assertEqual(code, 403)
 
                 # 4. Admin downgrades bob -> viewer, revoking bob's active session immediately
-                code, hdrs, _d = _http_req(
+                code, hdrs, d = _http_req(
                     f"{base}/api/session", method="POST",
                     body={"name": "alice", "password": admin_pw},
                 )
                 self.assertEqual(code, 200)
                 admin_cookie = _extract_cookie(hdrs)
+                admin_csrf = d.get("csrf_token", "")
                 code, _h, _d = _http_req(
                     f"{base}/api/account/role", method="POST",
                     body={"name": "bob", "role": "viewer"},
-                    headers={"Cookie": admin_cookie, "X-Ctx-Token": "csrf-tok"},
+                    headers={"Cookie": admin_cookie, "X-Ctx-Token": admin_csrf},
                 )
                 self.assertEqual(code, 200)
                 code, _h, _d = _http_req(f"{base}/api/snapshot", headers={"Cookie": editor_cookie})
