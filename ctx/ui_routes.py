@@ -33,6 +33,7 @@ class RequestContext:
     tasks: TaskRunner
     tls_enabled: bool
     session_account: str = ""
+    allowed_repos: set[str] | None = None
 
 
 def _json_resp(ui, data, status: int = 200) -> tuple[int, bytes, str]:
@@ -65,12 +66,16 @@ def _get_snapshot(ctx: RequestContext) -> tuple[int, bytes, str]:
     return _json_resp(ui, ui.snapshot(
         ctx.root, port=ctx.port, session_actor=ctx.session_actor,
         session_role=ctx.session_role, tls_enabled=ctx.tls_enabled,
+        allowed_repos=ctx.allowed_repos,
     ))
 
 
 def _get_wiki(ctx: RequestContext) -> tuple[int, bytes, str]:
     ui = _ui()
-    return _json_resp(ui, ui.wiki_view(ctx.root, ctx.query.get("repo", ""), ctx.query.get("page", "")))
+    return _json_resp(ui, ui.wiki_view(
+        ctx.root, ctx.query.get("repo", ""), ctx.query.get("page", ""),
+        allowed_repos=ctx.allowed_repos,
+    ))
 
 
 def _get_run(ctx: RequestContext) -> tuple[int, bytes, str]:
@@ -80,7 +85,10 @@ def _get_run(ctx: RequestContext) -> tuple[int, bytes, str]:
 
 def _get_object(ctx: RequestContext) -> tuple[int, bytes, str]:
     ui = _ui()
-    return _json_resp(ui, ui.object_detail(ctx.root, ctx.query.get("type", ""), ctx.query.get("id", "")))
+    return _json_resp(ui, ui.object_detail(
+        ctx.root, ctx.query.get("type", ""), ctx.query.get("id", ""),
+        allowed_repos=ctx.allowed_repos,
+    ))
 
 
 def _get_inbox(ctx: RequestContext) -> tuple[int, bytes, str]:
@@ -118,7 +126,10 @@ def _get_doctor(ctx: RequestContext) -> tuple[int, bytes, str]:
 
 def _get_search(ctx: RequestContext) -> tuple[int, bytes, str]:
     ui = _ui()
-    return _json_resp(ui, ui.search_objects(ctx.root, ctx.query.get("q", ""), ctx.query.get("repo", "")))
+    return _json_resp(ui, ui.search_objects(
+        ctx.root, ctx.query.get("q", ""), ctx.query.get("repo", ""),
+        allowed_repos=ctx.allowed_repos,
+    ))
 
 
 def _get_context_bundle(ctx: RequestContext) -> tuple[int, bytes, str]:
@@ -152,6 +163,8 @@ def _get_context_timeline(ctx: RequestContext) -> tuple[int, bytes, str]:
         kind=ctx.query.get("kind", ""),
         limit=lim,
     )
+    if ctx.allowed_repos is not None:
+        entries = [e for e in entries if str(e.get("repo") or "") in ctx.allowed_repos]
     return _json_resp(_ui(), entries)
 
 
@@ -190,6 +203,24 @@ def _get_account_sessions(ctx: RequestContext) -> tuple[int, bytes, str]:
     return _json_resp(_ui(), {"ok": True, "sessions": rows})
 
 
+def _get_audit(ctx: RequestContext) -> tuple[int, bytes, str]:
+    ui = _ui()
+    if ctx.session_role != "admin":
+        raise ui.UiError("admin role required for this action", 403)
+    from ctx.audit import read_audit
+    try:
+        lim = int(ctx.query.get("limit", "100"))
+    except ValueError:
+        lim = 100
+    rows = read_audit(
+        ctx.root,
+        limit=lim,
+        account=ctx.query.get("account", ""),
+        path_prefix=ctx.query.get("path", ""),
+    )
+    return _json_resp(ui, {"ok": True, "entries": rows})
+
+
 GET_ROUTES: dict[str, Callable[[RequestContext], tuple[int, bytes, str]]] = {
     "/": _get_index,
     "/favicon.ico": _get_favicon,
@@ -212,6 +243,7 @@ GET_ROUTES: dict[str, Callable[[RequestContext], tuple[int, bytes, str]]] = {
     "/api/build/lock": _get_build_lock,
     "/api/build/diff": _get_build_diff,
     "/api/account/sessions": _get_account_sessions,
+    "/api/audit": _get_audit,
 }
 
 
@@ -239,9 +271,14 @@ def _post_contribution_add(ctx: RequestContext) -> dict:
 
 def _post_contribution_body(ctx: RequestContext) -> dict:
     ui = _ui()
-    if "body" not in ctx.payload:
+    p = ctx.payload
+    if "body" not in p:
         raise ui.UiError("body is required")
-    return ui.save_public_body(ctx.root, ctx.payload.get("id") or "", ctx.payload.get("body"))
+    return ui.save_public_body(
+        ctx.root, p.get("id") or "", p.get("body"),
+        expected_updated=str(p.get("expected_updated") or ""),
+        expected_sha=str(p.get("expected_sha") or ""),
+    )
 
 
 def _post_repo(ctx: RequestContext) -> dict:
@@ -250,7 +287,11 @@ def _post_repo(ctx: RequestContext) -> dict:
 
 def _post_title(ctx: RequestContext) -> dict:
     p = ctx.payload
-    return _ui().set_title(ctx.root, p.get("type") or "", p.get("id") or "", p.get("title") or "")
+    return _ui().set_title(
+        ctx.root, p.get("type") or "", p.get("id") or "", p.get("title") or "",
+        expected_updated=str(p.get("expected_updated") or ""),
+        expected_sha=str(p.get("expected_sha") or ""),
+    )
 
 
 def _post_capture(ctx: RequestContext) -> dict:
@@ -264,21 +305,33 @@ def _post_object(ctx: RequestContext) -> dict:
 
 def _post_object_body(ctx: RequestContext) -> dict:
     ui = _ui()
-    if "body" not in ctx.payload:
+    p = ctx.payload
+    if "body" not in p:
         raise ui.UiError("body is required")
     return ui.save_body(
-        ctx.root, ctx.payload.get("type") or "", ctx.payload.get("id") or "", ctx.payload.get("body"))
+        ctx.root, p.get("type") or "", p.get("id") or "", p.get("body"),
+        expected_updated=str(p.get("expected_updated") or ""),
+        expected_sha=str(p.get("expected_sha") or ""),
+    )
 
 
 def _post_object_delete(ctx: RequestContext) -> dict:
+    ui = _ui()
     p = ctx.payload
-    return _ui().delete_object(
-        ctx.root, p.get("type") or "", p.get("id") or "", bool(p.get("force")), tasks=ctx.tasks)
+    force = bool(p.get("force"))
+    if force and ctx.session_role != "admin":
+        raise ui.UiError("admin role required for force delete", 403)
+    return ui.delete_object(
+        ctx.root, p.get("type") or "", p.get("id") or "", force, tasks=ctx.tasks)
 
 
 def _post_project_status(ctx: RequestContext) -> dict:
     p = ctx.payload
-    return _ui().set_project_status(ctx.root, p.get("id") or "", p.get("status") or "")
+    return _ui().set_project_status(
+        ctx.root, p.get("id") or "", p.get("status") or "",
+        expected_updated=str(p.get("expected_updated") or ""),
+        expected_sha=str(p.get("expected_sha") or ""),
+    )
 
 
 def _post_inbox_triage(ctx: RequestContext) -> dict:
@@ -1081,6 +1134,17 @@ def _post_account_sessions_revoke(ctx: RequestContext) -> dict:
     raise ui.UiError("specify id, name, or all=true to revoke sessions")
 
 
+def _post_account_repos(ctx: RequestContext) -> dict:
+    ui = _ui()
+    from ctx.accounts import AccountError, set_allowed_repos
+    p = ctx.payload
+    try:
+        res = set_allowed_repos(ctx.root, str(p.get("name") or ""), p.get("repos"))
+    except AccountError as exc:
+        raise ui.UiError(str(exc)) from exc
+    return {"ok": True, **res}
+
+
 def _post_init(ctx: RequestContext) -> dict:
     return _ui().rebuild_index(ctx.root, reset=bool(ctx.payload.get("reset")))
 
@@ -1228,6 +1292,7 @@ POST_ROUTES: dict[str, Callable[[RequestContext], dict]] = {
     "/api/account/disable": _post_account_disable,
     "/api/account/password": _post_account_password,
     "/api/account/sessions/revoke": _post_account_sessions_revoke,
+    "/api/account/repos": _post_account_repos,
     "/api/init": _post_init,
     "/api/doctor/fix": _post_doctor_fix,
     "/api/gc": _post_gc,
@@ -1249,6 +1314,7 @@ def dispatch_request(
     session_actor: str = "",
     session_role: str = "admin",
     session_account: str = "",
+    allowed_repos: set[str] | None = None,
     tasks: TaskRunner | None = None,
     tls_enabled: bool = False,
 ) -> tuple[int, bytes, str]:
@@ -1262,6 +1328,7 @@ def dispatch_request(
         session_actor=session_actor,
         session_role=session_role,
         session_account=session_account,
+        allowed_repos=allowed_repos,
         tasks=tasks or ui._RUNNER,
         tls_enabled=tls_enabled,
     )

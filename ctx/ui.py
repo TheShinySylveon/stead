@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import contextlib
 import contextvars
+import hashlib
 import io
 import json
 import os
@@ -284,7 +285,31 @@ def create_object(root: Path, payload: dict) -> dict:
     return {"ok": True, "id": object_id, "type": otype, "path": _rel(root, path)}
 
 
-def save_body(root: Path, otype: str, ref: str, body: str) -> dict:
+def _content_sha(path: Path) -> str:
+    try:
+        return hashlib.sha256(path.read_bytes()).hexdigest()[:16]
+    except OSError:
+        return ""
+
+
+def _check_concurrency(
+    path: Path,
+    meta: dict,
+    *,
+    expected_updated: str = "",
+    expected_sha: str = "",
+) -> None:
+    """Enforce optimistic concurrency when ``expected_updated`` or ``expected_sha`` is provided."""
+    exp_upd = (expected_updated or "").strip()
+    if exp_upd and str(meta.get("updated") or "").strip() != exp_upd:
+        raise UiError("object was modified by another edit; reload and retry", 409)
+    exp_sha = (expected_sha or "").strip()
+    if exp_sha and _content_sha(path) != exp_sha:
+        raise UiError("object was modified by another edit; reload and retry", 409)
+
+
+def save_body(root: Path, otype: str, ref: str, body: str, *,
+              expected_updated: str = "", expected_sha: str = "") -> dict:
     """Replace the body of a private note. Contribution files stay read-only."""
     if otype not in EDITABLE:
         raise UiError("only projects, tasks, documents, and meetings can be edited here")
@@ -298,6 +323,7 @@ def save_body(root: Path, otype: str, ref: str, body: str) -> dict:
     if found is None:
         raise UiError(f"{otype} not found: {ref}", 404)
     path, meta, _old = found
+    _check_concurrency(path, meta, expected_updated=expected_updated, expected_sha=expected_sha)
     meta["updated"] = date.today().isoformat()
     from ctx.actors import stamp
     stamp(root, meta)
@@ -311,10 +337,14 @@ def save_body(root: Path, otype: str, ref: str, body: str) -> dict:
             conn.commit()
         finally:
             conn.close()
-    return {"ok": True, "id": meta.get("id"), "type": otype}
+    return {
+        "ok": True, "id": meta.get("id"), "type": otype,
+        "updated": meta["updated"], "content_sha": _content_sha(path),
+    }
 
 
-def set_title(root: Path, otype: str, ref: str, title: str) -> dict:
+def set_title(root: Path, otype: str, ref: str, title: str, *,
+              expected_updated: str = "", expected_sha: str = "") -> dict:
     """Rename a private object. The id stays put."""
     if otype not in EDITABLE:
         raise UiError("only projects, tasks, documents, and meetings can be renamed here")
@@ -325,6 +355,7 @@ def set_title(root: Path, otype: str, ref: str, title: str) -> dict:
     if found is None:
         raise UiError(f"{otype} not found: {ref}", 404)
     path, meta, body = found
+    _check_concurrency(path, meta, expected_updated=expected_updated, expected_sha=expected_sha)
     meta["title"] = title
     meta["updated"] = date.today().isoformat()
     from ctx.actors import stamp
@@ -338,7 +369,10 @@ def set_title(root: Path, otype: str, ref: str, title: str) -> dict:
             conn.commit()
         finally:
             conn.close()
-    return {"ok": True, "id": meta.get("id"), "title": title}
+    return {
+        "ok": True, "id": meta.get("id"), "title": title,
+        "updated": meta["updated"], "content_sha": _content_sha(path),
+    }
 
 
 def _spec_body(title: str, description: str, criteria: str) -> str:
@@ -431,7 +465,8 @@ def create_contribution(root: Path, payload: dict) -> dict:
     return {"ok": True, "id": ref, "type": "contribution"}
 
 
-def save_public_body(root: Path, ref: str, body: str) -> dict:
+def save_public_body(root: Path, ref: str, body: str, *,
+                     expected_updated: str = "", expected_sha: str = "") -> dict:
     """Edit a contribution body. It is public GitHub-cache data, not a private note."""
     if shared_server(root):
         raise UiError(
@@ -447,11 +482,12 @@ def save_public_body(root: Path, ref: str, body: str) -> dict:
     if found is None:
         raise UiError(f"contribution not found: {ref}", 404)
     path, meta, _old = found
+    _check_concurrency(path, meta, expected_updated=expected_updated, expected_sha=expected_sha)
     meta["updated"] = date.today().isoformat()
     from ctx.actors import stamp
     stamp(root, meta)
     text = body if body.endswith("\n") or body == "" else body + "\n"
-    path.write_text(frontmatter.dumps(meta, text), encoding="utf-8")
+    objects.write_object(root, "contribution", path, meta, text)
     if db.db_path(root).exists():
         conn = db.connect(root)
         try:
@@ -459,7 +495,10 @@ def save_public_body(root: Path, ref: str, body: str) -> dict:
             conn.commit()
         finally:
             conn.close()
-    return {"ok": True, "id": meta.get("id")}
+    return {
+        "ok": True, "id": meta.get("id"),
+        "updated": meta["updated"], "content_sha": _content_sha(path),
+    }
 
 
 def set_repo(root: Path, repo_id: str, payload: dict) -> dict:
@@ -477,6 +516,11 @@ def set_repo(root: Path, repo_id: str, payload: dict) -> dict:
                 + ", ".join(sorted(touched))
                 + ". Edit them on the machine that runs builds.")
     path, meta, body = found
+    _check_concurrency(
+        path, meta,
+        expected_updated=str(payload.get("expected_updated") or ""),
+        expected_sha=str(payload.get("expected_sha") or ""),
+    )
     changed = False
     if payload.get("status"):
         if payload["status"] not in commands.REPO_STATUSES:
@@ -616,19 +660,24 @@ def set_repo(root: Path, repo_id: str, payload: dict) -> dict:
     return res
 
 
-def set_project_status(root: Path, project_id: str, status: str) -> dict:
+def set_project_status(root: Path, project_id: str, status: str, *,
+                       expected_updated: str = "", expected_sha: str = "") -> dict:
     if status not in PROJECT_STATUSES:
         raise UiError(f"invalid status {status!r}")
     found = objects.find(root, "project", project_id or "")
     if found is None:
         raise UiError(f"project not found: {project_id}", 404)
     path, meta, body = found
+    _check_concurrency(path, meta, expected_updated=expected_updated, expected_sha=expected_sha)
     meta["status"] = status
     meta["updated"] = date.today().isoformat()
     from ctx.actors import stamp
     stamp(root, meta)
     objects.write_object(root, "project", path, meta, body)
-    return {"ok": True, "id": meta["id"], "status": status}
+    return {
+        "ok": True, "id": meta["id"], "status": status,
+        "updated": meta["updated"], "content_sha": _content_sha(path),
+    }
 
 
 def _inbox_file(root: Path, name: str) -> Path:
@@ -1393,6 +1442,7 @@ def dispatch(root: Path, method: str, path: str, query: dict,
              session_actor: str = "",
              session_role: str = "admin",
              session_account: str = "",
+             allowed_repos: set[str] | None = None,
              tasks: TaskRunner | None = None,
              tls_enabled: bool = False) -> tuple[int, bytes, str]:
     """Handle one cockpit request. Returns (status, body, content-type)."""
@@ -1401,7 +1451,7 @@ def dispatch(root: Path, method: str, path: str, query: dict,
         root, method, path, query, payload,
         token_ok=token_ok, port=port, session_actor=session_actor,
         session_role=session_role, session_account=session_account,
-        tasks=tasks, tls_enabled=tls_enabled,
+        allowed_repos=allowed_repos, tasks=tasks, tls_enabled=tls_enabled,
     )
 
 

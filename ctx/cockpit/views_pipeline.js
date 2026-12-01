@@ -429,7 +429,7 @@ function contributionDetail(data, title, id) {
         ${contribFields}
         <details style="margin-top:10px">
           <summary class="meta">Edit spec</summary>
-          <form id="save-spec" data-id="${esc(data.id || id)}" style="margin-top:8px">
+          <form id="save-spec" data-id="${esc(data.id || id)}" data-expected-updated="${esc(data.updated || "")}" data-expected-sha="${esc(data.content_sha || "")}" style="margin-top:8px">
             <textarea name="body" aria-label="Public spec body">${esc(data.body || "")}</textarea>
             <div><button class="primary" type="submit">Save</button></div>
           </form>

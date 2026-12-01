@@ -61,36 +61,42 @@ def load(root: Path) -> dict:
     }
 
 
+def _cfg_lock(root: Path):
+    from ctx.util import file_lock
+    return file_lock(root / ".stead.json.lock")
+
+
 def _write_config(root: Path, payload: dict) -> None:
     from ctx.util import atomic_write_json
     atomic_write_json(config_path(root), payload, mode=0o600, prefix=".stead-cfg-")
 
 
 def save(root: Path, data: dict) -> None:
-    current = read_raw(root)
-    deployment = data.get("deployment") or "single"
-    if deployment not in DEPLOYMENTS:
-        raise ConfigError(f"invalid deployment {deployment!r}")
-    token = data.get("access_token") or ""
-    if deployment == "multi" and not token:
-        raise ConfigError("a multi-user deployment needs an access token")
-    payload = {
-        "deployment": deployment,
-        "bind": "0.0.0.0" if deployment == "multi" else "127.0.0.1",
-        "port": int(data.get("port") or 8765),
-        "access_token": token,
-    }
-    for key in ("model", "reviewer", "models", "roles", "factory", "sync", "ui"):
-        value = data[key] if key in data else current.get(key)
-        if isinstance(value, dict) and value:
-            payload[key] = value
-    actor = data["actor"] if "actor" in data else current.get("actor")
-    if isinstance(actor, str) and actor:
-        payload["actor"] = actor
-    hook = data["hook_token"] if "hook_token" in data else current.get("hook_token")
-    if isinstance(hook, str) and hook:
-        payload["hook_token"] = hook
-    _write_config(root, payload)
+    with _cfg_lock(root):
+        current = read_raw(root)
+        deployment = data.get("deployment") or "single"
+        if deployment not in DEPLOYMENTS:
+            raise ConfigError(f"invalid deployment {deployment!r}")
+        token = data.get("access_token") or ""
+        if deployment == "multi" and not token:
+            raise ConfigError("a multi-user deployment needs an access token")
+        payload = {
+            "deployment": deployment,
+            "bind": "0.0.0.0" if deployment == "multi" else "127.0.0.1",
+            "port": int(data.get("port") or 8765),
+            "access_token": token,
+        }
+        for key in ("model", "reviewer", "models", "roles", "factory", "sync", "ui"):
+            value = data[key] if key in data else current.get(key)
+            if isinstance(value, dict) and value:
+                payload[key] = value
+        actor = data["actor"] if "actor" in data else current.get("actor")
+        if isinstance(actor, str) and actor:
+            payload["actor"] = actor
+        hook = data["hook_token"] if "hook_token" in data else current.get("hook_token")
+        if isinstance(hook, str) and hook:
+            payload["hook_token"] = hook
+        _write_config(root, payload)
 
 
 def hook_token(root: Path) -> str:
@@ -105,37 +111,40 @@ def hook_token(root: Path) -> str:
 def set_hook_token(root: Path) -> str:
     """Create a webhook token. Does not drop other settings. Returns it once."""
     token = secrets.token_urlsafe(24)
-    current = read_raw(root)
-    current["hook_token"] = token
-    current.setdefault("deployment", "single")
-    current.setdefault("bind", "127.0.0.1")
-    current.setdefault("port", 8765)
-    current.setdefault("access_token", "")
-    _write_config(root, current)
+    with _cfg_lock(root):
+        current = read_raw(root)
+        current["hook_token"] = token
+        current.setdefault("deployment", "single")
+        current.setdefault("bind", "127.0.0.1")
+        current.setdefault("port", 8765)
+        current.setdefault("access_token", "")
+        _write_config(root, current)
     return token
 
 
 def clear_hook_token(root: Path) -> bool:
     """Revoke and disable the stored webhook token in stead.json."""
-    current = read_raw(root)
-    had = bool(current.pop("hook_token", ""))
-    current.setdefault("deployment", "single")
-    current.setdefault("bind", "127.0.0.1")
-    current.setdefault("port", 8765)
-    current.setdefault("access_token", "")
-    _write_config(root, current)
+    with _cfg_lock(root):
+        current = read_raw(root)
+        had = bool(current.pop("hook_token", ""))
+        current.setdefault("deployment", "single")
+        current.setdefault("bind", "127.0.0.1")
+        current.setdefault("port", 8765)
+        current.setdefault("access_token", "")
+        _write_config(root, current)
     return had
 
 
 def save_actor(root: Path, actor_id: str) -> None:
     """Remember who is writing. Does not drop deployment or model settings."""
-    current = read_raw(root)
-    current["actor"] = actor_id
-    current.setdefault("deployment", "single")
-    current.setdefault("bind", "127.0.0.1")
-    current.setdefault("port", 8765)
-    current.setdefault("access_token", "")
-    _write_config(root, current)
+    with _cfg_lock(root):
+        current = read_raw(root)
+        current["actor"] = actor_id
+        current.setdefault("deployment", "single")
+        current.setdefault("bind", "127.0.0.1")
+        current.setdefault("port", 8765)
+        current.setdefault("access_token", "")
+        _write_config(root, current)
 
 
 UI_MODES = ("simplified", "advanced")
@@ -153,27 +162,29 @@ def save_ui_mode(root: Path, mode: str) -> str:
     chosen = (mode or "").strip().lower()
     if chosen not in UI_MODES:
         raise ConfigError(f"invalid ui mode {mode!r} (expected simplified or advanced)")
-    current = read_raw(root)
-    ui_block = dict(current.get("ui") or {}) if isinstance(current.get("ui"), dict) else {}
-    ui_block["mode"] = chosen
-    current["ui"] = ui_block
-    current.setdefault("deployment", "single")
-    current.setdefault("bind", "127.0.0.1")
-    current.setdefault("port", 8765)
-    current.setdefault("access_token", "")
-    _write_config(root, current)
+    with _cfg_lock(root):
+        current = read_raw(root)
+        ui_block = dict(current.get("ui") or {}) if isinstance(current.get("ui"), dict) else {}
+        ui_block["mode"] = chosen
+        current["ui"] = ui_block
+        current.setdefault("deployment", "single")
+        current.setdefault("bind", "127.0.0.1")
+        current.setdefault("port", 8765)
+        current.setdefault("access_token", "")
+        _write_config(root, current)
     return chosen
 
 
 def save_factory(root: Path, factory: dict) -> None:
     """Write the install factory preference without dropping other settings."""
-    current = read_raw(root)
-    current["factory"] = factory
-    current.setdefault("deployment", "single")
-    current.setdefault("bind", "127.0.0.1")
-    current.setdefault("port", 8765)
-    current.setdefault("access_token", "")
-    _write_config(root, current)
+    with _cfg_lock(root):
+        current = read_raw(root)
+        current["factory"] = factory
+        current.setdefault("deployment", "single")
+        current.setdefault("bind", "127.0.0.1")
+        current.setdefault("port", 8765)
+        current.setdefault("access_token", "")
+        _write_config(root, current)
 
 
 _REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
@@ -207,44 +218,47 @@ def sync_repos(root: Path) -> list[str]:
 def save_sync_repos(root: Path, repos: list[str]) -> list[str]:
     """Save (or, with [], clear) the `sync github` scope. Keeps other settings."""
     chosen = check_repos(repos)
-    current = read_raw(root)
-    if chosen:
-        current["sync"] = {"repos": chosen}
-    else:
-        current.pop("sync", None)
-    current.setdefault("deployment", "single")
-    current.setdefault("bind", "127.0.0.1")
-    current.setdefault("port", 8765)
-    current.setdefault("access_token", "")
-    _write_config(root, current)
+    with _cfg_lock(root):
+        current = read_raw(root)
+        if chosen:
+            current["sync"] = {"repos": chosen}
+        else:
+            current.pop("sync", None)
+        current.setdefault("deployment", "single")
+        current.setdefault("bind", "127.0.0.1")
+        current.setdefault("port", 8765)
+        current.setdefault("access_token", "")
+        _write_config(root, current)
     return chosen
 
 
 def save_model(root: Path, model: dict, block: str = "model") -> None:
     """Write one model block without dropping the other settings."""
-    current = read_raw(root)
-    current[block] = model
-    current.setdefault("deployment", "single")
-    current.setdefault("bind", "127.0.0.1")
-    current.setdefault("port", 8765)
-    current.setdefault("access_token", "")
-    _write_config(root, current)
+    with _cfg_lock(root):
+        current = read_raw(root)
+        current[block] = model
+        current.setdefault("deployment", "single")
+        current.setdefault("bind", "127.0.0.1")
+        current.setdefault("port", 8765)
+        current.setdefault("access_token", "")
+        _write_config(root, current)
 
 
 def save_blocks(root: Path, **blocks) -> None:
     """Write (or, with an empty value, remove) top-level blocks such as `models`
     and `roles`, without dropping the other settings."""
-    current = read_raw(root)
-    for key, value in blocks.items():
-        if value is None or (isinstance(value, dict | list) and not value):
-            current.pop(key, None)
-        else:
-            current[key] = value
-    current.setdefault("deployment", "single")
-    current.setdefault("bind", "127.0.0.1")
-    current.setdefault("port", 8765)
-    current.setdefault("access_token", "")
-    _write_config(root, current)
+    with _cfg_lock(root):
+        current = read_raw(root)
+        for key, value in blocks.items():
+            if value is None or (isinstance(value, dict | list) and not value):
+                current.pop(key, None)
+            else:
+                current[key] = value
+        current.setdefault("deployment", "single")
+        current.setdefault("bind", "127.0.0.1")
+        current.setdefault("port", 8765)
+        current.setdefault("access_token", "")
+        _write_config(root, current)
 
 
 def effective(root: Path, *, deploy: bool = False) -> dict:

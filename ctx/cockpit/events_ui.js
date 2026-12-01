@@ -542,6 +542,28 @@ async function handleUiClick(event) {
     } catch (err) { toast(err.message); }
     return true;
   }
+  const reposBtn = event.target.closest("[data-account-repos]");
+  if (reposBtn) {
+    const name = reposBtn.dataset.accountRepos;
+    const current = reposBtn.dataset.currentRepos || "";
+    const entered = window.prompt(`Allowed repo IDs for ${name} (comma-separated; blank = all repos):`, current);
+    if (entered === null) return true;
+    try {
+      const repos = entered.split(",").map(s => s.trim()).filter(Boolean);
+      await api("/api/account/repos", {method: "POST", body: JSON.stringify({name, repos})});
+      toast(`Repo scope updated for ${name}`);
+      await load();
+    } catch (err) { toast(err.message); }
+    return true;
+  }
+  if (event.target.closest("[data-audit-load]")) {
+    try {
+      const res = await api("/api/audit?limit=50");
+      state.auditEntries = res.entries || [];
+      render();
+    } catch (err) { toast(err.message); }
+    return true;
+  }
   const nav = event.target.closest("[data-nav]");
   if (nav) {
     if (nav.dataset.settingsJump) state.settingsTab = nav.dataset.settingsJump;

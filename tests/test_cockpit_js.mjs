@@ -1089,3 +1089,48 @@ test("58. handleSubmit posts self-service #change-password to /api/account/passw
   assert.equal(calls[0][1].current_password, "old-password-123");
   assert.equal(calls[0][1].new_password, "new-password-456");
 });
+
+test("59. handleUiClick updates account repo scope and loads audit entries", async () => {
+  const ctx = loadCockpit();
+  const calls = [];
+  ctx.window.prompt = () => "repo-acme-alpha, repo-acme-beta";
+  ctx.api = async (url, opts) => {
+    calls.push([url, opts && opts.body ? JSON.parse(opts.body) : null]);
+    return { ok: true, entries: [{ method: "POST", path: "/api/capture", status: 200 }] };
+  };
+  ctx.load = async () => {};
+  ctx.render = () => {};
+
+  const repoBtn = makeMockEl({ dataset: { accountRepos: "bob", currentRepos: "" } });
+  await ctx.handleUiClick({ target: { closest: (s) => (s === "[data-account-repos]" ? repoBtn : null) } });
+  assert.deepEqual(plain(calls[0]), ["/api/account/repos", { name: "bob", repos: ["repo-acme-alpha", "repo-acme-beta"] }]);
+
+  const auditBtn = makeMockEl({});
+  await ctx.handleUiClick({ target: { closest: (s) => (s === "[data-audit-load]" ? auditBtn : null) } });
+  assert.equal(calls[1][0], "/api/audit?limit=50");
+  assert.equal(ctx.state.auditEntries.length, 1);
+});
+
+test("60. handleSubmit forwards expected_updated and expected_sha on #save-object", async () => {
+  const ctx = loadCockpit();
+  const calls = [];
+  ctx.api = async (url, opts) => {
+    calls.push([url, JSON.parse(opts.body)]);
+    return { ok: true, updated: "2026-12-01", content_sha: "newsha123" };
+  };
+  ctx.load = async () => {};
+  ctx.openReader = async () => {};
+  const form = makeMockEl({
+    id: "save-object",
+    dataset: {
+      type: "document", id: "doc-1", origTitle: "Old Title",
+      expectedUpdated: "2026-11-30", expectedSha: "oldsha000",
+    },
+    _entries: { title: "New Title", body: "Updated body" },
+  });
+  await ctx.handleSubmit({ target: form, preventDefault() {} });
+  assert.equal(calls[0][0], "/api/title");
+  assert.equal(calls[0][1].expected_sha, "oldsha000");
+  assert.equal(calls[1][0], "/api/object/body");
+  assert.equal(calls[1][1].expected_sha, "newsha123");
+});
