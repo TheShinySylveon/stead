@@ -11,6 +11,8 @@ DROP TABLE IF EXISTS runs;
 DROP TABLE IF EXISTS evals;
 DROP TABLE IF EXISTS objects;
 DROP TABLE IF EXISTS objects_fts;
+DROP TABLE IF EXISTS relations;
+DROP TABLE IF EXISTS background_tasks;
 
 -- Mirror of context/tasks/ frontmatter (files are the source of truth).
 CREATE TABLE tasks (
@@ -133,3 +135,31 @@ CREATE VIRTUAL TABLE objects_fts USING fts5(
     project UNINDEXED,
     path UNINDEXED
 );
+
+-- Directed relation graph across markdown objects (project, repo, contribution, related).
+CREATE TABLE relations (
+    src_id   TEXT NOT NULL,
+    dst_id   TEXT NOT NULL,
+    rel_type TEXT NOT NULL,
+    src_path TEXT NOT NULL,
+    PRIMARY KEY (src_id, dst_id, rel_type)
+);
+
+CREATE INDEX idx_relations_src ON relations(src_id);
+CREATE INDEX idx_relations_dst ON relations(dst_id);
+CREATE INDEX idx_relations_path ON relations(src_path);
+
+-- Persisted background cockpit/CLI task status and bounded progress snapshots.
+CREATE TABLE background_tasks (
+    id       TEXT PRIMARY KEY,
+    kind     TEXT NOT NULL,
+    target   TEXT NOT NULL,
+    status   TEXT NOT NULL,
+    started  REAL NOT NULL,
+    finished REAL,
+    error    TEXT NOT NULL DEFAULT '',
+    metrics  TEXT NOT NULL DEFAULT '{}',
+    result   TEXT
+);
+
+PRAGMA user_version = 2;
