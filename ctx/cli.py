@@ -26,8 +26,9 @@ from ctx.commands import (  # noqa: F401
 
 # --- init -----------------------------------------------------------------
 
-def cmd_init(root: Path, *, reset: bool = False) -> int:
+def cmd_init(root: Path, *, reset: bool = False, update_factories: bool = False) -> int:
     seeded = factory.seed_builtin_factories(root)
+    upgraded = factory.upgrade_factories(root, apply=True) if update_factories else None
     counts = db.init_db(root, reset=reset)
     print(f"state.db rebuilt from ctx/schema.sql "
           f"(tasks indexed: {counts['tasks']}, repos: {counts['repos']}, "
@@ -35,6 +36,11 @@ def cmd_init(root: Path, *, reset: bool = False) -> int:
           f"prompt versions seeded: {counts['prompt_versions']})")
     if seeded:
         _info(f"seeded {seeded} built-in factory definition(s) into factories/")
+    if upgraded and (upgraded["added"] or upgraded["updated"]):
+        _info(
+            f"updated bundled factories: {len(upgraded['added'])} added, "
+            f"{len(upgraded['updated'])} updated"
+        )
     from ctx.onboard import needs_welcome
     if needs_welcome(root):
         print("No projects yet. First run:")
@@ -365,6 +371,12 @@ def build_parser() -> argparse.ArgumentParser:
     init_p = sub.add_parser("init", help="rebuild markdown index in state.db (preserves runs unless --reset)")
     init_p.add_argument("--reset", action="store_true",
                         help="drop and recreate all tables including runs and prompt promotions")
+    init_p.add_argument("--update-factories", action="store_true", dest="update_factories",
+                        help="also pull newly shipped factory prompts and evals into factories/")
+    upg_p = sub.add_parser("upgrade", help="safely pull newly shipped factory prompts & evals into this workspace")
+    upg_p.add_argument("--dry-run", action="store_true", dest="dry_run",
+                       help="preview added/updated factory files without writing")
+    upg_p.add_argument("--json", action="store_true", help="emit JSON")
     doc = sub.add_parser("doctor", help="lint frontmatter, ids, dates, and relations")
     doc.add_argument("--fix", action="store_true",
                      help="safely repair mechanical frontmatter/index drift")
@@ -1037,7 +1049,26 @@ def main(argv: list[str] | None = None) -> int:
         print(__version__)
         return 0
     if args.command == "init":
-        return cmd_init(root, reset=args.reset)
+        return cmd_init(root, reset=args.reset, update_factories=bool(args.update_factories))
+    if args.command == "upgrade":
+        res = factory.upgrade_factories(root, apply=not bool(args.dry_run))
+        if args.json:
+            import json
+            print(json.dumps(res, indent=2))
+            return 0
+        if res.get("in_place"):
+            print("workspace factories/ is already the bundled source checkout; nothing to upgrade.")
+            return 0
+        mode = "dry-run" if res.get("dry_run") else "applied"
+        print(
+            f"factory upgrade ({mode}): {len(res['added'])} added, "
+            f"{len(res['updated'])} updated, {len(res['unchanged'])} unchanged"
+        )
+        for path in res["added"]:
+            print(f"  + {path}")
+        for path in res["updated"]:
+            print(f"  ~ {path}")
+        return 0
     if args.command == "doctor":
         import json as _json
         from ctx import doctor

@@ -689,6 +689,16 @@ function renderSettings() {
       <div class="meta" id="compact-result" style="margin-top:8px"></div>
       <pre id="compact-preview" style="overflow:auto;margin-top:8px;max-height:260px" hidden></pre>
     </div>
+    <div class="section-title">Bundled factory upgrades</div>
+    <div class="panel" style="padding:14px 16px;margin-bottom:16px">
+      <strong>Sync shipped prompts &amp; evals</strong>
+      <p class="meta">Pulls updated <code>FACTORY.md</code>, <code>prompts/</code>, and <code>evals/</code> from this Stead version into <code>factories/</code> without touching run logs, custom factories, or prompt promotions.</p>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button type="button" class="quiet" data-upgrade-preview>Preview factory updates</button>
+        <button type="button" class="quiet" data-upgrade-apply>Apply factory updates</button>
+      </div>
+      <div class="meta" id="upgrade-result" style="margin-top:8px"></div>
+    </div>
     <div class="panel danger-zone" style="padding:14px 16px;margin-bottom:16px">
       <strong>Danger zone</strong>
       <p class="meta">Resetting drops and recreates state.db tables, clearing logged factory runs and resetting prompt promotions. Markdown files in context/ are untouched.</p>

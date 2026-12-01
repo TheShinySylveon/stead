@@ -1149,6 +1149,12 @@ def _post_init(ctx: RequestContext) -> dict:
     return _ui().rebuild_index(ctx.root, reset=bool(ctx.payload.get("reset")))
 
 
+def _post_upgrade(ctx: RequestContext) -> dict:
+    from ctx import factory
+    dry_run = bool(ctx.payload.get("dry_run", False))
+    return factory.upgrade_factories(ctx.root, apply=not dry_run)
+
+
 def _post_doctor_fix(ctx: RequestContext) -> dict:
     return _ui().doctor_fix(ctx.root, dry_run=bool(ctx.payload.get("dry_run")))
 
@@ -1294,6 +1300,7 @@ POST_ROUTES: dict[str, Callable[[RequestContext], dict]] = {
     "/api/account/sessions/revoke": _post_account_sessions_revoke,
     "/api/account/repos": _post_account_repos,
     "/api/init": _post_init,
+    "/api/upgrade": _post_upgrade,
     "/api/doctor/fix": _post_doctor_fix,
     "/api/gc": _post_gc,
     "/api/backup": _post_backup,

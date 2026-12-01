@@ -1,8 +1,8 @@
 # Stead multi-user image. Knowledge is the mounted context/ volume.
 # The process will not start unless an account exists in private/ or
 # STEAD_ACCESS_TOKEN is set for initial bootstrap.
-# Published as ghcr.io/theshinysylveon/stead
-FROM python:3.12-slim
+# Published as ghcr.io/theshinysylveon/stead (linux/amd64, linux/arm64).
+FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
 
 LABEL org.opencontainers.image.source="https://github.com/TheShinySylveon/stead" \
       org.opencontainers.image.description="Stead local context system" \
@@ -15,12 +15,12 @@ COPY --chown=stead:stead ctx ./ctx
 COPY --chown=stead:stead stead ./stead
 COPY --chown=stead:stead docs ./docs
 COPY --chown=stead:stead factories ./factories
-COPY --chown=stead:stead inbox ./inbox
 COPY --chown=stead:stead examples ./examples
-COPY --chown=stead:stead context ./context
 COPY --chown=stead:stead AGENTS.md CONVENTIONS.md README.md LICENSE ./
 COPY deploy/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
-RUN chmod +x /usr/local/bin/docker-entrypoint.sh && mkdir -p /app/private && chown -R stead:stead /app
+RUN chmod +x /usr/local/bin/docker-entrypoint.sh \
+    && mkdir -p /app/context /app/inbox /app/private \
+    && chown -R stead:stead /app
 
 ENV HOME=/home/stead \
     PYTHONUNBUFFERED=1 \

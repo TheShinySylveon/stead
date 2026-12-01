@@ -1134,3 +1134,22 @@ test("60. handleSubmit forwards expected_updated and expected_sha on #save-objec
   assert.equal(calls[1][0], "/api/object/body");
   assert.equal(calls[1][1].expected_sha, "newsha123");
 });
+
+test("61. handleUiClick previews and applies bundled factory upgrades", async () => {
+  const ctx = loadCockpit();
+  const calls = [];
+  const resEl = makeMockEl({});
+  const origGet = ctx.document.getElementById;
+  ctx.document.getElementById = (id) => (id === "upgrade-result" ? resEl : origGet(id));
+  ctx.api = async (url, opts) => {
+    calls.push([url, JSON.parse(opts.body)]);
+    return { ok: true, added: ["a"], updated: ["b"], unchanged: ["c"] };
+  };
+  ctx.load = async () => {};
+  await ctx.handleUiClick({ target: { closest: (s) => (s === "[data-upgrade-preview]" ? makeMockEl({}) : null) } });
+  assert.deepEqual(plain(calls[0]), ["/api/upgrade", { dry_run: true }]);
+  assert.ok(resEl.textContent.includes("Preview: 1 added, 1 updated"));
+
+  await ctx.handleUiClick({ target: { closest: (s) => (s === "[data-upgrade-apply]" ? makeMockEl({}) : null) } });
+  assert.deepEqual(plain(calls[1]), ["/api/upgrade", { dry_run: false }]);
+});

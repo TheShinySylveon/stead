@@ -161,6 +161,7 @@ ADMIN_ONLY_PATHS = frozenset({
     "/api/gc",
     "/api/backup",
     "/api/init",
+    "/api/upgrade",
     "/api/doctor/fix",
     "/api/sync",
     "/api/sync/context",
