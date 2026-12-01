@@ -46,14 +46,11 @@ _ADDRESS_RESPONSE_FORMAT = {
 
 
 def _owner_repo(repo_meta: dict) -> str:
+    from ctx.util import parse_owner_repo
     url = (repo_meta.get("url") or "").rstrip("/")
-    for prefix in ("https://github.com/", "http://github.com/",
-                   "git@github.com:", "github.com/"):
-        if url.startswith(prefix):
-            rest = url[len(prefix):].rstrip("/")
-            if rest.endswith(".git"):
-                rest = rest[:-4]
-            return rest
+    parsed = parse_owner_repo(url)
+    if parsed:
+        return parsed
     raise _agent().BuildError(
         f"cannot read the owner/name from the repo url: {url!r}",
         reason="precondition")
@@ -358,116 +355,29 @@ def address_review(root: Path, contribution_ref: str, *, responder=None,
             if action is None:
                 transcript.append("Your last reply was not one JSON object. Reply with JSON only.")
                 continue
+            from ctx import agent_tools
             kind = action.get("action")
             if kind == "list":
-                rel = ag._safe_rel(action.get("path") or ".")
-                target = code / rel
-                if not target.is_dir() or (rel != "." and ag._ignored(target, code)):
-                    transcript.append(f"list: not a directory: {rel}")
-                    continue
-                try:
-                    ag._resolved_rel(target, code)
-                except BuildError:
-                    transcript.append(f"list: not a directory: {rel}")
-                    continue
-                names = []
-                for p in sorted(target.iterdir()):
-                    if p.name in ag.IGNORE_DIRS or p.name == ag.LOCK_NAME:
-                        continue
-                    try:
-                        p_rel = ag._resolved_rel(p, code)
-                    except BuildError:
-                        continue
-                    if safety.secret_by(p.relative_to(code).as_posix()) or safety.secret_by(p_rel):
-                        continue
-                    names.append(p.name + ("/" if p.is_dir() else ""))
-                transcript.append(f"list {rel}:\n" + "\n".join(names[:200]))
+                line, _rel = agent_tools.tool_list(code, action)
+                transcript.append(line)
                 continue
             if kind == "read":
-                rel = ag._safe_rel(action.get("path") or "")
-                target = code / rel
-                if not target.is_file() or ag._ignored(target, code):
-                    transcript.append(f"read: no readable file at {rel}")
-                    continue
-                if safety.secret_by(rel) or safety.secret_by(ag._resolved_rel(target, code)):
-                    transcript.append(f"read: {rel} looks like a secret; refused")
-                    continue
-                text = target.read_text(encoding="utf-8", errors="replace")
-                transcript.append(ag._read_view(rel, text, action.get("start"), action.get("end")))
-                fresh_reads.add(rel)
-                edit_fails[rel] = 0
+                line, _rel = agent_tools.tool_read(
+                    code, action, fresh_reads=fresh_reads, edit_fails=edit_fails)
+                transcript.append(line)
                 continue
             if kind == "search":
-                query = str(action.get("query") or "").strip()
-                if len(query) < 2:
-                    transcript.append("search: query must be at least two characters")
-                    continue
-                hits = ag._search(code, query)
-                transcript.append(f"search {query!r}:\n" + ("\n".join(hits) or "no matches"))
+                line, _q = agent_tools.tool_search(code, action)
+                transcript.append(line)
                 continue
             if kind in ("write", "edit", "patch"):
-                rel = ag._safe_rel(action.get("path") or "")
-                target = code / rel
-                resolved_rel = ag._resolved_rel(target, code)
-                protected = safety.protected_by(rel, repo_meta)
-                if protected is None and resolved_rel != rel:
-                    protected = safety.protected_by(resolved_rel, repo_meta)
-                if protected:
-                    raise BuildError(
-                        f"refusing to write protected path {rel} ({protected}). "
-                        "The repo can allow it with allow_test_edits, "
-                        "allow_ci_edits, or protected_paths.", reason="gate")
-                if safety.secret_by(rel) or safety.secret_by(resolved_rel):
-                    raise BuildError(f"refusing to write {rel}: it looks like a secret file",
-                                     reason="gate")
-                text = action.get("content") if kind == "write" else ""
-                if not isinstance(text, str):
-                    transcript.append("write: content must be a string")
-                    continue
-                note = ""
-                if kind in ("edit", "patch"):
-                    if ag._ignored(target, code) or not target.is_file():
-                        transcript.append(f"{kind}: no file at {rel}. Use write to create a new file.")
-                        continue
-                    if edit_fails.get(rel, 0) >= ag._EDIT_FAIL_AT and rel not in fresh_reads:
-                        transcript.append(
-                            f"Your last {ag._EDIT_FAIL_AT} edits on {rel} failed because "
-                            f"the target text did not match. Read {rel} again and copy "
-                            "the current text exactly before the next edit or patch. Do not "
-                            "edit it again until you have re-read it.")
-                        continue
-                    raw_payload = action.get("new") if kind == "edit" else action.get("diff")
-                    if len(str(raw_payload or "").encode("utf-8")) > ag.MAX_FILE_BYTES:
-                        transcript.append(f"{kind}: change payload for {rel} is over {ag.MAX_FILE_BYTES} bytes")
-                        continue
-                    current = target.read_text(encoding="utf-8", errors="replace")
-                    try:
-                        if kind == "edit":
-                            text, note = ag._apply_edit(current, action.get("old"), action.get("new"))
-                        else:
-                            text, note = ag._apply_unified_diff(current, action.get("diff"))
-                    except ValueError as exc:
-                        edit_fails[rel] = edit_fails.get(rel, 0) + 1
-                        fresh_reads.discard(rel)
-                        transcript.append(f"{kind} {rel}: {exc}")
-                        continue
-                    edit_fails[rel] = 0
-                    fresh_reads.discard(rel)
-                data = text.encode("utf-8")
-                if kind == "write":
-                    if len(data) > ag.MAX_FILE_BYTES:
-                        transcript.append(f"write: {rel} would be over {ag.MAX_FILE_BYTES} bytes")
-                        continue
-                if ag._ignored(target, code):
-                    raise BuildError(f"refusing to write an ignored path: {rel}",
-                                     reason="gate")
-                target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_text(text, encoding="utf-8")
-                files.add(rel)
-                edited = True
-                transcript.append(f"{'patched' if kind == 'patch' else 'edited'} {rel}: {note}"
-                                  if kind in ("edit", "patch")
-                                  else f"wrote {rel} ({len(data)} bytes)")
+                line, rel, _text, _nbytes = agent_tools.tool_write_edit_patch(
+                    code, kind, action, repo_meta,
+                    fresh_reads=fresh_reads, edit_fails=edit_fails)
+                transcript.append(line)
+                if rel is not None:
+                    files.add(rel)
+                    edited = True
                 continue
             if kind == "check":
                 checks = (repo_meta.get("checks") or "").strip()

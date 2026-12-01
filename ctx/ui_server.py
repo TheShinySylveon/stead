@@ -684,7 +684,7 @@ class CockpitHandler(BaseHTTPRequestHandler):
                 status = snap.get("status") or "running"
                 event_name = "progress" if status == "running" else status
                 payload = json.dumps(snap, ensure_ascii=False)
-                chunk = f"id: {version}\nevent: {event_name}\ndata: {payload}\n\n".encode("utf-8")
+                chunk = f"id: {version}\nevent: {event_name}\ndata: {payload}\n\n".encode()
                 self.wfile.write(chunk)
                 self.wfile.flush()
                 if status != "running":

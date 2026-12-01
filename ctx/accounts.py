@@ -9,10 +9,8 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 import re
 import secrets
-import tempfile
 from pathlib import Path
 
 from ctx import objects
@@ -173,19 +171,5 @@ def _hash(password: str, salt: bytes | None = None) -> tuple[str, str]:
 
 
 def _save(root: Path, accounts: list[dict]) -> None:
-    path = accounts_path(root)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    text = json.dumps({"accounts": accounts}, indent=2) + "\n"
-    fd, tmp = tempfile.mkstemp(prefix=".accounts-", suffix=".tmp", dir=str(path.parent))
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            handle.write(text)
-        if os.name != "nt":
-            os.chmod(tmp, 0o600)
-        os.replace(tmp, path)
-    except BaseException:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass  # best-effort cleanup of temp file before re-raising
-        raise
+    from ctx.util import atomic_write_json
+    atomic_write_json(accounts_path(root), {"accounts": accounts}, mode=0o600, prefix=".accounts-")

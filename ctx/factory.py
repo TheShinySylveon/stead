@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 import re
 import shutil
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from pathlib import Path
 
 from ctx import db, objects
@@ -162,7 +162,7 @@ def assemble(root: Path, factory: str, project_ref: str, mode: str = "shadow") -
         docs = objects.linked(root, "document", project_id)
         meetings = objects.linked(root, "meeting", project_id)
 
-        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
         run_dir = _run_dir(fdir, stamp, proj_path.stem)
 
         created = db.utcnow()
@@ -264,7 +264,7 @@ def assemble_digest(root: Path, factory: str = DIGEST_FACTORY,
     conn = db.connect(root)
     try:
         version, prompt_text = _production_prompt(conn, root, factory)
-        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
         run_dir = _run_dir(fdir, stamp, "digest")
         created = db.utcnow()
 
@@ -668,7 +668,7 @@ def assemble_feature_build(root: Path, contribution_ref: str,
     conn = db.connect(root)
     try:
         version, prompt_text = _production_prompt(conn, root, FEATURE_BUILDER_FACTORY)
-        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
         run_dir = _run_dir(fdir, stamp, spec_path.stem)
         created = db.utcnow()
 
@@ -823,7 +823,7 @@ def assemble_maintenance(root: Path, factory: str = MAINTENANCE_FACTORY,
     """Bundle inbox, broken relations, and stale objects. Does not edit them."""
     db.require_db(root)
     fdir = _check_factory_dir(root, factory)
-    today = datetime.now(timezone.utc).date()
+    today = datetime.now(UTC).date()
     inbox = _inbox_notes(root)
     broken = []
     stale = []
@@ -844,7 +844,7 @@ def assemble_maintenance(root: Path, factory: str = MAINTENANCE_FACTORY,
     conn = db.connect(root)
     try:
         version, prompt_text = _production_prompt(conn, root, factory)
-        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
         run_dir = _run_dir(fdir, stamp, "maintenance")
         created = db.utcnow()
         parts = [

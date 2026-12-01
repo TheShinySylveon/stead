@@ -1,0 +1,1203 @@
+"""Route tables and request handlers for the Stead cockpit HTTP API.
+
+Split out of ``ctx/ui.py`` so every GET and POST endpoint is registered in a
+declarative dispatch table instead of a 750-line ``if/elif`` chain.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+import importlib
+from pathlib import Path
+from collections.abc import Callable
+
+from ctx import objects, task_query
+from ctx.tasks import TaskRunner
+
+JSON_CT = "application/json; charset=utf-8"
+HTML_CT = "text/html; charset=utf-8"
+
+
+def _ui():
+    return importlib.import_module("ctx.ui")
+
+
+@dataclass
+class RequestContext:
+    root: Path
+    query: dict[str, str]
+    payload: dict
+    port: int | None
+    session_actor: str
+    session_role: str
+    tasks: TaskRunner
+    tls_enabled: bool
+
+
+def _json_resp(ui, data, status: int = 200) -> tuple[int, bytes, str]:
+    return status, ui._json(data), JSON_CT
+
+
+# ---------------------------------------------------------------------------
+# GET handlers
+# ---------------------------------------------------------------------------
+
+def _get_index(ctx: RequestContext) -> tuple[int, bytes, str]:
+    return 200, _ui().render_page().encode("utf-8"), HTML_CT
+
+
+def _get_favicon(ctx: RequestContext) -> tuple[int, bytes, str]:
+    return 204, b"", "image/x-icon"
+
+
+def _get_bench_history(ctx: RequestContext) -> tuple[int, bytes, str]:
+    from ctx.bench import bench_history, compare_profiles
+    return _json_resp(_ui(), {
+        "ok": True,
+        "history": bench_history(ctx.root, limit=30),
+        "comparison": compare_profiles(ctx.root),
+    })
+
+
+def _get_snapshot(ctx: RequestContext) -> tuple[int, bytes, str]:
+    ui = _ui()
+    return _json_resp(ui, ui.snapshot(
+        ctx.root, port=ctx.port, session_actor=ctx.session_actor,
+        session_role=ctx.session_role, tls_enabled=ctx.tls_enabled,
+    ))
+
+
+def _get_wiki(ctx: RequestContext) -> tuple[int, bytes, str]:
+    ui = _ui()
+    return _json_resp(ui, ui.wiki_view(ctx.root, ctx.query.get("repo", ""), ctx.query.get("page", "")))
+
+
+def _get_run(ctx: RequestContext) -> tuple[int, bytes, str]:
+    ui = _ui()
+    return _json_resp(ui, ui.run_detail(ctx.root, ctx.query.get("id", "")))
+
+
+def _get_object(ctx: RequestContext) -> tuple[int, bytes, str]:
+    ui = _ui()
+    return _json_resp(ui, ui.object_detail(ctx.root, ctx.query.get("type", ""), ctx.query.get("id", "")))
+
+
+def _get_inbox(ctx: RequestContext) -> tuple[int, bytes, str]:
+    ui = _ui()
+    return _json_resp(ui, ui.read_inbox(ctx.root, ctx.query.get("name", "")))
+
+
+def _get_task(ctx: RequestContext) -> tuple[int, bytes, str]:
+    ui = _ui()
+    task = ctx.tasks.get(ctx.query.get("id", ""))
+    if task is None:
+        return _json_resp(ui, {"error": "task not found"}, 404)
+    return _json_resp(ui, task)
+
+
+def _get_tasks_export(ctx: RequestContext) -> tuple[int, bytes, str]:
+    rows = task_query.task_list_rows(
+        ctx.root,
+        project=ctx.query.get("project") or None,
+        status=ctx.query.get("status") or None,
+        sort=ctx.query.get("sort", "").lower() in ("1", "true", "yes"),
+    )
+    return _json_resp(_ui(), rows)
+
+
+def _get_metrics(ctx: RequestContext) -> tuple[int, bytes, str]:
+    ui = _ui()
+    return _json_resp(ui, ui.metrics_report(ctx.root, ctx.query.get("repo", ""), ctx.query.get("since", "")))
+
+
+def _get_doctor(ctx: RequestContext) -> tuple[int, bytes, str]:
+    ui = _ui()
+    return _json_resp(ui, ui.doctor_report(ctx.root))
+
+
+def _get_search(ctx: RequestContext) -> tuple[int, bytes, str]:
+    ui = _ui()
+    return _json_resp(ui, ui.search_objects(ctx.root, ctx.query.get("q", ""), ctx.query.get("repo", "")))
+
+
+def _get_context_bundle(ctx: RequestContext) -> tuple[int, bytes, str]:
+    ui = _ui()
+    from ctx.bundle import BundleError, assemble_bundle
+    try:
+        budget = int(ctx.query.get("budget", "12000"))
+    except ValueError as exc:
+        raise ui.UiError("budget must be an integer") from exc
+    try:
+        res = assemble_bundle(
+            ctx.root, ctx.query.get("contribution", ""),
+            budget=budget,
+            include_private=ctx.query.get("include_private", "").lower() in ("1", "true", "yes"),
+        )
+    except BundleError as exc:
+        raise ui.UiError(str(exc)) from exc
+    return _json_resp(ui, res)
+
+
+def _get_context_timeline(ctx: RequestContext) -> tuple[int, bytes, str]:
+    from ctx.stead_publish import timeline as build_timeline
+    try:
+        lim = int(ctx.query.get("limit", "50"))
+    except ValueError:
+        lim = 50
+    entries = build_timeline(
+        ctx.root,
+        since=ctx.query.get("since", ""),
+        repo=ctx.query.get("repo", ""),
+        kind=ctx.query.get("kind", ""),
+        limit=lim,
+    )
+    return _json_resp(_ui(), entries)
+
+
+def _get_model_profiles(ctx: RequestContext) -> tuple[int, bytes, str]:
+    from ctx.models import profiles_view
+    return _json_resp(_ui(), profiles_view(ctx.root))
+
+
+def _get_tasks(ctx: RequestContext) -> tuple[int, bytes, str]:
+    return _json_resp(_ui(), {"tasks": ctx.tasks.list() if ctx.tasks is not None else []})
+
+
+def _get_schedule_status(ctx: RequestContext) -> tuple[int, bytes, str]:
+    from ctx.schedule import job_status
+    return _json_resp(_ui(), job_status(ctx.root))
+
+
+def _get_build_lock(ctx: RequestContext) -> tuple[int, bytes, str]:
+    ui = _ui()
+    return _json_resp(ui, ui.build_lock(ctx.root, ctx.query.get("contribution", "")))
+
+
+def _get_build_diff(ctx: RequestContext) -> tuple[int, bytes, str]:
+    ui = _ui()
+    return _json_resp(ui, ui.build_diff(ctx.root, ctx.query.get("contribution", "")))
+
+
+GET_ROUTES: dict[str, Callable[[RequestContext], tuple[int, bytes, str]]] = {
+    "/": _get_index,
+    "/favicon.ico": _get_favicon,
+    "/api/model/bench/history": _get_bench_history,
+    "/api/snapshot": _get_snapshot,
+    "/api/wiki": _get_wiki,
+    "/api/run": _get_run,
+    "/api/object": _get_object,
+    "/api/inbox": _get_inbox,
+    "/api/task": _get_task,
+    "/api/tasks/export": _get_tasks_export,
+    "/api/metrics": _get_metrics,
+    "/api/doctor": _get_doctor,
+    "/api/search": _get_search,
+    "/api/context/bundle": _get_context_bundle,
+    "/api/context/timeline": _get_context_timeline,
+    "/api/model/profiles": _get_model_profiles,
+    "/api/tasks": _get_tasks,
+    "/api/schedule/status": _get_schedule_status,
+    "/api/build/lock": _get_build_lock,
+    "/api/build/diff": _get_build_diff,
+}
+
+
+# ---------------------------------------------------------------------------
+# POST handlers — Objects, Inbox, Improvements, Wiki
+# ---------------------------------------------------------------------------
+
+def _post_task(ctx: RequestContext) -> dict:
+    p = ctx.payload
+    return _ui().add_task(ctx.root, p.get("title", ""), p.get("project", ""), p.get("status") or "to-do")
+
+
+def _post_task_status(ctx: RequestContext) -> dict:
+    p = ctx.payload
+    return _ui().set_task_status(ctx.root, p.get("id", ""), p.get("status", ""))
+
+
+def _post_contribution(ctx: RequestContext) -> dict:
+    return _ui().set_contribution(ctx.root, ctx.payload)
+
+
+def _post_contribution_add(ctx: RequestContext) -> dict:
+    return _ui().create_contribution(ctx.root, ctx.payload)
+
+
+def _post_contribution_body(ctx: RequestContext) -> dict:
+    ui = _ui()
+    if "body" not in ctx.payload:
+        raise ui.UiError("body is required")
+    return ui.save_public_body(ctx.root, ctx.payload.get("id") or "", ctx.payload.get("body"))
+
+
+def _post_repo(ctx: RequestContext) -> dict:
+    return _ui().set_repo(ctx.root, ctx.payload.get("id") or "", ctx.payload)
+
+
+def _post_title(ctx: RequestContext) -> dict:
+    p = ctx.payload
+    return _ui().set_title(ctx.root, p.get("type") or "", p.get("id") or "", p.get("title") or "")
+
+
+def _post_capture(ctx: RequestContext) -> dict:
+    p = ctx.payload
+    return _ui().capture(ctx.root, p.get("title", ""), p.get("body", ""))
+
+
+def _post_object(ctx: RequestContext) -> dict:
+    return _ui().create_object(ctx.root, ctx.payload)
+
+
+def _post_object_body(ctx: RequestContext) -> dict:
+    ui = _ui()
+    if "body" not in ctx.payload:
+        raise ui.UiError("body is required")
+    return ui.save_body(
+        ctx.root, ctx.payload.get("type") or "", ctx.payload.get("id") or "", ctx.payload.get("body"))
+
+
+def _post_object_delete(ctx: RequestContext) -> dict:
+    p = ctx.payload
+    return _ui().delete_object(
+        ctx.root, p.get("type") or "", p.get("id") or "", bool(p.get("force")), tasks=ctx.tasks)
+
+
+def _post_project_status(ctx: RequestContext) -> dict:
+    p = ctx.payload
+    return _ui().set_project_status(ctx.root, p.get("id") or "", p.get("status") or "")
+
+
+def _post_inbox_triage(ctx: RequestContext) -> dict:
+    p = ctx.payload
+    return _ui().triage_inbox(
+        ctx.root, p.get("name") or "", p.get("type") or "", p.get("project"), p.get("title"))
+
+
+def _post_inbox_delete(ctx: RequestContext) -> dict:
+    return _ui().delete_inbox(ctx.root, ctx.payload.get("name") or "")
+
+
+def _post_improve_accept(ctx: RequestContext) -> dict:
+    ui = _ui()
+    if ui.shared_server(ctx.root):
+        raise ui.UiError(
+            "on a shared server, accepting improvements is read-only. "
+            "Apply improvements on the machine that runs builds.")
+    from ctx import writeback
+    try:
+        return writeback.accept_improvement(ctx.root, ctx.payload.get("name") or "")
+    except writeback.WritebackError as exc:
+        raise ui.UiError(str(exc)) from exc
+
+
+def _post_improve_reject(ctx: RequestContext) -> dict:
+    ui = _ui()
+    from ctx import writeback
+    try:
+        return writeback.reject_improvement(
+            ctx.root, ctx.payload.get("name") or "", ctx.payload.get("reason") or "")
+    except writeback.WritebackError as exc:
+        raise ui.UiError(str(exc)) from exc
+
+
+def _post_improve_edit(ctx: RequestContext) -> dict:
+    ui = _ui()
+    from ctx import writeback
+    try:
+        return writeback.edit_improvement(
+            ctx.root, ctx.payload.get("name") or "", ctx.payload.get("change") or "")
+    except writeback.WritebackError as exc:
+        raise ui.UiError(str(exc)) from exc
+
+
+def _post_wiki_action(ctx: RequestContext) -> dict:
+    return _ui().wiki_action(ctx.root, ctx.payload.get("action") or "", ctx.payload)
+
+
+# ---------------------------------------------------------------------------
+# POST handlers — Onboarding, Sync, Models, Evals
+# ---------------------------------------------------------------------------
+
+def _post_welcome(ctx: RequestContext) -> dict:
+    ui = _ui()
+    p = ctx.payload
+    if ui.shared_server(ctx.root):
+        raise ui.UiError(
+            "on a shared server, welcome setup is read-only. Configure deployment on the host.")
+    from ctx.onboard import OnboardError, welcome
+    try:
+        result = welcome(ctx.root, p.get("title") or "", p.get("url"))
+    except OnboardError as exc:
+        raise ui.UiError(str(exc)) from exc
+    mode = p.get("deployment") or "single"
+    if mode not in ("single", "multi"):
+        raise ui.UiError("deployment must be single or multi")
+    from ctx.config import ConfigError, choose
+    try:
+        chosen = choose(ctx.root, mode)
+    except ConfigError as exc:
+        raise ui.UiError(str(exc)) from exc
+    result["deployment"] = chosen["deployment"]
+    if chosen.get("access_token"):
+        result["access_token"] = chosen["access_token"]
+        result["next"] = (
+            "Shared server chosen. Start it with Docker, not by opening "
+            "this computer to the network: set STEAD_ACCESS_TOKEN to the "
+            "token below, then docker compose up --build"
+        )
+    return result
+
+
+def _post_onboard(ctx: RequestContext) -> dict:
+    ui = _ui()
+    p = ctx.payload
+    if ui.shared_server(ctx.root):
+        raise ui.UiError(
+            "on a shared server, onboarding a local checkout is read-only. "
+            "Run `stead onboard` on the machine that runs builds.")
+    from ctx.onboard import OnboardError, onboard
+    run_specify = (
+        (not bool(p.get("no_specify")))
+        if "no_specify" in p
+        else (p.get("run_specify", True) is not False)
+    )
+    try:
+        return onboard(
+            ctx.root, p.get("title") or "",
+            kind=p.get("kind") or "own",
+            url=p.get("url"),
+            code_path=p.get("path"),
+            method=p.get("method") or "spec-kit",
+            integration=p.get("integration") or "claude",
+            run_specify_init=run_specify,
+        )
+    except OnboardError as exc:
+        raise ui.UiError(str(exc)) from exc
+
+
+def _post_sync(ctx: RequestContext) -> dict:
+    p = ctx.payload
+    return _ui().sync_github(
+        ctx.root, bool(p.get("offline")),
+        repos=p.get("repos"),
+        digest=bool(p.get("digest")),
+        all_repos=bool(p.get("all_repos")),
+        remember=bool(p.get("remember")),
+    )
+
+
+def _post_sync_context(ctx: RequestContext) -> dict:
+    ui = _ui()
+    p = ctx.payload
+    push = bool(p.get("push"))
+    if push:
+        ui._refuse_shared_remote(ctx.root, "sync context push")
+        ui._require_confirm(p, "sync context push")
+    from ctx.context_sync import ContextSyncError, sync_context
+    try:
+        return sync_context(ctx.root, push=push, message=str(p.get("message") or ""))
+    except ContextSyncError as exc:
+        raise ui.UiError(str(exc)) from exc
+
+
+def _model_common_kwargs(ui, p: dict) -> dict:
+    kwargs: dict = {
+        "provider": p.get("provider") or "",
+        "name": p.get("name") or "",
+        "base_url": p.get("base_url") or "",
+        "api_key": p.get("api_key"),
+        "api_key_env": p.get("api_key_env") or None,
+        "input_price": ui._opt_float(p, "input_price"),
+        "output_price": ui._opt_float(p, "output_price"),
+        "call_timeout": ui._opt_int(p, "call_timeout"),
+        "context": ui._opt_int(p, "context"),
+    }
+    mt = ui._opt_int(p, "max_tokens")
+    if mt is not None:
+        kwargs["max_tokens"] = mt
+    if "prompt_caching" in p and p.get("prompt_caching") is not None:
+        kwargs["prompt_caching"] = str(p.get("prompt_caching")).lower() in ("1", "true", "yes", "on")
+    return kwargs
+
+
+def _post_model(ctx: RequestContext) -> dict:
+    ui = _ui()
+    if ui.shared_server(ctx.root):
+        raise ui.UiError(
+            "on a shared server, the model endpoint is read-only: "
+            "pointing base_url at another server would send the stored "
+            "key there, and the configured model drives every scheduled "
+            "build on this host. Set it on the machine that runs builds.")
+    from ctx.models import ModelError, set_model
+    try:
+        kwargs = _model_common_kwargs(ui, ctx.payload)
+        kwargs["block"] = "reviewer" if ctx.payload.get("review") else "model"
+        result = set_model(ctx.root, **kwargs)
+        result["ok"] = True
+        return result
+    except ModelError as exc:
+        raise ui.UiError(str(exc)) from exc
+
+
+def _post_model_test(ctx: RequestContext) -> dict:
+    ui = _ui()
+    from ctx.models import ModelError, test_model
+    try:
+        return test_model(ctx.root, timeout=60)
+    except ModelError as exc:
+        raise ui.UiError(str(exc)) from exc
+
+
+def _post_model_bench(ctx: RequestContext) -> dict:
+    ui = _ui()
+    p = ctx.payload
+    from ctx.bench import bench_model
+    from ctx.models import ModelError
+    role = str(p.get("role") or "build").strip() or "build"
+    timeout = ui._opt_int(p, "timeout")
+    suite = str(p.get("suite") or "").strip()
+    bench_kwargs: dict = {"role": role, "timeout": timeout}
+    if suite:
+        bench_kwargs["suite"] = suite
+    if bool(p.get("async")) and ctx.tasks is not None:
+        task_id = ctx.tasks.start(
+            "model-bench", role,
+            lambda progress=None: bench_model(ctx.root, progress=progress, **bench_kwargs),
+        )
+        return {"ok": True, "task": task_id, "task_id": task_id, "async": True}
+    try:
+        return bench_model(ctx.root, **bench_kwargs)
+    except ModelError as exc:
+        raise ui.UiError(str(exc)) from exc
+
+
+def _post_model_list(ctx: RequestContext) -> dict:
+    ui = _ui()
+    from ctx.models import ModelError, list_models
+    try:
+        result = list_models(ctx.root)
+        result["ok"] = True
+        return result
+    except ModelError as exc:
+        raise ui.UiError(str(exc)) from exc
+
+
+def _post_model_add(ctx: RequestContext) -> dict:
+    ui = _ui()
+    if ui.shared_server(ctx.root):
+        raise ui.UiError(
+            "on a shared server, model profiles are read-only: "
+            "pointing base_url at another server or changing api_key_env "
+            "could leak host secrets or hijack scheduled builds. "
+            "Set them on the machine that runs builds.")
+    from ctx.models import ModelError, add_model
+    try:
+        kwargs = _model_common_kwargs(ui, ctx.payload)
+        result = add_model(ctx.root, ctx.payload.get("profile") or "", **kwargs)
+        result["ok"] = True
+        return result
+    except ModelError as exc:
+        raise ui.UiError(str(exc)) from exc
+
+
+def _post_model_remove(ctx: RequestContext) -> dict:
+    ui = _ui()
+    if ui.shared_server(ctx.root):
+        raise ui.UiError(
+            "on a shared server, model profiles are read-only. "
+            "Edit them on the machine that runs builds.")
+    from ctx.models import ModelError, remove_model
+    try:
+        result = remove_model(ctx.root, ctx.payload.get("profile") or "")
+        result["ok"] = True
+        return result
+    except ModelError as exc:
+        raise ui.UiError(str(exc)) from exc
+
+
+def _post_model_role(ctx: RequestContext) -> dict:
+    ui = _ui()
+    if ui.shared_server(ctx.root):
+        raise ui.UiError(
+            "on a shared server, model role bindings are read-only. "
+            "Edit them on the machine that runs builds.")
+    from ctx.models import ModelError, set_role
+    try:
+        result = set_role(ctx.root, ctx.payload.get("role") or "", ctx.payload.get("profile") or "")
+        result["ok"] = True
+        return result
+    except ModelError as exc:
+        raise ui.UiError(str(exc)) from exc
+
+
+def _post_eval_run(ctx: RequestContext) -> dict:
+    return _ui().check_evals(ctx.root, ctx.payload.get("factory") or "")
+
+
+def _post_eval_status(ctx: RequestContext) -> dict:
+    ui = _ui()
+    from ctx.models import ModelError, eval_status
+    factory_name = ctx.payload.get("factory") or ""
+    try:
+        result = eval_status(ctx.root, factory_name, ctx.payload.get("version") or "")
+    except ModelError as exc:
+        raise ui.UiError(str(exc)) from exc
+    checks = ui.check_evals(ctx.root, factory_name)
+    result["spec_gates"] = checks["spec_gates"]
+    result["check_problems"] = checks["problems"]
+    return result
+
+
+def _post_eval_judge(ctx: RequestContext) -> dict:
+    ui = _ui()
+    p = ctx.payload
+    factory_name = p.get("factory") or ""
+    case_id = p.get("case") or ""
+    version = p.get("version") or ""
+    runs = p.get("runs", 1)
+    if bool(p.get("async")) and ctx.tasks is not None:
+        task_id = ctx.tasks.start(
+            "eval-judge", f"{factory_name}:{case_id}",
+            lambda _progress=None: ui.judge_eval(ctx.root, factory_name, case_id, version, runs),
+        )
+        return {"ok": True, "task": task_id, "task_id": task_id, "async": True}
+    return ui.judge_eval(ctx.root, factory_name, case_id, version, runs)
+
+
+def _post_eval_replay(ctx: RequestContext) -> dict:
+    ui = _ui()
+    ui.require_local_execution(ctx.root)
+    p = ctx.payload
+    from ctx.models import ModelError
+    from ctx.pipeline_eval import PipelineEvalError, run_pipeline_evals
+    factory_name = p.get("factory") or "feature-builder"
+    case_id = p.get("case") or ""
+    live = bool(p.get("live"))
+    role = str(p.get("role") or "build")
+    mode = str(p.get("mode") or "auto")
+    if bool(p.get("async")) and ctx.tasks is not None:
+        task_id = ctx.tasks.start(
+            "eval-replay", factory_name,
+            lambda progress=None: run_pipeline_evals(
+                ctx.root, factory_name, case_id=case_id, live=live, role=role,
+                mode=mode, progress=progress,
+            ),
+        )
+        return {"ok": True, "task": task_id, "task_id": task_id, "async": True}
+    try:
+        return run_pipeline_evals(
+            ctx.root, factory_name, case_id=case_id, live=live, role=role, mode=mode)
+    except (PipelineEvalError, ModelError) as exc:
+        raise ui.UiError(str(exc)) from exc
+
+
+def _post_prompt_promote(ctx: RequestContext) -> dict:
+    p = ctx.payload
+    return _ui().promote_prompt(ctx.root, p.get("factory") or "", p.get("version") or "")
+
+
+# ---------------------------------------------------------------------------
+# POST handlers — Factories, Pipeline, Build, Review, Delivery
+# ---------------------------------------------------------------------------
+
+def _post_factory_run(ctx: RequestContext) -> dict:
+    return _ui().shadow_run(ctx.root, ctx.payload)
+
+
+def _post_run_verdict(ctx: RequestContext) -> dict:
+    p = ctx.payload
+    return _ui().set_run_verdict(ctx.root, p.get("id"), p.get("verdict") or "", p.get("output"))
+
+
+def _post_run_log(ctx: RequestContext) -> dict:
+    p = ctx.payload
+    return _ui().log_run(
+        ctx.root,
+        p.get("factory") or "",
+        p.get("task") or "",
+        p.get("prompt_version") or "",
+        output=p.get("output"),
+        verdict=p.get("verdict") or "pending",
+        project=p.get("project") or None,
+        mode=p.get("mode") or "shadow",
+    )
+
+
+def _post_run_file(ctx: RequestContext) -> dict:
+    p = ctx.payload
+    return _ui().file_run(ctx.root, p.get("id"), p.get("title"))
+
+
+def _post_task_cancel(ctx: RequestContext) -> dict:
+    ui = _ui()
+    tid = str(ctx.payload.get("id") or "").strip()
+    if not tid:
+        raise ui.UiError("task id is required")
+    snap = ctx.tasks.cancel(tid)
+    if snap is None:
+        raise ui.UiError("task not found", 404)
+    return {"ok": True, "task": snap}
+
+
+def _post_factory_defaults(ctx: RequestContext) -> dict:
+    ui = _ui()
+    p = ctx.payload
+    if ui.shared_server(ctx.root):
+        raise ui.UiError(
+            "on a shared server, factory defaults are read-only: they "
+            "set the trigger and autonomy ceiling for every repo without "
+            "explicit values, and a scheduled build on this host would "
+            "execute under them. Set them on the machine that runs builds.")
+    from ctx.autonomy import AutonomyError, set_defaults
+    try:
+        result = set_defaults(
+            ctx.root,
+            trigger=p.get("trigger") or None,
+            reach=p.get("reach") or None,
+            max_builds_per_day=ui._opt_int(p, "max_builds_per_day"),
+            build_minutes=ui._opt_int(p, "build_minutes"),
+            max_tokens_per_build=ui._opt_int(p, "max_tokens_per_build"),
+            max_cost_per_build_usd=ui._opt_float(p, "max_cost_per_build_usd"),
+            max_spend_per_day_usd=ui._opt_float(p, "max_spend_per_day_usd"),
+            max_spend_per_month_usd=ui._opt_float(p, "max_spend_per_month_usd"),
+        )
+        result["ok"] = True
+        return result
+    except AutonomyError as exc:
+        raise ui.UiError(str(exc)) from exc
+
+
+def _post_factory_new(ctx: RequestContext) -> dict:
+    p = ctx.payload
+    return _ui().new_factory(ctx.root, p.get("name") or "", p.get("title") or "")
+
+
+def _post_factory_delete(ctx: RequestContext) -> dict:
+    p = ctx.payload
+    return _ui().delete_factory(ctx.root, p.get("name") or "", force=bool(p.get("force")))
+
+
+def _post_factory_watch(ctx: RequestContext) -> dict:
+    ui = _ui()
+    p = ctx.payload
+    want_build = bool(p.get("build"))
+    want_publish = bool(p.get("publish"))
+    want_merge = bool(p.get("merge"))
+    workers = max(1, min(int(ui._opt_int(p, "workers") or 1), 8))
+    if want_publish or want_merge:
+        ui._require_confirm(p, "watch publish")
+        ui._refuse_shared_remote(ctx.root)
+    if want_build and bool(p.get("async")):
+        ui.require_local_execution(ctx.root)
+        task_id = ctx.tasks.start(
+            "watch",
+            f"workers={workers}",
+            lambda _progress=None: ui.watch_now(
+                ctx.root, True, publish=want_publish, merge=want_merge, workers=workers),
+        )
+        return {"ok": True, "task": task_id, "task_id": task_id, "async": True}
+    return ui.watch_now(ctx.root, want_build, publish=want_publish, merge=want_merge, workers=workers)
+
+
+def _post_factory_stop(ctx: RequestContext) -> dict:
+    ui = _ui()
+    if ui.shared_server(ctx.root):
+        raise ui.UiError("on a shared server, the build stop switch is read-only.")
+    return ui.set_stopped(ctx.root, True)
+
+
+def _post_factory_start(ctx: RequestContext) -> dict:
+    ui = _ui()
+    if ui.shared_server(ctx.root):
+        raise ui.UiError("on a shared server, the build stop switch is read-only.")
+    return ui.set_stopped(ctx.root, False)
+
+
+def _post_factory_publish(ctx: RequestContext) -> dict:
+    ui = _ui()
+    ui._require_confirm(ctx.payload, "publish")
+    return ui.publish_contribution(ctx.root, ctx.payload.get("contribution") or "")
+
+
+def _post_factory_merge(ctx: RequestContext) -> dict:
+    ui = _ui()
+    ui._require_confirm(ctx.payload, "merge")
+    return ui.merge_contribution(
+        ctx.root, ctx.payload.get("contribution") or "", cleanup=bool(ctx.payload.get("cleanup")))
+
+
+def _post_factory_comment(ctx: RequestContext) -> dict:
+    ui = _ui()
+    ui._require_confirm(ctx.payload, "comment")
+    return ui.comment_contribution(
+        ctx.root, ctx.payload.get("contribution") or "", ctx.payload.get("pr_url") or "")
+
+
+def _post_contribution_file(ctx: RequestContext) -> dict:
+    ui = _ui()
+    p = ctx.payload
+    ui._require_confirm(p, "file_issue")
+    ui._refuse_shared_remote(ctx.root)
+    from ctx.issue_file import IssueFileError, file_issue
+    try:
+        labels = p.get("labels") if isinstance(p.get("labels"), list) else []
+        return file_issue(ctx.root, p.get("contribution") or "", labels=labels)
+    except IssueFileError as exc:
+        raise ui.UiError(str(exc)) from exc
+
+
+def _post_spec_approve(ctx: RequestContext) -> dict:
+    ui = _ui()
+    p = ctx.payload
+    contribution = p.get("contribution") or ""
+    want_build = bool(p.get("build"))
+    build_opts = (None, None, None, None, None, None)
+    if want_build:
+        if p.get("publish") or p.get("merge"):
+            ui._require_confirm(p, "build publish/merge")
+            ui._refuse_shared_remote(ctx.root)
+        build_opts = (
+            ui._opt_int(p, "max_minutes"),
+            ui._opt_int(p, "max_tokens"),
+            ui._opt_float(p, "max_cost"),
+            ui._opt_int(p, "max_steps"),
+            ui._opt_int(p, "wait_minutes"),
+            ui._opt_int(p, "repair_rounds"),
+        )
+    result = ui.approve_spec(ctx.root, contribution)
+    if want_build:
+        pub_opt = p["publish"] if "publish" in p else None
+        started = ui.build_task(
+            ctx.root, contribution,
+            build_opts[0], build_opts[1], build_opts[2], build_opts[3], ctx.tasks,
+            resume=bool(p.get("resume")),
+            retry=bool(p.get("retry")),
+            publish=pub_opt,
+            merge=bool(p.get("merge")),
+            wait=bool(p.get("wait")),
+            wait_minutes=build_opts[4],
+            repair_rounds=build_opts[5],
+            reach=p.get("reach") or None,
+        )
+        result = {**result, **started}
+    return result
+
+
+def _post_spec_acceptance(ctx: RequestContext) -> dict:
+    p = ctx.payload
+    return _ui().run_spec_acceptance(
+        ctx.root, p.get("contribution") or "", code_path=str(p.get("path") or ""))
+
+
+def _post_spec_draft(ctx: RequestContext) -> dict:
+    p = ctx.payload
+    return _ui().draft_spec_task(ctx.root, p.get("contribution") or "", bool(p.get("redraft")), ctx.tasks)
+
+
+def _post_spec_draft_all(ctx: RequestContext) -> dict:
+    return _ui().draft_all_specs_task(ctx.root, ctx.tasks)
+
+
+def _post_build(ctx: RequestContext) -> dict:
+    ui = _ui()
+    p = ctx.payload
+    if p.get("publish") or p.get("merge"):
+        ui._require_confirm(p, "build publish/merge")
+        ui._refuse_shared_remote(ctx.root)
+    pub_opt = p["publish"] if "publish" in p else None
+    return ui.build_task(
+        ctx.root, p.get("contribution") or "",
+        ui._opt_int(p, "max_minutes"),
+        ui._opt_int(p, "max_tokens"),
+        ui._opt_float(p, "max_cost"),
+        ui._opt_int(p, "max_steps"), ctx.tasks,
+        resume=bool(p.get("resume")),
+        retry=bool(p.get("retry")),
+        publish=pub_opt,
+        merge=bool(p.get("merge")),
+        wait=bool(p.get("wait")),
+        wait_minutes=ui._opt_int(p, "wait_minutes"),
+        repair_rounds=ui._opt_int(p, "repair_rounds"),
+        reach=p.get("reach") or None,
+    )
+
+
+def _post_repo_detect_checks(ctx: RequestContext) -> dict:
+    ui = _ui()
+    ui.require_local_execution(ctx.root)
+    from ctx import safety as _safety
+    found = objects.find(ctx.root, "repo", ctx.payload.get("repo") or "")
+    if found is None:
+        raise ui.UiError("repo not found", 404)
+    _rpath, rmeta, _rbody = found
+    raw_code = str(ctx.payload.get("code_path") or rmeta.get("code_path") or "").strip()
+    return _safety.detect_checks(Path(raw_code)) if raw_code else {
+        "detected": False, "command": "", "stack": "", "reason": "set code_path first",
+    }
+
+
+def _post_repair(ctx: RequestContext) -> dict:
+    ui = _ui()
+    ui.require_local_execution(ctx.root)
+    p = ctx.payload
+    push = (not bool(p.get("no_push"))) if "no_push" in p else bool(p.get("push", True))
+    if push:
+        ui._require_confirm(p, "CI repair push")
+        ui._refuse_shared_remote(ctx.root)
+    contribution = p.get("contribution") or ""
+    from ctx.repair import RepairError, repair_ci
+    if ctx.tasks is not None:
+        def _run_repair(progress):
+            return repair_ci(ctx.root, contribution, push=push, progress=progress)
+        tid = ctx.tasks.start("repair", contribution, _run_repair)
+        return {"ok": True, "task": tid}
+    try:
+        return repair_ci(ctx.root, contribution, push=push)
+    except RepairError as exc:
+        raise ui.UiError(str(exc)) from exc
+
+
+def _post_build_lock_remove(ctx: RequestContext) -> dict:
+    ui = _ui()
+    if ui.shared_server(ctx.root):
+        raise ui.UiError(
+            "on a shared server, build locks are read-only. "
+            "Manage locks on the machine that runs builds.")
+    return ui.clear_build_lock(
+        ctx.root, ctx.payload.get("contribution") or "", force=bool(ctx.payload.get("force")))
+
+
+def _post_review(ctx: RequestContext) -> dict:
+    p = ctx.payload
+    return _ui().review_task(
+        ctx.root, p.get("contribution") or "", ctx.tasks,
+        require_independent=bool(p.get("require_independent")),
+    )
+
+
+def _post_review_address(ctx: RequestContext) -> dict:
+    ui = _ui()
+    p = ctx.payload
+    push = not bool(p.get("no_push"))
+    if push:
+        ui._refuse_shared_remote(ctx.root, "address review push")
+        ui._require_confirm(p, "address review push")
+    return ui.address_review_task(ctx.root, p.get("contribution") or "", push, ctx.tasks)
+
+
+def _post_metrics_mark(ctx: RequestContext) -> dict:
+    p = ctx.payload
+    return _ui().metrics_mark(
+        ctx.root, p.get("record") or "",
+        str(p.get("correct")).lower() == "true",
+        rule=p.get("rule") or "",
+    )
+
+
+# ---------------------------------------------------------------------------
+# POST handlers — Context, Settings, People, Maintenance
+# ---------------------------------------------------------------------------
+
+def _post_context_compact(ctx: RequestContext) -> dict:
+    ui = _ui()
+    ui.require_local_execution(ctx.root)
+    p = ctx.payload
+    from ctx.events import EventError, compact_quarter
+    dry_run = bool(p.get("dry_run", True))
+    if not dry_run:
+        ui._require_confirm(p, "quarterly history compaction")
+    try:
+        comp_kwargs: dict = {
+            "dry_run": dry_run,
+            "include_private": bool(p.get("include_private")),
+        }
+        if p.get("generate"):
+            comp_kwargs["generate"] = True
+        return compact_quarter(ctx.root, str(p.get("quarter") or ""), **comp_kwargs)
+    except EventError as exc:
+        raise ui.UiError(str(exc)) from exc
+
+
+def _post_context_publish(ctx: RequestContext) -> dict:
+    ui = _ui()
+    ui.require_local_execution(ctx.root)
+    p = ctx.payload
+    from ctx.stead_publish import SteadPublishError, publish_stead_dir
+    raw_dir = str(p.get("dir") or "").strip()
+    target_dir = Path(raw_dir) if raw_dir else None
+    try:
+        pub_kwargs: dict = {"target_dir": target_dir}
+        if p.get("dry_run"):
+            pub_kwargs["dry_run"] = True
+        return publish_stead_dir(ctx.root, p.get("repo") or "", **pub_kwargs)
+    except SteadPublishError as exc:
+        raise ui.UiError(str(exc)) from exc
+
+
+def _post_settings(ctx: RequestContext) -> dict:
+    ui = _ui()
+    p = ctx.payload
+    from ctx.config import ConfigError, choose, rotate_token
+    try:
+        if p.get("rotate"):
+            token = rotate_token(ctx.root)
+            return {"ok": True, "access_token": token}
+        target_mode = p.get("deployment") or "single"
+        if ui.shared_server(ctx.root) and target_mode != "multi":
+            raise ui.UiError(
+                "on a shared server, deployment mode cannot be switched "
+                "to single-user from the cockpit.")
+        result = choose(ctx.root, target_mode)
+        result["ok"] = True
+        return result
+    except ConfigError as exc:
+        raise ui.UiError(str(exc)) from exc
+
+
+def _post_settings_ui(ctx: RequestContext) -> dict:
+    ui = _ui()
+    from ctx.config import ConfigError, save_ui_mode
+    try:
+        saved = save_ui_mode(ctx.root, str(ctx.payload.get("mode") or ""))
+    except ConfigError as exc:
+        raise ui.UiError(str(exc)) from exc
+    return {"ok": True, "mode": saved}
+
+
+def _post_actor_use(ctx: RequestContext) -> dict:
+    ui = _ui()
+    from ctx.actors import ActorError, use
+    try:
+        return {"ok": True, "actor": use(ctx.root, ctx.payload.get("id") or "")}
+    except ActorError as exc:
+        raise ui.UiError(str(exc)) from exc
+
+
+def _post_actor(ctx: RequestContext) -> dict:
+    p = ctx.payload
+    return _ui().add_actor(ctx.root, p.get("title") or "", p.get("kind") or "human")
+
+
+def _post_account(ctx: RequestContext) -> dict:
+    ui = _ui()
+    p = ctx.payload
+    from ctx.accounts import AccountError, add
+    try:
+        role = (p.get("role") or "admin").strip().lower()
+        shown = add(ctx.root, p.get("name") or "", p.get("actor") or "", role=role)
+    except AccountError as exc:
+        raise ui.UiError(str(exc)) from exc
+    return {"ok": True, "name": (p.get("name") or "").strip().lower(), "role": role, "password": shown}
+
+
+def _post_account_role(ctx: RequestContext) -> dict:
+    ui = _ui()
+    p = ctx.payload
+    from ctx.accounts import AccountError, set_role
+    try:
+        updated = set_role(ctx.root, p.get("name") or "", p.get("role") or "")
+    except AccountError as exc:
+        raise ui.UiError(str(exc)) from exc
+    return {"ok": True, **updated}
+
+
+def _post_account_reset(ctx: RequestContext) -> dict:
+    return _ui().reset_account(ctx.root, ctx.payload.get("name") or "")
+
+
+def _post_init(ctx: RequestContext) -> dict:
+    return _ui().rebuild_index(ctx.root, reset=bool(ctx.payload.get("reset")))
+
+
+def _post_doctor_fix(ctx: RequestContext) -> dict:
+    return _ui().doctor_fix(ctx.root, dry_run=bool(ctx.payload.get("dry_run")))
+
+
+def _post_gc(ctx: RequestContext) -> dict:
+    ui = _ui()
+    ui.require_local_execution(ctx.root)
+    p = ctx.payload
+    from ctx.gc import GcError, collect_runs
+    dry_run = bool(p.get("dry_run", True))
+    if not dry_run:
+        ui._require_confirm(p, "run-log pruning")
+    older_than = ui._opt_int(p, "older_than_days")
+    keep_last = ui._opt_int(p, "keep_last")
+    try:
+        return collect_runs(
+            ctx.root,
+            older_than_days=30 if older_than is None else older_than,
+            keep_last=20 if keep_last is None else keep_last,
+            factory=str(p.get("factory") or ""),
+            dry_run=dry_run,
+        )
+    except GcError as exc:
+        raise ui.UiError(str(exc)) from exc
+
+
+def _post_backup(ctx: RequestContext) -> dict:
+    ui = _ui()
+    ui.require_local_execution(ctx.root)
+    p = ctx.payload
+    from ctx.backup import BackupError, create_backup
+    raw_out = str(p.get("out") or "").strip()
+    try:
+        return create_backup(
+            ctx.root,
+            out_path=Path(raw_out) if raw_out else None,
+            include_private=bool(p.get("include_private", True)),
+        )
+    except BackupError as exc:
+        raise ui.UiError(str(exc)) from exc
+
+
+def _post_hook(ctx: RequestContext) -> dict:
+    ui = _ui()
+    p = ctx.payload
+    if p.get("revoke"):
+        return ui.hook_revoke(ctx.root)
+    if p.get("create"):
+        return ui.hook_new(ctx.root)
+    return ui.hook_view(ctx.root)
+
+
+def _post_schedule(ctx: RequestContext) -> dict:
+    ui = _ui()
+    p = ctx.payload
+    interval = p.get("interval") or None
+    watch = bool(p.get("watch")) or bool(interval)
+    merge = bool(p.get("merge"))
+    if p.get("install"):
+        if ui.shared_server(ctx.root):
+            raise ui.UiError(
+                "on a shared server, installing scheduled host jobs is "
+                "read-only. Install schedules on the machine that runs builds.")
+        return ui.schedule_install(
+            ctx.root, p.get("project") or None, interval=interval, watch=watch, merge=merge)
+    return ui.schedule_view(
+        ctx.root, p.get("project") or None, interval=interval, watch=watch, merge=merge)
+
+
+POST_ROUTES: dict[str, Callable[[RequestContext], dict]] = {
+    "/api/task": _post_task,
+    "/api/task/status": _post_task_status,
+    "/api/contribution": _post_contribution,
+    "/api/contribution/add": _post_contribution_add,
+    "/api/contribution/body": _post_contribution_body,
+    "/api/contribution/file": _post_contribution_file,
+    "/api/repo": _post_repo,
+    "/api/repo/detect-checks": _post_repo_detect_checks,
+    "/api/title": _post_title,
+    "/api/capture": _post_capture,
+    "/api/object": _post_object,
+    "/api/object/body": _post_object_body,
+    "/api/object/delete": _post_object_delete,
+    "/api/project/status": _post_project_status,
+    "/api/inbox/triage": _post_inbox_triage,
+    "/api/inbox/delete": _post_inbox_delete,
+    "/api/improve/accept": _post_improve_accept,
+    "/api/improve/reject": _post_improve_reject,
+    "/api/improve/edit": _post_improve_edit,
+    "/api/wiki/action": _post_wiki_action,
+    "/api/welcome": _post_welcome,
+    "/api/onboard": _post_onboard,
+    "/api/sync": _post_sync,
+    "/api/sync/context": _post_sync_context,
+    "/api/model": _post_model,
+    "/api/model/test": _post_model_test,
+    "/api/model/bench": _post_model_bench,
+    "/api/model/list": _post_model_list,
+    "/api/model/add": _post_model_add,
+    "/api/model/remove": _post_model_remove,
+    "/api/model/role": _post_model_role,
+    "/api/eval/run": _post_eval_run,
+    "/api/eval/status": _post_eval_status,
+    "/api/eval/judge": _post_eval_judge,
+    "/api/eval/replay": _post_eval_replay,
+    "/api/prompt/promote": _post_prompt_promote,
+    "/api/factory/run": _post_factory_run,
+    "/api/factory/defaults": _post_factory_defaults,
+    "/api/factory/new": _post_factory_new,
+    "/api/factory/delete": _post_factory_delete,
+    "/api/factory/watch": _post_factory_watch,
+    "/api/factory/stop": _post_factory_stop,
+    "/api/factory/start": _post_factory_start,
+    "/api/factory/publish": _post_factory_publish,
+    "/api/factory/merge": _post_factory_merge,
+    "/api/factory/comment": _post_factory_comment,
+    "/api/run/verdict": _post_run_verdict,
+    "/api/run/log": _post_run_log,
+    "/api/run/file": _post_run_file,
+    "/api/task/cancel": _post_task_cancel,
+    "/api/spec/approve": _post_spec_approve,
+    "/api/spec/acceptance": _post_spec_acceptance,
+    "/api/spec/draft": _post_spec_draft,
+    "/api/spec/draft-all": _post_spec_draft_all,
+    "/api/build": _post_build,
+    "/api/build/lock/remove": _post_build_lock_remove,
+    "/api/repair": _post_repair,
+    "/api/review": _post_review,
+    "/api/review/address": _post_review_address,
+    "/api/metrics/mark": _post_metrics_mark,
+    "/api/context/compact": _post_context_compact,
+    "/api/context/publish": _post_context_publish,
+    "/api/settings": _post_settings,
+    "/api/settings/ui": _post_settings_ui,
+    "/api/actor": _post_actor,
+    "/api/actor/use": _post_actor_use,
+    "/api/account": _post_account,
+    "/api/account/role": _post_account_role,
+    "/api/account/reset": _post_account_reset,
+    "/api/init": _post_init,
+    "/api/doctor/fix": _post_doctor_fix,
+    "/api/gc": _post_gc,
+    "/api/backup": _post_backup,
+    "/api/hook": _post_hook,
+    "/api/schedule": _post_schedule,
+}
+
+
+def dispatch_request(
+    root: Path,
+    method: str,
+    path: str,
+    query: dict[str, str],
+    payload: dict | None,
+    *,
+    token_ok: bool,
+    port: int | None = None,
+    session_actor: str = "",
+    session_role: str = "admin",
+    tasks: TaskRunner | None = None,
+    tls_enabled: bool = False,
+) -> tuple[int, bytes, str]:
+    """Dispatch one cockpit HTTP request through GET_ROUTES or POST_ROUTES."""
+    ui = _ui()
+    ctx = RequestContext(
+        root=root,
+        query=query,
+        payload=payload or {},
+        port=port,
+        session_actor=session_actor,
+        session_role=session_role,
+        tasks=tasks or ui._RUNNER,
+        tls_enabled=tls_enabled,
+    )
+    try:
+        if method == "GET":
+            handler = GET_ROUTES.get(path)
+            if handler is not None:
+                return handler(ctx)
+            raise ui.UiError("not found", 404)
+        if method != "POST":
+            raise ui.UiError("not found", 404)
+        if not token_ok:
+            raise ui.UiError("missing or invalid token", 403)
+        post_handler = POST_ROUTES.get(path)
+        if post_handler is None:
+            raise ui.UiError("not found", 404)
+        result = post_handler(ctx)
+        return 200, ui._json(result), JSON_CT
+    except ui.UiError as exc:
+        return exc.status, ui._json({"error": str(exc)}), JSON_CT

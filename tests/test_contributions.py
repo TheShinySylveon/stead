@@ -13,7 +13,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from ctx import cli, db, factory, frontmatter, objects, sync
+from ctx import cli, db, factory, frontmatter, sync
 from tests.test_ctx import make_root
 
 

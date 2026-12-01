@@ -299,7 +299,7 @@ def symbol_map(code: Path) -> dict[str, list[str]]:
             continue
         names = set()
         for node in tree.body:
-            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
                 names.add(node.name)
         if names:
             out[relative.as_posix()] = sorted(names)

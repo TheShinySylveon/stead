@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from ctx import cli, db, frontmatter, objects, onboard
+from ctx import cli, db, objects, onboard
 
 
 def make_root(base: Path) -> Path:
@@ -29,6 +29,7 @@ class OnboardTest(unittest.TestCase):
                                  code_path=str(self.code))
         self.assertEqual(result["specify"], "builtin")
         project = objects.find(self.root, "project", result["project"])
+        self.assertIsNotNone(project)
         repo = objects.find(self.root, "repo", result["repo"])
         doc = objects.find(self.root, "document", result["constitution"])
         self.assertEqual(repo[1]["project"], result["project"])

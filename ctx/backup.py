@@ -13,7 +13,7 @@ import shutil
 import sqlite3
 import tempfile
 import zipfile
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from pathlib import Path
 
 from ctx import __version__, db
@@ -83,7 +83,7 @@ def create_backup(root: Path, *, out_path: Path | None = None,
                   include_private: bool = True) -> dict:
     """Create a verified zip backup of ``root`` including an online SQLite snapshot."""
     root = Path(root).resolve()
-    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     if out_path is None:
         dest = root / "private" / "backups" / f"stead-backup-{stamp}.zip"
     else:
@@ -123,7 +123,7 @@ def create_backup(root: Path, *, out_path: Path | None = None,
             manifest = {
                 "format": "stead-backup-v1",
                 "stead_version": __version__,
-                "created": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                "created": datetime.now(UTC).isoformat(timespec="seconds"),
                 "include_private": bool(include_private),
                 "has_state_db": has_db,
                 "file_count": len(checksums),

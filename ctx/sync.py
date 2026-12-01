@@ -182,9 +182,8 @@ def fetch_contributions(author: str = "@me", limit: int = 30,
     """Fetch the user's open PRs (author), review-requested PRs, and assigned
     issues across repos, or only in ``repos`` (OWNER/NAME) when given.
     READ-ONLY. Returns normalized item dicts, deduped."""
-    login = None
     try:
-        login = (_run_gh(["api", "user", "--jq", ".login"]).stdout or "").strip() or None
+        _run_gh(["api", "user", "--jq", ".login"])
     except SystemExit:
         pass  # kind falls back to 'oss' for newly seen repos
 

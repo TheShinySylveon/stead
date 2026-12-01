@@ -11,7 +11,7 @@ import re
 from datetime import date
 from pathlib import Path
 
-from ctx import db, frontmatter, objects
+from ctx import db, objects
 
 FILING_FACTORIES = ("weekly-contribution-digest", "weekly-project-status")
 

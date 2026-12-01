@@ -62,23 +62,8 @@ def load(root: Path) -> dict:
 
 
 def _write_config(root: Path, payload: dict) -> None:
-    path = config_path(root)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    text = json.dumps(payload, indent=2) + "\n"
-    import tempfile
-    fd, tmp = tempfile.mkstemp(prefix=".stead-cfg-", suffix=".tmp", dir=str(path.parent))
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            handle.write(text)
-        if os.name != "nt":
-            os.chmod(tmp, 0o600)
-        os.replace(tmp, path)
-    except BaseException:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass  # best-effort cleanup of temp file before re-raising
-        raise
+    from ctx.util import atomic_write_json
+    atomic_write_json(config_path(root), payload, mode=0o600, prefix=".stead-cfg-")
 
 
 def save(root: Path, data: dict) -> None:
@@ -251,7 +236,7 @@ def save_blocks(root: Path, **blocks) -> None:
     and `roles`, without dropping the other settings."""
     current = read_raw(root)
     for key, value in blocks.items():
-        if value is None or (isinstance(value, (dict, list)) and not value):
+        if value is None or (isinstance(value, dict | list) and not value):
             current.pop(key, None)
         else:
             current[key] = value

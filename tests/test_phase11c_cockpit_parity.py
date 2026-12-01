@@ -26,10 +26,9 @@ class Phase11CRouteCrossCheckTest(unittest.TestCase):
                     js_routes.add(match)
         self.assertTrue(js_routes, "expected to find /api/ routes in ctx/cockpit/*.js")
 
-        backend_src = (
-            (REPO_ROOT / "ctx" / "ui.py").read_text(encoding="utf-8")
-            + "\n"
-            + (REPO_ROOT / "ctx" / "ui_server.py").read_text(encoding="utf-8")
+        backend_src = "\n".join(
+            p.read_text(encoding="utf-8")
+            for p in sorted((REPO_ROOT / "ctx").glob("ui*.py"))
         )
         backend_routes = set(re.findall(r'["\'](/api/[a-z0-9/_-]+)["\']', backend_src))
         missing = sorted(r for r in js_routes if r not in backend_routes)

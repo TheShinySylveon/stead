@@ -25,8 +25,7 @@ import re
 import shutil
 import subprocess
 import tempfile
-import uuid
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from pathlib import Path
 
 STOP_NAME = ".stead-stop"
@@ -151,7 +150,7 @@ def _as_list(value) -> list[str]:
         return []
     if isinstance(value, str):
         return [item.strip() for item in value.split(",") if item.strip()]
-    if isinstance(value, (list, tuple)):
+    if isinstance(value, list | tuple):
         return [str(item).strip() for item in value if str(item).strip()]
     return []
 
@@ -436,8 +435,8 @@ def git_state_changes(before: dict, after: dict) -> list[str]:
         old, new = before.get(key), after.get(key)
         if old == new:
             continue
-        if (_is_config_key(key) and isinstance(old, (bytes, type(None)))
-                and isinstance(new, (bytes, type(None)))):
+        if (_is_config_key(key) and isinstance(old, bytes | type(None))
+                and isinstance(new, bytes | type(None))):
             old_entries = _config_entries(old or b"")
             new_entries = _config_entries(new or b"")
             if (old_entries is not None and new_entries is not None
@@ -605,6 +604,6 @@ def detect_checks(code: Path) -> dict:
 def write_note(path: Path, result: dict) -> None:
     """Small local record of what a check run did. Never authoritative."""
     payload = dict(result)
-    payload["written"] = datetime.now(timezone.utc).isoformat()
+    payload["written"] = datetime.now(UTC).isoformat()
     note = path.with_suffix(".checks.json")
     note.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
