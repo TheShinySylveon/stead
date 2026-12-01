@@ -164,10 +164,17 @@ all Phase 3–5 code roadmap items have now shipped on `main`:
   - Full `ForgeAdapter` parity (GitLab pipeline rollup, CI logs, required-pipeline branch protection, idempotent MR-validated issue notes), per-worktree branch locking for same-repo parallel watch builds, and Docker/VM isolation preflight in `stead doctor` (#269).
   - Persisted `stead model bench` ledger & profile comparison (`--history`/`--compare`), live-model `stead eval replay --live` with test-overwrite guard, auto-indexed active `improve` loop, and visibility-safe `context_search`/`context_timeline` JIT tools in `agent.build` (#241, PR #270).
 
-Remaining open roadmap items:
+- **v3 Roadmap (Phases 11–16)** — **shipped**:
+  - **Phase 11 (P0 Bug Bash & Alpha Unblock):** live build cancellation propagation, `--resume` & `stead repair` recovery + duplicate-PR guard, language-agnostic non-Python specs, enforced `spec` rung, worktree branch locks & git mutex, `executor: cli` parity, Cockpit/API route cross-check, and docs truth sync.
+  - **Phase 12 (Live FTS5, SQLite Scale & Backup):** unified `objects.write_object`/`remove_object` live FTS5 hook, `PRAGMA user_version` migrations, `stead backup`/`restore`, `relations` graph table, indexed snapshot/doctor, locked JSONL appends, and expanded `stead gc`.
+  - **Phase 13 (Multi-Forge, Signed Webhooks & Containment v2):** full `ForgeAdapter` parity across GitHub, GitLab (`stead sync gitlab`), LocalGit, and Gitea/Forgejo; GitHub HMAC & GitLab signed webhooks with replay cache & `stead hook revoke`; pluggable `IsolationAdapter`, Windows Docker worktree fix, local secret-injecting egress proxy, DLP secret scan, and DNS-resolving SSRF guard.
+  - **Phase 14 (Real Evals, Context Intelligence, Parity & Modularity):** unified `feature-builder` prompt, real `eval replay --live`, Bench v2 role suites & async streaming, `context_read` JIT tool, complete `.stead/` export/hydration, Anthropic `system`/prompt-caching split & HTTP 429 retry, full CLI ↔ GUI parity (`project`/`document`/`meeting`/`show`/`rename`/`run show`/`wiki`), monolith decomposition, 60+ Cockpit JS tests, and wider `ruff`.
+  - **Phase 15 (Team Shared-Server v2):** SQLite persistent sessions with per-session CSRF & sliding expiry, `stead account delete|disable|password|sessions|repos`, proxy-aware `Secure`/`SameSite=Strict` cookies & HSTS, `Origin`/`Referer` + `STEAD_ALLOWED_HOSTS` + optional `STEAD_SSO_HEADER`, CSP nonces (`'nonce-...'`), HTTP/1.1 keep-alive & `/healthz`, complete RBAC, per-repo `allowed_repos` ACLs, append-only `private/audit.jsonl` (`stead audit list`), GET/per-account rate limits, and optimistic concurrency (`409 Conflict`) + file-locked JSON RMW.
+  - **Phase 16 (Distribution, MCP Server & Cross-Repo Graph):** Python 3.11–3.14 CI matrix, version-sync & tag-match release gates, PyPI OIDC Trusted Publishing, multi-arch (`amd64`/`arm64`) pinned-digest GHCR images, `stead upgrade` / `stead init --update-factories`, built-in stdlib read-only `stead mcp` stdio server ([MCP guide](mcp.md)), cross-repo relation traversal (`stead context graph`) & repo-federated search/timeline, and optional light theme (`stead settings theme` + `prefers-color-scheme: light`).
+
+Remaining open tracking issues:
 - **External developer Alpha pilot** — issue #197 (human pilot).
 - **Ongoing dogfooding ledger** — issue #58 ([Dogfood](dogfood.md)).
-- **Team Shared-Server v2 (Phase 11)** — deferred until after the external Alpha pilot (#197).
 
 ## Rule
 

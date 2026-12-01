@@ -219,32 +219,24 @@ is skipped cleanly, never posted onto `pull/<N>`. It carries no CI status today
 status could later be refreshed on `--wait`. It is lower-risk than merging but
 is still a public remote write under the user's identity.
 
-## Shared server: roles, rate limits, and TLS
+## Shared server: sessions, roles, ACLs, audit, rate limits, and TLS
 
 `stead ui --deploy` and the Docker image serve several people. Accounts are
-names with scrypt password hashes, a session cookie, and a role (`viewer`,
-`editor`, or `admin`, checked live on every request; role changes revoke active
-sessions). There are no per-object permissions or approval queues for context
-edits.
+names with scrypt password hashes, persisted SQLite sessions (`state.db`
+`sessions` table storing SHA-256 cookie digests only, sliding expiry,
+per-session CSRF tokens, `SameSite=Strict`), a role (`viewer`, `editor`, or
+`admin`, checked live on every request; role/password/disable/delete changes
+revoke active sessions keyed on account name), and optional per-repo
+`allowed_repos` ACLs (`stead account repos`).
 
-- **`viewer`**: read-only (all `POST` writes blocked with `403` except sign-out).
-- **`editor`**: can edit context objects, tasks, and inbox; all 33 admin/host
-  routes (including `/api/account*`, `/api/settings*`, `/api/hook`,
-  `/api/model`, `/api/model/add|remove|role|bench`, `/api/factory/*`,
-  `/api/init`, `/api/doctor/fix`, `/api/gc`, `/api/schedule`,
-  `/api/context/compact|publish`, `/api/sync/context`, `/api/eval/*`,
-  `/api/prompt/promote`, `/api/build/lock/remove`, `/api/repo/detect-checks`,
-  `/api/repair`) are blocked with `403`.
-- **`admin`**: full shared-server permissions (local execution and remote-write
-  refusals still apply).
-- **Rate limiting**: sliding-window limits per client IP (10 auth attempts/min on
-  `/api/session`, 60 writes/min on shared-server `POST` endpoints), with bounded
-  client tracking and explicit `STEAD_TRUSTED_PROXIES` support when deployed
-  behind a reverse proxy.
-- **Native TLS**: optional `--tls-cert` / `--tls-key` (or `STEAD_TLS_CERT` /
-  `STEAD_TLS_KEY`) enables TLS 1.2+ with deferred per-thread handshakes and
-  `Secure` session cookies. A reverse proxy is still recommended for SSO and
-  internet-facing deployments.
+- **`viewer`**: read-only (all `POST` writes blocked with `403` except sign-out and self-service `/api/account/password`).
+- **`editor`**: can edit context objects, tasks, and inbox (with optimistic concurrency `409 Conflict` checks); all admin/host/pipeline routes (including `/api/account*`, `/api/audit`, `/api/actor*`, `/api/settings*`, `/api/hook`, `/api/model*`, `/api/factory/*`, `/api/build*`, `/api/review*`, `/api/spec/*`, `/api/improve/*`, `/api/task/cancel`, `/api/init`, `/api/upgrade`, `/api/doctor/fix`, `/api/gc`, `/api/backup`, `/api/schedule`, `/api/context/compact|publish`, `/api/sync*`, `/api/eval/*`, `/api/prompt/promote`, `/api/repo/detect-checks`, `/api/repair`, and `force: true` object deletes) are blocked with `403`.
+- **`admin`**: full shared-server permissions (local execution and remote-write refusals still apply).
+- **Per-repo ACLs & private-note scoping**: accounts with `allowed_repos` configured only see allowed repos and linked objects across `snapshot`, `search`, `wiki`, `object`, `timeline`, and `graph`; unauthorized repos and unlinked private notes return `403`/empty.
+- **Audit log**: shared-server `POST` mutations append sanitized entries (`ts`, `account`, `actor`, `role`, `client_ip`, `method`, `path`, `status`, `target` — never passwords or tokens) to gitignored `private/audit.jsonl` (`stead audit list`, admin-only `GET /api/audit`).
+- **CSP, Origin, Host & Proxy security**: HTML responses use per-response cryptographic CSP nonces (`'nonce-...'`) with zero `'unsafe-inline'` in `script-src`/`style-src-elem`; state-changing `POST`s verify `Origin`/`Referer` and per-session `X-Ctx-Token`; `STEAD_ALLOWED_HOSTS` restricts accepted `Host` headers; `STEAD_TRUSTED_PROXIES` governs `X-Forwarded-For`, proxy `X-Forwarded-Proto: https` (`Secure` cookies + HSTS), and optional reverse-proxy SSO identity headers (`STEAD_SSO_HEADER`).
+- **Rate limiting**: sliding-window limits per client IP and per authenticated account (`10/min` auth on `/api/session`, `60/min` writes on shared-server `POST`, `300/min` reads on shared-server `GET`), with bounded client tracking and explicit `STEAD_TRUSTED_PROXIES` support.
+- **Native TLS & transport**: optional `--tls-cert` / `--tls-key` (or `STEAD_TLS_CERT` / `STEAD_TLS_KEY`) enables TLS 1.2+ with deferred per-thread handshakes, 30s Slowloris socket timeouts, bounded request concurrency, HTTP/1.1 keep-alive, and unauthenticated `GET /healthz` for container healthchecks.
 - Assembling a factory bundle from the cockpit never pushes. Publish is a separate action.
 - **The cockpit refuses to start a build or remote write on a shared server.**
   A build runs model-written code on the host. `STEAD_ALLOW_SERVER_BUILD=1`

@@ -905,6 +905,7 @@ def snapshot(root: Path, port: int | None = None, session_actor: str = "", *,
         "runs": runs,
         "schedule_health": _schedule_health(root),
         "ui_mode": _ui_mode(root),
+        "ui_theme": _ui_theme(root),
         "choices": {
             "task_status": list(commands.TASK_STATUSES),
             "contrib_state": list(commands.CONTRIB_STATES),
@@ -927,6 +928,11 @@ def snapshot(root: Path, port: int | None = None, session_actor: str = "", *,
 def _ui_mode(root: Path) -> str:
     from ctx.config import ui_mode
     return ui_mode(root)
+
+
+def _ui_theme(root: Path) -> str:
+    from ctx.config import ui_theme
+    return ui_theme(root)
 
 
 def _schedule_health(root: Path) -> dict:

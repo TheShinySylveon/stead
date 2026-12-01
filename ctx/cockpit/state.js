@@ -30,7 +30,28 @@ const state = { snap: null, view: "home", q: "", onboardResult: null,
   settingsTab: "models", reposTab: "pipeline", taskProject: "", pipelineRepo: "",
   readerMode: "read", readerEditTab: "write", readerObj: null, openDetails: new Set(),
   wikiFocus: false, paletteQ: "", paletteIdx: 0, benchHistory: null,
-  globalActivity: "", draftAllBusy: false, watchBuildBusy: false };
+  globalActivity: "", draftAllBusy: false, watchBuildBusy: false,
+  uiTheme: "", readerGraph: null };
+
+function currentTheme() {
+  if (state.uiTheme) return state.uiTheme;
+  try {
+    const saved = localStorage.getItem("stead_theme");
+    if (saved === "system" || saved === "dark" || saved === "light") return saved;
+  } catch { /* ignore storage errors */ }
+  const snapTheme = state.snap && state.snap.ui_theme;
+  return (snapTheme === "dark" || snapTheme === "light") ? snapTheme : "system";
+}
+function applyTheme(theme) {
+  const chosen = (theme === "dark" || theme === "light") ? theme : "system";
+  state.uiTheme = chosen;
+  if (typeof document !== "undefined" && document.documentElement) {
+    if (chosen === "system") document.documentElement.removeAttribute("data-theme");
+    else document.documentElement.setAttribute("data-theme", chosen);
+  }
+  return chosen;
+}
+applyTheme(currentTheme());
 
 const VALID_VIEWS = new Set(VIEWS.map(([id]) => id));
 const FILTERABLE_VIEWS = new Set(["home", "tasks", "projects", "library", "repos", "wiki", "inbox", "improvements", "factories"]);
@@ -555,6 +576,7 @@ async function loadTasks() {
 async function load() {
   const y = window.scrollY;
   state.snap = await api("/api/snapshot");
+  if (!state.uiTheme && state.snap && state.snap.ui_theme) applyTheme(state.snap.ui_theme);
   await loadTasks();
   const parsed = parseHash(location.hash);
   if (parsed.view) state.view = parsed.view;

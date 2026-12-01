@@ -148,6 +148,7 @@ def save_actor(root: Path, actor_id: str) -> None:
 
 
 UI_MODES = ("simplified", "advanced")
+UI_THEMES = ("system", "dark", "light")
 
 
 def ui_mode(root: Path) -> str:
@@ -166,6 +167,31 @@ def save_ui_mode(root: Path, mode: str) -> str:
         current = read_raw(root)
         ui_block = dict(current.get("ui") or {}) if isinstance(current.get("ui"), dict) else {}
         ui_block["mode"] = chosen
+        current["ui"] = ui_block
+        current.setdefault("deployment", "single")
+        current.setdefault("bind", "127.0.0.1")
+        current.setdefault("port", 8765)
+        current.setdefault("access_token", "")
+        _write_config(root, current)
+    return chosen
+
+
+def ui_theme(root: Path) -> str:
+    """Cockpit color theme preference: 'system', 'dark', or 'light'."""
+    block = read_raw(root).get("ui")
+    raw = str(block.get("theme") or "").strip().lower() if isinstance(block, dict) else ""
+    return raw if raw in UI_THEMES else "system"
+
+
+def save_ui_theme(root: Path, theme: str) -> str:
+    """Persist the cockpit theme ('system', 'dark', or 'light') atomically."""
+    chosen = (theme or "").strip().lower()
+    if chosen not in UI_THEMES:
+        raise ConfigError(f"invalid ui theme {theme!r} (expected system, dark, or light)")
+    with _cfg_lock(root):
+        current = read_raw(root)
+        ui_block = dict(current.get("ui") or {}) if isinstance(current.get("ui"), dict) else {}
+        ui_block["theme"] = chosen
         current["ui"] = ui_block
         current.setdefault("deployment", "single")
         current.setdefault("bind", "127.0.0.1")

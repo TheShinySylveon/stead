@@ -544,6 +544,7 @@ def build_parser() -> argparse.ArgumentParser:
     cs = ctx.add_parser("search", help="search markdown context objects (read-only)")
     cs.add_argument("query", help="text to find in titles or bodies")
     cs.add_argument("--repo", help="only this repo id and objects that reference it")
+    cs.add_argument("--repos", default="", help="comma-separated repo ids/slugs for federated multi-repo search")
     cs.add_argument("--json", action="store_true", help="machine-readable list")
     cpub = ctx.add_parser("publish", help="export a repo's opted-in public context to .stead/")
     cpub.add_argument("--repo", required=True, help="repo id or slug")
@@ -554,9 +555,14 @@ def build_parser() -> argparse.ArgumentParser:
     ctim = ctx.add_parser("timeline", help="chronological timeline across all context and runs")
     ctim.add_argument("--since", default="", help="earliest YYYY-MM-DD date")
     ctim.add_argument("--repo", default="", help="filter to a repo id")
+    ctim.add_argument("--repos", default="", help="comma-separated repo ids/slugs for federated multi-repo timeline")
     ctim.add_argument("--kind", default="", help="filter by type (project, task, document, meeting, repo, contribution, run, event)")
     ctim.add_argument("--limit", type=int, default=50, help="max entries (default 50)")
     ctim.add_argument("--json", action="store_true", help="machine-readable list")
+    cgr = ctx.add_parser("graph", help="traverse incoming and outgoing cross-repo relations from one object")
+    cgr.add_argument("id", help="starting object id or slug")
+    cgr.add_argument("--depth", type=int, default=2, help="hop depth 1..5 (default 2)")
+    cgr.add_argument("--json", action="store_true", help="emit JSON")
     cbun = ctx.add_parser("bundle", help="assemble a budgeted, provenance-tagged context bundle")
     cbun.add_argument("--contribution", required=True, help="contribution id")
     cbun.add_argument("--budget", type=int, default=12000, help="max bundle characters (default 12000)")
@@ -649,6 +655,9 @@ def build_parser() -> argparse.ArgumentParser:
     sui = sett.add_parser("ui", help="get or set the cockpit view mode (simplified or advanced)")
     sui.add_argument("--mode", choices=("simplified", "advanced"),
                      help="simplified (core workflow views) or advanced (all 10 views)")
+    sth = sett.add_parser("theme", help="get or set the cockpit color theme (system, dark, or light)")
+    sth.add_argument("--mode", choices=("system", "dark", "light"),
+                     help="system (follows prefers-color-scheme), dark, or light")
     sched = sub.add_parser("schedule", help="the weekly local jobs").add_subparsers(dest="sub", required=True)
     sshow = sched.add_parser("show", help="print the Friday command. Does not install it.")
     sshow.add_argument("--project", help="also assemble this project's status")
@@ -1030,6 +1039,10 @@ def build_parser() -> argparse.ArgumentParser:
     cockpit.add_argument("--tls-key", default=None,
                          help="optional PEM private key file for native HTTPS (pair with --tls-cert)")
 
+    mcp_p = sub.add_parser("mcp", help="run the built-in read-only MCP stdio JSON-RPC server")
+    mcp_p.add_argument("--public-only", action="store_true", dest="public_only",
+                       help="expose only public repos/contributions (hide private notes/meetings)")
+
     return p
 
 
@@ -1069,6 +1082,9 @@ def main(argv: list[str] | None = None) -> int:
         for path in res["updated"]:
             print(f"  ~ {path}")
         return 0
+    if args.command == "mcp":
+        from ctx.mcp_server import serve_stdio
+        return serve_stdio(root, public_only=bool(args.public_only))
     if args.command == "doctor":
         import json as _json
         from ctx import doctor

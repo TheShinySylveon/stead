@@ -126,6 +126,26 @@ def _get_doctor(ctx: RequestContext) -> tuple[int, bytes, str]:
 
 def _get_search(ctx: RequestContext) -> tuple[int, bytes, str]:
     ui = _ui()
+    repos_raw = ctx.query.get("repos", "")
+    if repos_raw:
+        from ctx import graph
+        try:
+            hits = graph.federated_search(ctx.root, ctx.query.get("q", ""), repos=repos_raw)
+        except ValueError as exc:
+            raise ui.UiError(str(exc)) from exc
+        if ctx.allowed_repos is not None:
+            from ctx import ui_snapshot
+            proj_repos = ui_snapshot._project_repo_map(ctx.root)
+            filtered = []
+            for h in hits:
+                otype = str(h.get("type") or "")
+                oid = str(h.get("id") or "")
+                found = objects.find(ctx.root, otype, oid) if otype in objects.TYPE_DIRS else None
+                meta = found[1] if found else h
+                if ui_snapshot._object_visible(otype, meta, ctx.allowed_repos, proj_repos):
+                    filtered.append(h)
+            hits = filtered
+        return _json_resp(ui, hits)
     return _json_resp(ui, ui.search_objects(
         ctx.root, ctx.query.get("q", ""), ctx.query.get("repo", ""),
         allowed_repos=ctx.allowed_repos,
@@ -151,21 +171,50 @@ def _get_context_bundle(ctx: RequestContext) -> tuple[int, bytes, str]:
 
 
 def _get_context_timeline(ctx: RequestContext) -> tuple[int, bytes, str]:
+    from ctx import graph
     from ctx.stead_publish import timeline as build_timeline
     try:
         lim = int(ctx.query.get("limit", "50"))
     except ValueError:
         lim = 50
-    entries = build_timeline(
-        ctx.root,
-        since=ctx.query.get("since", ""),
-        repo=ctx.query.get("repo", ""),
-        kind=ctx.query.get("kind", ""),
-        limit=lim,
-    )
+    repos_raw = ctx.query.get("repos", "")
+    if repos_raw:
+        entries = graph.federated_timeline(
+            ctx.root,
+            since=ctx.query.get("since", ""),
+            repos=repos_raw,
+            kind=ctx.query.get("kind", ""),
+            limit=lim,
+        )
+    else:
+        entries = build_timeline(
+            ctx.root,
+            since=ctx.query.get("since", ""),
+            repo=ctx.query.get("repo", ""),
+            kind=ctx.query.get("kind", ""),
+            limit=lim,
+        )
     if ctx.allowed_repos is not None:
         entries = [e for e in entries if str(e.get("repo") or "") in ctx.allowed_repos]
     return _json_resp(_ui(), entries)
+
+
+def _get_context_graph(ctx: RequestContext) -> tuple[int, bytes, str]:
+    ui = _ui()
+    from ctx import graph
+    try:
+        depth = int(ctx.query.get("depth", "2"))
+    except ValueError as exc:
+        raise ui.UiError("depth must be an integer") from exc
+    try:
+        res = graph.traverse_relations(
+            ctx.root, ctx.query.get("id", ""), depth=depth, allowed_repos=ctx.allowed_repos,
+        )
+    except PermissionError as exc:
+        raise ui.UiError(str(exc), 403) from exc
+    except ValueError as exc:
+        raise ui.UiError(str(exc), 404) from exc
+    return _json_resp(ui, res)
 
 
 def _get_model_profiles(ctx: RequestContext) -> tuple[int, bytes, str]:
@@ -237,6 +286,7 @@ GET_ROUTES: dict[str, Callable[[RequestContext], tuple[int, bytes, str]]] = {
     "/api/search": _get_search,
     "/api/context/bundle": _get_context_bundle,
     "/api/context/timeline": _get_context_timeline,
+    "/api/context/graph": _get_context_graph,
     "/api/model/profiles": _get_model_profiles,
     "/api/tasks": _get_tasks,
     "/api/schedule/status": _get_schedule_status,
@@ -1145,6 +1195,16 @@ def _post_account_repos(ctx: RequestContext) -> dict:
     return {"ok": True, **res}
 
 
+def _post_settings_theme(ctx: RequestContext) -> dict:
+    ui = _ui()
+    from ctx.config import ConfigError, save_ui_theme
+    try:
+        theme = save_ui_theme(ctx.root, str(ctx.payload.get("theme") or ""))
+    except ConfigError as exc:
+        raise ui.UiError(str(exc)) from exc
+    return {"ok": True, "theme": theme}
+
+
 def _post_init(ctx: RequestContext) -> dict:
     return _ui().rebuild_index(ctx.root, reset=bool(ctx.payload.get("reset")))
 
@@ -1289,6 +1349,7 @@ POST_ROUTES: dict[str, Callable[[RequestContext], dict]] = {
     "/api/context/publish": _post_context_publish,
     "/api/settings": _post_settings,
     "/api/settings/ui": _post_settings_ui,
+    "/api/settings/theme": _post_settings_theme,
     "/api/actor": _post_actor,
     "/api/actor/use": _post_actor_use,
     "/api/account": _post_account,

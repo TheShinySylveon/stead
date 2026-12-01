@@ -1153,3 +1153,27 @@ test("61. handleUiClick previews and applies bundled factory upgrades", async ()
   await ctx.handleUiClick({ target: { closest: (s) => (s === "[data-upgrade-apply]" ? makeMockEl({}) : null) } });
   assert.deepEqual(plain(calls[1]), ["/api/upgrade", { dry_run: false }]);
 });
+
+test("62. handleUiClick switches theme and posts to /api/settings/theme", async () => {
+  const ctx = loadCockpit();
+  const calls = [];
+  ctx.api = async (url, opts) => { calls.push([url, JSON.parse(opts.body)]); return { ok: true, theme: "light" }; };
+  ctx.render = () => {};
+  const btn = makeMockEl({ dataset: { uiTheme: "light" } });
+  await ctx.handleUiClick({ target: { closest: (s) => (s === "[data-ui-theme]" ? btn : null) } });
+  assert.deepEqual(plain(calls[0]), ["/api/settings/theme", { theme: "light" }]);
+  assert.equal(ctx.state.uiTheme, "light");
+});
+
+test("63. handleUiClick loads cross-repo graph on data-load-graph", async () => {
+  const ctx = loadCockpit();
+  const urls = [];
+  ctx.api = async (url) => {
+    urls.push(url);
+    return { ok: true, root_id: "doc-1", cross_repo: true, nodes: [{ id: "doc-1", depth: 0 }, { id: "doc-2", type: "document", title: "Linked", depth: 1 }], edges: [{ src: "doc-1", dst: "doc-2", rel_type: "related" }] };
+  };
+  const btn = makeMockEl({ dataset: { loadGraph: "doc-1" } });
+  await ctx.handleUiClick({ target: { closest: (s) => (s === "[data-load-graph]" ? btn : null) } });
+  assert.equal(urls[0], "/api/context/graph?id=doc-1&depth=2");
+  assert.equal(ctx.state.readerGraph.cross_repo, true);
+});

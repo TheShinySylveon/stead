@@ -177,20 +177,30 @@ python -m stead spec acceptance --contribution ID [--path DIR]    # run approved
 python -m stead factory merge --contribution ID    # green checks + independent reviewer. Repo must explicitly allow Deliver.
 python -m stead account add --name NAME --actor ACTOR [--role viewer|editor|admin]  # shared-server sign-in. Hash only.
 python -m stead account role --name NAME --role viewer|editor|admin  # update a shared-server account role
-python -m stead init [--reset]                # rebuild markdown index (preserves runs unless --reset)
+python -m stead account disable --name NAME [--enable]        # disable or re-enable a shared-server account
+python -m stead account delete --name NAME                    # delete an account and revoke its sessions
+python -m stead account password --name NAME                  # self-service password change
+python -m stead account repos --name NAME [--repos R1,R2|--all]  # per-repo ACL scoping
+python -m stead account sessions [--revoke ID|--revoke-all]   # list or revoke persisted sessions
+python -m stead audit list [--limit N] [--account NAME]       # inspect shared-server mutation audit log
+python -m stead init [--reset] [--update-factories]           # rebuild markdown index (preserves runs unless --reset)
+python -m stead upgrade [--dry-run] [--json]                  # safely pull newly shipped factory prompts & evals
+python -m stead mcp [--public-only]                           # run built-in stdlib read-only MCP stdio server
 python -m stead gc [--factory F] [--older-than DAYS] [--keep-last N] [--apply]  # prune old factory run artifacts (dry-run default)
 python -m stead lock --contribution ID [--clear] [--force]  # inspect or clear a checkout build lock
 python -m stead settings deployment --mode single|multi     # switch deployment mode
 python -m stead settings ui --mode simplified|advanced      # switch cockpit Simplified vs Advanced mode
+python -m stead settings theme --mode system|dark|light     # switch cockpit color theme (system/dark/light)
 python -m stead settings rotate                             # rotate shared-server access token
 python -m stead task add --title T --project P [--status to-do]
 python -m stead task list [--project P] [--status S] [--sort]
 python -m stead task set ID --status S
 python -m stead status PROJECT                # task rollup + recent factory runs
-python -m stead context search QUERY [--repo ID] [--json]  # FTS5 BM25 + substring read-only search
+python -m stead context search QUERY [--repo ID] [--repos R1,R2] [--json]  # FTS5 BM25 + federated search
+python -m stead context graph ID [--depth N] [--json]         # traverse cross-repo relation graph
 python -m stead context bundle --contribution ID [--budget N] [--include-private] [--json]  # budgeted two-tier context bundle
 python -m stead context publish --repo ID [--dir PATH]     # export public specs, docs, repo.md, glossary.md & events to .stead/
-python -m stead context timeline [--since YYYY-MM-DD] [--repo ID] [--kind TYPE] [--limit N] [--json]  # global chronological timeline
+python -m stead context timeline [--since YYYY-MM-DD] [--repo ID] [--repos R1,R2] [--kind TYPE] [--limit N] [--json]  # chronological timeline
 python -m stead context compact --quarter YYYY-QN [--apply] [--include-private]  # quarterly history compaction
 
 python -m stead repo add --title T [--url URL] [--kind own|oss] [--status active|paused|archived]
