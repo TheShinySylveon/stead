@@ -633,11 +633,12 @@ function renderSettings() {
     <div class="panel" style="padding:14px 16px;margin-bottom:16px">
       <strong>SQLite index &amp; doctor</strong>
       <p class="meta">state.db is a rebuildable index over your markdown files. Rebuilding re-reads context/ and keeps runs and prompt promotions.</p>
-      <div style="display:flex;gap:8px;flex-wrap:wrap">
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
         <button type="button" class="quiet" data-init>Rebuild index</button>
         <button type="button" class="quiet" data-doctor>Run doctor</button>
         <button type="button" class="quiet" data-doctor-preview>Preview fixes</button>
         <button type="button" class="quiet" data-doctor-fix>Fix safe issues</button>
+        <label class="meta" style="display:inline-flex;gap:6px;align-items:center"><input type="checkbox" id="doctor-drift" data-doctor-drift> Check context drift</label>
       </div>
       <div class="meta" id="doctor-result" style="margin-top:8px"></div>
     </div>
@@ -914,12 +915,14 @@ async function closeReader(force) {
 }
 function renderDoctorReport(report, fixedInfo = null) {
   const errors = (report && report.errors) || [];
-  const warnings = (report && report.warnings) || [];
+  const rawWarnings = (report && report.warnings) || [];
+  const driftItems = (report && Array.isArray(report.drift)) ? report.drift : [];
+  const warnings = driftItems.length ? rawWarnings.filter(w => !w.kind) : rawWarnings;
   const dirToType = {
     projects: "project", tasks: "task", documents: "document",
     meetings: "meeting", repos: "repo", contributions: "contribution", actors: "actor",
   };
-  const issueRow = (item, severity) => {
+  const issueRow = (item, severity, label = severity) => {
     let otype = item.type || "";
     let oid = item.id || "";
     if ((!otype || !oid) && item.path) {
@@ -935,7 +938,7 @@ function renderDoctorReport(report, fixedInfo = null) {
       : `<code>${esc(item.path || "(store)")}</code>`;
     return `<div class="row" style="align-items:baseline">
       <span>${link}<br><small>${esc(item.message || "")}</small></span>
-      ${chip(severity, tone)}
+      ${chip(label, tone)}
     </div>`;
   };
   let fixBanner = "";
@@ -947,11 +950,14 @@ function renderDoctorReport(report, fixedInfo = null) {
       : "No safe fixes needed.";
     fixBanner = `<p class="meta" style="margin:6px 0">${esc(text)}${fixedInfo.reindexed ? " Index rebuilt." : ""}</p>`;
   }
-  const allRows = errors.map(e => issueRow(e, "error")).concat(warnings.map(w => issueRow(w, "warning")));
+  const allRows = errors.map(e => issueRow(e, "error"))
+    .concat(warnings.map(w => issueRow(w, "warning")))
+    .concat(driftItems.map(d => issueRow(d, "drift", d.kind ? "drift · " + d.kind : "drift")));
   if (!allRows.length) {
     return `${fixBanner}<div class="result-note ok" role="status">No problems found (${esc((report && report.checked) || 0)} checked).</div>`;
   }
-  return `${fixBanner}<div class="meta" style="margin:6px 0">${errors.length} error(s) · ${warnings.length} warning(s) across ${esc((report && report.checked) || 0)} file(s)</div>
+  const driftSummary = driftItems.length ? ` · ${driftItems.length} drift` : "";
+  return `${fixBanner}<div class="meta" style="margin:6px 0">${errors.length} error(s) · ${warnings.length} warning(s)${driftSummary} across ${esc((report && report.checked) || 0)} file(s)</div>
     <div class="list" data-doctor-list>${allRows.join("")}</div>`;
 }
 async function openRun(id) {
@@ -970,6 +976,7 @@ async function openRun(id) {
           <input type="text" data-run-note="${esc(r.id)}" placeholder="Review note (optional)" aria-label="Review note for run ${esc(r.id)}" style="flex:1;min-width:180px">
           <button type="button" class="primary" data-verdict="approved" data-run="${esc(r.id)}">Approve</button>
           <button type="button" class="danger" data-verdict="rejected" data-run="${esc(r.id)}">Reject</button>
+          <label class="meta" style="display:inline-flex;gap:4px;align-items:center"><input type="checkbox" data-run-remember="${esc(r.id)}"> Remember as dead-end</label>
         </div>
       </div>` : (r.verdict === "approved" && ["weekly-contribution-digest", "weekly-project-status"].includes(r.factory)
         ? `<div style="margin:10px 0"><button type="button" class="primary" data-file-run="${esc(r.id)}">File as document</button></div>`

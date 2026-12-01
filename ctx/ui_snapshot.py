@@ -1022,9 +1022,9 @@ def metrics_report(root: Path, repo: str = "", since: str = "") -> dict:
         raise ui.UiError(str(exc)) from exc
 
 
-def doctor_report(root: Path) -> dict:
+def doctor_report(root: Path, *, drift: bool = False, repo: str = "") -> dict:
     from ctx import doctor
-    return doctor.run(root)
+    return doctor.run(root, drift=drift, repo=repo or None)
 
 
 def search_objects(root: Path, query: str, repo: str = "", *,

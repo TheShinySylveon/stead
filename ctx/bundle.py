@@ -182,6 +182,24 @@ def assemble_bundle(root: Path, contribution_ref: str, *,
 
     used_chars = mandatory_chars
     seen_ids = {item["id"] for item in mandatory}
+
+    from ctx.drift import DEFAULT_DEAD_ENDS_MAX_CHARS, known_dead_ends
+
+    sep_cost = len(sep) if rendered_mandatory else 0
+    remaining_for_dead_ends = max(0, budget - used_chars - sep_cost)
+    dead_end_info = known_dead_ends(
+        root,
+        repo_id,
+        allow_private=allow_private,
+        max_chars=min(DEFAULT_DEAD_ENDS_MAX_CHARS, remaining_for_dead_ends),
+    )
+    dead_end_block = dead_end_info["markdown"].strip()
+    dead_end_items = dead_end_info["items"]
+    if dead_end_block:
+        used_chars += sep_cost + len(dead_end_block)
+        for item in dead_end_items:
+            seen_ids.add(item["id"])
+
     relevant: list[dict] = []
     rendered_relevant: list[str] = []
 
@@ -207,6 +225,8 @@ def assemble_bundle(root: Path, contribution_ref: str, *,
             tag_set = {str(t).strip().lower() for t in raw_tags}
             if "build-record" in tag_set and str(ometa.get("outcome") or "").strip().lower() == "failed":
                 continue
+            if "rejection-memory" in tag_set or str(ometa.get("status") or "").strip().lower() == "rejected":
+                continue
         updated_val = str(ometa.get("updated") or "")
         stale = _is_stale(updated_val, today=today_ref)
         base_score = 1.0 / (1.0 + 0.15 * rank_idx)
@@ -231,7 +251,7 @@ def assemble_bundle(root: Path, contribution_ref: str, *,
         if hid in seen_ids:
             continue
         rendered = _render_item(item)
-        added_len = len(rendered) + (len(sep) if (rendered_mandatory or rendered_relevant) else 0)
+        added_len = len(rendered) + (len(sep) if (rendered_mandatory or dead_end_block or rendered_relevant) else 0)
         if used_chars + added_len > budget:
             continue
         seen_ids.add(hid)
@@ -254,7 +274,26 @@ def assemble_bundle(root: Path, contribution_ref: str, *,
         }
         for item, chunk in zip(mandatory + relevant, rendered_mandatory + rendered_relevant, strict=False)
     ]
-    markdown = sep.join(rendered_mandatory + rendered_relevant)
+    dead_end_meta_items = [
+        {
+            "id": item["id"],
+            "type": item["type"],
+            "title": item["title"],
+            "path": item["path"],
+            "visibility": item["visibility"],
+            "updated": item.get("updated", ""),
+            "stale": False,
+            "tier": item["tier"],
+            "why": item["why"],
+            "chars": len(dead_end_block),
+        }
+        for item in dead_end_items
+    ]
+    rendered_parts = list(rendered_mandatory)
+    if dead_end_block:
+        rendered_parts.append(dead_end_block)
+    rendered_parts.extend(rendered_relevant)
+    markdown = sep.join(rendered_parts)
     used_chars = len(markdown)
     return {
         "ok": True,
@@ -264,6 +303,7 @@ def assemble_bundle(root: Path, contribution_ref: str, *,
         "used_chars": used_chars,
         "mandatory_count": len(mandatory),
         "relevant_count": len(relevant),
-        "items": all_items,
+        "dead_ends": len(dead_end_items),
+        "items": all_items + dead_end_meta_items,
         "markdown": markdown,
     }

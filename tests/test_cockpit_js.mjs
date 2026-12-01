@@ -1246,3 +1246,97 @@ test("66. loadMetrics renders flaky quarantined count when present", async () =>
   await ctx.loadMetrics();
   assert.match(out.innerHTML, /2 flaky quarantined/);
 });
+
+test("67. Settings doctor-drift checkbox forwards ?drift=1 and renderDoctorReport renders drift items", async () => {
+  const ctx = loadCockpit();
+  ctx.state.snap = makeBaseSnap();
+  ctx.state.settingsTab = "maintenance";
+  const settingsHtml = ctx.renderSettings();
+  assert.match(settingsHtml, /data-doctor-drift/);
+
+  const driftChk = makeMockEl({ id: "doctor-drift", checked: true });
+  const out = makeMockEl({ id: "doctor-result" });
+  const origGet = ctx.document.getElementById;
+  ctx.document.getElementById = (id) => (id === "doctor-drift" ? driftChk : id === "doctor-result" ? out : origGet(id));
+
+  const urls = [];
+  ctx.api = async (url) => {
+    urls.push(url);
+    return {
+      checked: 4,
+      errors: [],
+      warnings: [{ path: "context/documents/a.md", message: "[dead-path] cited path `ctx/missing.py`", kind: "dead-path" }],
+      drift: [{ path: "context/documents/a.md", message: "cited path `ctx/missing.py` does not exist", kind: "dead-path" }],
+    };
+  };
+  const btn = makeMockEl({ matchSelectors: ["[data-doctor]"] });
+  assert.equal(await ctx.handleUiClick({ target: btn }), true);
+  assert.equal(urls[0], "/api/doctor?drift=1");
+  assert.match(out.innerHTML, /1 drift/);
+  assert.match(out.innerHTML, /drift · dead-path/);
+  assert.match(out.innerHTML, /ctx\/missing\.py/);
+});
+
+test("68. contributionDetail exposes data-spec-reject and handlePipelineClick posts to /api/spec/reject", async () => {
+  const ctx = loadCockpit();
+  ctx.state.snap = makeBaseSnap();
+  const detailHtml = ctx.contributionDetail({
+    id: "c-spec-1",
+    body: "# Feature\n\nBody text",
+    meta: { kind: "issue", repo: "repo-org-stead" },
+    flow: { stage: "drafted", act_id: "c-spec-1", actions: [{ key: "approve", label: "Approve", tone: "primary" }] },
+  }, "Feature", "c-spec-1");
+  assert.match(detailHtml, /data-spec-reject="c-spec-1"/);
+  assert.match(detailHtml, /Reject &amp; remember dead-end/);
+
+  const calls = [];
+  ctx.promptDialog = async () => "Too brittle across platforms";
+  ctx.api = async (url, opts) => {
+    calls.push([url, JSON.parse(opts.body)]);
+    return { ok: true, contribution: "c-spec-1", document_id: "document-rejected-feature", path: "context/documents/rejected-feature.md" };
+  };
+  ctx.load = async () => {};
+  const rejectBtn = makeMockEl({
+    dataset: { specReject: "c-spec-1", title: "Feature" },
+    closest: (s) => (s === "[data-spec-reject]" ? rejectBtn : null),
+  });
+  assert.equal(await ctx.handlePipelineClick({ target: rejectBtn }), true);
+  assert.deepEqual(plain(calls[0]), ["/api/spec/reject", { contribution: "c-spec-1", reason: "Too brittle across platforms" }]);
+});
+
+test("69. openRun renders remember checkbox and handleUiClick forwards remember:true on reject", async () => {
+  const ctx = loadCockpit();
+  const reader = makeMockEl({ id: "reader", open: true });
+  const origGet = ctx.document.getElementById;
+  ctx.document.getElementById = (id) => (id === "reader" ? reader : origGet(id));
+  ctx.api = async () => ({
+    id: 7, factory: "feature-builder", task_ref: "c-1", prompt_version: "v2",
+    mode: "shadow", verdict: "pending", created: "2026-12-01", draft: "Draft output",
+  });
+  await ctx.openRun(7);
+  assert.match(reader.innerHTML, /data-run-remember="7"/);
+  assert.match(reader.innerHTML, /Remember as dead-end/);
+
+  const calls = [];
+  ctx.api = async (url, opts) => {
+    calls.push([url, JSON.parse(opts.body)]);
+    return { ok: true, id: 7, verdict: "rejected", document_id: "document-rejected-run" };
+  };
+  ctx.load = async () => {};
+  ctx.state.readerObj = null;
+  const noteEl = makeMockEl({ value: "Hallucinated nonexistent API" });
+  const remEl = makeMockEl({ checked: true });
+  const parent = makeMockEl({
+    children: {
+      "[data-run-note]": noteEl,
+      "[data-run-remember]": remEl,
+    },
+  });
+  const rejBtn = makeMockEl({
+    dataset: { verdict: "rejected", run: "7" },
+    parentElement: parent,
+    closest: (s) => (s === "[data-verdict]" ? rejBtn : null),
+  });
+  assert.equal(await ctx.handleUiClick({ target: rejBtn }), true);
+  assert.deepEqual(plain(calls[0]), ["/api/run/verdict", { id: 7, verdict: "rejected", output: "Hallucinated nonexistent API", remember: true }]);
+});

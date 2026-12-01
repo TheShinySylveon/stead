@@ -224,6 +224,46 @@ async function handlePipelineClick(event) {
     } catch (err) { toast(err.message); }
     return true;
   }
+  const rejectSpecBtn = event.target.closest("[data-spec-reject]");
+  if (rejectSpecBtn) {
+    const cid = rejectSpecBtn.dataset.specReject;
+    const title = rejectSpecBtn.dataset.title || cid;
+    const reason = await promptDialog({
+      title: "Reject spec & remember dead-end",
+      message: `Why is "${title}" rejected? Clears approval and records a private dead-end memory.`,
+      placeholder: "Reason for rejection (required)",
+      multiline: true,
+      confirmLabel: "Reject & remember",
+    });
+    if (reason === null) return true;
+    const trimmed = String(reason || "").trim();
+    if (!trimmed) {
+      toast("Rejection reason is required");
+      return true;
+    }
+    try {
+      rejectSpecBtn.disabled = true;
+      const res = await api("/api/spec/reject", {
+        method: "POST",
+        body: JSON.stringify({contribution: cid, reason: trimmed}),
+      });
+      state.results[cid] = {
+        ok: true,
+        text: "Rejected and remembered dead-end: " + (res.path || res.document_id || ""),
+      };
+      toast("Saved dead-end memory: " + (res.document_id || ""));
+      await load();
+      const reader = document.getElementById("reader");
+      if (reader && reader.open && state.readerObj && state.readerObj.type === "contribution") {
+        await openReader("contribution", cid);
+      }
+    } catch (err) {
+      toast(err.message);
+    } finally {
+      rejectSpecBtn.disabled = false;
+    }
+    return true;
+  }
   const approveBuild = event.target.closest("[data-approve-and-build]");
   if (approveBuild) {
     const id = approveBuild.dataset.approveAndBuild;
