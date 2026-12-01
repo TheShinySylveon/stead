@@ -149,6 +149,13 @@ def assemble_bundle(root: Path, contribution_ref: str, *,
         if obj is None:
             continue
         opath, ometa, obody = obj
+        if hit["type"] == "document":
+            raw_tags = ometa.get("tags") or []
+            if isinstance(raw_tags, str):
+                raw_tags = [raw_tags]
+            tag_set = {str(t).strip().lower() for t in raw_tags}
+            if "build-record" in tag_set and str(ometa.get("outcome") or "").strip().lower() == "failed":
+                continue
         updated_val = str(ometa.get("updated") or "")
         item = {
             "id": hid,
