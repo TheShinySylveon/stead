@@ -11,7 +11,7 @@ from contextlib import redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
-from ctx import cli, commands, db, frontmatter, inbox_import, mcp_server, objects, ui, ui_server
+from ctx import cli, commands, db, inbox_import, mcp_server, objects, ui, ui_server
 from tests.test_ctx import make_root
 
 

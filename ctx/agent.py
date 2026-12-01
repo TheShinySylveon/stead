@@ -664,9 +664,8 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
         # model's own write set.
         commit_base = _git(run, code, ["rev-parse", "HEAD"]).strip()
         prior_changed: list[str] = []
-        prior_deleted: list[str] = []
         if resume:
-            prior_changed, prior_deleted = _range_changes(run, code, default)
+            prior_changed, _prior_deleted = _range_changes(run, code, default)
         base_tracked_cf = {line.casefold() for line in
                            _git(run, code, ["-c", "core.quotePath=false",
                                             "ls-tree", "-r", "--name-only", default]).splitlines()
