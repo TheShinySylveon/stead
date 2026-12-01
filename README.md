@@ -25,9 +25,9 @@ Requires Python 3.11+. Zero third-party runtime dependencies (Python standard li
 
 Install from a GitHub Release wheel (`pipx` / `uv tool` / `pip` — shipped factories are bundled in the wheel) or clone the repo directly. Follow [Getting started](docs/getting-started.md#install) for Windows or Linux. Keep the app and your workspace in separate folders so replacing the app never touches your notes. Open **http://127.0.0.1:8765/** and walk through the 3-step Welcome setup (no model or login required). The guide also covers setup without a browser.
 
-![Stead cockpit](docs/images/cockpit.png)
+![Stead cockpit in Advanced mode, showing a fictional project's task board with four status columns](docs/images/cockpit.png)
 
-![First run](docs/images/welcome.png)
+![Welcome to Stead: create a local workspace with a project title and optional GitHub URL](docs/images/welcome.png)
 
 ## What you get
 
@@ -37,16 +37,18 @@ Install from a GitHub Release wheel (`pipx` / `uv tool` / `pip` — shipped fact
   bundles (`stead context bundle`) and BM25-ranked FTS5 search (`stead context search`);
   people get a Confluence-style wiki with `#wiki/<repo>/<page>` URLs. No second store to drift.
 - **One autonomy dial per repo, any forge.** Choose `observe / spec / build / deliver`
-  (with `ghost / shadow / draft-pr / pr / merge` compatibility aliases) per repo — never
-  inherited, never bypassing branch protection. Pluggable forge adapters support GitHub
-  (`gh`), GitLab (`glab`), and air-gapped `local` git checkouts.
+  per repo. Legacy values still work; `ghost` and `draft-pr` retain their distinct
+  limits. Deliver requires an explicit per-repo setting and never bypasses branch
+  protection. Forge adapters support GitHub (`gh`), GitLab (`glab`), and air-gapped
+  `local` Git checkouts.
 - **Factories that execute.** Four pipelines — contribution digest, project
   status, feature-builder, context maintenance — plan, assemble, and (with a
   model) edit code, run checks (host, Docker, or gVisor `vm`), repair failing CI
   (`stead repair`), and deliver under the repo's ceiling, with parallel worktree
   builds (`factory watch --workers N`).
-- **Write-back & event history.** Every build writes a versioned `build-record` and
-  appends to `history/events.jsonl` (compacted quarterly via `stead context compact`);
+- **Write-back & event history.** Builds that reach the model write a versioned
+  `build-record`. Lifecycle events go to `history/events.jsonl` (compacted quarterly
+  via `stead context compact`);
   decisions and glossary terms are only *proposed* to the inbox, never quietly written.
 - **A browser cockpit or the CLI.** Strict CLI ↔ GUI parity — a dark-mode local
   cockpit with **Simplified** (5 core views) and **Advanced** (all 10 views) modes,
@@ -86,9 +88,9 @@ These checks complement human review:
 ## Build records and metrics
 
 The context outlives the model, and the system gets stricter over time. Every
-build — success or failure — writes a versioned `build-record` into the same
-graph. A human marks each one against the correctness rubric, and when a build
-is wrong, that verdict feeds back two ways:
+build that reaches the model — success or failure — writes a versioned
+`build-record` into the same graph. A human marks each one against the correctness
+rubric. When a build is wrong, that verdict feeds back two ways:
 
 - **Mistake → rule.** Mark a build incorrect with
   `stead metrics mark ID --correct false --rule "…"`, and the described check
@@ -110,7 +112,7 @@ there too.
 | | |
 |---|---|
 | [Getting started](docs/getting-started.md) | Requirements, clone, first command |
-| [MVP](docs/mvp.md) | The one loop that must work; everything else is deferred |
+| [MVP](docs/mvp.md) | What shipped, what remains for the external pilot, and what’s deferred |
 | [First run](docs/first-run.md) | Welcome, and what it refuses to do |
 | [Concepts](docs/concepts.md) | Files, the index, public and private, the glossary |
 | [Trust](docs/trust.md) | Threat model, merge gates, and what leaves the machine |

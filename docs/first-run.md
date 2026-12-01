@@ -2,9 +2,11 @@
 
 An empty workspace has no projects, so Stead shows Welcome instead of the
 normal cockpit. Follow [Install](getting-started.md#install) to create a
-workspace outside the app checkout. Run Stead from the app checkout and use
-the same `--root` path for the cockpit and terminal commands. If you already
-have a workspace, use its existing root rather than creating a new one.
+workspace outside the app checkout. Use the same workspace for the cockpit
+and terminal commands. In a clone, run `python -m stead` from the checkout
+and pass `--root`; with the installed `stead` command, run from the workspace
+or pass `--root` explicitly. If you already have a workspace, use its existing
+root rather than creating a new one.
 
 ## In the browser
 
@@ -28,7 +30,8 @@ for three things:
 - `stead.json` — only if you chose Shared server. It is gitignored. It holds
   the access token. Do not commit it.
 
-Then the normal cockpit opens on this computer. Nothing was posted.
+For a local workspace, click **Open cockpit** on the **Workspace ready** screen.
+**Link repo & checks** and **Configure model** are optional. Nothing was posted.
 
 The same step from a terminal (Linux examples; on Windows use the launcher
 and workspace path from the Windows section below):
@@ -94,10 +97,10 @@ Use the newly printed address. Changing ports doesn't move your notes.
 
 1. On **Welcome to Stead**, enter a **Project title**, leave the **GitHub URL**
    blank, keep **Just me on this computer** selected, and click
-   **Create workspace**. Click **Continue on this computer** if shown. You
-   should see the regular navigation.
-2. Go to **Tasks**. In the **Add a new task…** field, type `Check saved task`,
-   select your project, and click **Add task**. Confirm the task appears. Its
+   **Create workspace**. Click **Open cockpit** on the **Workspace ready** screen.
+2. Click **All views (Advanced)** in the sidebar, then go to **Tasks**. In the
+   **Add a new task…** field, type `Check saved task`, select your project, and
+   click **Add task**. Confirm the task appears. Its
    Markdown is at `context\tasks\check-saved-task.md` inside **Stead Workspace**,
    not the app checkout.
 3. Press **Ctrl+C** in the PowerShell window running Stead. Once the prompt
@@ -113,7 +116,7 @@ Use the newly printed address. Changing ports doesn't move your notes.
 
 | Want | Where |
 |---|---|
-| Another project, with a constitution and optional Spec Kit | Projects → Onboard, or `stead onboard` |
+| Another project, with a constitution and optional Spec Kit | All views (Advanced) → Projects → Onboard, or `stead onboard` |
 | A project with no repo | Projects → Add project |
 | Switch this computer / shared server, rotate the token, add a sign-in, add actors | Settings |
 | The Spec Kit rules | [Spec Kit](spec-kit-workflow.md) |

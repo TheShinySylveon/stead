@@ -21,14 +21,14 @@ can read the same files; the model is rented, not required.
 |---|---|---|
 | Context system | One organized place where people and agents read and write | It is a folder of markdown in git. SQLite is only a rebuildable index |
 | Factory | A specific, repeatable, scrutinized workflow | The factory executes: `stead build` plans, edits, checks, and commits |
-| Human review | A person watches consequential steps | Review is a per-repo `reach`: human at `ghost`/`shadow`/`draft-pr`, autonomous at `pr`/`merge` |
+| Human review | A person watches consequential steps | Every code build requires an approved spec; only Deliver can merge after the merge gates pass |
 | Prompt versions and evals | Test prompts before trusting them | Built in: eval cases, recorded passes, and a promote gate |
 | Model choice | Intelligence is rented | Any OpenAI-compatible server, Anthropic, Grok, or Ollama; no vendor SDK |
 | Governance | The work is legible | Git history, run logs, and an explicit ceiling per repo |
 
 Two differences matter most. First, a Stead factory is not only an assembly
 step; it is a pipeline that can deliver. Second, autonomy is not one global
-switch. It is granted per repo, and the top rung (`merge`) must be written on
+switch. It is granted per repo, and the top rung (`deliver` or legacy `merge`) must be written on
 that repo file before any run can use it.
 
 ## Files are the truth
@@ -38,8 +38,9 @@ schema is in `CONVENTIONS.md`. If you are unsure where a note goes, put it in
 `inbox/` and file it later.
 
 `state.db` is a rebuildable index. It is gitignored. `python -m stead init`
-deletes and recreates it from the markdown and from `ctx/schema.sql`. Do not
-treat the database as a backup.
+rebuilds the Markdown index and preserves the runs ledger and prompt
+promotions by default. `init --reset` recreates the database tables. Do not
+treat the index as a backup.
 
 ## Public and private
 
@@ -68,10 +69,14 @@ Stead grants autonomy per repo with two knobs:
 
 | reach | What a run may do | Who reviews |
 |---|---|---|
-| `shadow` | Plan and propose. No remote writes. The default. | A person reads the bundle |
-| `draft-pr` | Push an isolated branch and open a draft pull request | A person promotes and merges |
-| `pr` | Push an isolated branch and open a normal pull request | A person merges |
-| `merge` | The above, then merge when the merge gates pass | The gates, including an independent reviewer pass |
+| `observe` (default; alias `shadow`) | Plan and build locally. No remote writes. | A person reads the result |
+| `spec` | Open a documentation-only pull request; source-code changes cannot be published at this reach. | A person merges |
+| `build` (alias `pr`) | Push an isolated branch and open a normal pull request | A person merges |
+| `deliver` (alias `merge`) | Open a pull request and merge when the merge gates pass | The merge gates, including independent review by default |
+
+`ghost` still limits a run to local planning and documentation without running
+checks. `draft-pr` still opens a draft pull request for a person to promote and
+merge.
 
 Merge is never inherited from the install default. The lifecycle
 capture → context → spec → build → deliver is the same pipeline described in
@@ -108,7 +113,8 @@ under `factories/<name>/` as a definition, versioned prompts, evals, and run
 logs. `stead factory run` assembles a bundle and a prompt. With a model
 configured, `stead build` plans, edits the repo checkout, runs the repo's
 `checks:`, and commits on an isolated branch; `--publish` opens the pull
-request and `--merge` merges when the repo says `reach: merge`. An approved
+request and `--merge` merges when the repo explicitly allows Deliver and the
+merge gates pass. An approved
 digest or status can be filed with `stead run file --run ID`.
 
 Shadow mode is the default. It drafts locally. It does not push or open a

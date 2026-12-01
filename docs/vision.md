@@ -244,7 +244,7 @@ portable. The files are the source; the index is a cache.
 
 ### Middle (partially shipped)
 
-5. `stead context bundle` with an explicit budget and source links — **CLI/UI shipped** (PR #259); wiring into `stead build` next.
+5. `stead context bundle` with an explicit budget and source links — **CLI/UI shipped** (PR #259); feature-builder assembly also incorporates retrieved context within its bundle budget.
 6. A server global index across repos, read-only at first — **planned**.
 7. Compaction: quarterly history from events (`stead context compact`) — **shipped** (PR #259).
 
@@ -257,8 +257,6 @@ portable. The files are the source; the index is a cache.
 
 ## Open decisions
 
-- **Rung names.** `observe / spec / build / deliver` is the recommendation;
-  `shadow / draft-pr / pr / merge` stays as the compatibility mapping.
 - **Global index ownership.** A server you run, or a federated set of indexes
   that a local Stead queries. Recommendation: server you run first.
 - **Event public/private split.** Which event fields are safe in `.stead/`;
@@ -316,18 +314,16 @@ issue comments are reachable behind a human confirmation, and long model steps
 
 **Positioning and scope**
 
-- Decide the first user and the entry point: context-first with the factory as
-  the upgrade, or factory-first with context as what makes it good. The README
-  currently names the solo open-source contributor.
+- The README leads with local context; the external pilot tests that entry
+  point before inviting people into the optional factory preview.
 - Decide whether local-first or the shared server is the headline. The cited
   Notion thesis treats a centrally run factory as the product and a laptop agent
   as the halfway step; the shared server is the least developed part.
-- Freeze the kanban (commodity) and decide which three of the nine cockpit views
-  matter for the chosen user; treat the rest as secondary. Adapters to an
-  existing issue tracker/wiki may serve a team better than a second task store.
-- Add one end-to-end story (issue → spec → PR → merge) with real time and cost,
-  and a "why not X" comparison against coding agents and context tools. The
-  adjacent-tools table above is a start, not the comparison.
+- Simplified mode shows five workflow views; Advanced shows all ten. Keep
+  testing which views matter most to new users. Adapters to an existing issue
+  tracker/wiki may serve a team better than a second task store.
+- The [issue-to-merge walkthrough](walkthrough.md) is published. The
+  adjacent-tools table above is a starting point for a fuller comparison.
 
 **Dogfood contract** (decided; see [Dogfood](dogfood.md))
 

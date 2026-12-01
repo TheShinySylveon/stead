@@ -371,8 +371,9 @@ class TestShippedFactoryArtifacts(unittest.TestCase):
 
     def test_factory_md_defines_autonomy_ladder_and_safety(self) -> None:
         text = (self.ROOT / "factories/feature-builder/FACTORY.md").read_text(encoding="utf-8")
-        for needle in ("SHADOW", "DRAFT-PR", "TRUSTED", "never the default",
-                       "Never push to main", "Never auto-merge",
+        for needle in ("**Observe** (`shadow`)", "**Spec**", "**Build** (`pr`)",
+                       "**Deliver** (`merge`)", "`ghost`", "`draft-pr`",
+                       "Never push to main", "Never auto-merge by default",
                        "Human review gate", "decomposition"):
             self.assertIn(needle, text, needle)
 

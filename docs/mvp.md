@@ -128,7 +128,7 @@ the loop completes on a model draft, but drafting is not yet unattended. The gat
 stack (path → symbol → data-model → citation → CLI-flag existence, plus the
 completion-retry) catches fabrication as a backstop.
 
-## Post-MVP roadmap (shipped through Phase 5)
+## Post-MVP roadmap (shipped through Phase 10)
 
 The definition of done is satisfied, the full loop is measured end to end, and
 all Phase 3–5 code roadmap items have now shipped on `main`:

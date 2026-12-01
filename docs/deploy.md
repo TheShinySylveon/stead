@@ -7,7 +7,8 @@
 > `--tls-key` (or `STEAD_TLS_CERT` / `STEAD_TLS_KEY`). Outbound model requests
 > in `--deploy` mode enforce an SSRF metadata guard blocking cloud-metadata
 > hosts and link-local IP addresses (including redirects). There are no per-object
-> permissions, and the cockpit refuses builds and remote forge writes here;
+> permissions. The cockpit refuses builds by default and blocks remote forge
+> writes on a shared server;
 > put it behind a reverse proxy with SSO if exposing it to the public internet.
 > Read [Trust](trust.md).
 
@@ -23,25 +24,24 @@ The compose file is one service on purpose.
 
 Welcome asks:
 
-- **This computer.** Loopback. No login.
-- **Shared server.** Writes `stead.json` (gitignored) and shows an access
+- **Just me on this computer.** Loopback. No login.
+- **Shared team server.** Writes `stead.json` (gitignored) and shows an access
   token once. This window does not open the port. You start Docker yourself.
 
 ```bash
 python -m stead welcome --title "Team notes" --deployment multi
 ```
 
-Copy the token, then pull the published image:
+Copy the token, then pull the published image from a directory containing
+[`docker-compose.yml`](../docker-compose.yml):
 
-```bash
-# PowerShell
+```powershell
 $env:STEAD_ACCESS_TOKEN = "the-token"
 docker compose pull
 docker compose up --no-build
 ```
 
 ```bash
-# bash
 export STEAD_ACCESS_TOKEN="the-token"
 docker compose pull
 docker compose up --no-build
@@ -73,9 +73,9 @@ docker compose up --no-build
 ```
 
 `docker compose up --build` still builds this checkout. The image sets
-`STEAD_DEPLOYMENT=multi` and `STEAD_BIND=0.0.0.0`. `context/` is a volume, so
-notes survive a rebuild. `private/` is a second volume. Password hashes live
-there, not in `context/`. `state.db` is recreated if the container is new.
+`STEAD_DEPLOYMENT=multi` and `STEAD_BIND=0.0.0.0`. Compose mounts separate
+volumes for `context/`, `inbox/`, and `private/`, so notes, inbox items, and
+account hashes survive container replacement. Hashes are kept in `private/`. `state.db` is recreated if the container is new.
 That is safe. The files are the source of truth.
 
 On startup, the entrypoint migrates root-owned files in the `context/`,

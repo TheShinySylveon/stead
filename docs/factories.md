@@ -5,22 +5,23 @@ the deliberate divergence from Notion's advisory model: the factory executes,
 and the per-repo reach decides how far. Each one lives in `factories/<name>/`:
 
 - `FACTORY.md` — what it is, what it may do, and what it must not do.
-- `prompts/vN.md` — versioned instructions. The highest version is production
-  after `stead init`. Switch with `stead prompt promote`.
+- `prompts/vN.md` — versioned instructions. On a fresh index, `stead init`
+  seeds the highest version as production. On an existing index, it preserves
+  promotions and seeds new versions as testing. Switch with `stead prompt promote`.
 - `evals/*.json` — cases and pass criteria. `stead eval run` checks that the
   files are well-formed. `stead eval judge` can judge one draft repeatedly and
   keeps each verdict locally. `stead eval status` shows pass rates by prompt
   version. `stead prompt promote` enforces a no-regression gate against the
   current production baseline (falling back to requiring passing evidence with
   no recorded failures when no baseline exists) and records each comparison.
-- `runs/` — one directory per assembly. Gitignored. Safe to delete.
+- `runs/` — one directory per assembly. Gitignored. Keep these local logs if
+  you need the run’s audit trail.
 
 The eval gate is a guardrail, not a proof. A separate judge and repeated runs
-make the evidence easier to interpret, but verdicts can still vary. Comparison
-against the previous production prompt is planned.
-`feature-builder` does not yet have code-pipeline evals (replay past specs,
-score on checks passed, diff size, human acceptance). See
-[Vision](vision.md#open-items-from-review).
+make the evidence easier to interpret, but verdicts can still vary. For
+feature-builder, `stead eval replay` replays code-pipeline fixtures;
+`stead eval replay --live` runs them against the configured model. See
+[evals in the CLI reference](cli.md#factories-and-models).
 
 ## What a run actually does
 
@@ -92,8 +93,8 @@ list, read, search, edit, write, and delete files inside the repo's `code_path`
 (a long file is read in line ranges and changed by exact replacement),
 runs the repo's `checks:` command, feeds failures back for repair, commits on
 an isolated branch, and stops. `--publish` opens the pull request; `--wait`
-waits for its checks and `--merge` merges under `reach: merge`. `--resume`
-continues a failed build. The model never chooses a shell command, cannot
+waits for its checks; `--merge` requires explicit Deliver reach and passing
+merge gates. `--resume` continues a failed build. The model never chooses a shell command, cannot
 touch `.git`, cannot leave the checkout, and cannot write protected test or CI
 paths unless the repo opts in. It may `propose` a decision or glossary term to
 the inbox. Each build records its plan and summary under
@@ -125,9 +126,10 @@ python -m stead factory run --factory context-maintenance --shadow
 
 ## Shadow and the ceiling
 
-Shadow is the only mode the cockpit offers, and the default on the CLI.
-Output stays on disk. Draft with model writes `output.md` in that same
-directory. It does not change the mode.
+Previewing a bundle in the cockpit or using `factory run` on the CLI is local
+assembly. **Draft with model** (CLI: `--generate`) writes `output.md` in that
+same directory. Neither action builds or publishes. The separate Build and
+Publish actions are limited by the repo’s autonomy ceiling.
 
 feature-builder has two knobs, set per repo. The install default cannot be
 merge.
@@ -135,13 +137,13 @@ merge.
 | Knob | Values | Default |
 |---|---|---|
 | trigger | `on-demand`, `watch` | on-demand |
-| reach | `ghost`, `shadow`, `draft-pr`, `pr`, `merge` | shadow |
+| reach | `observe`, `spec`, `build`, `deliver` (plus legacy values) | observe |
 
 A run may ask for less than the repo ceiling. It may not ask for more.
-`ghost` is the lowest rung: purely spec, docs, and a code plan for human
-approval. The build plans first and may write or delete markdown spec/doc
-files only; code snippets inside the plan are fine. Zero code is applied
-to the checkout, no checks run, and publish refuses a ghost repo.
+See the [autonomy ladder](concepts.md#one-ladder-one-vocabulary). An Observe
+run (legacy `shadow`) can build locally. A Spec run can publish documentation
+only. Legacy `ghost` can produce only a local plan and documentation without
+checks or publishing; `draft-pr` publishes a draft rather than a normal PR.
 `context-maintenance` drafts a triage note from the inbox, broken relations,
 objects older than 30 days, and titles that appear twice. Assembly does not
 edit those files.
@@ -163,16 +165,16 @@ production prompts are preserved.
 `stead factory watch` assembles open enabled `feature-spec`/`stead-build` issues
 on repos set to watch, and skips flagged specs. With `--build` it also runs the
 model build on each one; `--publish` opens the pull request and `--merge` merges
-when the repo says `reach: merge` and the checks are green. A spec whose branch
-already exists is skipped.
+when the repo explicitly allows Deliver and the merge gates pass. A spec whose
+branch already exists is skipped.
 
 `stead factory publish` pushes an isolated branch and opens a pull request
-when the ceiling is `draft-pr`, `pr`, or `merge`. The branch must not be the
-default. Set the repo `code_path` first. Publish does not merge.
+at Spec (docs-only diff), Build, Deliver, or legacy `draft-pr`. The branch
+must not be the default. Set the repo `code_path` first. Publish does not merge.
 
-`stead factory merge` is a separate command. The repo file must say
-`reach: merge`. The checks must be green. It does not bypass branch
-protection, and it does not push the default branch. A factory run does not
+`stead factory merge` is a separate command. The repo file must explicitly
+allow Deliver (`reach: deliver` or `reach: merge`). The merge gates must pass.
+The command does not bypass branch protection or push the default branch. A factory run does not
 call it. See
 [feature-builder/FACTORY.md](../factories/feature-builder/FACTORY.md).
 
