@@ -355,10 +355,17 @@ _MIN_DESCRIPTION_WORDS = 25
 _MAX_DESCRIPTION_WORDS = 400
 _MAX_CRITERIA = 8
 
-# A plan executed by a weak model must name a concrete file to edit (a path
-# token like `ctx/doctor.py` or a `.py` filename). A plan that names no file
-# ("add a check", "improve it") is too vague to execute mechanically.
-_PLAN_NAMES_FILE = re.compile(r"[A-Za-z0-9_./-]+\.py\b")
+# A plan executed by a weak model must name a concrete file to edit (a repo path
+# token like `ctx/doctor.py`, `src/app.ts`, or a file with a known extension).
+# A plan that names no file ("add a check", "improve it") is too vague to
+# execute mechanically.
+_PLAN_NAMES_FILE = re.compile(
+    r"(?:[A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+|"
+    r"[A-Za-z0-9_.-]+\.(?:py|pyi|js|mjs|cjs|jsx|ts|tsx|go|rs|java|kt|kts|rb|"
+    r"php|c|cc|cpp|cxx|h|hpp|cs|swift|scala|sh|bash|zsh|ps1|sql|html|css|scss|"
+    r"json|ya?ml|toml|xml|md|markdown|txt|ini|cfg|conf|proto|graphql|vue|svelte))\b",
+    re.IGNORECASE,
+)
 
 # A criterion a hardcoded value can satisfy (a fabricated score, a "non-zero
 # float", "prints Set B score: <value>") is not verifiable: it asks the build
@@ -554,6 +561,12 @@ _REACH_SAFETY = {
         "Mode: **SHADOW** (default). Propose a plan and a proposed diff ONLY.\n"
         "NO remote writes of any kind: no push, no branch creation on the remote,\n"
         "no PR/issue/comment/label creation. All output stays local for human review."
+    ),
+    "spec": (
+        "Mode: **SPEC**. Documentation and spec changes only (`.stead/`, `docs/`, `*.md`).\n"
+        "You may open a docs/spec-only pull request on an isolated branch. ZERO source code,\n"
+        "test, or CI edits are allowed — non-doc changes are refused before push. NEVER push\n"
+        "to the default branch and NEVER merge."
     ),
     "draft-pr": (
         "Mode: **DRAFT-PR**. You may push an isolated feature branch and open\n"
