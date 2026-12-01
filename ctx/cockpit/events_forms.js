@@ -41,6 +41,14 @@ async function handleChange(event) {
     } catch (err) { toast(err.message); }
     return;
   }
+  if (event.target.closest && event.target.closest("#new-factory") && event.target.name === "template") {
+    const form = event.target.closest("#new-factory");
+    const inputSel = form && form.querySelector('select[name="input"]');
+    if (inputSel && event.target.value === "inbound-pr-triage") {
+      inputSel.value = "repo";
+    }
+    return;
+  }
   if (event.target.id === "task-project-filter") {
     state.taskProject = event.target.value;
     render();
@@ -258,7 +266,13 @@ async function handleSubmit(event) {
       toast("Actor added");
       form.reset();
     } else if (form.id === "new-factory") {
-      const result = await api("/api/factory/new", {method: "POST", body: JSON.stringify({name: data.name, title: data.title})});
+      const payload = {
+        name: data.name || "",
+        title: data.title || "",
+        input: data.input || "project",
+        template: data.template || "",
+      };
+      const result = await api("/api/factory/new", {method: "POST", body: JSON.stringify(payload)});
       toast("Created " + result.name + ". Next: Check evals, then Assemble shadow.");
       form.reset();
       await load();
@@ -381,6 +395,7 @@ async function handleSubmit(event) {
     } else {
       const payload = {factory: form.dataset.factory};
       if (form.dataset.needs === "project") payload.project = data.project;
+      if (form.dataset.needs === "repo") payload.repo = data.repo;
       if (form.dataset.needs === "contribution") {
         payload.contribution = data.contribution;
         if (data.reach) payload.reach = data.reach;

@@ -390,7 +390,8 @@ def write_contribution(root: Path, item: dict, login: str | None, today: str) ->
 
 
 def sync_github(root: Path, author: str = "@me", limit: int = 30,
-                offline: bool = False, repos: list[str] | None = None) -> dict:
+                offline: bool = False, repos: list[str] | None = None,
+                *, inbound_prs: bool = False) -> dict:
     """Explicit, read-only GitHub sync. With --offline, only re-index the
     local markdown cache (no gh, no network). ``repos`` (OWNER/NAME) limits
     what is fetched; None uses the store's saved scope, [] means every repo."""
@@ -399,6 +400,7 @@ def sync_github(root: Path, author: str = "@me", limit: int = 30,
         repos = config.sync_repos(root)
     db.require_db(root)
     today = date.today().isoformat()
+    login = None
     if not offline:
         if shutil.which("gh") is None:
             raise SystemExit(
@@ -406,7 +408,6 @@ def sync_github(root: Path, author: str = "@me", limit: int = 30,
                 "and run `gh auth login`, or use `stead sync github --offline` to "
                 "re-index the local cache without network.")
         items = fetch_contributions(author=author, limit=limit, repos=repos)
-        login = None
         try:
             login = (_run_gh(["api", "user", "--jq", ".login"]).stdout or "").strip() or None
         except SystemExit:
@@ -435,6 +436,27 @@ def sync_github(root: Path, author: str = "@me", limit: int = 30,
             n_updated += not is_new
     else:
         items, n_new, n_updated = [], 0, 0
+
+    inbound_synced = 0
+    if inbound_prs and not offline:
+        from ctx import pr_triage
+
+        targets: list[str] = []
+        if repos:
+            for ref in repos:
+                try:
+                    _rp, rmeta, _rb = pr_triage._resolve_repo(root, ref)
+                    targets.append(str(rmeta.get("id") or _rp.stem))
+                except pr_triage.PrTriageError:
+                    if "/" in ref:
+                        targets.append(ensure_repo(root, ref, login, today))
+        else:
+            for rpath, rmeta, _rb in objects.iter_objects(root, "repo"):
+                if pr_triage._parse_owner_name(str(rmeta.get("url") or "")):
+                    targets.append(str(rmeta.get("id") or rpath.stem))
+        for rid in dict.fromkeys(targets):
+            res = pr_triage.sync_inbound_prs(root, rid, limit=limit)
+            inbound_synced += int(res.get("synced") or 0)
 
     reconciled = 0
     reconciled_prs = 0
@@ -480,7 +502,7 @@ def sync_github(root: Path, author: str = "@me", limit: int = 30,
     finally:
         conn.close()
     return {"offline": offline, "repos_scope": list(repos), "fetched": len(items), "new": n_new,
-            "updated": n_updated, "reconciled": reconciled,
+            "updated": n_updated, "inbound_prs": inbound_synced, "reconciled": reconciled,
             "reconciled_prs": reconciled_prs,
             "issues_removed": len(issue_report["removed"]),
             "issues_closed": len(issue_report["closed"]), **counts}

@@ -14,7 +14,8 @@ from ctx import frontmatter
 _NAME = re.compile(r"^[a-z][a-z0-9-]{0,40}$")
 
 # What a factory's shadow assemble asks for. Persisted in FACTORY.md frontmatter.
-INPUTS = ("project", "contribution", "none")
+INPUTS = ("project", "contribution", "repo", "none")
+TEMPLATES = ("", "inbound-pr-triage")
 
 
 class ScaffoldError(Exception):
@@ -34,14 +35,28 @@ def _factory_dir(root: Path, name: str) -> Path | None:
     return None
 
 
-def scaffold(root: Path, name: str, title: str, input_kind: str = "project") -> Path:
+def scaffold(root: Path, name: str = "", title: str = "",
+             input_kind: str = "project", *, template: str = "") -> Path:
     """Create factories/<name>/ with a definition, v1 prompt, and one eval.
 
-    ``input_kind`` (project / contribution / none) is persisted in FACTORY.md
-    frontmatter so the cockpit knows what the factory's assemble form asks for."""
-    name = (name or "").strip()
-    title = (title or "").strip()
-    input_kind = (input_kind or "project").strip()
+    ``input_kind`` (project / contribution / repo / none) is persisted in
+    FACTORY.md frontmatter so the cockpit knows what the factory's assemble
+    form asks for. ``template`` optionally seeds a built-in preset such as
+    ``inbound-pr-triage``."""
+    template = (template or "").strip()
+    if template not in TEMPLATES:
+        raise ScaffoldError(
+            "template must be one of "
+            + ", ".join(t or "(blank)" for t in TEMPLATES)
+        )
+    if template == "inbound-pr-triage":
+        name = (name or "").strip() or "inbound-pr-triage"
+        title = (title or "").strip() or "Inbound OSS PR triage"
+        input_kind = "repo"
+    else:
+        name = (name or "").strip()
+        title = (title or "").strip()
+        input_kind = (input_kind or "project").strip()
     if not _NAME.match(name):
         raise ScaffoldError("name must be lowercase letters, numbers, and hyphens")
     if not title or len(title) > 80:
@@ -58,26 +73,64 @@ def scaffold(root: Path, name: str, title: str, input_kind: str = "project") -> 
     folder = _factory_dir(root, name)
     (folder / "prompts").mkdir()
     (folder / "evals").mkdir()
-    definition = (
-        f"# FACTORY: {name}\n\n{title}\n\n"
-        "Assembly drafts locally. It does not post, push, or merge.\n\n"
-        "## Trigger\n\n"
-        f"`python -m stead factory run --factory {name} --shadow`\n\n"
-        "## Must not\n\n"
-        "- Invent facts that are not in the bundle.\n"
-        "- Write to GitHub.\n"
-    )
-    (folder / "FACTORY.md").write_text(
-        frontmatter.dumps({"input": input_kind, "title": title}, definition),
-        encoding="utf-8")
-    (folder / "prompts" / "v1.md").write_text(
-        f"# Prompt v1 — {name}\n\n"
-        f"Draft from the bundle below the separator. The job is: {title}.\n"
-        "Do not invent facts. Do not post, push, or merge.\n",
-        encoding="utf-8",
-    )
-    (folder / "evals" / f"eval-{folder.name}.json").write_text(
-        json.dumps({
+    if template == "inbound-pr-triage":
+        trigger_cmd = f"`python -m stead factory run --factory {name} --repo REPO_ID --shadow`"
+        definition = (
+            f"# FACTORY: {name}\n\n{title}\n\n"
+            "Strictly read-only OSS maintainer PR triage. Summarizes deterministic triage "
+            "buckets locally without posting upstream comments, pushing, or merging.\n\n"
+            "## Trigger\n\n"
+            f"{trigger_cmd}\n\n"
+            "## Must not\n\n"
+            "- Invent facts, PR numbers, or file paths that are not in the bundle.\n"
+            "- Post upstream GitHub comments, approve/merge PRs, or push.\n"
+        )
+        fm: dict = {"input": input_kind, "title": title, "template": template}
+        prompt_text = (
+            f"# Prompt v1 — {name}\n\n"
+            "You are assisting an open-source maintainer with strictly read-only PR triage.\n"
+            "Review the deterministic triage bundle below the separator.\n\n"
+            "Produce a concise, actionable triage brief:\n"
+            "1. **Quick wins** — highlight `quick_win` PRs ready for a fast human review.\n"
+            "2. **Contested / duplicate PRs** — call out `contested` PRs sharing closing issues or overlapping files and suggest how to compare them.\n"
+            "3. **Anti-slop & gate risks** — flag `slop_or_gate_risk` PRs touching CI/protected paths, failing CI, or showing slop/hollow-test findings.\n"
+            "4. **Architecture & deeper review** — summarize `needs_arch_review` PRs (large diffs, pending CI, or missing tests) and recommend a review order.\n\n"
+            "Hard rules: stay strictly inside the bundle, cite exact PR numbers and ids, and NEVER post upstream comments, push, or merge.\n"
+        )
+        eval_case = {
+            "id": f"eval-{name}",
+            "factory": name,
+            "title": title,
+            "input": "A deterministic inbound PR triage bundle for one repository.",
+            "pass_criteria": (
+                "Reviews the deterministic triage buckets, highlights quick wins, "
+                "flags duplicate or contested PRs, points out anti-slop and test/gate "
+                "risks, stays inside the bundle, and never posts upstream comments, "
+                "pushes, or merges."
+            ),
+        }
+    else:
+        trigger_hint = (
+            f"`python -m stead factory run --factory {name} --repo REPO_ID --shadow`"
+            if input_kind == "repo"
+            else f"`python -m stead factory run --factory {name} --shadow`"
+        )
+        definition = (
+            f"# FACTORY: {name}\n\n{title}\n\n"
+            "Assembly drafts locally. It does not post, push, or merge.\n\n"
+            "## Trigger\n\n"
+            f"{trigger_hint}\n\n"
+            "## Must not\n\n"
+            "- Invent facts that are not in the bundle.\n"
+            "- Write to GitHub.\n"
+        )
+        fm = {"input": input_kind, "title": title}
+        prompt_text = (
+            f"# Prompt v1 — {name}\n\n"
+            f"Draft from the bundle below the separator. The job is: {title}.\n"
+            "Do not invent facts. Do not post, push, or merge.\n"
+        )
+        eval_case = {
             "id": f"eval-{name}",
             "factory": name,
             "title": title,
@@ -86,7 +139,14 @@ def scaffold(root: Path, name: str, title: str, input_kind: str = "project") -> 
                 "The draft stays inside the bundle. It does not invent facts. "
                 "It does not post, push, or merge."
             ),
-        }, indent=2) + "\n",
+        }
+    (folder / "FACTORY.md").write_text(
+        frontmatter.dumps(fm, definition),
+        encoding="utf-8",
+    )
+    (folder / "prompts" / "v1.md").write_text(prompt_text, encoding="utf-8")
+    (folder / "evals" / f"eval-{folder.name}.json").write_text(
+        json.dumps(eval_case, indent=2) + "\n",
         encoding="utf-8",
     )
     return folder

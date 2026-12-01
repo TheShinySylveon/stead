@@ -76,6 +76,7 @@ FACTORY_NEEDS = {
     "weekly-project-status": "project",
     factory.FEATURE_BUILDER_FACTORY: "contribution",
 }
+FACTORY_INPUTS = FACTORY_NEEDS
 
 
 class UiError(Exception):
@@ -763,11 +764,13 @@ def triage_inbox(root: Path, name: str, otype: str, project: str | None,
 
 def sync_github(root: Path, offline: bool = False, *, repos: list[str] | None = None,
                 digest: bool = False, all_repos: bool = False,
-                remember: bool = False) -> dict:
+                remember: bool = False, inbound_prs: bool = False) -> dict:
     """Read-only GitHub refresh, or an offline re-index. Never writes remotely."""
+    extra = {"inbound_prs": True} if inbound_prs else {}
     _call(commands.cmd_sync_github, root, "@me", 30, bool(offline),
-          digest=digest, repos=repos or None, all_repos=all_repos, remember=remember)
-    return {"ok": True, "offline": bool(offline)}
+          digest=digest, repos=repos or None, all_repos=all_repos,
+          remember=remember, **extra)
+    return {"ok": True, "offline": bool(offline), "inbound_prs": bool(inbound_prs)}
 
 
 def log_run(root: Path, factory_name: str, task_ref: str, prompt_version: str,
@@ -792,14 +795,22 @@ def file_run(root: Path, run_id: object, title: str | None = None) -> dict:
     return {"ok": True, "id": filed["id"], "path": _rel(root, filed["path"])}
 
 
-def new_factory(root: Path, name: str, title: str) -> dict:
-    from ctx.scaffold import ScaffoldError, scaffold
+def new_factory(root: Path, name: str = "", title: str = "",
+                input_kind: str = "project", *, template: str = "") -> dict:
+    from ctx.scaffold import ScaffoldError, factory_meta, scaffold
     try:
-        folder = scaffold(root, name, title)
+        folder = scaffold(root, name, title, input_kind=input_kind, template=template)
     except ScaffoldError as exc:
         raise UiError(str(exc)) from exc
     db.index_new_factory(root, folder.name)
-    return {"ok": True, "name": folder.name, "path": _rel(root, folder)}
+    meta = factory_meta(root, folder.name)
+    return {
+        "ok": True,
+        "name": folder.name,
+        "path": _rel(root, folder),
+        "input": str(meta.get("input") or input_kind),
+        "template": str(meta.get("template") or template),
+    }
 
 
 def delete_factory(root: Path, name: str, force: bool = False) -> dict:
@@ -1429,6 +1440,7 @@ def _public_run(info: dict) -> dict:
         "reach": info.get("reach") or "",
         "ceiling": info.get("ceiling") or "",
         "remote": info.get("remote") or "",
+        "repo": info.get("repo") or "",
     }
 
 
@@ -1497,7 +1509,11 @@ def set_run_verdict(root: Path, run_id: object, verdict: str,
 def shadow_run(root: Path, payload: dict) -> dict:
     if payload.get("live") or payload.get("mode") == "live":
         raise UiError("the cockpit only assembles shadow runs — no remote writes")
+    from ctx.scaffold import factory_meta
+
     name = payload.get("factory") or ""
+    fmeta = factory_meta(root, name)
+    needs = str(fmeta.get("input") or FACTORY_NEEDS.get(name, "project"))
     try:
         if name == factory.FEATURE_BUILDER_FACTORY:
             if not payload.get("contribution"):
@@ -1508,6 +1524,12 @@ def shadow_run(root: Path, payload: dict) -> dict:
             info = factory.assemble_digest(root, mode="shadow")
         elif name == factory.MAINTENANCE_FACTORY:
             info = factory.assemble_maintenance(root, mode="shadow")
+        elif needs == "repo":
+            if not payload.get("repo"):
+                raise UiError(f"{name or 'this factory'} needs a repo")
+            info = factory.assemble_repo(root, name, payload["repo"], mode="shadow")
+        elif needs == "none":
+            info = factory.assemble_digest(root, factory=name, mode="shadow")
         else:
             if not payload.get("project"):
                 raise UiError(f"{name or 'this factory'} needs a project")

@@ -301,7 +301,7 @@ def cmd_contribution_set(root: Path, contrib_id: str, state: str | None = None,
 def cmd_sync_github(root: Path, author: str = "@me", limit: int = 30,
                     offline: bool = False, *, digest: bool = False,
                     repos: list[str] | None = None, all_repos: bool = False,
-                    remember: bool = False) -> int:
+                    remember: bool = False, inbound_prs: bool = False) -> int:
     from ctx import config
     try:
         chosen = config.check_repos(repos or [])
@@ -314,8 +314,9 @@ def cmd_sync_github(root: Path, author: str = "@me", limit: int = 30,
     except config.ConfigError as exc:
         raise SystemExit(str(exc)) from exc
     scope = chosen if chosen else ([] if all_repos else None)
+    sync_kwargs = {"inbound_prs": True} if inbound_prs else {}
     result = sync.sync_github(root, author=author, limit=limit, offline=offline,
-                              repos=scope)
+                              repos=scope, **sync_kwargs)
     if result.get("repos_scope"):
         print("scope: " + ", ".join(result["repos_scope"]))
     if result["offline"]:
@@ -324,6 +325,8 @@ def cmd_sync_github(root: Path, author: str = "@me", limit: int = 30,
     else:
         print(f"sync github: fetched {result['fetched']} items via gh (read-only); "
               f"{result['new']} new, {result['updated']} updated contribution files")
+        if inbound_prs:
+            print(f"inbound PRs synced: {int(result.get('inbound_prs') or 0)}")
         print(f"index now: {result['repos']} repos, {result['contributions']} contributions")
     changed = (int(result.get("new") or 0) + int(result.get("updated") or 0)
                + int(result.get("reconciled_prs") or 0))

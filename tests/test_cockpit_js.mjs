@@ -1810,3 +1810,111 @@ test("78. Phase 21A: profile selector, micro chip, and data-steer-build posts to
     { contribution: "c-micro-1", note: "Keep legacy alias intact" },
   ]);
 });
+
+test("79. Phase 22A: #new-factory template & repo input, #sync-inbound-prs, and data-pr-triage", async () => {
+  const ctx = loadCockpit({
+    elements: {
+      "sync-scope": makeMockEl({ value: "acme/widget" }),
+      "sync-digest": makeMockEl({ checked: false }),
+      "sync-inbound-prs": makeMockEl({ checked: true }),
+    },
+  });
+  ctx.state.snap = makeBaseSnap({
+    repos: [{ id: "repo-acme-widget", title: "acme/widget", kind: "oss", status: "active", factory_reach: "shadow" }],
+    factories: [
+      {
+        name: "inbound-pr-triage",
+        needs: "repo",
+        template: "inbound-pr-triage",
+        blurb: "Inbound OSS PR triage",
+        shipped: false,
+        prompts: [{ version: "v1", status: "production" }],
+        evals: 1,
+        recent_runs: [],
+      },
+    ],
+  });
+
+  // 1. renderFactories exposes template dropdown, repo input option, and repo-scoped assemble form
+  const factoriesHtml = ctx.renderFactories();
+  assert.match(factoriesHtml, /<select name="template"/);
+  assert.match(factoriesHtml, /value="inbound-pr-triage"/);
+  assert.match(factoriesHtml, /<select name="input"/);
+  assert.match(factoriesHtml, /<option value="repo">repo<\/option>/);
+  assert.match(factoriesHtml, /data-factory="inbound-pr-triage" data-needs="repo"/);
+
+  // 2. renderRepos exposes #sync-inbound-prs and data-pr-triage button on Repos tab
+  const pipeHtml = ctx.renderRepos();
+  assert.match(pipeHtml, /id="sync-inbound-prs"/);
+  ctx.state.reposTab = "repos";
+  const reposTabHtml = ctx.renderRepos();
+  assert.match(reposTabHtml, /data-pr-triage="repo-acme-widget"/);
+
+  // 3. #new-factory submit forwards template and input, and repo-scoped factory forwards repo
+  const calls = [];
+  ctx.load = async () => {};
+  ctx.api = async (url, opts) => {
+    calls.push([url, opts && opts.body ? JSON.parse(opts.body) : null]);
+    if (url.startsWith("/api/pr-triage")) {
+      return {
+        ok: true,
+        repo: "repo-acme-widget",
+        repo_title: "acme/widget",
+        total: 2,
+        counts: { quick_win: 1, contested: 0, slop_or_gate_risk: 1, needs_arch_review: 0 },
+        buckets: {
+          quick_win: [{ id: "c-pr-1", number: 1, title: "Clean fix", pr_author: "alice", additions: 10, deletions: 2, ci: "pass", changed_files: ["tests/test_a.py"], closing_issues: [], risk_flags: [], contested_reasons: [] }],
+          contested: [],
+          slop_or_gate_risk: [{ id: "c-pr-2", number: 2, title: "Workflow tweak", pr_author: "bob", additions: 5, deletions: 1, ci: "pass", changed_files: [".github/workflows/ci.yml"], closing_issues: [], risk_flags: ["ci-workflow:.github/workflows/ci.yml"], contested_reasons: [] }],
+          needs_arch_review: [],
+        },
+      };
+    }
+    return { ok: true, name: "inbound-pr-triage", run_id: 1, run_dir: "factories/inbound-pr-triage/runs/r1" };
+  };
+
+  const newFactoryForm = makeMockEl({
+    id: "new-factory",
+    dataset: {},
+    _entries: { name: "", title: "", input: "repo", template: "inbound-pr-triage" },
+  });
+  await ctx.handleSubmit({ target: newFactoryForm, preventDefault() {} });
+  assert.deepEqual(plain(calls[0]), [
+    "/api/factory/new",
+    { name: "", title: "", input: "repo", template: "inbound-pr-triage" },
+  ]);
+
+  const repoRunForm = makeMockEl({
+    id: "",
+    dataset: { factory: "inbound-pr-triage", needs: "repo" },
+    _entries: { repo: "repo-acme-widget" },
+  });
+  await ctx.handleSubmit({ target: repoRunForm, preventDefault() {} });
+  assert.deepEqual(plain(calls[1]), [
+    "/api/factory/run",
+    { factory: "inbound-pr-triage", repo: "repo-acme-widget" },
+  ]);
+
+  // 4. data-sync forwards inbound_prs:true when #sync-inbound-prs is checked
+  const syncBtn = makeMockEl({
+    dataset: { sync: "0" },
+    closest: (sel) => (sel === "[data-sync]" ? syncBtn : null),
+  });
+  assert.equal(await ctx.handlePipelineClick({ target: syncBtn }), true);
+  assert.deepEqual(plain(calls[2]), [
+    "/api/sync",
+    { offline: false, inbound_prs: true, repos: ["acme/widget"], remember: true },
+  ]);
+
+  // 5. data-pr-triage fetches GET /api/pr-triage?repo=... and renders bucketed results into #reader
+  const triageBtn = makeMockEl({
+    dataset: { prTriage: "repo-acme-widget" },
+    closest: (sel) => (sel === "[data-pr-triage]" ? triageBtn : null),
+  });
+  assert.equal(await ctx.handlePipelineClick({ target: triageBtn }), true);
+  assert.equal(calls[3][0], "/api/pr-triage?repo=repo-acme-widget");
+  const readerHtml = ctx.document.getElementById("reader").innerHTML;
+  assert.match(readerHtml, /Inbound PR triage/);
+  assert.match(readerHtml, /Clean fix/);
+  assert.match(readerHtml, /ci-workflow:\.github\/workflows\/ci\.yml/);
+});

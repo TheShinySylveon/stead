@@ -309,6 +309,90 @@ def assemble(root: Path, factory: str, project_ref: str, mode: str = "shadow") -
         conn.close()
 
 
+def assemble_repo(root: Path, factory: str, repo_ref: str, mode: str = "shadow") -> dict:
+    """Build the context bundle + assembled prompt for one repo-scoped factory."""
+    from ctx import pr_triage, scaffold
+
+    db.require_db(root)
+    try:
+        repo_path, repo_meta, repo_body = pr_triage._resolve_repo(root, repo_ref)
+    except pr_triage.PrTriageError as exc:
+        raise SystemExit(f"repo not found: {repo_ref!r} (see context/repos/)") from exc
+    repo_id = str(repo_meta.get("id") or repo_path.stem)
+    project_id = str(repo_meta.get("project") or "").strip() or None
+
+    fdir = _check_factory_dir(root, factory)
+    fmeta = scaffold.factory_meta(root, factory)
+    is_triage = (
+        str(fmeta.get("template") or "").strip() == "inbound-pr-triage"
+        or factory == "inbound-pr-triage"
+    )
+
+    conn = db.connect(root)
+    try:
+        version, prompt_text = _production_prompt(conn, root, factory)
+        stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+        run_dir = _run_dir(fdir, stamp, repo_path.stem)
+        created = db.utcnow()
+        header = (
+            f"<!-- factory: {factory} | prompt: {version} "
+            f"| mode: {mode} | created: {created} -->"
+        )
+
+        if is_triage:
+            triage_report = pr_triage.triage_repo_prs(root, repo_id)
+            triage_md = pr_triage.assemble_triage_bundle(root, repo_id)
+            bundle = f"{header}\n\n{triage_md}"
+            counts = {"open_prs": triage_report["total"], **triage_report["counts"]}
+        else:
+            contribs = [
+                (p, m, b)
+                for p, m, b in objects.iter_objects(root, "contribution")
+                if str(m.get("repo") or "").strip() == repo_id
+            ]
+            contribs.sort(
+                key=lambda t: (t[1].get("kind", ""), int(t[1].get("number", 0) or 0))
+            )
+            bundle = "\n".join([
+                f"# Context bundle — {repo_meta.get('title', repo_id)}",
+                header,
+                "",
+                _section("Repo", [(repo_path, repo_meta, repo_body)], root),
+                _section("Contributions", contribs, root),
+            ])
+            counts = {"contributions": len(contribs)}
+
+        assembled_prompt = prompt_text.rstrip() + "\n\n---\n\n" + bundle
+        (run_dir / "bundle.md").write_text(bundle, encoding="utf-8")
+        (run_dir / "prompt.md").write_text(assembled_prompt, encoding="utf-8")
+        info = {
+            "factory": factory,
+            "repo": repo_id,
+            "project": project_id,
+            "prompt_version": version,
+            "mode": mode,
+            "created": created,
+            "counts": counts,
+            "verdict": "pending",
+            "note": "Deterministic assembly; no LLM call. Supply output via `stead run log`.",
+        }
+        (run_dir / "run.json").write_text(json.dumps(info, indent=2) + "\n", encoding="utf-8")
+
+        cur = conn.execute(
+            "INSERT INTO runs (factory, task_ref, project, prompt_version, mode, bundle_path, verdict, created) "
+            "VALUES (?, ?, ?, ?, ?, ?, 'pending', ?)",
+            (factory, repo_id, project_id, version, mode,
+             run_dir.relative_to(root).as_posix(), created),
+        )
+        conn.commit()
+        info["run_id"] = cur.lastrowid
+        info["run_dir"] = run_dir.relative_to(root).as_posix()
+        info["assembled_prompt"] = assembled_prompt
+        return info
+    finally:
+        conn.close()
+
+
 DIGEST_FACTORY = "weekly-contribution-digest"
 MAINTENANCE_FACTORY = "context-maintenance"
 from ctx.bundle import STALE_DAYS

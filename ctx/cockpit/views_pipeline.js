@@ -185,6 +185,54 @@ function renderReviewResult(result) {
   </div>`;
 }
 
+function renderPrTriageDrawer(report) {
+  const counts = (report && report.counts) || {};
+  const buckets = (report && report.buckets) || {};
+  const META = [
+    ["quick_win", "Quick wins", "done"],
+    ["contested", "Contested / duplicate PRs", "review"],
+    ["slop_or_gate_risk", "Slop or gate risks", "fail"],
+    ["needs_arch_review", "Needs architecture review", "doing"],
+  ];
+  const sections = META.map(([key, label, tone]) => {
+    const items = buckets[key] || [];
+    const rows = items.length ? items.map(pr => {
+      const files = Array.isArray(pr.changed_files) ? pr.changed_files : [];
+      const flags = Array.isArray(pr.risk_flags) ? pr.risk_flags : [];
+      const contested = Array.isArray(pr.contested_reasons) ? pr.contested_reasons : [];
+      const issues = Array.isArray(pr.closing_issues) ? pr.closing_issues : [];
+      return `<div class="row" style="align-items:flex-start">
+        <div style="min-width:0">
+          <button type="button" class="linkish" data-open data-type="contribution" data-id="${esc(pr.id)}">#${esc(pr.number)} ${esc(pr.title)}</button>
+          <div class="meta">${pr.pr_author ? "@" + esc(pr.pr_author) + " · " : ""}+${esc(pr.additions || 0)}/-${esc(pr.deletions || 0)} · ci ${esc(pr.ci || "none")}${issues.length ? " · closes " + esc(issues.join(", ")) : ""}</div>
+          ${contested.length ? `<div class="meta">Contested: ${esc(contested.join("; "))}</div>` : ""}
+          ${flags.length ? `<div class="meta">Risks: ${esc(flags.join(", "))}</div>` : ""}
+          ${files.length ? `<div class="meta clip">Files (${files.length}): ${esc(files.slice(0, 6).join(", "))}${files.length > 6 ? "…" : ""}</div>` : ""}
+        </div>
+        ${chip(key, tone)}
+      </div>`;
+    }).join("") : `<div class="meta">None.</div>`;
+    return `<div class="section-title">${esc(label)} <span class="meta">${items.length}</span></div><div class="list">${rows}</div>`;
+  }).join("");
+  return `
+    <div class="drawer-head">
+      <div style="min-width:0">
+        <h1 id="reader-title">Inbound PR triage · ${esc((report && (report.repo_title || report.repo)) || "")}</h1>
+        <div class="meta">Deterministic read-only triage across ${(report && report.total) || 0} open PR(s). Nothing is posted to GitHub.</div>
+      </div>
+      <div class="drawer-actions">
+        <button type="button" class="quiet" id="close-reader">Close</button>
+      </div>
+    </div>
+    <div class="chips" style="margin:0 0 12px">
+      ${chip(`quick_win ${counts.quick_win || 0}`, "done")}
+      ${chip(`contested ${counts.contested || 0}`, "review")}
+      ${chip(`slop_or_gate_risk ${counts.slop_or_gate_risk || 0}`, "fail")}
+      ${chip(`needs_arch_review ${counts.needs_arch_review || 0}`, "doing")}
+    </div>
+    ${sections}`;
+}
+
 function renderRepos() {
   const repos = state.snap.repos.filter(match);
   const allContribs = (state.snap.pipeline || []).filter(match);
@@ -206,6 +254,7 @@ function renderRepos() {
           ${r.url ? `<div class="meta clip" style="margin-top:4px">${esc(r.url)}</div>` : ""}
           <div class="meta" style="margin-top:4px">Trigger: ${esc(r.factory_trigger || "on-demand")}${r.code_path ? " · local checkout set" : ""}</div>
           <div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap">
+            <button type="button" class="quiet" data-pr-triage="${esc(r.id)}">Triage PRs</button>
             <button type="button" class="quiet" data-repo-settings="${esc(r.id)}">Configure</button>
             <button type="button" class="quiet" data-open data-type="repo" data-id="${esc(r.id)}">Notes</button>
           </div>
@@ -330,6 +379,8 @@ function renderRepos() {
       <button type="button" class="quiet" data-sync="0"${isViewer() ? ' disabled title="Viewer role is read-only"' : ""}>Sync GitHub</button>
       <button type="button" class="quiet" data-sync="1"${isViewer() ? ' disabled title="Viewer role is read-only"' : ""}>Re-index offline</button>
       <label class="meta" style="display:inline-flex;gap:4px;align-items:center"><input type="checkbox" id="sync-digest"> Digest</label>
+      <label class="meta" style="display:inline-flex;gap:4px;align-items:center"><input type="checkbox" id="sync-inbound-prs"> Inbound PRs</label>
+      ${activeRepo ? `<button type="button" class="quiet" data-pr-triage="${esc(activeRepo)}">Triage PRs</button>` : ""}
       <button type="button" class="quiet" data-draft-all ${state.draftAllBusy || isViewer() ? "disabled" : ""}>Draft all specs</button>
       <input type="text" id="sync-scope" placeholder="Scope: owner/name (optional)" aria-label="Sync scope" style="min-width:220px;max-width:300px;flex:1">
     </div>

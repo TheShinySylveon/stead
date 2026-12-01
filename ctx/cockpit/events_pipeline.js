@@ -345,8 +345,10 @@ async function handlePipelineClick(event) {
       const scope = ((document.getElementById("sync-scope") || {}).value || "")
         .split(",").map(s => s.trim()).filter(Boolean);
       const digest = Boolean(document.getElementById("sync-digest") && document.getElementById("sync-digest").checked);
+      const inboundPrs = Boolean(document.getElementById("sync-inbound-prs") && document.getElementById("sync-inbound-prs").checked);
       const body = {offline: sync.dataset.sync === "1"};
       if (digest) body.digest = true;
+      if (inboundPrs) body.inbound_prs = true;
       if (scope.length) { body.repos = scope; body.remember = true; }
       await api("/api/sync", {method: "POST", body: JSON.stringify(body)});
       toast(sync.dataset.sync === "1" ? "Re-indexed local cache" : "GitHub cache refreshed");
@@ -355,6 +357,25 @@ async function handlePipelineClick(event) {
       toast(err.message);
     } finally {
       sync.disabled = false;
+    }
+    return true;
+  }
+  const prTriageBtn = event.target.closest("[data-pr-triage]");
+  if (prTriageBtn) {
+    const repoId = prTriageBtn.dataset.prTriage;
+    const panel = showReaderPanel("Inbound PR triage");
+    state.readerObj = { type: "pr-triage", id: repoId };
+    panel.innerHTML = `<div class="drawer-head"><h1 id="reader-title">Loading PR triage…</h1><button type="button" class="quiet" id="close-reader">Close</button></div>`;
+    try {
+      prTriageBtn.disabled = true;
+      const report = await api("/api/pr-triage?repo=" + encodeURIComponent(repoId));
+      panel.innerHTML = renderPrTriageDrawer(report);
+      panel.setAttribute("aria-labelledby", "reader-title");
+    } catch (err) {
+      panel.innerHTML = `<div class="drawer-head"><h1 id="reader-title">PR Triage Error</h1><button type="button" class="quiet" id="close-reader">Close</button></div><p>${esc(err.message)}</p>`;
+      toast(err.message);
+    } finally {
+      prTriageBtn.disabled = false;
     }
     return true;
   }

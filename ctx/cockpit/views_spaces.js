@@ -232,7 +232,7 @@ function renderFactories() {
     "feature-builder": "Turns an approved spec into a branch and PR.",
     "context-maintenance": "A triage note for the inbox, broken relations, stale objects, and duplicates.",
   };
-  const NEEDS = {project: "a project", contribution: "an approved spec", none: "no input (whole cache)"};
+  const NEEDS = {project: "a project", contribution: "an approved spec", repo: "a repository", none: "no input (whole cache)"};
   const factories = state.snap.factories
     .filter(f => match({title: f.name, id: f.name}))
     .sort((a, b) => (rank.indexOf(a.name) + 1 || 99) - (rank.indexOf(b.name) + 1 || 99) || a.name.localeCompare(b.name));
@@ -249,6 +249,13 @@ function renderFactories() {
           <select name="project" aria-label="Project for ${esc(f.name)}">${opts}</select>
           ${draftBox}
           <button class="primary" type="submit">Assemble shadow</button></form>`;
+    } else if (f.needs === "repo") {
+      const opts = (state.snap.repos || []).map(r => `<option value="${esc(r.id)}">${esc(r.title)}</option>`).join("");
+      form = `<p class="meta">Assembles a local shadow bundle for one repo. Check Draft with model to write output.md. Nothing is posted to GitHub.</p>
+        <form class="inline" data-factory="${esc(f.name)}" data-needs="repo">
+          <select name="repo" aria-label="Repo for ${esc(f.name)}" ${(state.snap.repos || []).length ? "" : "disabled"}>${opts}</select>
+          ${draftBox}
+          <button class="primary" type="submit" ${(state.snap.repos || []).length ? "" : "disabled"}>Assemble shadow</button></form>`;
     } else {
       form = `<p class="meta">Assembles a local shadow bundle. Check Draft with model to write output.md. Nothing is posted to GitHub.</p>
         <form class="inline" data-factory="${esc(f.name)}" data-needs="none">
@@ -340,9 +347,13 @@ function renderFactories() {
       </div>
       <form class="stack" id="new-factory" style="margin:0">
         <div class="section-title">New factory</div>
-        <p class="meta">A custom factory reads a project (its tasks, documents, and meetings). Trigger, autonomy ceiling, and checks live on the repo, not here.</p>
-        <input type="text" name="name" placeholder="factory-name" required maxlength="40" pattern="[a-z][a-z0-9-]*" aria-label="New factory name">
-        <input type="text" name="title" placeholder="What it drafts (one line)" required maxlength="80" aria-label="New factory title">
+        <p class="meta">Create a blank custom factory or start from a built-in template (e.g. Inbound OSS PR triage, which scaffolds a repo-scoped read-only preset).</p>
+        <div class="inline fields" style="margin:0">
+          ${field("Template", `<select name="template" aria-label="Factory template"><option value="">Blank</option><option value="inbound-pr-triage">Inbound OSS PR triage</option></select>`)}
+          ${field("Input", `<select name="input" aria-label="Factory input"><option value="project">project</option><option value="contribution">contribution</option><option value="repo">repo</option><option value="none">none</option></select>`)}
+        </div>
+        <input type="text" name="name" placeholder="factory-name (optional for preset)" maxlength="40" pattern="[a-z][a-z0-9-]*" aria-label="New factory name">
+        <input type="text" name="title" placeholder="What it drafts (one line; optional for preset)" maxlength="80" aria-label="New factory title">
         <div><button class="primary" type="submit">Create factory</button></div>
       </form>
       <form class="stack" id="log-run" style="margin:12px 0 0">

@@ -1105,11 +1105,17 @@ def _handle_factory(args, root: Path) -> int:
     if args.sub == "run":
         return _cli().cmd_factory_run(root, args.factory, args.project, live=args.live,
                                       contribution=args.contribution, generate=args.generate,
-                                      reach=args.reach)
+                                      reach=args.reach, repo=getattr(args, "repo", None))
     if args.sub == "new":
         from ctx.scaffold import ScaffoldError, scaffold
         try:
-            folder = scaffold(root, args.name, args.title)
+            folder = scaffold(
+                root,
+                args.name,
+                args.title,
+                input_kind=getattr(args, "input", "project"),
+                template=getattr(args, "template", ""),
+            )
         except ScaffoldError as exc:
             raise SystemExit(str(exc)) from exc
         db.index_new_factory(root, folder.name)
@@ -1752,3 +1758,17 @@ def _handle_mcp(args, root: Path) -> int:
             )
         return 0 if res["ok"] else 1
     raise SystemExit(f"unhandled mcp subcommand: {sub}")
+
+
+def _handle_pr_triage(args, root: Path) -> int:
+    from ctx.pr_triage import PrTriageError, format_triage_markdown, triage_repo_prs
+    db.require_db(root)
+    try:
+        report = triage_repo_prs(root, args.repo)
+    except PrTriageError as exc:
+        raise SystemExit(str(exc)) from exc
+    if getattr(args, "json", False):
+        print(json.dumps(report, indent=2))
+    else:
+        print(format_triage_markdown(report))
+    return 0

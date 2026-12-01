@@ -340,12 +340,19 @@ def cmd_feature_build(root: Path, contribution: str, live: bool = False,
 
 def cmd_factory_run(root: Path, factory_name: str, project: str | None,
                     live: bool = False, contribution: str | None = None,
-                    *, generate: bool = False, reach: str | None = None) -> int:
+                    *, generate: bool = False, reach: str | None = None,
+                    repo: str | None = None) -> int:
+    from ctx import scaffold
+
     mode = "live" if live else "shadow"
     if reach and factory_name != factory.FEATURE_BUILDER_FACTORY:
         raise SystemExit("--reach is only valid for --factory feature-builder")
     if contribution is not None and factory_name != factory.FEATURE_BUILDER_FACTORY:
         raise SystemExit("--contribution is only valid for --factory feature-builder")
+    fmeta = scaffold.factory_meta(root, factory_name)
+    declared_input = str(fmeta.get("input") or "").strip()
+    if repo is not None and declared_input != "repo":
+        raise SystemExit(f"--repo is only valid for repo-scoped factories (got input={declared_input or 'project'!r})")
     if factory_name == factory.MAINTENANCE_FACTORY:
         info = _maybe_draft(root, factory.assemble_maintenance(root, mode=mode), generate)
         print(f"run {info['run_id']} recorded [{mode}] — {info['factory']} "
@@ -364,10 +371,38 @@ def cmd_factory_run(root: Path, factory_name: str, project: str | None,
                              "(a spec contribution: kind issue, role author, "
                              "with a ## Acceptance criteria checklist)")
         return cmd_feature_build(root, contribution, live=live, generate=generate, reach=reach)
-    if factory_name == factory.DIGEST_FACTORY or project is None:
-        if factory_name != factory.DIGEST_FACTORY and project is None:
-            raise SystemExit(f"--project is required for factory {factory_name!r}")
+    if factory_name == factory.DIGEST_FACTORY:
         return cmd_digest(root, live=live, generate=generate)
+    if declared_input == "repo":
+        if not repo:
+            raise SystemExit(f"--repo is required for factory {factory_name!r}")
+        info = _maybe_draft(root, factory.assemble_repo(root, factory_name, repo, mode=mode), generate)
+        print(f"run {info['run_id']} recorded [{mode}] — {info['factory']} "
+              f"prompt {info['prompt_version']} for {info['repo']}")
+        c = info["counts"]
+        if "quick_win" in c:
+            print(
+                f"bundle: {c.get('open_prs', 0)} open PR(s) "
+                f"(quick_win={c['quick_win']}, contested={c['contested']}, "
+                f"slop_or_gate_risk={c['slop_or_gate_risk']}, "
+                f"needs_arch_review={c['needs_arch_review']})"
+            )
+        else:
+            print(f"bundle: {c.get('contributions', 0)} contributions")
+        print(f"run dir: {info['run_dir']}/ (bundle.md, prompt.md, run.json)")
+        _print_draft(info, generate)
+        return 0
+    if declared_input == "none":
+        info = _maybe_draft(root, factory.assemble_digest(root, factory=factory_name, mode=mode), generate)
+        print(f"run {info['run_id']} recorded [{mode}] — {info['factory']} "
+              f"prompt {info['prompt_version']}")
+        print(f"run dir: {info['run_dir']}/ (bundle.md, prompt.md, run.json)")
+        _print_draft(info, generate)
+        return 0
+    if project is None:
+        if factory_name != "weekly-project-status" and not fmeta:
+            return cmd_digest(root, live=live, generate=generate)
+        raise SystemExit(f"--project is required for factory {factory_name!r}")
     info = _maybe_draft(root, factory.assemble(root, factory_name, project, mode=mode), generate)
     print(f"run {info['run_id']} recorded [{mode}] — {info['factory']} "
           f"prompt {info['prompt_version']} for {info['project']}")
@@ -907,6 +942,11 @@ def build_parser() -> argparse.ArgumentParser:
                     help="ignore the saved scope for this run")
     sg.add_argument("--remember", action="store_true",
                     help="save --repo as this store's default scope (or clear it with --all-repos)")
+    sg.add_argument("--inbound-prs", action="store_true", dest="inbound_prs",
+                    help="also fetch open inbound PRs for scoped or tracked GitHub repos (READ-ONLY)")
+    pt = sub.add_parser("pr-triage", help="deterministically triage cached open inbound PRs for a repo")
+    pt.add_argument("--repo", required=True, help="repo id, slug, or owner/name")
+    pt.add_argument("--json", action="store_true", help="emit JSON")
     sgl = sy.add_parser("gitlab", help="cache your GitLab MRs and issues via glab (READ-ONLY)")
     sgl.add_argument("--offline", action="store_true",
                      help="skip network; re-index existing contribution files")
@@ -1057,11 +1097,13 @@ def build_parser() -> argparse.ArgumentParser:
     pp.add_argument("--factory", required=True)
     pp.add_argument("--version", required=True)
 
+    from ctx.scaffold import INPUTS as SCAFFOLD_INPUTS, TEMPLATES as SCAFFOLD_TEMPLATES
     fr = sub.add_parser("factory", help="factory runner").add_subparsers(dest="sub", required=True)
     frun = fr.add_parser("run", help="assemble a bundle. --generate drafts with the configured model.")
     frun.add_argument("--factory", required=True)
     frun.add_argument("--project", help="project id. Not needed for weekly-contribution-digest or context-maintenance")
     frun.add_argument("--contribution", help="spec contribution id (required for feature-builder)")
+    frun.add_argument("--repo", help="repo id (required for repo-scoped factories)")
     frun.add_argument("--shadow", action="store_true", help="shadow mode (default)")
     frun.add_argument("--live", action="store_true", help="record as live. Still does not push or open a PR.")
     frun.add_argument("--generate", action="store_true",
@@ -1079,8 +1121,10 @@ def build_parser() -> argparse.ArgumentParser:
     fwatch.add_argument("--workers", type=int, default=1,
                         help="max concurrent cross-repo builds when --build is set (1-8, default 1)")
     fnew = fr.add_parser("new", help="scaffold a factory folder. Does not call a model.")
-    fnew.add_argument("--name", required=True)
-    fnew.add_argument("--title", required=True)
+    fnew.add_argument("--name", default="")
+    fnew.add_argument("--title", default="")
+    fnew.add_argument("--input", default="project", choices=SCAFFOLD_INPUTS)
+    fnew.add_argument("--template", default="", choices=SCAFFOLD_TEMPLATES)
     fdel = fr.add_parser("delete", help="remove a factory folder. Refuses shipped factories and run logs without --force.")
     fdel.add_argument("--name", required=True)
     fdel.add_argument("--force", action="store_true",
@@ -1260,9 +1304,10 @@ def main(argv: list[str] | None = None) -> int:
         if args.sub == "set":
             return cmd_task_set(root, args.id, args.status)
     if args.command == "sync" and args.sub == "github":
+        sync_cmd_kw = {"inbound_prs": True} if getattr(args, "inbound_prs", False) else {}
         return cmd_sync_github(root, args.author, args.limit, args.offline, digest=args.digest,
                                repos=args.repo, all_repos=args.all_repos,
-                               remember=args.remember)
+                               remember=args.remember, **sync_cmd_kw)
     if args.command == "sync" and args.sub == "gitlab":
         import json as _json
         from ctx import sync as sync_mod
@@ -1459,6 +1504,7 @@ def main(argv: list[str] | None = None) -> int:
         "show": handlers._handle_show,
         "rename": handlers._handle_rename,
         "wiki": handlers._handle_wiki,
+        "pr-triage": handlers._handle_pr_triage,
     }
     handler = dispatch_table.get(args.command)
     if handler is not None:

@@ -333,6 +333,27 @@ def _get_slop_rules(ctx: RequestContext) -> tuple[int, bytes, str]:
     return _json_resp(ui, res)
 
 
+def _get_pr_triage(ctx: RequestContext) -> tuple[int, bytes, str]:
+    ui = _ui()
+    from ctx import pr_triage
+
+    repo_ref = ctx.query.get("repo", "").strip()
+    if not repo_ref:
+        raise ui.UiError("repo is required")
+    try:
+        rpath, rmeta, _rbody = pr_triage._resolve_repo(ctx.root, repo_ref)
+    except pr_triage.PrTriageError as exc:
+        raise ui.UiError(str(exc), 404) from exc
+    repo_id = str(rmeta.get("id") or rpath.stem)
+    if ctx.allowed_repos is not None and repo_id not in ctx.allowed_repos:
+        raise ui.UiError("access denied for this repository", 403)
+    try:
+        report = pr_triage.triage_repo_prs(ctx.root, repo_id)
+    except pr_triage.PrTriageError as exc:
+        raise ui.UiError(str(exc), 404) from exc
+    return _json_resp(ui, {**report, "markdown": pr_triage.format_triage_markdown(report)})
+
+
 GET_ROUTES: dict[str, Callable[[RequestContext], tuple[int, bytes, str]]] = {
     "/": _get_index,
     "/favicon.ico": _get_favicon,
@@ -360,6 +381,7 @@ GET_ROUTES: dict[str, Callable[[RequestContext], tuple[int, bytes, str]]] = {
     "/api/audit": _get_audit,
     "/api/mcp/config": _get_mcp_config,
     "/api/slop/rules": _get_slop_rules,
+    "/api/pr-triage": _get_pr_triage,
 }
 
 
@@ -566,6 +588,7 @@ def _post_sync(ctx: RequestContext) -> dict:
         digest=bool(p.get("digest")),
         all_repos=bool(p.get("all_repos")),
         remember=bool(p.get("remember")),
+        inbound_prs=bool(p.get("inbound_prs")),
     )
 
 
@@ -855,7 +878,13 @@ def _post_factory_defaults(ctx: RequestContext) -> dict:
 
 def _post_factory_new(ctx: RequestContext) -> dict:
     p = ctx.payload
-    return _ui().new_factory(ctx.root, p.get("name") or "", p.get("title") or "")
+    return _ui().new_factory(
+        ctx.root,
+        p.get("name") or "",
+        p.get("title") or "",
+        input_kind=str(p.get("input") or "project"),
+        template=str(p.get("template") or ""),
+    )
 
 
 def _post_factory_delete(ctx: RequestContext) -> dict:
