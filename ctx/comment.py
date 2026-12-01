@@ -117,6 +117,14 @@ def comment(root: Path, contribution_ref: str, pr_url: str, *, runner=None) -> d
         text = _comment_body(pr_url)
         try:
             if adapter.kind == "gitlab":
+                gl_user = ""
+                try:
+                    u_raw = run(["glab", "api", "user"], code)
+                    u_data = json.loads(u_raw or "{}")
+                    if isinstance(u_data, dict):
+                        gl_user = str(u_data.get("username") or "").strip().lower()
+                except Exception:
+                    gl_user = ""
                 raw_notes = run(["glab", "api", f"projects/:id/issues/{int(number)}/notes"], code)
                 try:
                     notes = json.loads(raw_notes or "[]")
@@ -124,16 +132,23 @@ def comment(root: Path, contribution_ref: str, pr_url: str, *, runner=None) -> d
                     notes = []
                 if isinstance(notes, list):
                     for item in notes:
-                        if isinstance(item, dict) and COMMENT_MARKER in str(item.get("body") or "") and item.get("id"):
-                            run([
-                                "glab", "api", "-X", "PUT",
-                                f"projects/:id/issues/{int(number)}/notes/{item['id']}",
-                                "-f", f"body={text}",
-                            ], code)
-                            return {"updated": True, "url": f"{repo_url}/-/issues/{int(number)}#note_{item['id']}"}
+                        if not (isinstance(item, dict) and COMMENT_MARKER in str(item.get("body") or "") and item.get("id")):
+                            continue
+                        author = item.get("author")
+                        note_user = str(author.get("username") or "").strip().lower() if isinstance(author, dict) else ""
+                        if gl_user and note_user and note_user != gl_user:
+                            continue
+                        run([
+                            "glab", "api", "-X", "PUT",
+                            f"projects/:id/issues/{int(number)}/notes/{item['id']}",
+                            "-f", f"body={text}",
+                        ], code)
+                        _record_comment_event(root, spec, contribution_ref, number)
+                        return {"updated": True, "url": f"{repo_url}/-/issues/{int(number)}#note_{item['id']}"}
             url = adapter.comment_issue(code, number=int(number), body=text, runner=run)
         except (forge.ForgeError, CommentError) as exc:
             raise CommentError(str(exc)) from exc
+        _record_comment_event(root, spec, contribution_ref, number)
         return {"created": True, "url": url}
     owner_name = _owner_name(repo_meta)
     if not _pr_in_repo(pr_url, owner_name):
@@ -153,11 +168,17 @@ def comment(root: Path, contribution_ref: str, pr_url: str, *, runner=None) -> d
         run(["gh", "api", "-X", "PATCH",
              f"repos/{owner_name}/issues/comments/{existing}",
              "-f", f"body={text}"], code)
+        _record_comment_event(root, spec, contribution_ref, number)
         return {"updated": True,
                 "url": f"https://github.com/{owner_name}/issues/{number}"
                        f"#issuecomment-{existing}"}
     url = run(["gh", "issue", "comment", str(number), "--repo", owner_name,
                "--body", text], code).strip()
+    _record_comment_event(root, spec, contribution_ref, number)
+    return {"created": True, "url": url or ""}
+
+
+def _record_comment_event(root: Path, spec: dict, contribution_ref: str, number) -> None:
     from ctx import events as events_mod
     try:
         events_mod.record_event(
@@ -167,7 +188,6 @@ def comment(root: Path, contribution_ref: str, pr_url: str, *, runner=None) -> d
         )
     except OSError:
         pass  # best-effort event log; comment already posted
-    return {"created": True, "url": url or ""}
 
 
 def _find_marked_comment(run, owner_name: str, number, code: Path, login: str):

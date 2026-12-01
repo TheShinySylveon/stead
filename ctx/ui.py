@@ -1117,6 +1117,11 @@ def hook_new(root: Path) -> dict:
     return {"ok": True, "token": set_hook_token(root)}
 
 
+def hook_revoke(root: Path) -> dict:
+    from ctx.config import clear_hook_token
+    return {"ok": True, "revoked": clear_hook_token(root), "set": False}
+
+
 def schedule_view(root: Path, project: str | None = None, *, interval: str | None = None,
                   watch: bool = False, merge: bool = False) -> dict:
     from ctx.schedule import (ScheduleError, monitor_show, show, weekly_command)
@@ -1979,7 +1984,12 @@ def dispatch(root: Path, method: str, path: str, query: dict,
             except BackupError as exc:
                 raise UiError(str(exc)) from exc
         elif path == "/api/hook":
-            result = hook_new(root) if payload.get("create") else hook_view(root)
+            if payload.get("revoke"):
+                result = hook_revoke(root)
+            elif payload.get("create"):
+                result = hook_new(root)
+            else:
+                result = hook_view(root)
         elif path == "/api/schedule":
             interval = payload.get("interval") or None
             watch = bool(payload.get("watch")) or bool(interval)
