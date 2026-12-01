@@ -1043,9 +1043,32 @@ def build_parser() -> argparse.ArgumentParser:
     cockpit.add_argument("--tls-key", default=None,
                          help="optional PEM private key file for native HTTPS (pair with --tls-cert)")
 
-    mcp_p = sub.add_parser("mcp", help="run the built-in read-only MCP stdio JSON-RPC server")
+    from ctx.mcp_server import SUPPORTED_CLIENTS
+    mcp_p = sub.add_parser("mcp", help="run the built-in MCP stdio server, config generator, or self-test")
     mcp_p.add_argument("--public-only", action="store_true", dest="public_only",
                        help="expose only public repos/contributions (hide private notes/meetings)")
+    mcp_p.add_argument("--allow-writes", action="store_true", dest="allow_writes",
+                       help="opt in to safe inbox capture, decision proposal, and task status write tools")
+    mcp_sub = mcp_p.add_subparsers(dest="mcp_sub")
+    mcp_serve = mcp_sub.add_parser("serve", help="run the MCP stdio JSON-RPC server (default)")
+    mcp_serve.add_argument("--public-only", action="store_true", dest="public_only", default=argparse.SUPPRESS,
+                           help="expose only public repos/contributions (hide private notes/meetings)")
+    mcp_serve.add_argument("--allow-writes", action="store_true", dest="allow_writes", default=argparse.SUPPRESS,
+                           help="opt in to safe inbox capture, decision proposal, and task status write tools")
+    mcp_cfg = mcp_sub.add_parser("config", help="generate IDE/client MCP configuration snippet")
+    mcp_cfg.add_argument("--client", default="claude-code", choices=SUPPORTED_CLIENTS,
+                         help="target client (claude-code, cursor, codex, windsurf, antigravity)")
+    mcp_cfg.add_argument("--public-only", action="store_true", dest="public_only", default=argparse.SUPPRESS,
+                         help="include --public-only in generated args")
+    mcp_cfg.add_argument("--allow-writes", action="store_true", dest="allow_writes", default=argparse.SUPPRESS,
+                         help="include --allow-writes in generated args")
+    mcp_cfg.add_argument("--json", action="store_true", help="emit JSON metadata + snippet")
+    mcp_chk = mcp_sub.add_parser("check", help="run an in-memory MCP stdio round-trip self-test")
+    mcp_chk.add_argument("--public-only", action="store_true", dest="public_only", default=argparse.SUPPRESS,
+                         help="test with --public-only enabled")
+    mcp_chk.add_argument("--allow-writes", action="store_true", dest="allow_writes", default=argparse.SUPPRESS,
+                         help="test with --allow-writes enabled")
+    mcp_chk.add_argument("--json", action="store_true", help="emit JSON self-test report")
 
     return p
 
@@ -1087,8 +1110,8 @@ def main(argv: list[str] | None = None) -> int:
             print(f"  ~ {path}")
         return 0
     if args.command == "mcp":
-        from ctx.mcp_server import serve_stdio
-        return serve_stdio(root, public_only=bool(args.public_only))
+        from ctx import cli_handlers as handlers
+        return handlers._handle_mcp(args, root)
     if args.command == "doctor":
         import json as _json
         from ctx import doctor

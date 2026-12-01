@@ -591,6 +591,60 @@ async function handleUiClick(event) {
     } catch (err) { toast(err.message); }
     return true;
   }
+  if (event.target.closest("[data-mcp-config]")) {
+    const clientEl = document.getElementById("mcp-client");
+    const pubEl = document.getElementById("mcp-public-only");
+    const wrEl = document.getElementById("mcp-allow-writes");
+    const client = (clientEl && clientEl.value) || state.mcpClient || "claude-code";
+    const publicOnly = Boolean(pubEl ? pubEl.checked : state.mcpPublicOnly);
+    const allowWrites = Boolean(wrEl ? wrEl.checked : state.mcpAllowWrites);
+    state.mcpClient = client;
+    state.mcpPublicOnly = publicOnly;
+    state.mcpAllowWrites = allowWrites;
+    try {
+      const qs = new URLSearchParams({
+        client,
+        public_only: publicOnly ? "1" : "0",
+        allow_writes: allowWrites ? "1" : "0",
+      });
+      const res = await api("/api/mcp/config?" + qs.toString());
+      state.mcpConfig = res;
+      const out = document.getElementById("mcp-config-out");
+      if (out) {
+        out.hidden = false;
+        out.textContent = res.snippet || "";
+      }
+      render();
+    } catch (err) { toast(err.message); }
+    return true;
+  }
+  if (event.target.closest("[data-mcp-copy]")) {
+    if (state.mcpConfig && state.mcpConfig.snippet) {
+      await copyText(state.mcpConfig.snippet, `${state.mcpConfig.client || "MCP"} config`);
+    }
+    return true;
+  }
+  if (event.target.closest("[data-mcp-check]")) {
+    const pubEl = document.getElementById("mcp-public-only");
+    const wrEl = document.getElementById("mcp-allow-writes");
+    const publicOnly = Boolean(pubEl ? pubEl.checked : state.mcpPublicOnly);
+    const allowWrites = Boolean(wrEl ? wrEl.checked : state.mcpAllowWrites);
+    state.mcpPublicOnly = publicOnly;
+    state.mcpAllowWrites = allowWrites;
+    try {
+      const res = await api("/api/mcp/check", {
+        method: "POST",
+        body: JSON.stringify({ public_only: publicOnly, allow_writes: allowWrites }),
+      });
+      state.mcpCheckResult = res;
+      const msg = `${res.ok ? "OK" : "FAILED"} · protocol ${res.protocol_version} · ${res.tool_count} tools · ${res.resource_count} resources · ${res.doctor_checked} checked`;
+      const out = document.getElementById("mcp-check-result");
+      if (out) out.textContent = msg;
+      toast(res.ok ? "MCP self-test passed" : "MCP self-test failed");
+      render();
+    } catch (err) { toast(err.message); }
+    return true;
+  }
   const upgPrev = event.target.closest("[data-upgrade-preview]");
   const upgApply = event.target.closest("[data-upgrade-apply]");
   if (upgPrev || upgApply) {

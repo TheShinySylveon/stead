@@ -1444,3 +1444,43 @@ def _handle_wiki(args, root: Path) -> int:
     except UiError as exc:
         raise SystemExit(str(exc)) from exc
     raise SystemExit(f"unhandled wiki subcommand: {args.sub}")
+
+
+def _handle_mcp(args, root: Path) -> int:
+    from ctx.mcp_server import generate_client_config, run_self_test, serve_stdio
+
+    sub = getattr(args, "mcp_sub", None)
+    public_only = bool(getattr(args, "public_only", False))
+    allow_writes = bool(getattr(args, "allow_writes", False))
+
+    if sub in (None, "serve"):
+        return serve_stdio(root, public_only=public_only, allow_writes=allow_writes)
+    if sub == "config":
+        try:
+            res = generate_client_config(
+                root,
+                client=str(getattr(args, "client", "claude-code") or "claude-code"),
+                public_only=public_only,
+                allow_writes=allow_writes,
+            )
+        except ValueError as exc:
+            raise SystemExit(str(exc)) from exc
+        if getattr(args, "json", False):
+            print(json.dumps(res, indent=2))
+        else:
+            print(res["snippet"], end="" if res["snippet"].endswith("\n") else "\n")
+        return 0
+    if sub == "check":
+        res = run_self_test(root, public_only=public_only, allow_writes=allow_writes)
+        if getattr(args, "json", False):
+            print(json.dumps(res, indent=2))
+        else:
+            status = "ok" if res["ok"] else "failed"
+            print(
+                f"MCP self-test {status}: protocol={res['protocol_version']} "
+                f"tools={res['tool_count']} resources={res['resource_count']} "
+                f"doctor_checked={res['doctor_checked']} "
+                f"public_only={res['public_only']} allow_writes={res['allow_writes']}"
+            )
+        return 0 if res["ok"] else 1
+    raise SystemExit(f"unhandled mcp subcommand: {sub}")

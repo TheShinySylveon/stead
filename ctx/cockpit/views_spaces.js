@@ -578,6 +578,21 @@ function renderSettings() {
         ${d.deployment === "multi" && state.snap.signed_in ? `<button type="button" class="quiet" data-signout>Sign out</button>` : ""}
       </div>
     </div>
+    <div class="section-title">IDE &amp; MCP Server</div>
+    <div class="panel" style="padding:14px 16px;margin-bottom:16px">
+      <strong>Connect external coding agents (MCP stdio)</strong>
+      <p class="meta">Generates client config for <code>python -m stead mcp</code> and runs an in-memory JSON-RPC round-trip self-test. Read-only unless you opt into inbox/task writes.</p>
+      <div class="inline fields" style="margin:0">
+        ${field("Client", `<select id="mcp-client">${["claude-code", "cursor", "codex", "windsurf", "antigravity"].map(c => `<option value="${c}" ${(state.mcpClient || "claude-code") === c ? "selected" : ""}>${c}</option>`).join("")}</select>`)}
+        <label class="meta" style="display:inline-flex;gap:6px;align-items:center"><input type="checkbox" id="mcp-public-only"${state.mcpPublicOnly ? " checked" : ""}> Public-only</label>
+        <label class="meta" style="display:inline-flex;gap:6px;align-items:center"><input type="checkbox" id="mcp-allow-writes"${state.mcpAllowWrites ? " checked" : ""}> Allow inbox/task writes</label>
+        <button type="button" class="primary" data-mcp-config>Generate Config</button>
+        <button type="button" class="quiet" data-mcp-copy${state.mcpConfig && state.mcpConfig.snippet ? "" : " disabled"}>Copy</button>
+        <button type="button" class="quiet" data-mcp-check>Run MCP Self-Test</button>
+      </div>
+      <div class="meta" id="mcp-check-result" style="margin-top:8px">${state.mcpCheckResult ? esc(`${state.mcpCheckResult.ok ? "OK" : "FAILED"} · protocol ${state.mcpCheckResult.protocol_version} · ${state.mcpCheckResult.tool_count} tools · ${state.mcpCheckResult.resource_count} resources · ${state.mcpCheckResult.doctor_checked} checked`) : ""}</div>
+      <pre id="mcp-config-out" style="overflow:auto;margin-top:8px"${state.mcpConfig && state.mcpConfig.snippet ? "" : " hidden"}><code>${esc((state.mcpConfig && state.mcpConfig.snippet) || "")}</code></pre>
+    </div>
     <div class="section-title">People &amp; actors</div>
     <div class="panel" style="padding:14px 16px;margin-bottom:16px">
       <p class="meta" style="margin-top:0">Step 1: Add the people or agents who write in this workspace. Step 2: Pick who you write as locally (or add shared-server sign-ins).</p>

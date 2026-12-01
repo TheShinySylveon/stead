@@ -270,6 +270,24 @@ def _get_audit(ctx: RequestContext) -> tuple[int, bytes, str]:
     return _json_resp(ui, {"ok": True, "entries": rows})
 
 
+def _get_mcp_config(ctx: RequestContext) -> tuple[int, bytes, str]:
+    ui = _ui()
+    from ctx import mcp_server
+    client = str(ctx.query.get("client") or "claude-code").strip() or "claude-code"
+    public_only = str(ctx.query.get("public_only") or "").strip().lower() in ("1", "true", "yes")
+    allow_writes = str(ctx.query.get("allow_writes") or "").strip().lower() in ("1", "true", "yes")
+    try:
+        res = mcp_server.generate_client_config(
+            ctx.root,
+            client=client,
+            public_only=public_only,
+            allow_writes=allow_writes,
+        )
+    except ValueError as exc:
+        raise ui.UiError(str(exc)) from exc
+    return _json_resp(ui, {"ok": True, **res})
+
+
 GET_ROUTES: dict[str, Callable[[RequestContext], tuple[int, bytes, str]]] = {
     "/": _get_index,
     "/favicon.ico": _get_favicon,
@@ -294,6 +312,7 @@ GET_ROUTES: dict[str, Callable[[RequestContext], tuple[int, bytes, str]]] = {
     "/api/build/diff": _get_build_diff,
     "/api/account/sessions": _get_account_sessions,
     "/api/audit": _get_audit,
+    "/api/mcp/config": _get_mcp_config,
 }
 
 
@@ -1289,6 +1308,16 @@ def _post_schedule(ctx: RequestContext) -> dict:
         ctx.root, p.get("project") or None, interval=interval, watch=watch, merge=merge)
 
 
+def _post_mcp_check(ctx: RequestContext) -> dict:
+    from ctx import mcp_server
+    p = ctx.payload
+    return mcp_server.run_self_test(
+        ctx.root,
+        public_only=bool(p.get("public_only", False)),
+        allow_writes=bool(p.get("allow_writes", False)),
+    )
+
+
 POST_ROUTES: dict[str, Callable[[RequestContext], dict]] = {
     "/api/task": _post_task,
     "/api/task/status": _post_task_status,
@@ -1372,6 +1401,7 @@ POST_ROUTES: dict[str, Callable[[RequestContext], dict]] = {
     "/api/backup": _post_backup,
     "/api/hook": _post_hook,
     "/api/schedule": _post_schedule,
+    "/api/mcp/check": _post_mcp_check,
 }
 
 

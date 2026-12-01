@@ -166,6 +166,7 @@ ADMIN_ONLY_PATHS = frozenset({
     "/api/doctor/fix",
     "/api/sync",
     "/api/sync/context",
+    "/api/mcp/check",
 })
 
 

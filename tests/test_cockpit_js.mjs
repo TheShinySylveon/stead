@@ -1246,3 +1246,72 @@ test("66. loadMetrics renders flaky quarantined count when present", async () =>
   await ctx.loadMetrics();
   assert.match(out.innerHTML, /2 flaky quarantined/);
 });
+
+test("67. renderSettings server tab renders IDE & MCP Server controls", () => {
+  const ctx = loadCockpit();
+  ctx.state.snap = makeBaseSnap();
+  ctx.state.settingsTab = "server";
+  const html = ctx.renderSettings();
+  assert.match(html, /IDE &amp; MCP Server/);
+  assert.match(html, /id="mcp-client"/);
+  assert.match(html, /id="mcp-public-only"/);
+  assert.match(html, /id="mcp-allow-writes"/);
+  assert.match(html, /data-mcp-config/);
+  assert.match(html, /data-mcp-copy/);
+  assert.match(html, /data-mcp-check/);
+});
+
+test("68. handleUiClick generates MCP config, copies snippet, and runs self-test", async () => {
+  const ctx = loadCockpit();
+  const apiCalls = [];
+  const copied = [];
+  const toasts = [];
+  const clientEl = makeMockEl({ value: "codex" });
+  const pubEl = makeMockEl({ checked: true });
+  const wrEl = makeMockEl({ checked: true });
+  const configOut = makeMockEl({ hidden: true });
+  const checkOut = makeMockEl({});
+  const origGet = ctx.document.getElementById;
+  ctx.document.getElementById = (id) => {
+    if (id === "mcp-client") return clientEl;
+    if (id === "mcp-public-only") return pubEl;
+    if (id === "mcp-allow-writes") return wrEl;
+    if (id === "mcp-config-out") return configOut;
+    if (id === "mcp-check-result") return checkOut;
+    return origGet(id);
+  };
+  ctx.render = () => {};
+  ctx.toast = (m) => toasts.push(m);
+  ctx.copyText = async (text, label) => { copied.push([text, label]); };
+  ctx.api = async (url, opts) => {
+    apiCalls.push([url, opts ? JSON.parse(opts.body) : null]);
+    if (url.startsWith("/api/mcp/config")) {
+      return { ok: true, client: "codex", format: "toml", snippet: "[mcp_servers.stead]\ncommand = \"python\"\n" };
+    }
+    if (url === "/api/mcp/check") {
+      return { ok: true, protocol_version: "2024-11-05", tool_count: 10, resource_count: 3, doctor_checked: 4 };
+    }
+    return {};
+  };
+
+  assert.equal(await ctx.handleUiClick({
+    target: { closest: (s) => (s === "[data-mcp-config]" ? makeMockEl({}) : null) },
+  }), true);
+  assert.equal(apiCalls[0][0], "/api/mcp/config?client=codex&public_only=1&allow_writes=1");
+  assert.equal(configOut.hidden, false);
+  assert.match(configOut.textContent, /\[mcp_servers\.stead\]/);
+
+  assert.equal(await ctx.handleUiClick({
+    target: { closest: (s) => (s === "[data-mcp-copy]" ? makeMockEl({}) : null) },
+  }), true);
+  assert.equal(copied.length, 1);
+  assert.match(copied[0][0], /\[mcp_servers\.stead\]/);
+
+  assert.equal(await ctx.handleUiClick({
+    target: { closest: (s) => (s === "[data-mcp-check]" ? makeMockEl({}) : null) },
+  }), true);
+  assert.deepEqual(plain(apiCalls[1]), ["/api/mcp/check", { public_only: true, allow_writes: true }]);
+  assert.match(checkOut.textContent, /10 tools/);
+  assert.match(checkOut.textContent, /3 resources/);
+  assert.ok(toasts.some(t => /passed/i.test(t)));
+});

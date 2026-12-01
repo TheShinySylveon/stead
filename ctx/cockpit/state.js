@@ -31,7 +31,9 @@ const state = { snap: null, view: "home", q: "", onboardResult: null,
   readerMode: "read", readerEditTab: "write", readerObj: null, openDetails: new Set(),
   wikiFocus: false, paletteQ: "", paletteIdx: 0, benchHistory: null,
   globalActivity: "", draftAllBusy: false, watchBuildBusy: false,
-  uiTheme: "", readerGraph: null };
+  uiTheme: "", readerGraph: null,
+  mcpClient: "claude-code", mcpPublicOnly: false, mcpAllowWrites: false,
+  mcpConfig: null, mcpCheckResult: null };
 
 function currentTheme() {
   if (state.uiTheme) return state.uiTheme;
