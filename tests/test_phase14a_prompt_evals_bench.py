@@ -10,7 +10,7 @@ import unittest
 import unittest.mock as mock
 from pathlib import Path
 
-from ctx import agent, agent_prompts, bench, db, events, frontmatter, models, pipeline_eval, spec, tasks, ui, writeback
+from ctx import agent, agent_prompts, bench, db, events, frontmatter, pipeline_eval, spec, tasks, ui, writeback
 
 
 def _init_git_repo(repo: Path, files: dict[str, str]) -> None:
