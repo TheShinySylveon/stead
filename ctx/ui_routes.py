@@ -1213,6 +1213,7 @@ def _post_test_quality(ctx: RequestContext) -> dict:
             ctx.root,
             path=str(p.get("path") or ""),
             contribution=str(p.get("contribution") or ""),
+            allow_arbitrary_path=False,
         )
     except TestQualityError as exc:
         raise ui.UiError(str(exc)) from exc
@@ -1598,6 +1599,8 @@ def _post_slop_check(ctx: RequestContext) -> dict:
     from ctx import slop
 
     p = ctx.payload
+    if str(p.get("contribution") or "").strip() or str(p.get("path") or "").strip():
+        ui.require_local_execution(ctx.root)
     try:
         return slop.check_target(
             ctx.root,

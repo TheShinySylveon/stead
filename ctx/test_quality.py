@@ -557,7 +557,13 @@ def format_findings(findings: list[dict]) -> str:
     )
 
 
-def inspect_target(root: Path, *, path: str = "", contribution: str = "") -> dict:
+def inspect_target(
+    root: Path,
+    *,
+    path: str = "",
+    contribution: str = "",
+    allow_arbitrary_path: bool = True,
+) -> dict:
     """Shared CLI/Cockpit helper inspecting a test file or a build branch diff."""
     raw_path = str(path or "").strip()
     raw_contrib = str(contribution or "").strip()
@@ -567,15 +573,28 @@ def inspect_target(root: Path, *, path: str = "", contribution: str = "") -> dic
     if raw_path:
         candidate = Path(raw_path)
         if not candidate.is_absolute():
-            cwd_cand = Path.cwd() / candidate
-            root_cand = root / candidate
-            candidate = cwd_cand if cwd_cand.is_file() else root_cand
-        if not candidate.is_file():
+            if allow_arbitrary_path:
+                cwd_cand = Path.cwd() / candidate
+                root_cand = root / candidate
+                candidate = cwd_cand if cwd_cand.is_file() else root_cand
+            else:
+                candidate = root / candidate
+        if candidate.is_symlink():
+            raise TestQualityError(f"refusing to read symbolic link: {raw_path}")
+        resolved = candidate.resolve()
+        if not allow_arbitrary_path:
+            from ctx import slop
+            anchors = slop._allowed_path_anchors(root)
+            if not any(resolved.is_relative_to(anchor) for anchor in anchors):
+                raise TestQualityError(
+                    "path must stay inside the Stead workspace or a registered repo checkout"
+                )
+        if not resolved.is_file():
             raise TestQualityError(f"test file not found: {raw_path}")
         display_path = raw_path.replace("\\", "/")
         if not safety.is_test_path(display_path):
-            display_path = candidate.as_posix()
-        text = candidate.read_text(encoding="utf-8", errors="replace")
+            display_path = resolved.as_posix()
+        text = resolved.read_text(encoding="utf-8", errors="replace")
         findings = check_test_file(display_path, text)
         return {
             "ok": not findings,

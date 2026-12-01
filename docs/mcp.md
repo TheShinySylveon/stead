@@ -22,13 +22,13 @@ Stead ships a **zero-dependency, stdlib-only** [Model Context Protocol (MCP)](ht
 
 | Tool | Purpose |
 |---|---|
-| `context_search` | FTS5 BM25 + substring search across one or multiple repos (`repo` / `repos`) |
+| `context_search` | FTS5 BM25 + substring search across one or multiple repos (`repo` / `repos`, plus `global: true` for mounted peer `.stead/` workspaces) |
 | `context_bundle` | Budgeted, provenance-tagged two-tier context bundle for a contribution/spec |
-| `context_timeline` | Chronological timeline across context objects, runs, and events (`repos` federation supported) |
+| `context_timeline` | Chronological timeline across context objects, runs, and events (`repos` and `global: true` mount federation supported) |
 | `context_read` | Read full frontmatter and markdown body of one context object by `id`+`type` or `context/` path |
 | `context_graph` | Traverse incoming and outgoing frontmatter relations (including cross-repo edges) up to N hops |
 | `status` | Project task counts by status, linked docs/meetings, and recent factory runs |
-| `doctor` | Structured frontmatter, relation, date, and index lint report |
+| `doctor` | Structured frontmatter, relation, date, index, and optional `drift: true` lint report |
 
 ### Opt-in write tools (`--allow-writes`, disabled in `--public-only`)
 

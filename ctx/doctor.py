@@ -100,10 +100,15 @@ def run(root: Path, *, drift: bool = False, repo: str | None = None) -> dict:
                     raw_tags = [raw_tags]
                 tag_set = {str(t).lower() for t in raw_tags}
                 if tag_set & {"stead-build", "feature-spec"}:
+                    raw_profile = str(meta.get("profile") or "").strip()
+                    profile = (raw_profile or "standard").lower()
+                    if raw_profile and profile not in {"standard", "micro"}:
+                        warnings.append(_issue(
+                            relative, f"unusual profile {raw_profile!r}", otype, identifier))
                     spec_sha = str(meta.get("spec_sha") or "")
                     if not spec_sha:
                         warnings.append(_issue(relative, "no spec_sha (unapproved)", otype, identifier))
-                    elif spec_sha != _body_hash(body, str(meta.get("acceptance") or "")):
+                    elif spec_sha != _body_hash(body, str(meta.get("acceptance") or ""), profile=profile):
                         warnings.append(_issue(
                             relative, "body changed (spec_sha mismatch)", otype, identifier))
                 deps = plan_paths.normalize_depends_on(meta.get("depends_on"))
@@ -196,11 +201,11 @@ def _issue(path: str, message: str, otype: str = "", obj_id: str = "") -> dict:
     return item
 
 
-def _body_hash(body: str, acceptance: str = "") -> str:
+def _body_hash(body: str, acceptance: str = "", *, profile: str = "standard") -> str:
     """The approval hash `spec_sha` stores. Delegates to `ctx.spec.body_hash`
     so doctor flags exactly what approval would flag."""
     from ctx.spec import body_hash
-    return body_hash(body, acceptance)
+    return body_hash(body, acceptance, profile=profile)
 
 
 def _infer_title(body: str, path: Path) -> str:

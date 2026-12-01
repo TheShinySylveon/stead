@@ -152,6 +152,7 @@ ADMIN_ONLY_PATHS = frozenset({
     "/api/build/steer",
     "/api/build/lock/remove",
     "/api/review",
+    "/api/test-quality",
     "/api/review/address",
     "/api/address",
     "/api/review-note/add",

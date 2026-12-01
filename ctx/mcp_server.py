@@ -40,6 +40,10 @@ TOOLS_SPEC: list[dict] = [
                     "items": {"type": "string"},
                     "description": "Optional list of repo ids/slugs for cross-repo federated search.",
                 },
+                "global": {
+                    "type": "boolean",
+                    "description": "Include mounted peer .stead/ workspaces (default false).",
+                },
                 "limit": {"type": "integer", "description": "Max results (default 20)."},
             },
             "required": ["query"],
@@ -70,6 +74,10 @@ TOOLS_SPEC: list[dict] = [
                     "type": "array",
                     "items": {"type": "string"},
                     "description": "Optional list of repo ids/slugs for federated timeline.",
+                },
+                "global": {
+                    "type": "boolean",
+                    "description": "Include mounted peer .stead/ workspaces (default false).",
                 },
                 "kind": {"type": "string", "description": "Optional kind filter (project, task, document, meeting, repo, contribution, run, event)."},
                 "limit": {"type": "integer", "description": "Max entries (default 30)."},
@@ -113,8 +121,20 @@ TOOLS_SPEC: list[dict] = [
     },
     {
         "name": "doctor",
-        "description": "Run read-only frontmatter, relation, date, and index lint checks across the Stead workspace.",
-        "inputSchema": {"type": "object", "properties": {}},
+        "description": "Run read-only frontmatter, relation, date, index, and optional context-drift lint checks across the Stead workspace.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "drift": {
+                    "type": "boolean",
+                    "description": "Include dead path, dead symbol, and supersession drift checks (default false; disabled in --public-only mode).",
+                },
+                "repo": {
+                    "type": "string",
+                    "description": "Optional repo id/slug filter when drift=true.",
+                },
+            },
+        },
     },
 ]
 
@@ -578,6 +598,7 @@ def call_tool(
             repos=repos,
             limit=int(args.get("limit") or 20),
             public_only=public_only,
+            include_mounts=bool(args.get("global", False)),
         )
         return {"results": hits, "count": len(hits)}
 
@@ -599,6 +620,7 @@ def call_tool(
             kind=str(args.get("kind") or ""),
             limit=int(args.get("limit") or 30),
             public_only=public_only,
+            include_mounts=bool(args.get("global", False)),
         )
         return {"entries": entries, "count": len(entries)}
 
@@ -617,7 +639,9 @@ def call_tool(
         return _project_status(root, str(args.get("project") or ""), public_only=public_only)
 
     if name == "doctor":
-        return doctor.run(root)
+        drift_flag = False if public_only else bool(args.get("drift", False))
+        repo_filter = str(args.get("repo") or "").strip() or None
+        return doctor.run(root, drift=drift_flag, repo=repo_filter)
 
     raise KeyError(f"unknown tool: {name}")
 
