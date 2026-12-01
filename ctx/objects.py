@@ -1,9 +1,12 @@
-"""Read-side navigation of context/ markdown objects (files = source of truth)."""
+"""Read/write navigation of context/ markdown objects (files = source of truth)."""
 
 from __future__ import annotations
 
+import importlib
+import os
+import tempfile
 from pathlib import Path
-from typing import Iterator
+from typing import Callable, Iterator
 
 from ctx import frontmatter
 
@@ -46,3 +49,58 @@ def linked(root: Path, otype: str, project_id: str) -> list[tuple[Path, dict, st
         if project_id in projects:
             out.append((path, meta, body))
     return out
+
+
+def atomic_write_text(path: Path, text: str) -> None:
+    """Atomically write UTF-8 text via a same-directory temp file + ``os.replace``."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent))
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
+            handle.write(text)
+        os.replace(tmp_path, path)
+    except Exception:
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except OSError:
+            pass  # best-effort cleanup of temp file before re-raising
+        raise
+
+
+_INDEX_UPSERT: Callable[[Path, str, Path, dict, str], None] | None = None
+_INDEX_DELETE: Callable[[Path, str], None] | None = None
+
+
+def register_index_hooks(
+    upsert: Callable[[Path, str, Path, dict, str], None],
+    delete: Callable[[Path, str], None],
+) -> None:
+    """Register SQLite incremental index callbacks (called by ``ctx.db``)."""
+    global _INDEX_UPSERT, _INDEX_DELETE
+    _INDEX_UPSERT = upsert
+    _INDEX_DELETE = delete
+
+
+def _ensure_index_hooks(root: Path) -> bool:
+    if _INDEX_UPSERT is not None and _INDEX_DELETE is not None:
+        return True
+    if not (root / "state.db").is_file():
+        return False
+    importlib.import_module("ctx.db")
+    return _INDEX_UPSERT is not None and _INDEX_DELETE is not None
+
+
+def write_object(root: Path, otype: str, path: Path, meta: dict, body: str) -> None:
+    """Atomically write a markdown object and update the incremental SQLite/FTS5 index."""
+    atomic_write_text(path, frontmatter.dumps(meta, body))
+    if _ensure_index_hooks(root) and _INDEX_UPSERT is not None:
+        _INDEX_UPSERT(root, otype, path, meta, body)
+
+
+def remove_object(root: Path, path: Path) -> None:
+    """Delete a markdown object and remove its row from the SQLite/FTS5/relations index."""
+    rel = path.relative_to(root).as_posix()
+    path.unlink(missing_ok=True)
+    if _ensure_index_hooks(root) and _INDEX_DELETE is not None:
+        _INDEX_DELETE(root, rel)

@@ -82,7 +82,7 @@ def file_run(root: Path, run_id: object, title: str | None = None) -> dict:
     body = (f"# {shown}\n\n{text}\n\n"
             f"Filed from run {rid} ({run['factory']} {run['prompt_version']}). "
             "Local only. Nothing was posted, pushed, or merged.\n")
-    path.write_text(frontmatter.dumps(meta, body), encoding="utf-8")
+    objects.write_object(root, "document", path, meta, body)
     return {"ok": True, "run_id": rid, "id": document_id, "path": path,
             "project": run["project"]}
 

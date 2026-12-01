@@ -63,8 +63,9 @@ def cancel_persisted_task(root: Path, task_id: str) -> dict | None:
     db_path = root / "state.db"
     if not db_path.exists():
         return None
+    from ctx import db
     try:
-        conn = sqlite3.connect(str(db_path), timeout=2.0)
+        conn = db.connect(root)
         try:
             conn.execute(_ENSURE_TABLE_SQL)
             conn.execute(
@@ -117,8 +118,9 @@ def _persist_task(root: Path | None, snap: dict) -> None:
     db_path = root / "state.db"
     if not db_path.exists():
         return
+    from ctx import db
     try:
-        conn = sqlite3.connect(str(db_path), timeout=2.0)
+        conn = db.connect(root)
         try:
             conn.execute(_ENSURE_TABLE_SQL)
             stored_metrics = dict(snap.get("metrics") or {})
@@ -164,9 +166,9 @@ def _load_persisted(root: Path | None, task_id: str | None = None,
     db_path = root / "state.db"
     if not db_path.exists():
         return []
+    from ctx import db
     try:
-        conn = sqlite3.connect(str(db_path), timeout=2.0)
-        conn.row_factory = sqlite3.Row
+        conn = db.connect(root)
         try:
             conn.execute(_ENSURE_TABLE_SQL)
             if task_id is not None:

@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import json
 import re
+import threading
 from datetime import datetime, timezone
 from pathlib import Path
 
 EVENTS_REL = "history/events.jsonl"
 _QUARTER_RE = re.compile(r"^(\d{4})-Q([1-4])$")
+_EVENTS_LOCK = threading.Lock()
 
 
 class EventError(Exception):
@@ -38,9 +40,10 @@ def record_event(root: Path, kind: str, *, target: str = "", repo: str = "",
         "visibility": vis,
     }
     path = events_path(root)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("a", encoding="utf-8") as handle:
-        handle.write(json.dumps(entry, ensure_ascii=False) + "\n")
+    with _EVENTS_LOCK:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a", encoding="utf-8") as handle:
+            handle.write(json.dumps(entry, ensure_ascii=False) + "\n")
     return entry
 
 

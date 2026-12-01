@@ -32,6 +32,7 @@ def run(root: Path) -> dict:
     warnings: list[dict] = []
     ids: dict[str, Path] = {}
     known: dict[str, Path] = {}
+    id_cache: dict[str, set[str]] = {}
     checked = 0
     for otype, folder_name in TYPE_DIRS.items():
         folder = root / "context" / folder_name
@@ -74,12 +75,12 @@ def run(root: Path) -> dict:
                 target = str(meta.get(relation) or "")
                 if not target:
                     errors.append(_issue(relative, f"missing {relation} relation"))
-                elif target not in _all_ids(root, relation):
+                elif target not in id_cache.setdefault(relation, _all_ids(root, relation)):
                     errors.append(_issue(
                         relative, f"{relation} points at missing object {target!r}"))
             for relation in OPTIONAL_RELATIONS.get(otype, ()):
                 target = str(meta.get(relation) or "")
-                if target and target not in _all_ids(root, relation):
+                if target and target not in id_cache.setdefault(relation, _all_ids(root, relation)):
                     errors.append(_issue(
                         relative, f"{relation} points at missing object {target!r}"))
             if not body.strip():

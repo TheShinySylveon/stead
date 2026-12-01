@@ -94,7 +94,7 @@ def add_actor(root: Path, title: str, kind: str = "human") -> dict:
     today = date.today().isoformat()
     meta = {"id": object_id, "type": "actor", "title": title,
             "created": today, "updated": today, "status": "active", "kind": kind}
-    path.write_text(frontmatter.dumps(meta, f"# {title}\n"), encoding="utf-8")
+    objects.write_object(root, "actor", path, meta, f"# {title}\n")
     return {"ok": True, "id": object_id, "kind": kind}
 
 
@@ -150,7 +150,7 @@ def delete_object(root: Path, otype: str, ref: str, force: bool = False,
                 "a build or draft is still running on this contribution; "
                 "wait for it to finish before deleting it")
     for rpath, _rid in removed:
-        rpath.unlink(missing_ok=True)
+        objects.remove_object(root, rpath)
     if db.db_path(root).exists():
         table = {"task": "tasks", "repo": "repos", "contribution": "contributions"}.get(otype)
         if table:
@@ -251,8 +251,7 @@ def create_object(root: Path, payload: dict) -> dict:
         meta["project"] = project_id
     from ctx.actors import stamp
     stamp(root, meta)
-    path.write_text(frontmatter.dumps(meta, _note_body(title, payload.get("body") or "")),
-                    encoding="utf-8")
+    objects.write_object(root, otype, path, meta, _note_body(title, payload.get("body") or ""))
     return {"ok": True, "id": object_id, "type": otype}
 
 
@@ -274,7 +273,7 @@ def save_body(root: Path, otype: str, ref: str, body: str) -> dict:
     from ctx.actors import stamp
     stamp(root, meta)
     text = body if body.endswith("\n") or body == "" else body + "\n"
-    path.write_text(frontmatter.dumps(meta, text), encoding="utf-8")
+    objects.write_object(root, otype, path, meta, text)
     if otype == "task" and db.db_path(root).exists():
         conn = db.connect(root)
         try:
@@ -301,7 +300,7 @@ def set_title(root: Path, otype: str, ref: str, title: str) -> dict:
     meta["updated"] = date.today().isoformat()
     from ctx.actors import stamp
     stamp(root, meta)
-    path.write_text(frontmatter.dumps(meta, body), encoding="utf-8")
+    objects.write_object(root, otype, path, meta, body)
     if otype == "task" and db.db_path(root).exists():
         conn = db.connect(root)
         try:
@@ -599,7 +598,7 @@ def set_project_status(root: Path, project_id: str, status: str) -> dict:
     meta["updated"] = date.today().isoformat()
     from ctx.actors import stamp
     stamp(root, meta)
-    path.write_text(frontmatter.dumps(meta, body), encoding="utf-8")
+    objects.write_object(root, "project", path, meta, body)
     return {"ok": True, "id": meta["id"], "status": status}
 
 
@@ -650,7 +649,7 @@ def triage_inbox(root: Path, name: str, otype: str, project: str | None,
         meta["updated"] = date.today().isoformat()
         from ctx.actors import stamp
         stamp(root, meta)
-        path.write_text(frontmatter.dumps(meta, _note_body(filed_title, body)), encoding="utf-8")
+        objects.write_object(root, "task", path, meta, _note_body(filed_title, body))
         result = {"ok": True, "id": meta["id"], "type": "task"}
     else:
         result = create_object(root, {"type": otype, "title": filed_title,
@@ -1966,6 +1965,18 @@ def dispatch(root: Path, method: str, path: str, query: dict,
                     dry_run=dry_run,
                 )
             except GcError as exc:
+                raise UiError(str(exc)) from exc
+        elif path == "/api/backup":
+            require_local_execution(root)
+            from ctx.backup import BackupError, create_backup
+            raw_out = str(payload.get("out") or "").strip()
+            try:
+                result = create_backup(
+                    root,
+                    out_path=Path(raw_out) if raw_out else None,
+                    include_private=bool(payload.get("include_private", True)),
+                )
+            except BackupError as exc:
                 raise UiError(str(exc)) from exc
         elif path == "/api/hook":
             result = hook_new(root) if payload.get("create") else hook_view(root)
