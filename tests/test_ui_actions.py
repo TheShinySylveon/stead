@@ -10,8 +10,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-import ctx
-from ctx import accounts, db, frontmatter, ui
+from ctx import __version__, accounts, db, frontmatter, ui
 
 
 class CockpitActionsTest(unittest.TestCase):
@@ -496,7 +495,7 @@ class CockpitActionsTest(unittest.TestCase):
         req.add_header("X-Ctx-Token", self.token)
         status, body = _read(req)
         self.assertEqual(status, 200)
-        self.assertEqual(body["version"], ctx.__version__)
+        self.assertEqual(body["version"], __version__)
 
     def test_run_viewer_returns_the_draft(self) -> None:
         path = f"http://127.0.0.1:{self.port}/api/run?id={self.run_id}"
