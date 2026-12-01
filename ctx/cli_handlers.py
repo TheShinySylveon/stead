@@ -239,9 +239,13 @@ def _handle_context(args, root: Path) -> int:
             print(f"hydrated {res['imported_count']} object(s) from .stead/ ({res['skipped']} skipped)")
         return 0
     if args.sub == "search":
-        from ctx import search
+        from ctx import graph, search
+        repos_arg = getattr(args, "repos", "") or ""
         try:
-            results = search.search(root, args.query, repo=args.repo)
+            if repos_arg:
+                results = graph.federated_search(root, args.query, repos=repos_arg)
+            else:
+                results = search.search(root, args.query, repo=args.repo)
         except ValueError as exc:
             raise SystemExit(str(exc)) from exc
         if args.json:
@@ -262,9 +266,16 @@ def _handle_context(args, root: Path) -> int:
         print(f"{prefix} .stead/ to {res['dir']} ({res['specs']} specs, {res['docs']} opted-in docs)")
         return 0
     if args.sub == "timeline":
+        from ctx import graph
         from ctx.stead_publish import timeline as build_timeline
-        entries = build_timeline(root, since=args.since, repo=args.repo,
-                                 kind=args.kind, limit=args.limit)
+        repos_arg = getattr(args, "repos", "") or ""
+        if repos_arg:
+            entries = graph.federated_timeline(
+                root, since=args.since, repos=repos_arg, kind=args.kind, limit=args.limit,
+            )
+        else:
+            entries = build_timeline(root, since=args.since, repo=args.repo,
+                                     kind=args.kind, limit=args.limit)
         if args.json:
             print(json.dumps(entries, indent=2))
         else:
@@ -273,6 +284,21 @@ def _handle_context(args, root: Path) -> int:
                 print(f"{item['when'][:10]:10s}  {item['type']:12s}  {item['title']}{status}  ({item['id']})")
             if not entries:
                 print("(no timeline entries)")
+        return 0
+    if args.sub == "graph":
+        from ctx import graph
+        try:
+            res = graph.traverse_relations(root, args.id, depth=args.depth)
+        except (ValueError, PermissionError) as exc:
+            raise SystemExit(str(exc)) from exc
+        if args.json:
+            print(json.dumps(res, indent=2))
+            return 0
+        cross = " (cross-repo)" if res["cross_repo"] else ""
+        print(f"graph for {res['root_id']} (depth {res['depth']}, {len(res['nodes'])} nodes, "
+              f"{len(res['edges'])} edges{cross})")
+        for edge in res["edges"]:
+            print(f"  {edge['src']} --[{edge['rel_type']}]--> {edge['dst']}")
         return 0
     raise SystemExit(f"unhandled context subcommand: {args.sub}")
 
@@ -1067,7 +1093,9 @@ def _handle_lock(args, root: Path) -> int:
 
 
 def _handle_settings(args, root: Path) -> int:
-    from ctx.config import ConfigError, choose, rotate_token, save_ui_mode, ui_mode
+    from ctx.config import (
+        ConfigError, choose, rotate_token, save_ui_mode, save_ui_theme, ui_mode, ui_theme,
+    )
     try:
         if args.sub == "deployment":
             res = choose(root, args.mode)
@@ -1077,6 +1105,9 @@ def _handle_settings(args, root: Path) -> int:
         elif args.sub == "ui":
             mode = save_ui_mode(root, args.mode) if getattr(args, "mode", None) else ui_mode(root)
             print(f"ui mode: {mode}")
+        elif args.sub == "theme":
+            theme = save_ui_theme(root, args.mode) if getattr(args, "mode", None) else ui_theme(root)
+            print(f"ui theme: {theme}")
         else:
             token = rotate_token(root)
             print(f"access token, shown once: {token}")

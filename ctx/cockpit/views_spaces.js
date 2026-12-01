@@ -780,6 +780,18 @@ function renderReaderObject() {
       <p class="meta">Removes the file from context/. Git history keeps the previous versions.</p>
       <button type="button" class="danger" data-delete-object="${esc(data.id || id)}" data-delete-type="${esc(type)}"${ro}>Delete ${esc(type)}</button>
     </div>` : "";
+  const graphBlock = !editing ? `
+    <div class="panel" style="padding:12px 14px;margin-top:14px">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+        <strong>Related graph</strong>
+        <button type="button" class="quiet" data-load-graph="${esc(data.id || id)}">Load relations</button>
+      </div>
+      <div id="reader-graph-out" class="meta" style="margin-top:8px">${state.readerGraph && state.readerGraph.root_id === (data.id || id) ? (
+        (state.readerGraph.edges || []).length
+          ? `${state.readerGraph.cross_repo ? chip("cross-repo", "cool") + " " : ""}${(state.readerGraph.nodes || []).length} nodes · ${(state.readerGraph.edges || []).length} edges<div class="list" style="margin-top:8px">${state.readerGraph.nodes.filter(n => n.id !== (data.id || id)).map(n => `<div class="row"><span><strong>${esc(n.title || n.id)}</strong> <small>(${esc(n.type)}, hop ${n.depth})</small></span>${n.type && n.type !== "unknown" ? `<button type="button" class="quiet" data-open="${esc(n.id)}" data-type="${esc(n.type)}">Open</button>` : ""}</div>`).join("")}</div>`
+          : "No linked relations."
+      ) : "Inspect incoming and outgoing cross-repo links."}</div>
+    </div>` : "";
   const mainBody = editing ? `
     <p class="dirty-notice" id="reader-dirty-msg" role="alert">You have unsaved changes. Save them or discard to close.</p>
     <form class="stack" id="save-object" data-type="${esc(type)}" data-id="${esc(data.id || id)}" data-orig-title="${esc(title)}" data-expected-updated="${esc(data.updated || "")}" data-expected-sha="${esc(data.content_sha || "")}">
@@ -802,6 +814,7 @@ function renderReaderObject() {
     </form>` : `
     ${contrib ? contrib : `<div class="reader-body">${renderMarkdown(body || "_No notes yet._")}</div>`}
     ${roll}
+    ${graphBlock}
     ${danger}`;
   panel.innerHTML = `
     <div class="drawer-head">

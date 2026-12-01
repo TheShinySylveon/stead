@@ -338,6 +338,33 @@ async function handleUiClick(event) {
     } catch (err) { toast(err.message); }
     return true;
   }
+  const uiThemeBtn = event.target.closest("[data-ui-theme]");
+  if (uiThemeBtn) {
+    const theme = uiThemeBtn.dataset.uiTheme;
+    try {
+      const role = (state.snap && state.snap.session_role) || "admin";
+      const shared = !!(state.snap && state.snap.shared_server);
+      applyTheme(theme);
+      try { localStorage.setItem("stead_theme", theme); } catch { /* ignore storage errors */ }
+      if (!shared || role === "admin") {
+        await api("/api/settings/theme", {method: "POST", body: JSON.stringify({theme})});
+      }
+      if (state.snap) state.snap.ui_theme = theme;
+      toast(`Theme set to ${theme}`);
+      render();
+    } catch (err) { toast(err.message); }
+    return true;
+  }
+  const graphBtn = event.target.closest("[data-load-graph]");
+  if (graphBtn) {
+    try {
+      const id = graphBtn.dataset.loadGraph;
+      const res = await api(`/api/context/graph?id=${encodeURIComponent(id)}&depth=2`);
+      state.readerGraph = res;
+      if (state.readerObj) renderReader();
+    } catch (err) { toast(err.message); }
+    return true;
+  }
   const uiModeBtn = event.target.closest("[data-ui-mode]");
   if (uiModeBtn) {
     const mode = uiModeBtn.dataset.uiMode;

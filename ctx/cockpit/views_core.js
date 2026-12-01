@@ -55,6 +55,7 @@ function renderNav() {
     </div>`).join("") + `
     <div class="nav-group" style="margin-top:12px">
       <button type="button" class="quiet" data-ui-mode="${nextMode}">${mode === "simplified" ? "All views (Advanced)" : "Simplified view"}</button>
+      ${(() => { const th = currentTheme(); const next = th === "system" ? "light" : (th === "light" ? "dark" : "system"); return `<button type="button" class="quiet" data-ui-theme="${next}">Theme: ${esc(th)}</button>`; })()}
     </div>`;
   const [title, sub] = TITLES[state.view];
   document.getElementById("title").textContent = title;

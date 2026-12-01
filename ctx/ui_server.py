@@ -120,6 +120,7 @@ ADMIN_ONLY_PATHS = frozenset({
     "/api/actor/use",
     "/api/settings",
     "/api/settings/ui",
+    "/api/settings/theme",
     "/api/hook",
     "/api/model",
     "/api/model/add",
