@@ -65,7 +65,7 @@ def locked_append_jsonl(path: Path, entry: dict, *, mode: int = 0o600) -> None:
     line = json.dumps(entry, ensure_ascii=False) + "\n"
     with file_lock(lock_path):
         flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND
-        fd = os.open(str(path), flags, mode if os.name != "nt" else 0o666)
+        fd = os.open(str(path), flags, mode or 0o600)
         try:
             with os.fdopen(fd, "a", encoding="utf-8", newline="\n") as handle:
                 handle.write(line)
