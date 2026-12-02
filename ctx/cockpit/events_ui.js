@@ -940,6 +940,16 @@ async function handleUiClick(event) {
     } catch (err) { toast(err.message); }
     return true;
   }
+  const mcpExportBtn = event.target.closest("[data-mcp-export]");
+  if (mcpExportBtn) {
+    try {
+      const kind = mcpExportBtn.dataset.mcpExport || "agents";
+      state.mcpExport = await api(`/api/mcp/export?kind=${encodeURIComponent(kind)}`);
+      toast(`Generated ${state.mcpExport.filename || kind}`);
+      render();
+    } catch (err) { toast(err.message); }
+    return true;
+  }
   if (event.target.closest("[data-notify-test]")) {
     try {
       const res = await api("/api/notify/test", {method: "POST", body: JSON.stringify({})});

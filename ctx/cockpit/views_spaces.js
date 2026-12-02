@@ -654,6 +654,15 @@ function renderSettings() {
       </div>
       <div class="meta" id="mcp-check-result" style="margin-top:8px">${state.mcpCheckResult ? esc(`${state.mcpCheckResult.ok ? "OK" : "FAILED"} · protocol ${state.mcpCheckResult.protocol_version} · ${state.mcpCheckResult.tool_count} tools · ${state.mcpCheckResult.resource_count} resources · ${state.mcpCheckResult.doctor_checked} checked`) : ""}</div>
       <pre id="mcp-config-out" style="overflow:auto;margin-top:8px"${state.mcpConfig && state.mcpConfig.snippet ? "" : " hidden"}><code>${esc((state.mcpConfig && state.mcpConfig.snippet) || "")}</code></pre>
+      <div style="margin-top:12px;padding-top:10px;border-top:var(--rule-hair) solid var(--color-rule)">
+        <div class="meta" style="margin-bottom:6px"><strong>Agent instruction exports &amp; Streamable HTTP MCP</strong> — Streamable HTTP endpoint: <code>POST /mcp</code> (JSON-RPC 2.0, tools + resources + prompts).</div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button type="button" class="quiet" data-mcp-export="agents">Generate AGENTS.md</button>
+          <button type="button" class="quiet" data-mcp-export="skill">Generate SKILL.md</button>
+          ${state.mcpExport && state.mcpExport.content ? `<button type="button" class="quiet" data-copy="${esc(state.mcpExport.content)}" data-copy-label="${esc(state.mcpExport.filename || "Export")}">Copy ${esc(state.mcpExport.filename || "export")}</button>` : ""}
+        </div>
+        <pre id="mcp-export-out" style="overflow:auto;margin-top:8px;max-height:260px"${state.mcpExport && state.mcpExport.content ? "" : " hidden"}><code>${esc((state.mcpExport && state.mcpExport.content) || "")}</code></pre>
+      </div>
     </div>
     <div class="section-title">People &amp; actors</div>
     <div class="panel" style="padding:14px 16px;margin-bottom:16px">

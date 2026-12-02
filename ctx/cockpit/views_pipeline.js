@@ -116,8 +116,8 @@ function repoSafetyFields(repo) {
     ${input("checks_cache_volumes", "Container cache volumes (comma-separated)", Array.isArray(repo.checks_cache_volumes) ? repo.checks_cache_volumes.join(", ") : (repo.checks_cache_volumes || ""), "e.g. stead-uv:/root/.cache/uv")}
     ${input("protected_paths", "Protected paths (comma-separated)", Array.isArray(repo.protected_paths) ? repo.protected_paths.join(", ") : repo.protected_paths)}
     ${select("trust_checks", "Trust host checks for merge", ["off", "host"], repo.trust_checks || "off")}
-    ${select("executor", "Build executor", ["builtin", "cli"], repo.executor || "builtin")}
-    ${input("executor_command", "Executor CLI command (e.g. codex exec --prompt-file {prompt_file})")}
+    ${select("executor", "Build executor", ["builtin", "cli", "claude-code", "codex", "gemini-cli", "opencode", "aider"], repo.executor || "builtin")}
+    ${input("executor_command", "Executor CLI command (optional override for presets; e.g. codex exec --prompt-file {prompt_file})")}
     ${select("tracker", "Issue tracker", ["none", "linear", "jira"], repo.tracker || "none")}
     ${input("tracker_url", "Tracker URL (Jira base)", repo.tracker_url || "", "https://acme.atlassian.net")}
     ${input("tracker_project", "Tracker project/team key", repo.tracker_project || "", "ENG")}

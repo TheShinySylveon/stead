@@ -1824,6 +1824,20 @@ def _handle_mcp(args, root: Path) -> int:
         else:
             print(res["snippet"], end="" if res["snippet"].endswith("\n") else "\n")
         return 0
+    if sub == "export":
+        from ctx.agent_exports import render_agents_md, render_skill_md
+        kind = str(getattr(args, "kind", "agents") or "agents").strip().lower()
+        repo_id = str(getattr(args, "repo", "") or "").strip()
+        content = render_skill_md(root, repo_id) if kind == "skill" else render_agents_md(root, repo_id)
+        out_raw = str(getattr(args, "out", "") or "").strip()
+        if out_raw:
+            out_path = Path(out_raw).expanduser().resolve()
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            out_path.write_text(content, encoding="utf-8")
+            print(f"wrote {out_path}")
+        else:
+            print(content, end="" if content.endswith("\n") else "\n")
+        return 0
     if sub == "check":
         res = run_self_test(root, public_only=public_only, allow_writes=allow_writes)
         if getattr(args, "json", False):

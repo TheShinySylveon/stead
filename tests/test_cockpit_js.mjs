@@ -2128,3 +2128,30 @@ test("83. Phase 23 Demo banner, Getting Started checklist, and Settings workspac
   assert.equal(await ctx.handleUiClick({ target: wsBtn }), true);
   assert.deepEqual(plain(calls[1]), ["/api/workspace/default", { action: "set" }]);
 });
+
+test("84. Phase 24 executor presets and AGENTS.md / SKILL.md export controls", async () => {
+  const ctx = loadCockpit();
+  const safetyHtml = ctx.repoSafetyFields({ id: "r-1", executor: "claude-code" });
+  assert.match(safetyHtml, /claude-code/);
+  assert.match(safetyHtml, /codex/);
+  assert.match(safetyHtml, /gemini-cli/);
+
+  ctx.state.view = "settings";
+  ctx.state.settingsTab = "server";
+  ctx.state.snap = makeBaseSnap({ shared_server: false });
+  const html = ctx.renderSettings();
+  assert.match(html, /data-mcp-export="agents"/);
+  assert.match(html, /data-mcp-export="skill"/);
+  assert.match(html, /POST \/mcp/);
+
+  const calls = [];
+  ctx.api = async (url) => {
+    calls.push(url);
+    return { kind: "agents", filename: "AGENTS.md", content: "# AGENTS.md" };
+  };
+  ctx.render = () => {};
+  const btn = makeMockEl({ dataset: { mcpExport: "agents" }, matchSelectors: ["[data-mcp-export]"] });
+  assert.equal(await ctx.handleUiClick({ target: btn }), true);
+  assert.equal(calls[0], "/api/mcp/export?kind=agents");
+  assert.equal(ctx.state.mcpExport.filename, "AGENTS.md");
+});

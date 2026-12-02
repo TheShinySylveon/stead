@@ -18,7 +18,14 @@ from pathlib import Path
 
 from ctx import safety
 
-EXECUTORS = ("builtin", "cli")
+CLI_PRESETS: dict[str, str] = {
+    "claude-code": 'claude -p "$(cat {prompt_file})" --permission-mode acceptEdits',
+    "codex": "codex exec --prompt-file {prompt_file}",
+    "gemini-cli": 'gemini -p "$(cat {prompt_file})"',
+    "opencode": "opencode run --file {prompt_file}",
+    "aider": "aider --yes-always --message-file {prompt_file}",
+}
+EXECUTORS = ("builtin", "cli", *CLI_PRESETS.keys())
 PROMPT_FILENAME = ".stead-executor-prompt.md"
 
 
@@ -28,21 +35,30 @@ class ExecutorError(Exception):
 
 def executor_kind(repo_meta: dict) -> str:
     raw = str(repo_meta.get("executor") or "builtin").strip().lower()
+    if raw in CLI_PRESETS:
+        return "cli"
     return raw or "builtin"
 
 
 def validate_executor(repo_meta: dict) -> tuple[str, str]:
     """Return ``(kind, command)`` or raise ExecutorError if misconfigured."""
-    kind = executor_kind(repo_meta)
-    if kind not in EXECUTORS:
-        raise ExecutorError(f"invalid executor {kind!r}; expected one of {', '.join(EXECUTORS)}")
-    if kind == "builtin":
+    raw = str(repo_meta.get("executor") or "builtin").strip().lower() or "builtin"
+    if raw not in EXECUTORS:
+        raise ExecutorError(f"invalid executor {raw!r}; expected one of {', '.join(EXECUTORS)}")
+    if raw == "builtin":
         return "builtin", ""
+    preset = raw if raw in CLI_PRESETS else str(repo_meta.get("executor_preset") or "").strip().lower()
     command = str(repo_meta.get("executor_command") or "").strip()
+    if not command and preset:
+        if preset not in CLI_PRESETS:
+            raise ExecutorError(
+                f"invalid executor_preset {preset!r}; expected one of {', '.join(CLI_PRESETS)}"
+            )
+        command = CLI_PRESETS[preset]
     if not command:
         raise ExecutorError(
             "executor is set to 'cli' but executor_command is empty. Set "
-            "`executor_command` on the repo (e.g. `stead repo set ID --set executor_command=...`)."
+            "`executor_command` or choose a preset (claude-code, codex, gemini-cli, opencode, aider)."
         )
     if not safety.checks_trusted(repo_meta):
         raise ExecutorError(

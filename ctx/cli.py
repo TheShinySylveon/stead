@@ -1279,6 +1279,11 @@ def build_parser() -> argparse.ArgumentParser:
     mcp_chk.add_argument("--allow-writes", action="store_true", dest="allow_writes", default=argparse.SUPPRESS,
                          help="test with --allow-writes enabled")
     mcp_chk.add_argument("--json", action="store_true", help="emit JSON self-test report")
+    mcp_exp = mcp_sub.add_parser("export", help="generate a concise AGENTS.md or SKILL.md pointing agents to Stead MCP")
+    mcp_exp.add_argument("--kind", default="agents", choices=("agents", "skill"),
+                         help="export format: agents (AGENTS.md) or skill (SKILL.md)")
+    mcp_exp.add_argument("--repo", default="", help="optional repo id to scope conventions and ADRs")
+    mcp_exp.add_argument("--out", default="", help="optional output file path to write")
 
     return p
 

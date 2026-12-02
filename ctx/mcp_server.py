@@ -646,6 +646,97 @@ def call_tool(
     raise KeyError(f"unknown tool: {name}")
 
 
+MCP_PROMPTS: list[dict] = [
+    {
+        "name": "stead:draft-spec",
+        "description": "Bootstrap a spec-driven feature plan using repo conventions, glossary, and recent ADRs.",
+        "arguments": [
+            {"name": "repo", "description": "Repo ID (e.g. repo-org-name)", "required": True},
+            {"name": "title", "description": "Optional feature title", "required": False},
+        ],
+    },
+    {
+        "name": "stead:review-branch",
+        "description": "Review a contribution/spec branch against its acceptance criteria and repo constitution.",
+        "arguments": [
+            {"name": "contribution", "description": "Contribution/spec ID", "required": True},
+        ],
+    },
+    {
+        "name": "stead:triage-inbox",
+        "description": "Triage unsorted notes in inbox/ into tasks, documents, meetings, or archive.",
+        "arguments": [],
+    },
+    {
+        "name": "stead:onboard-repo",
+        "description": "Generate an onboarding reading path through a repo's specs, decisions, and glossary.",
+        "arguments": [
+            {"name": "repo", "description": "Repo ID (e.g. repo-org-name)", "required": True},
+        ],
+    },
+]
+
+
+def list_prompts() -> list[dict]:
+    """Return MCP prompt descriptors."""
+    return list(MCP_PROMPTS)
+
+
+def get_prompt(
+    root: Path,
+    name: str,
+    arguments: dict | None = None,
+    *,
+    public_only: bool = False,
+) -> dict:
+    """Render one MCP prompt with live Stead context."""
+    args = arguments or {}
+    if name == "stead:draft-spec":
+        repo_id = str(args.get("repo") or "").strip()
+        if not repo_id:
+            raise ValueError("repo argument is required")
+        title = str(args.get("title") or "New feature").strip()
+        text = (
+            f"Draft a concise, testable feature spec for `{repo_id}` titled **{title}**.\n\n"
+            f"1. Call `context_search` for related specs, glossary terms, and ADRs in `{repo_id}`.\n"
+            "2. Include `## Problem`, `## Plan` (exact files/symbols), and `## Acceptance criteria` checklist.\n"
+            "3. Keep scope small and verifiable; never fabricate file paths or flags."
+        )
+        return {"description": "Draft a spec-driven feature plan", "messages": [{"role": "user", "content": {"type": "text", "text": text}}]}
+    if name == "stead:review-branch":
+        cid = str(args.get("contribution") or "").strip()
+        if not cid:
+            raise ValueError("contribution argument is required")
+        text = (
+            f"Review contribution `{cid}` against its approved spec and acceptance criteria.\n\n"
+            f"1. Call `context_bundle(contribution=\"{cid}\")` to load the spec and provenance.\n"
+            "2. Verify every acceptance criterion has a real failing-before/passing-after test.\n"
+            "3. Flag any protected-path edits, anti-slop issues, or scope creep."
+        )
+        return {"description": "Review a spec branch", "messages": [{"role": "user", "content": {"type": "text", "text": text}}]}
+    if name == "stead:triage-inbox":
+        inbox_dir = root / "inbox"
+        items = sorted(p.name for p in inbox_dir.glob("*.md")) if (inbox_dir.is_dir() and not public_only) else []
+        listing = "\n".join(f"- `{n}`" for n in items[:20]) or "(inbox is empty or hidden in public-only mode)"
+        text = (
+            "Triage the following unsorted items in `inbox/` and recommend whether each should become "
+            "a task, document, meeting note, or be archived:\n\n" + listing
+        )
+        return {"description": "Triage inbox notes", "messages": [{"role": "user", "content": {"type": "text", "text": text}}]}
+    if name == "stead:onboard-repo":
+        repo_id = str(args.get("repo") or "").strip()
+        if not repo_id:
+            raise ValueError("repo argument is required")
+        text = (
+            f"Onboard onto `{repo_id}` using Stead's two-reader context graph:\n\n"
+            f"1. Read `stead://wiki/{repo_id}/home`.\n"
+            f"2. Call `context_timeline(repos=[\"{repo_id}\"])` for recent changes.\n"
+            "3. Summarize architecture, key decisions (ADRs), glossary terms, and open specs."
+        )
+        return {"description": "Onboard onto a repository", "messages": [{"role": "user", "content": {"type": "text", "text": text}}]}
+    raise KeyError(f"unknown prompt: {name}")
+
+
 def handle_rpc(
     root: Path,
     request: dict,
@@ -671,7 +762,7 @@ def handle_rpc(
     if method == "initialize":
         return _ok({
             "protocolVersion": PROTOCOL_VERSION,
-            "capabilities": {"tools": {}, "resources": {}},
+            "capabilities": {"tools": {}, "resources": {}, "prompts": {}},
             "serverInfo": {"name": "stead", "version": __version__},
         })
     if method == "ping":
@@ -711,6 +802,15 @@ def handle_rpc(
         except PermissionError as exc:
             return _err(-32001, str(exc))
         except ValueError as exc:
+            return _err(-32602, str(exc))
+    if method == "prompts/list":
+        return _ok({"prompts": list_prompts()})
+    if method == "prompts/get":
+        pname = str(params.get("name") or "")
+        pargs = params.get("arguments") if isinstance(params.get("arguments"), dict) else {}
+        try:
+            return _ok(get_prompt(root, pname, pargs, public_only=public_only))
+        except (KeyError, ValueError) as exc:
             return _err(-32602, str(exc))
     return _err(-32601, f"method not found: {method}")
 

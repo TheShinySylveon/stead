@@ -385,6 +385,24 @@ def _get_onboard_probe(ctx: RequestContext) -> tuple[int, bytes, str]:
     return _json_resp(ui, probe_environment(probe_local_models=not skip_models))
 
 
+def _get_mcp_export(ctx: RequestContext) -> tuple[int, bytes, str]:
+    ui = _ui()
+    from ctx.agent_exports import render_agents_md, render_skill_md
+    kind = (ctx.query.get("kind") or "agents").strip().lower()
+    repo_id = (ctx.query.get("repo") or "").strip()
+    if repo_id and ctx.allowed_repos is not None and repo_id not in ctx.allowed_repos:
+        raise ui.UiError("access denied for this repository", 403)
+    if kind == "agents":
+        content = render_agents_md(ctx.root, repo_id)
+        filename = "AGENTS.md"
+    elif kind == "skill":
+        content = render_skill_md(ctx.root, repo_id)
+        filename = "SKILL.md"
+    else:
+        raise ui.UiError("kind must be 'agents' or 'skill'")
+    return _json_resp(ui, {"kind": kind, "filename": filename, "repo": repo_id, "content": content})
+
+
 GET_ROUTES: dict[str, Callable[[RequestContext], tuple[int, bytes, str]]] = {
     "/": _get_index,
     "/favicon.ico": _get_favicon,
@@ -415,6 +433,7 @@ GET_ROUTES: dict[str, Callable[[RequestContext], tuple[int, bytes, str]]] = {
     "/api/slop/rules": _get_slop_rules,
     "/api/pr-triage": _get_pr_triage,
     "/api/onboard/probe": _get_onboard_probe,
+    "/api/mcp/export": _get_mcp_export,
 }
 
 
@@ -1700,6 +1719,25 @@ def _post_notify_test(ctx: RequestContext) -> dict:
     return test_notification(ctx.root)
 
 
+def _post_mcp_http(ctx: RequestContext) -> dict:
+    """Streamable HTTP JSON-RPC 2.0 MCP endpoint (/mcp)."""
+    from ctx import mcp_server
+    shared = _ui().shared_server(ctx.root)
+    public_only = (
+        (ctx.query.get("public_only") or "").strip().lower() in ("1", "true", "yes")
+        or (shared and ctx.allowed_repos is not None)
+    )
+    want_writes = (ctx.query.get("allow_writes") or "").strip().lower() in ("1", "true", "yes")
+    allow_writes = bool(want_writes and not public_only and (not shared or ctx.session_role == "admin"))
+    resp = mcp_server.handle_rpc(
+        ctx.root,
+        ctx.payload,
+        public_only=public_only,
+        allow_writes=allow_writes,
+    )
+    return resp if resp is not None else {"jsonrpc": "2.0", "result": {"ok": True}}
+
+
 POST_ROUTES: dict[str, Callable[[RequestContext], dict]] = {
     "/api/task": _post_task,
     "/api/task/status": _post_task_status,
@@ -1800,6 +1838,7 @@ POST_ROUTES: dict[str, Callable[[RequestContext], dict]] = {
     "/api/hook": _post_hook,
     "/api/schedule": _post_schedule,
     "/api/mcp/check": _post_mcp_check,
+    "/mcp": _post_mcp_http,
     "/api/slop/rules/add": _post_slop_rules_add,
     "/api/slop/rules/remove": _post_slop_rules_remove,
     "/api/slop/check": _post_slop_check,
