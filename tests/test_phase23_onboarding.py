@@ -290,6 +290,50 @@ class CockpitOnboardingApiAndCliParityTests(unittest.TestCase):
         self.assertIn("desktop", res["delivered"])
         self.assertIn("webhook:slack", res["delivered"])
 
+        # SSRF guard rejects private/loopback/metadata webhook targets
+        for bad_url in (
+            "https://127.0.0.1/hook",
+            "https://169.254.169.254/latest/meta-data",
+            "https://10.0.0.1/internal",
+        ):
+            with self.assertRaises(notify.NotifyError):
+                notify.save_notify_config(self.root, webhook_url=bad_url)
+
+    def test_task_runner_and_spend_cap_fire_notifications(self) -> None:
+        from ctx import notify, spend, tasks
+        events_seen: list[tuple[str, str]] = []
+
+        def fake_send(root, event, title, message, **kwargs):
+            events_seen.append((event, title))
+            return {"ok": True, "delivered": [], "errors": []}
+
+        runner = tasks.TaskRunner(self.root)
+        with mock.patch.object(notify, "send_notification", side_effect=fake_send):
+            tid = runner.start("draft", "spec-1", lambda _p: {"ok": True})
+            for _ in range(50):
+                snap = runner.get(tid)
+                if snap and snap["status"] != "running":
+                    break
+                import time
+                time.sleep(0.02)
+            tid2 = runner.start("build", "spec-2", lambda _p: (_ for _ in ()).throw(RuntimeError("boom")))
+            for _ in range(50):
+                snap = runner.get(tid2)
+                if snap and snap["status"] != "running":
+                    break
+                import time
+                time.sleep(0.02)
+
+            # Spend cap notification
+            config.save_factory(self.root, {"max_spend_per_day_usd": 1.0})
+            with self.assertRaises(spend.SpendCapError):
+                spend.check_spend_caps(self.root, extra_usd=2.0)
+
+        ev_names = [e[0] for e in events_seen]
+        self.assertIn("spec_drafted", ev_names)
+        self.assertIn("build_failed", ev_names)
+        self.assertIn("spend_cap_warning", ev_names)
+
 
 if __name__ == "__main__":
     unittest.main()

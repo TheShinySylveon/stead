@@ -14,7 +14,10 @@ Stead ships a **zero-dependency, stdlib-only** [Model Context Protocol (MCP)](ht
 - `python -m stead mcp [--public-only] [--allow-writes]` — start the MCP stdio server (same as `python -m stead mcp serve`).
 - `python -m stead mcp config --client claude-code|cursor|codex|windsurf|antigravity [--public-only] [--allow-writes] [--json]` — print ready-to-paste client configuration.
 - `python -m stead mcp check [--public-only] [--allow-writes] [--json]` — run an in-memory JSON-RPC round-trip self-test.
-- **Cockpit:** Settings → **Server & People** → **IDE & MCP Server** exposes the same client selector, `Public-only` and `Allow inbox/task writes` toggles, **Generate Config** / **Copy**, and **Run MCP Self-Test**.
+- `python -m stead mcp export --kind agents|skill [--repo ID] [--out PATH]` — generate a concise, budget-capped `AGENTS.md` or portable `SKILL.md` pointing external agents to Stead MCP.
+- **Streamable HTTP (`POST /mcp`):** The Cockpit / shared server exposes the same JSON-RPC 2.0 MCP handler over HTTP (read-only by default; inherits session/CSRF auth and per-repo ACLs).
+- **Workflow prompts (`prompts/list` & `prompts/get`):** Exposes `stead:draft-spec`, `stead:review-branch`, `stead:triage-inbox`, and `stead:onboard-repo` with live workspace context.
+- **Cockpit:** Settings → **Server & People** → **IDE & MCP Server** exposes the client selector, `Public-only` and `Allow inbox/task writes` toggles, **Generate Config** / **Copy**, **Run MCP Self-Test**, and **Generate AGENTS.md** / **Generate SKILL.md** buttons.
 
 ## Tools exposed
 

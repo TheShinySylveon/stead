@@ -112,6 +112,11 @@ def save_notify_config(
             parsed = urllib.parse.urlparse(cleaned)
             if parsed.scheme != "https" or not parsed.netloc:
                 raise NotifyError("webhook_url must be a valid https:// URL")
+            from ctx.models import ModelError, _check_url
+            try:
+                _check_url(cleaned, allow_private=False)
+            except ModelError as exc:
+                raise NotifyError(str(exc)) from exc
             current["webhook_url"] = cleaned
     if webhook_kind is not None:
         kind = webhook_kind.strip().lower()
@@ -188,13 +193,37 @@ def _send_desktop(title: str, message: str) -> tuple[bool, str]:
                 capture_output=True, text=True, timeout=5, check=False,
             )
             return proc.returncode == 0, (proc.stderr or "").strip()
+        if sys.platform == "win32":
+            ps = shutil.which("powershell") or shutil.which("pwsh")
+            if ps:
+                t_ps = clean_title.replace("'", "''")
+                m_ps = clean_msg.replace("'", "''")
+                script = (
+                    "Add-Type -AssemblyName System.Windows.Forms; "
+                    "$n = New-Object System.Windows.Forms.NotifyIcon; "
+                    "$n.Icon = [System.Drawing.SystemIcons]::Information; "
+                    "$n.Visible = $true; "
+                    f"$n.ShowBalloonTip(4000, 'Stead - {t_ps}', '{m_ps}', "
+                    "[System.Windows.Forms.ToolTipIcon]::Info); "
+                    "Start-Sleep -Milliseconds 300; $n.Dispose()"
+                )
+                proc = subprocess.run(
+                    [ps, "-NoProfile", "-NonInteractive", "-Command", script],
+                    capture_output=True, text=True, timeout=8, check=False,
+                )
+                return proc.returncode == 0, (proc.stderr or "").strip()
         return False, f"no desktop notifier available on {sys.platform}"
     except (OSError, subprocess.SubprocessError) as exc:
         return False, str(exc)
 
 
 def _post_webhook(url: str, payload: dict, *, timeout: float = 5.0) -> tuple[bool, str]:
-    """POST JSON payload to an HTTPS webhook URL."""
+    """POST JSON payload to an HTTPS webhook URL with SSRF protection."""
+    from ctx.models import ModelError, _check_url
+    try:
+        _check_url(url, allow_private=False)
+    except ModelError as exc:
+        return False, str(exc)
     data = json.dumps(payload).encode("utf-8")
     req = urllib.request.Request(
         url,
@@ -202,8 +231,13 @@ def _post_webhook(url: str, payload: dict, *, timeout: float = 5.0) -> tuple[boo
         headers={"Content-Type": "application/json", "User-Agent": "Stead-Notify/1.0"},
         method="POST",
     )
+    class _NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, req, fp, code, msg, headers, newurl):
+            raise urllib.error.HTTPError(newurl, code, "redirects disabled for webhook", headers, fp)
+
+    opener = urllib.request.build_opener(_NoRedirect)
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with opener.open(req, timeout=timeout) as resp:
             code = getattr(resp, "status", 200)
             return 200 <= code < 300, f"HTTP {code}"
     except (OSError, urllib.error.URLError, TimeoutError) as exc:
