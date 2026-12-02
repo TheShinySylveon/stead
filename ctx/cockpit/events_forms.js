@@ -175,7 +175,7 @@ async function handleSubmit(event) {
     || form.id === "save-object" || form.id === "save-spec"
     || form.id === "add-spec" || form.id === "onboard" || form.id === "welcome"
     || form.id === "welcome-link-repo" || form.id === "welcome-model"
-    || form.id === "notify-config-form"
+    || form.id === "notify-config-form" || form.id === "embeddings-config-form"
     || form.id === "add-actor" || form.id === "use-actor" || form.id === "add-account" || form.id === "change-password" || form.id === "set-model" || form.id === "set-factory"
     || form.id === "add-model" || form.id === "add-slop-rule"
     || form.id === "new-factory" || form.id === "log-run" || form.id === "import-inbox" || form.dataset.promote
@@ -259,6 +259,18 @@ async function handleSubmit(event) {
       if (urlVal) body.webhook_url = urlVal;
       await api("/api/notify/config", {method: "POST", body: JSON.stringify(body)});
       toast("Notification settings saved");
+      await load();
+      return;
+    } else if (form.id === "embeddings-config-form") {
+      const fd = new FormData(form);
+      const body = {
+        enabled: !!form.querySelector('input[name="enabled"]')?.checked,
+        provider: String(fd.get("provider") || "ollama"),
+        model: String(fd.get("model") || "").trim(),
+        base_url: String(fd.get("base_url") || "").trim(),
+      };
+      await api("/api/embeddings/config", {method: "POST", body: JSON.stringify(body)});
+      toast("Embeddings settings saved");
       await load();
       return;
     } else if (form.id === "set-factory") {

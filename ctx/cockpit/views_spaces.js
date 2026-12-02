@@ -812,6 +812,27 @@ function renderSettings() {
       </div>
       <div class="meta" id="upgrade-result" style="margin-top:8px"></div>
     </div>
+    <div class="section-title">Semantic search (optional embeddings)</div>
+    <div class="panel" style="padding:14px 16px;margin-bottom:16px" id="embeddings-settings-card">
+      ${(() => {
+        const emb = (state.snap && state.snap.embeddings) || {};
+        const ro = state.snap.shared_server ? ' disabled title="Local mode only"' : "";
+        return `<strong>Zero-dependency hybrid BM25 + cosine search</strong>
+        <p class="meta">SQLite FTS5 BM25 is always on. Optionally blend embeddings from local Ollama (<code>nomic-embed-text</code>) or an OpenAI-compatible endpoint cached in <code>state.db</code> (${Number(emb.indexed_count || 0)} object(s) indexed).</p>
+        <form class="stack" id="embeddings-config-form">
+          <label class="meta" style="display:inline-flex;gap:6px;align-items:center"><input type="checkbox" name="enabled"${emb.enabled ? " checked" : ""}> Enable hybrid semantic search</label>
+          <div class="inline fields" style="margin:0">
+            ${field("Provider", `<select name="provider">${["ollama", "openai", "custom"].map(p => `<option value="${p}" ${(emb.provider || "ollama") === p ? "selected" : ""}>${p}</option>`).join("")}</select>`)}
+            ${field("Model", `<input type="text" name="model" value="${esc(emb.model || "nomic-embed-text")}" placeholder="nomic-embed-text">`)}
+            ${field("Base URL", `<input type="text" name="base_url" value="${esc(emb.base_url || "")}" placeholder="127.0.0.1:11434">`)}
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <button type="submit" class="primary">Save embeddings</button>
+            <button type="button" class="quiet" data-embeddings-index${ro}>Build / refresh index</button>
+          </div>
+        </form>`;
+      })()}
+    </div>
     <div class="section-title">Anti-slop rules</div>
     <div class="panel" style="padding:14px 16px;margin-bottom:16px" id="slop-rules-card">
       ${(() => {

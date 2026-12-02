@@ -1738,6 +1738,53 @@ def _post_mcp_http(ctx: RequestContext) -> dict:
     return resp if resp is not None else {"jsonrpc": "2.0", "result": {"ok": True}}
 
 
+def _post_embeddings_config(ctx: RequestContext) -> dict:
+    ui = _ui()
+    from ctx.semantic import SemanticError, save_embeddings_config
+    p = ctx.payload
+    try:
+        saved = save_embeddings_config(
+            ctx.root,
+            enabled=bool(p["enabled"]) if "enabled" in p else None,
+            provider=str(p["provider"]) if p.get("provider") else None,
+            model=str(p["model"]) if p.get("model") else None,
+            base_url=str(p["base_url"]) if "base_url" in p else None,
+            key_env=str(p["key_env"]) if p.get("key_env") else None,
+        )
+    except SemanticError as exc:
+        raise ui.UiError(str(exc)) from exc
+    return {"ok": True, "embeddings": saved}
+
+
+def _post_embeddings_index(ctx: RequestContext) -> dict:
+    ui = _ui()
+    if ui.shared_server(ctx.root):
+        raise ui.UiError("embedding indexing is only available in local mode", 403)
+    from ctx.semantic import SemanticError, index_embeddings
+    try:
+        return index_embeddings(ctx.root, force=bool(ctx.payload.get("force")))
+    except SemanticError as exc:
+        raise ui.UiError(str(exc)) from exc
+
+
+def _post_tracker_comment(ctx: RequestContext) -> dict:
+    ui = _ui()
+    if ui.shared_server(ctx.root):
+        raise ui.UiError("posting tracker comments is refused on a shared server", 403)
+    from ctx.tracker import TrackerError, comment_tracker_issue
+    p = ctx.payload
+    try:
+        return comment_tracker_issue(
+            ctx.root,
+            str(p.get("repo") or ""),
+            str(p.get("issue_key") or ""),
+            str(p.get("body") or ""),
+            dry_run=bool(p.get("dry_run")),
+        )
+    except TrackerError as exc:
+        raise ui.UiError(str(exc)) from exc
+
+
 POST_ROUTES: dict[str, Callable[[RequestContext], dict]] = {
     "/api/task": _post_task,
     "/api/task/status": _post_task_status,
@@ -1820,6 +1867,9 @@ POST_ROUTES: dict[str, Callable[[RequestContext], dict]] = {
     "/api/settings/onboarding": _post_settings_onboarding,
     "/api/notify/config": _post_notify_config,
     "/api/notify/test": _post_notify_test,
+    "/api/embeddings/config": _post_embeddings_config,
+    "/api/embeddings/index": _post_embeddings_index,
+    "/api/tracker/comment": _post_tracker_comment,
     "/api/actor": _post_actor,
     "/api/actor/use": _post_actor_use,
     "/api/account": _post_account,

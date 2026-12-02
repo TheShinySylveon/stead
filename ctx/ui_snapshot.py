@@ -931,6 +931,7 @@ def snapshot(root: Path, port: int | None = None, session_actor: str = "", *,
         ),
         "workspace": _workspace_info(root, shared=shared),
         "notify": __import__("ctx.notify", fromlist=["public_notify_config"]).public_notify_config(root),
+        "embeddings": __import__("ctx.semantic", fromlist=["public_embeddings_config"]).public_embeddings_config(root),
         "choices": {
             "task_status": list(commands.TASK_STATUSES),
             "contrib_state": list(commands.CONTRIB_STATES),

@@ -7,11 +7,26 @@ Strictly read-only and stdlib-only.
 
 from __future__ import annotations
 
+import re
 import sqlite3
 from collections import deque
 from pathlib import Path
 
 from ctx import db, objects, search as search_mod, stead_publish
+
+_WIKILINK_RE = re.compile(r"\[\[([^\]|#]+)(?:#[^\]|]+)?(?:\|[^\]]+)?\]\]")
+
+
+def extract_wikilinks(body: str) -> list[str]:
+    """Extract Obsidian-style [[target]] or [[target|Label]] references from markdown."""
+    out: list[str] = []
+    seen: set[str] = set()
+    for m in _WIKILINK_RE.finditer(body or ""):
+        target = m.group(1).strip()
+        if target and target not in seen:
+            seen.add(target)
+            out.append(target)
+    return out
 
 
 def _repo_refs_from_meta(meta: dict) -> list[str]:
@@ -58,23 +73,29 @@ def _normalize_repo_ids(root: Path, repos: list[str] | str | None) -> list[str]:
 def _load_markdown_graph(root: Path) -> tuple[dict[str, dict], list[tuple[str, str, str]]]:
     nodes: dict[str, dict] = {}
     edges: list[tuple[str, str, str]] = []
+    raw_wikilinks: list[tuple[str, str]] = []
+    lookup: dict[str, str] = {}
     for otype in objects.TYPE_DIRS:
-        for path, meta, _body in objects.iter_objects(root, otype):
+        for path, meta, body in objects.iter_objects(root, otype):
             oid = str(meta.get("id") or path.stem).strip()
             if not oid:
                 continue
             rel = path.relative_to(root).as_posix()
             repo_refs = _repo_refs_from_meta(meta)
+            title = str(meta.get("title") or path.stem)
             nodes[oid] = {
                 "id": oid,
                 "type": otype,
-                "title": str(meta.get("title") or path.stem),
+                "title": title,
                 "repo": oid if otype == "repo" else (repo_refs[0] if repo_refs else ""),
                 "repos": [oid] if otype == "repo" else repo_refs,
                 "project": str(meta.get("project") or ""),
                 "visibility": str(meta.get("visibility") or ("public" if otype in ("repo", "contribution") else "private")),
                 "path": rel,
             }
+            lookup[oid.lower()] = oid
+            lookup[path.stem.lower()] = oid
+            lookup[title.lower()] = oid
             for rel_type in ("project", "repo", "contribution", "related", "drafted_from", "superseded_by", "depends_on", "parent_spec"):
                 val = meta.get(rel_type)
                 targets = val if isinstance(val, list) else ([val] if val else [])
@@ -85,6 +106,12 @@ def _load_markdown_graph(root: Path) -> tuple[dict[str, dict], list[tuple[str, s
             for r in repo_refs:
                 if (oid, r, "repo") not in edges:
                     edges.append((oid, r, "repo"))
+            for wl in extract_wikilinks(body):
+                raw_wikilinks.append((oid, wl))
+    for src, target in raw_wikilinks:
+        resolved = lookup.get(target.lower()) or target
+        if resolved != src and (src, resolved, "wikilink") not in edges:
+            edges.append((src, resolved, "wikilink"))
     return nodes, edges
 
 

@@ -121,6 +121,7 @@ function repoSafetyFields(repo) {
     ${select("tracker", "Issue tracker", ["none", "linear", "jira"], repo.tracker || "none")}
     ${input("tracker_url", "Tracker URL (Jira base)", repo.tracker_url || "", "https://acme.atlassian.net")}
     ${input("tracker_project", "Tracker project/team key", repo.tracker_project || "", "ENG")}
+    ${toggle("allow_tracker_comment", "Allow Linear/Jira issue comments")}
     ${field("Max diff lines (0 = off)", `<input type="number" min="0" step="1" data-set-repo-text data-id="${id}" data-field="max_diff_lines" value="${esc(repo.max_diff_lines ?? "")}" placeholder="0">`)}
     ${toggle("allow_comment", "Allow issue comments")}
     ${toggle("allow_issue_file", "Allow filing issues upstream")}

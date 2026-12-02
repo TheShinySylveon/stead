@@ -2213,3 +2213,25 @@ test("86. Phase 25 renders SVG depends_on DAG, Trust telemetry strip, and IDE de
   assert.match(reposHtml, /vscode:\/\/file\/%2Ftmp%2Fmy-repo|vscode:\/\/file\/\/tmp\/my-repo/);
   assert.match(reposHtml, /cursor:\/\/file\//);
 });
+
+test("87. Phase 26 renders Obsidian [[wikilinks]], Semantic Search card, and allow_tracker_comment", async () => {
+  const ctx = loadCockpit();
+  const md = ctx.renderMarkdown("Read [[ADR-001|Rate Limiting]] and [[acme-glossary]].");
+  assert.match(md, /data-wikilink="ADR-001"/);
+  assert.match(md, />Rate Limiting<\/button>/);
+  assert.match(md, /data-wikilink="acme-glossary"/);
+
+  const safetyHtml = ctx.repoSafetyFields({ id: "r-1", tracker: "linear", allow_tracker_comment: true });
+  assert.match(safetyHtml, /data-field="allow_tracker_comment"/);
+
+  ctx.state.view = "settings";
+  ctx.state.settingsTab = "maintenance";
+  ctx.state.snap = makeBaseSnap({
+    shared_server: false,
+    embeddings: { enabled: true, provider: "ollama", model: "nomic-embed-text", indexed_count: 12 },
+  });
+  const html = ctx.renderSettings();
+  assert.match(html, /id="embeddings-settings-card"/);
+  assert.match(html, /12 object\(s\) indexed/);
+  assert.match(html, /data-embeddings-index/);
+});

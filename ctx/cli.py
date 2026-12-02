@@ -459,6 +459,26 @@ def build_parser() -> argparse.ArgumentParser:
     not_test.add_argument("--json", action="store_true", help="emit JSON")
     comp_p = sub.add_parser("completion", help="print shell completion script for stead")
     comp_p.add_argument("shell", choices=("bash", "zsh", "fish", "powershell"))
+    emb_p = sub.add_parser("embeddings", help="configure or index optional zero-dep hybrid semantic search").add_subparsers(dest="sub", required=True)
+    emb_show = emb_p.add_parser("show", help="show embeddings configuration and indexed count")
+    emb_show.add_argument("--json", action="store_true", help="emit JSON")
+    emb_set = emb_p.add_parser("set", help="configure optional embeddings provider")
+    emb_set.add_argument("--enable", action="store_true", help="enable hybrid semantic search")
+    emb_set.add_argument("--disable", action="store_true", help="disable hybrid semantic search")
+    emb_set.add_argument("--provider", choices=("ollama", "openai", "custom"))
+    emb_set.add_argument("--model", help="embedding model id (e.g. nomic-embed-text)")
+    emb_set.add_argument("--base-url", dest="base_url", help="provider base URL")
+    emb_set.add_argument("--key-env", dest="key_env", help="env var holding API key (non-ollama)")
+    emb_idx = emb_p.add_parser("index", help="build or refresh cached object embeddings in state.db")
+    emb_idx.add_argument("--force", action="store_true", help="re-embed all objects even if unchanged")
+    emb_idx.add_argument("--json", action="store_true", help="emit JSON")
+    trk_p = sub.add_parser("tracker", help="opt-in Linear/Jira tracker actions").add_subparsers(dest="sub", required=True)
+    trk_c = trk_p.add_parser("comment", help="post an opt-in comment back to a Linear or Jira issue")
+    trk_c.add_argument("--repo", required=True, help="repo id with allow_tracker_comment: true")
+    trk_c.add_argument("--issue", required=True, help="external issue key (e.g. ENG-42)")
+    trk_c.add_argument("--body", required=True, help="comment text to post")
+    trk_c.add_argument("--dry-run", action="store_true", dest="dry_run", help="preview without posting")
+    trk_c.add_argument("--json", action="store_true", help="emit JSON")
     upg_p = sub.add_parser("upgrade", help="safely pull newly shipped factory prompts & evals into this workspace")
     upg_p.add_argument("--dry-run", action="store_true", dest="dry_run",
                        help="preview added/updated factory files without writing")
@@ -1418,6 +1438,57 @@ def main(argv: list[str] | None = None) -> int:
         else:
             words = ", ".join(f"'{c}'" for c in cmds.split())
             print(f"Register-ArgumentCompleter -Native -CommandName stead -ScriptBlock {{ param($w) @({words}) | Where-Object {{ $_ -like \"$w*\" }} | ForEach-Object {{ [System.Management.Automation.CompletionResult]::new($_, $_, 'ParameterValue', $_) }} }}")
+        return 0
+    if args.command == "embeddings":
+        import json as _json
+        from ctx.semantic import (
+            SemanticError, index_embeddings, public_embeddings_config, save_embeddings_config,
+        )
+        try:
+            if args.sub == "show":
+                info = public_embeddings_config(root)
+                if getattr(args, "json", False):
+                    print(_json.dumps(info, indent=2))
+                else:
+                    print(f"enabled: {'on' if info['enabled'] else 'off'}")
+                    print(f"provider: {info['provider']} ({info['model']})")
+                    print(f"base_url: {info['base_url']}")
+                    print(f"indexed:  {info['indexed_count']} object(s)")
+                return 0
+            if args.sub == "set":
+                en = True if getattr(args, "enable", False) else (False if getattr(args, "disable", False) else None)
+                saved = save_embeddings_config(
+                    root,
+                    enabled=en,
+                    provider=getattr(args, "provider", None),
+                    model=getattr(args, "model", None),
+                    base_url=getattr(args, "base_url", None),
+                    key_env=getattr(args, "key_env", None),
+                )
+                print(f"embeddings saved (enabled={'on' if saved['enabled'] else 'off'}, {saved['provider']}/{saved['model']})")
+                return 0
+            res = index_embeddings(root, force=bool(getattr(args, "force", False)))
+            if getattr(args, "json", False):
+                print(_json.dumps(res, indent=2))
+            else:
+                print(f"embeddings indexed: {res['indexed']} new/updated, {res['skipped']} unchanged (total {res['total']})")
+            return 0
+        except SemanticError as exc:
+            raise SystemExit(str(exc)) from exc
+    if args.command == "tracker" and args.sub == "comment":
+        import json as _json
+        from ctx.tracker import TrackerError, comment_tracker_issue
+        try:
+            res = comment_tracker_issue(
+                root, args.repo, args.issue, args.body, dry_run=bool(getattr(args, "dry_run", False)),
+            )
+        except TrackerError as exc:
+            raise SystemExit(str(exc)) from exc
+        if getattr(args, "json", False):
+            print(_json.dumps(res, indent=2))
+        else:
+            mode = "dry-run" if res.get("dry_run") else "posted"
+            print(f"tracker comment ({mode}): {res['tracker']} {res['issue_key']}")
         return 0
     if args.command == "upgrade":
         res = factory.upgrade_factories(root, apply=not bool(args.dry_run))

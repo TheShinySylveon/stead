@@ -940,6 +940,34 @@ async function handleUiClick(event) {
     } catch (err) { toast(err.message); }
     return true;
   }
+  const wikilinkBtn = event.target.closest("[data-wikilink]");
+  if (wikilinkBtn) {
+    const target = (wikilinkBtn.dataset.wikilink || "").trim().toLowerCase();
+    const snap = state.snap || {};
+    const pools = [
+      ["document", snap.documents || []],
+      ["contribution", snap.contributions || []],
+      ["task", snap.tasks || []],
+      ["project", snap.projects || []],
+      ["repo", snap.repos || []],
+      ["meeting", snap.meetings || []],
+    ];
+    for (const [otype, list] of pools) {
+      const hit = list.find(item =>
+        String(item.id || "").toLowerCase() === target
+        || String(item.title || "").toLowerCase() === target
+        || String(item.id || "").toLowerCase().endsWith("-" + target)
+      );
+      if (hit) {
+        await openReader(otype, hit.id);
+        return true;
+      }
+    }
+    const qEl = document.getElementById("q");
+    if (qEl) { qEl.value = wikilinkBtn.dataset.wikilink || ""; qEl.focus(); }
+    toast(`No exact object for [[${wikilinkBtn.dataset.wikilink || ""}]] — press Enter to search`);
+    return true;
+  }
   const diffLayoutBtn = event.target.closest("[data-diff-layout]");
   if (diffLayoutBtn) {
     event.preventDefault();
@@ -968,6 +996,14 @@ async function handleUiClick(event) {
       state.mcpExport = await api(`/api/mcp/export?kind=${encodeURIComponent(kind)}`);
       toast(`Generated ${state.mcpExport.filename || kind}`);
       render();
+    } catch (err) { toast(err.message); }
+    return true;
+  }
+  if (event.target.closest("[data-embeddings-index]")) {
+    try {
+      const res = await api("/api/embeddings/index", {method: "POST", body: JSON.stringify({})});
+      toast(`Indexed ${res.indexed || 0} object(s) (${res.skipped || 0} unchanged)`);
+      await load();
     } catch (err) { toast(err.message); }
     return true;
   }
