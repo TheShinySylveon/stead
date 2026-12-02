@@ -26,7 +26,7 @@ repo context, and one context graph across repos.
 
 - [Cockpit](cockpit.md) — the local browser UI.
 - [CLI](cli.md) — every `stead` command.
-- [MCP Server](mcp.md) — built-in stdlib read-only stdio MCP server (`python -m stead mcp`) for external coding agents.
+- [MCP Server](mcp.md) — built-in stdlib stdio MCP server (`python -m stead mcp`, read-only by default with resources and opt-in safe writes) for external coding agents.
 - [Factories](factories.md) — the four workflows, scheduling, and why a draft is not a merge.
 - [Models](models.md) — the optional OpenAI-compatible endpoint factories draft with.
 - [Spec Kit](spec-kit-workflow.md) — planning before code, and `stead onboard`.

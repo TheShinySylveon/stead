@@ -20,9 +20,10 @@ omit the flag for brevity.
 ## First run and setup
 
 ```bash
-python -m stead ui [--no-browser] [--port N] [--deploy]
+python -m stead ui [--no-browser] [--port N] [--host HOST] [--deploy] [--tls-cert CERT --tls-key KEY]
 python -m stead welcome --title "My Project" [--url URL] [--deployment single|multi]
-python -m stead init
+python -m stead init [--reset] [--update-factories]
+python -m stead upgrade [--dry-run] [--json]
 ```
 
 `ui` opens the cockpit at **http://127.0.0.1:8765/** — port **8765** by
@@ -31,16 +32,21 @@ set `port`. On an empty checkout it shows Welcome. Without
 `--deploy` it stays on loopback, even if `stead.json` says multi.
 `--deploy` is the shared server. It refuses to start unless an account
 exists, or `STEAD_ACCESS_TOKEN` is set for a server that has no accounts yet.
-Prefer Docker. See [Deploy](deploy.md).
+`--tls-cert` / `--tls-key` (or `STEAD_TLS_CERT` / `STEAD_TLS_KEY`) enables
+native HTTPS. Prefer Docker. See [Deploy](deploy.md).
 
 `welcome` creates one project and a repo record. It does not run Spec Kit.
 `--deployment multi` prints an access token once and tells you how to start
 the container. It does not open the port on this computer.
 
-`init` rebuilds `state.db`. If there are no projects, it prints the welcome
-commands.
+`init` rebuilds the Markdown index in `state.db` while preserving the runs
+ledger and prompt promotions unless `--reset` is passed. `--update-factories`
+also pulls newly shipped factory prompts and evals into `factories/`.
+`upgrade` performs that safe factory prompt/eval update standalone (`--dry-run`
+previews added/updated files without writing). If there are no projects, `init`
+prints the welcome commands.
 
-`python -m stead doctor [--fix] [--drift]` lints the markdown store without touching it (unless `--fix` repairs mechanical frontmatter drift): broken frontmatter, missing required fields, duplicate ids, dates that are not dates, `project:` / `repo:` relations that point at nothing, and with `--drift`, dead local code paths, missing symbols, or broken supersession chains. It exits 1 when there are errors. Add `--json` for a machine-readable report.
+`python -m stead doctor [--fix] [--dry-run] [--drift] [--repo ID] [--json]` lints the markdown store without touching it (unless `--fix` repairs mechanical frontmatter drift; `--dry-run` previews repairs): broken frontmatter, missing required fields, duplicate ids, dates that are not dates, `project:` / `repo:` relations that point at nothing, container isolation preflight, and with `--drift` (optionally scoped by `--repo`), dead local code paths, missing symbols, or broken supersession chains. It exits 1 when there are errors. Add `--json` for a machine-readable report.
 
 Full project plus constitution, optional `specify init`:
 
@@ -52,38 +58,67 @@ python -m stead onboard --title "My App" --kind own|oss \
 
 See [Spec Kit](spec-kit-workflow.md).
 
-## Tasks, repos, contributions
+## Projects, tasks, documents, meetings, repos, contributions & wiki
 
 ```bash
+python -m stead project add --title T [--status active|paused|done] [--body B]
+python -m stead project set ID --status active|paused|done
+python -m stead project list [--status S] [--json]
+
 python -m stead task add --title T --project P [--status to-do|doing|done|blocked]
-python -m stead task list [--project P] [--status S] [--sort]
+python -m stead task list [--project P] [--status S] [--sort] [--json]
 python -m stead task set ID --status S
 
+python -m stead document add --title T [--project P] [--repo R] [--visibility private|public] [--tags a,b] [--body B]
+python -m stead document list [--project P] [--repo R] [--json]
+
+python -m stead meeting add --title T [--project P] [--date YYYY-MM-DD] [--body B]
+python -m stead meeting list [--project P] [--json]
+
+python -m stead show TYPE ID [--json]
+python -m stead rename TYPE ID --title T
+
+python -m stead wiki show --repo ID [--page SLUG] [--json]
+python -m stead wiki pin --repo ID --page SLUG [--unpin]
+python -m stead wiki move --repo ID --page SLUG --direction up|down
+python -m stead wiki request --repo ID --text TEXT [--title T] [--page SLUG]
+
 python -m stead repo add --title T [--url URL] [--kind own|oss] \
-    [--status active|paused|archived]
+    [--status active|paused|archived] [--default-branch B] [--contributing URL] [--notes TEXT]
 python -m stead repo list [--kind own|oss] [--json]
 
 python -m stead contribution add --title T --repo REPO --kind issue|pr --number N \
-    [--role author|assignee|reviewer] [--state open|closed|merged] \
+    [--url URL] [--role author|assignee|reviewer] [--state open|closed|merged] \
     [--ci pending|pass|fail|none] [--review requested|approved|changes|none] \
-    [--method spec-kit|builtin]
+    [--method spec-kit|builtin] [--profile standard|micro]
 python -m stead contribution list [--repo R] [--kind issue|pr] [--role R] \
-    [--state S] [--json] [--count]
+    [--state S] [--ready] [--json] [--count]
 python -m stead contribution set ID [--state S] [--ci C] [--review R] \
-    [--role R] [--method spec-kit|builtin]
+    [--role R] [--method spec-kit|builtin] [--profile standard|micro] \
+    [--acceptance CMD] [--depends-on ID1,ID2|none]
+python -m stead contribution file --contribution ID [--label L ...]
 
 python -m stead delete TYPE ID [--force]
 ```
 
 The `list` commands read the SQLite index and are read-only. `task list --sort`
-orders by title then status; `repo list --json` and `contribution list --json`
-emit a machine-readable array instead of the table. `contribution list` filters
-by `--repo`, `--kind`, `--role`, and `--state`; `--count` prints only the number
-of matching contributions (a bare integer, or a JSON number with `--json`) and
-still respects those filters. The default table output is unchanged.
+orders by title then status; `--json` emits a machine-readable array across
+`project list`, `task list`, `document list`, `meeting list`, `repo list`, and
+`contribution list`. `contribution list` filters by `--repo`, `--kind`, `--role`,
+`--state`, and `--ready` (only specs whose `depends_on` dependencies are all
+merged); `--count` prints only the number of matching contributions (a bare
+integer, or a JSON number with `--json`). `contribution file` files a local-only
+issue upstream on GitHub (opt-in per `kind: own` repo with `allow_issue_file: true`).
+
+`show` inspects any object's frontmatter and body (`project`, `task`, `document`,
+`meeting`, `repo`, `actor`, `contribution`); `rename` updates the title of a
+`project`, `task`, `document`, or `meeting` without changing its `id`. `wiki`
+inspects, pins, reorders, or files a change request for a repo's Confluence-style
+wiki space.
 
 `method` chooses tooling for feature-builder. It does not turn planning off.
-Omitted, it is `spec-kit`.
+Omitted, it is `spec-kit`. `--profile micro` enables the lightweight spec profile
+(≤3 files / ≤80 diff lines).
 
 `delete` removes one object file and its index row. Git history keeps the old
 text. It covers projects, tasks, documents, meetings, repos, actors, and
@@ -91,18 +126,19 @@ contributions — deleting a contribution also removes the spec drafted from it.
 A project with linked objects, or a repo with cached contributions, is refused
 unless `--force`.
 
-## Context search, bundles, publish, mounts, timeline & compaction
+## Context search, bundles, publish, hydrate, mounts, timeline & compaction
 
 ```bash
 python -m stead context search QUERY [--repo ID] [--repos R1,R2] [--global] [--json]
 python -m stead context graph ID [--depth N] [--json]
 python -m stead context bundle --contribution ID [--budget CHARS] [--include-private] [--json]
-python -m stead context publish --repo ID [--dir PATH]
+python -m stead context publish --repo ID [--dir PATH] [--dry-run]
+python -m stead context hydrate [--repo ID] [--json]
 python -m stead context mount --repo ID --path DIR [--json]
 python -m stead context unmount --repo ID [--json]
 python -m stead context mounts [--json]
 python -m stead context timeline [--since YYYY-MM-DD] [--repo ID] [--repos R1,R2] [--kind TYPE] [--limit N] [--global] [--json]
-python -m stead context compact --quarter YYYY-QN [--apply] [--include-private]
+python -m stead context compact --quarter YYYY-QN [--apply] [--include-private] [--generate] [--json]
 ```
 
 `context search` is read-only: when `state.db` exists, it ranks matches via
@@ -110,39 +146,58 @@ SQLite FTS5 BM25 (kept incrementally up to date on writes) and merges exact
 substring matches; without `state.db` it falls back to a markdown scan. Pass
 `--repos` for federated multi-repo queries and `--global` to include mounted
 peer `.stead/` directories (`context mount` / `unmount` / `mounts`).
-`context bundle` assembles a two-tier, character-budgeted (`--budget CHARS`), provenance- and
-staleness-tagged slice (mandatory spec/repo/glossary + FTS5-ranked related docs).
-`context publish` exports public specs, opted-in docs, `repo.md`, public
-`glossary.md`, and repo-filtered public `history/events.jsonl` into `.stead/`
-with manifest-based pruning. `context timeline` merges context objects, factory
-runs, `history/events.jsonl`, and (with `--global`) mounted peer `.stead/`
-events; `context compact` summarizes one quarter's events into `history/YYYY-QN.md`
-(dry-run by default).
+`context graph` traverses incoming and outgoing cross-repo relations up to
+`--depth N` hops (1–5, default 2). `context bundle` assembles a two-tier,
+character-budgeted (`--budget CHARS`), provenance- and staleness-tagged slice
+(mandatory spec/repo/glossary + FTS5-ranked related docs). `context publish`
+exports public specs, opted-in docs, `repo.md`, public `glossary.md`, and
+repo-filtered public `history/events.jsonl` into `.stead/` with manifest-based
+pruning and DLP secret checks (`--dry-run` validates without writing);
+`context hydrate` imports `.stead/` specs, docs, and decisions offline into
+`context/`. `context timeline` merges context objects, factory runs,
+`history/events.jsonl`, and (with `--global`) mounted peer `.stead/` events;
+`context compact` summarizes one quarter's events into `history/YYYY-QN.md`
+(dry-run by default; `--generate` drafts an executive summary with the configured model).
 
-## People, status, and GitHub
+## People, accounts, audit, status & sync
 
 ```bash
 python -m stead actor add --title "Ada" --kind human|agent
 python -m stead actor list
 python -m stead actor use actor-ada
-python -m stead account add --name ada --actor actor-ada
+
+python -m stead account add --name ada --actor actor-ada [--role viewer|editor|admin] [--password PW]
 python -m stead account list
+python -m stead account role --name ada --role viewer|editor|admin
+python -m stead account repos --name ada [--repos R1,R2 | --all]
+python -m stead account disable --name ada [--enable]
+python -m stead account password --name ada [--current OLD --new NEW]
 python -m stead account reset --name ada
+python -m stead account sessions [--name ada] [--revoke PREFIX | --revoke-all] [--json]
+python -m stead account delete --name ada
+python -m stead audit list [--limit N] [--account NAME] [--path PREFIX] [--json]
 
 python -m stead status PROJECT
-python -m stead sync github [--author @me] [--limit N] [--digest]
+python -m stead sync github [--author @me] [--limit N] [--digest] [--inbound-prs]
 python -m stead sync github --repo OWNER/NAME [--repo ...] [--remember]
 python -m stead sync github --all-repos [--remember]
 python -m stead sync github --offline
+python -m stead pr-triage --repo REPO [--json]
+python -m stead sync gitlab [--offline] [--repo GROUP/NAME ...] [--json]
 python -m stead sync tracker [--repo ID] [--limit N] [--json]
 python -m stead sync context [--push] [--message TEXT] [--json]
 ```
 
 `sync github` is read-only. It uses `gh`. `--offline` only re-indexes files
 already on disk. `--digest` assembles the digest only when the cache changed.
-It still does not post. `sync tracker` performs read-only issue sync for repos
-configured with `tracker: linear` or `tracker: jira` (reading credentials from
-env vars `STEAD_LINEAR_API_KEY` / `STEAD_JIRA_TOKEN`, never from config).
+`--inbound-prs` also caches open inbound PRs for scoped/tracked GitHub repos
+so `stead pr-triage --repo REPO` can triage them deterministically offline.
+`sync gitlab` caches your GitLab MRs and issues read-only via `glab`.
+`sync tracker` performs read-only issue sync for repos configured with
+`tracker: linear` or `tracker: jira` (reading credentials from env vars
+`STEAD_LINEAR_API_KEY` / `STEAD_JIRA_TOKEN`, never from config).
+`sync context` commits local `context/` + `inbox/` changes, runs `git pull --rebase`,
+and pushes only when `--push` is passed.
 
 Sync also reconciles cached state against live GitHub: a merged or closed PR
 stops showing as open; a cached issue that was closed upstream is dropped from
@@ -150,7 +205,7 @@ the cache when it was never started (no draft, approval, or build record), or
 marked `closed` when it was started — so a started issue stays visible and can
 be deleted deliberately with `stead delete contribution ID`.
 
-By default it caches your open PRs, review requests, and assigned issues from
+By default `sync github` caches your open PRs, review requests, and assigned issues from
 every repo. `--repo OWNER/NAME` (repeatable) limits one run to those repos;
 nothing outside them is written, not even a repo file. `--remember` saves that
 list as the store's scope in `stead.json`, so a plain `sync github` (and the
@@ -158,40 +213,54 @@ scheduled job) stays inside it. `--all-repos` ignores the saved scope for one
 run, and `--all-repos --remember` clears it.
 
 `actor use` remembers who is writing on this computer. Later writes stamp
-`actor:` when that file exists. `account add` is a shared-server sign-in for
-one actor. The password is printed once and stored as a hash in gitignored
-`private/accounts.json`. `account list` never prints it. This computer does
-not ask for that password.
+`actor:` when that file exists. `account` commands manage shared-server sign-ins,
+roles (`viewer`/`editor`/`admin`), per-repo `allowed_repos` ACLs, active SQLite
+sessions, and lifecycle (`disable`, `password`, `reset`, `delete`). Passwords
+are stored only as scrypt hashes in gitignored `private/accounts.json` and are
+never printed by `account list`. `audit list` inspects recent sanitized
+shared-server `POST` mutations in `private/audit.jsonl`. This computer does not
+ask for a password.
 
-Scheduling is under [Capture and schedule](#capture-and-schedule).
+Scheduling is under [Capture, rules, backups & schedule](#capture-rules-backups-and-schedule).
 
 ## Factories and models
 
 ```bash
 python -m stead model show
-python -m stead model set --provider openai|anthropic|grok|openrouter|ollama|custom --name NAME [--base-url URL] [--key KEY] [--call-timeout SECONDS]
+python -m stead model set --provider openai|anthropic|grok|openrouter|ollama|custom --name NAME \
+    [--base-url URL] [--key KEY] [--key-env ENV] [--review] \
+    [--input-price X --output-price Y] [--call-timeout S] [--context TOKENS] \
+    [--max-tokens TOKENS] [--prompt-caching|--no-prompt-caching]
+python -m stead model add PROFILE --provider P --name NAME [--base-url URL] [--key-env ENV] \
+    [--input-price X --output-price Y] [--call-timeout S] [--context TOKENS] \
+    [--max-tokens TOKENS] [--prompt-caching|--no-prompt-caching]
+python -m stead model profiles
+python -m stead model role build|draft|review|address|judge PROFILE|-
+python -m stead model remove PROFILE
 python -m stead model test [--prompt TEXT] [--timeout N]
+python -m stead model bench [--role R] [--suite core|role|all] [--timeout S] [--history | --compare] [--json]
 python -m stead model list
 
 python -m stead factory run --factory weekly-contribution-digest [--shadow|--live] [--generate]
 python -m stead factory run --factory weekly-project-status --project P [--shadow|--live] [--generate]
 python -m stead factory run --factory context-maintenance [--shadow|--live] [--generate]
 python -m stead factory run --factory feature-builder --contribution ID [--shadow|--live] [--generate] [--reach REACH]
-python -m stead digest [--generate]
-python -m stead factory new --name NAME --title "What it drafts"
+python -m stead digest [--shadow|--live] [--generate]
+python -m stead factory new [--name NAME] [--title "What it drafts"] [--input project|repo|workspace] [--template NAME]
 python -m stead factory delete --name NAME [--force]
 python -m stead factory watch [--build] [--publish] [--merge] [--workers N]
 python -m stead factory defaults [--trigger on-demand|watch] [--reach observe|spec|build|ghost|shadow|draft-pr|pr] \
-    [--max-builds-per-day N] [--build-minutes N]
+    [--max-builds-per-day N] [--build-minutes N] [--max-tokens-per-build N] \
+    [--max-cost-per-build USD] [--max-spend-per-day USD] [--max-spend-per-month USD]
 python -m stead factory stop
 python -m stead factory start
 python -m stead repo set ID [--trigger on-demand|watch] [--reach observe|spec|build|deliver|ghost|shadow|draft-pr|pr|merge] \
-    [--path DIR] [--set KEY=VALUE ...]
+    [--path DIR] [--detect-checks] [--set KEY=VALUE ...]
 
 python -m stead eval run [--factory F]
 python -m stead eval judge --factory F --case ID [--output PATH] [--prompt-version V] [--runs N]
 python -m stead eval status --factory F [--version V]
-python -m stead eval replay [--factory F] [--case ID] [--json] [--live] [--role ROLE]
+python -m stead eval replay [--factory F] [--case ID] [--live] [--mode auto|agent|single-shot] [--role ROLE] [--json]
 ```
 
 `factory run` and `digest` assemble a prompt. They call a model only with
@@ -202,51 +271,90 @@ feature-builder only. It cannot exceed the repo ceiling. Merge is not an
 install default. See the [autonomy ladder](concepts.md#one-ladder-one-vocabulary)
 for the limits and legacy values, and [Models](models.md) for configuration.
 
-`factory new` writes `FACTORY.md`, `prompts/v1.md`, and one eval, and indexes the
-prompt directly (no `stead init` needed). A custom factory reads a project.
-`factory delete` removes a factory folder; it refuses the four shipped factories
-and any run logs (the audit trail) unless `--force`. Both update only that
-factory's index rows, so the runs ledger and other factories' production prompts
-are preserved.
+`factory new` writes `FACTORY.md`, `prompts/v1.md`, and one eval (optionally
+from a starter `--template`), and indexes the prompt directly (no `stead init`
+needed). `factory delete` removes a factory folder; it refuses the four shipped
+factories and any run logs (the audit trail) unless `--force`. Both update only
+that factory's index rows, so the runs ledger and other factories' production
+prompts are preserved.
 
 `factory stop` writes `.stead-stop`; a build and a watched run check it
 between steps. `factory start` removes it. `factory defaults` also stores the
-daily watched-build budget (`0` means no cap) and the per-build wall clock.
-`repo set --set` edits any repo field; the containment fields are:
+daily watched-build budget (`0` means no cap), per-build wall clock, per-build
+token/USD caps, and cumulative daily/monthly USD spend caps across all roles.
+`repo set --detect-checks` auto-detects a test command from `code_path`;
+`repo set --set` edits any repo field, including containment, forge, and tracker settings:
 
 | Field | Effect |
 |---|---|
-| `checks_isolation: docker` + `checks_image` | Run checks in a container with no network |
+| `checks_isolation: docker\|vm` + `checks_image` | Run checks in a container (`docker`) or gVisor runtime (`vm` + `checks_runtime: runsc`) with no network |
+| `worktree_setup:` / `checks_cache_volumes:` | Bootstrap dependencies in build worktrees and mount container cache volumes |
+| `forge:` | Forge adapter (`github`, `gitlab`, `forgejo`, or air-gapped `local`) |
+| `tracker:` / `tracker_project:` / `tracker_url:` | Read-only external issue tracker (`linear`, `jira`, or `none`) for `stead sync tracker` |
+| `executor: cli` + `executor_command:` | Pluggable sandboxed CLI executor behind container/host-trust containment |
 | `trust_checks: host` | Accept host checks for merge (explicit) |
+| `require_independent_reviewer: true` | Require a reviewer model distinct from the builder model |
 | `allow_test_edits: true` | Let the agent write test paths |
 | `require_tests: false` | Allow a code build with criteria to finish without adding a test (default on) |
-| `slop_gate: false` | Turn off the anti-slop gate on new files (default on) |
+| `allow_smoke_only_tests: true` | Opt out of the `test_quality` hollow-test assertion gate |
+| `slop_gate: false` | Turn off the diff-hunk anti-slop gate (default on) |
 | `allow_ci_edits: true` | Let the agent write `.github/` and CI config |
 | `protected_paths:` | Extra paths the agent may not write (comma list) |
 | `merge_without_required_checks: true` | Merge even when the default branch requires nothing |
 
 See [Trust](trust.md) for the full set.
 
-## Capture and schedule
+## Capture, rules, backups and schedule
 
 ```bash
 python -m stead inbox import PATH
-python -m stead inbox list [--kind decision|glossary|note]
+python -m stead inbox list [--kind decision|glossary|rule|note]
+python -m stead inbox capture --title T [--body B]
+python -m stead inbox triage NAME --type task|document|meeting [--project P] [--title T]
+python -m stead inbox delete NAME
+
+python -m stead improve list
+python -m stead improve accept NAME
+python -m stead improve edit NAME --change TEXT
+python -m stead improve reject NAME [--reason R]
+
+python -m stead slop check (--contribution ID | --path FILE) [--json]
+python -m stead slop rules [--repo ID] [--json]
+python -m stead slop add --id ID --pattern REGEX --message MSG [--ext .py,.js] [--advisory] [--json]
+python -m stead slop remove --id ID [--json]
+python -m stead test-quality [--path FILE | --contribution ID] [--json]
+
 python -m stead hook set
 python -m stead hook show
+python -m stead hook revoke
+
+python -m stead backup [--out PATH] [--no-private] [--json]
+python -m stead restore ARCHIVE [--force] [--json]
+
 python -m stead schedule show [--project P] [--watch] [--merge]
 python -m stead schedule show --interval hourly|daily [--watch] [--merge]
 python -m stead schedule install [--project P] [--watch] [--merge]
 python -m stead schedule install --interval hourly|daily [--watch] [--merge]
+python -m stead schedule status [--limit N] [--json]
+python -m stead schedule record --job weekly|monitor (--ok|--failed) [--summary S] [--error E]
 ```
 
 `inbox import` copies a local `.eml`, `.ics`, `.md`, or `.txt` file into
-`inbox/`. It does not write `context/`. `inbox list` is read-only: it lists
-each note in `inbox/` with its file name, kind, and title, and `--kind` limits
-it to one kind. A missing or empty inbox prints a clear message. Nothing is
-moved, edited, or deleted. `hook set` prints a token once.
-`POST /hook` with header `X-Stead-Hook` captures one inbox note and does not
-run a factory. The hook is off until that token exists.
+`inbox/`. `inbox capture` writes a note directly; `inbox list` is read-only;
+`inbox triage` files a note into `context/` as a typed object; `inbox delete`
+removes one. `improve` lists, edits, accepts, or rejects model-proposed
+improvements (eval cases, prompt edits, or code tasks). `slop` checks diff hunks
+or files and manages custom rules in `context/slop-rules.json`; `test-quality`
+checks test files or branch diffs for hollow or tautological assertions.
+
+`hook set` prints a token once and `hook revoke` disables it. `POST /hook`
+accepts `X-Stead-Hook`, GitHub `X-Hub-Signature-256` HMAC signatures, or GitLab
+`X-Gitlab-Token` (with replay protection), captures one inbox note, and never
+runs a factory. The hook is off until a token exists.
+
+`backup` creates a checksum-verified zip archive containing Markdown plus an
+online SQLite snapshot (`--no-private` excludes `private/`); `restore` verifies
+checksums before extracting (`--force` overwrites existing files).
 
 `schedule show` prints the Friday command for cron or Task Scheduler.
 `schedule install` creates the current user's Windows task. It writes
@@ -261,31 +369,42 @@ be for a dogfood run.
 `schedule show --interval hourly|daily` prints the shorter monitor cadence — a
 read-only sync followed by `factory watch --build --publish` for enabled specs.
 `schedule install --interval` registers it as its own task
-(`private/run-monitor.cmd`), separate from the weekly digest job. Manual-only
-does not satisfy the monitor requirement; land the attempt-gate and kill fixes
-before turning on an hourly task.
+(`private/run-monitor.cmd`), separate from the weekly digest job. `schedule status`
+and `schedule record` inspect and record offline scheduled-job health in
+`private/schedule-health.jsonl`.
 
-## Publishing and merging
+## Building, reviewing, publishing, merging & MCP
 
 ```bash
-python -m stead spec draft --contribution ID [--redraft]
-python -m stead spec draft --all
-python -m stead spec approve --contribution ID
-python -m stead spec reject --contribution ID --reason TEXT
-python -m stead spec split --contribution ID [--max-slices N] [--deterministic]
-python -m stead factory publish --contribution ID
-python -m stead factory merge --contribution ID
-python -m stead factory comment --contribution ID --pr-url URL
+python -m stead spec draft --contribution ID [--redraft] [--profile standard|micro]
+python -m stead spec draft --all [--profile standard|micro]
+python -m stead spec approve --contribution ID [--build [--publish] [--merge] [--resume] [--retry] \
+    [--wait] [--wait-minutes N] [--repair-rounds N] [--steps N] [--max-minutes N] \
+    [--max-tokens N] [--max-cost USD] [--include-proof]]
+python -m stead spec acceptance --contribution ID [--path DIR] [--json]
+python -m stead spec reject --contribution ID --reason TEXT [--json]
+python -m stead spec split --contribution ID [--max-slices N] [--deterministic] [--json]
+
 python -m stead build --contribution ID [--publish] [--merge] [--resume] [--retry] \
-    [--wait] [--steps N] [--repair-rounds N] [--max-minutes N] \
-    [--max-tokens N] [--max-cost USD] [--steer TEXT]
-python -m stead steer --contribution ID --note TEXT [--resume]
-python -m stead review --contribution ID [--require-independent]
-python -m stead review-note add --contribution ID --body TEXT [--path FILE --line N]
+    [--wait] [--wait-minutes N] [--steps N] [--repair-rounds N] [--max-minutes N] \
+    [--max-tokens N] [--max-cost USD] [--include-proof] [--steer TEXT]
+python -m stead steer --contribution ID --note TEXT [--resume] [--json]
+python -m stead diff --contribution ID [--stat] [--file PATH] [--notes] [--json]
+python -m stead review --contribution ID [--require-independent] [--walkthrough|--no-walkthrough] [--json]
+python -m stead review-note add --contribution ID --path FILE --line N --body TEXT [--json]
+python -m stead review-note list --contribution ID [--unresolved] [--json]
+python -m stead review-note clear --contribution ID [--id NOTE_ID] [--json]
 python -m stead address --contribution ID [--local] [--no-push] [--json]
-python -m stead slop check --contribution ID|--path FILE
-python -m stead slop rules [--repo ID]
-python -m stead mcp [serve|config|check] [--public-only] [--allow-writes]
+python -m stead repair --contribution ID [--no-push] [--flaky-retries N] [--json]
+python -m stead lock --contribution ID [--clear] [--force]
+
+python -m stead factory publish --contribution ID [--include-proof]
+python -m stead factory merge --contribution ID [--cleanup]
+python -m stead factory comment --contribution ID [--pr-url URL]
+
+python -m stead mcp [serve] [--public-only] [--allow-writes]
+python -m stead mcp config --client claude-code|cursor|codex|windsurf|antigravity [--public-only] [--allow-writes] [--json]
+python -m stead mcp check [--public-only] [--allow-writes] [--json]
 ```
 
 `spec draft` turns a raw issue into a buildable spec: a new
@@ -405,32 +524,33 @@ anti-slop rule to the inbox.
 
 ```bash
 python -m stead run log --factory F --task REF --prompt-version V \
-    [--output TEXT] [--verdict approved|rejected]
+    [--output TEXT] [--verdict approved|rejected] [--project P] [--mode shadow|live]
+python -m stead run verdict --run ID --verdict approved|rejected [--note TEXT] [--remember]
+python -m stead run show ID [--json]
 python -m stead run file --run ID [--title T]
 python -m stead run tasks [--limit N] [--json]
 python -m stead run cancel --id TASK_ID
 python -m stead prompt list --factory F
 python -m stead prompt promote --factory F --version V
-python -m stead gc [--factory F] [--older-than DAYS] [--keep-last N] [--no-orphans] [--apply]
-python -m stead schedule status [--json]
-python -m stead repair --contribution ID [--no-push]
-python -m stead settings ui --mode simplified|advanced
-python -m stead model bench [--role R] [--history | --compare] [--json]
-python -m stead eval replay [--factory F] [--case ID] [--live --role R] [--json]
-python -m stead spec approve --contribution ID [--build [--publish --merge --wait ...]]
-python -m stead factory watch [--build] [--workers N]
-python -m stead repo set ID --detect-checks
+python -m stead gc [--factory F] [--older-than DAYS] [--keep-last N] [--no-orphans] [--apply] [--json]
+python -m stead settings deployment --mode single|multi
+python -m stead settings rotate
+python -m stead settings ui [--mode simplified|advanced]
+python -m stead settings theme [--mode system|dark|light]
 ```
 
-`run tasks` lists persisted background tasks and step/token/cost metrics from
-`state.db`; `run cancel --id TASK_ID` signals a running background task to stop
-and marks it cancelled. `gc` prunes old `factories/*/runs/` artifacts plus
-orphaned `private/{local_reviews,proofs,steer}/` JSON sidecars for deleted
-contributions unless `--no-orphans` is set (dry-run by default; never touches
-`context/`, active sidecars, or `stead metrics`). `schedule status`
-reports offline scheduled-job health (`private/schedule-health.jsonl`). `repair`
-fetches failing CI logs via the repo's forge adapter (GitHub or GitLab) and runs
-a resumable repair build.
+`run verdict` records a human `approved`/`rejected` verdict (with `--remember`
+saving a rejection-memory document when rejecting with `--note`); `run show`
+prints a run's metadata, prompt, bundle, and draft. `run tasks` lists persisted
+background tasks and step/token/cost metrics from `state.db`; `run cancel --id
+TASK_ID` signals a running background task to stop and marks it cancelled. `gc`
+prunes old `factories/*/runs/` artifacts plus orphaned
+`private/{local_reviews,proofs,steer}/` JSON sidecars for deleted contributions
+unless `--no-orphans` is set (dry-run by default; never touches `context/`,
+active sidecars, or `stead metrics`). `settings` switches deployment mode
+(`single`/`multi`), rotates the shared-server bootstrap token, toggles cockpit
+`simplified`/`advanced` mode, and switches cockpit color theme
+(`system`/`dark`/`light`).
 
 `run file` writes an approved digest or project status into
 `context/documents/` as a private document. It refuses a pending or rejected
@@ -439,7 +559,8 @@ feature-builder run. It never posts, pushes, or merges. Filing the same run
 twice is refused.
 
 `prompt promote` marks one version production and retires the previous one.
-It refuses until every eval case has a recorded pass for that version. Judge
+It refuses until every eval case has a recorded pass for that version (and
+enforces a no-regression gate against the current production baseline). Judge
 with `--prompt-version` first. Old prompt files are kept.
 
 ## Tests

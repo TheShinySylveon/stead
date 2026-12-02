@@ -7,7 +7,9 @@ and the per-repo reach decides how far. Each one lives in `factories/<name>/`:
 - `FACTORY.md` — what it is, what it may do, and what it must not do.
 - `prompts/vN.md` — versioned instructions. On a fresh index, `stead init`
   seeds the highest version as production. On an existing index, it preserves
-  promotions and seeds new versions as testing. Switch with `stead prompt promote`.
+  promotions and seeds new versions as testing. Switch with `stead prompt promote`,
+  and pull newly shipped prompts/evals safely into an existing workspace with
+  `stead upgrade` (or `stead init --update-factories`).
 - `evals/*.json` — cases and pass criteria. `stead eval run` checks that the
   files are well-formed. `stead eval judge` can judge one draft repeatedly and
   keeps each verdict locally. `stead eval status` shows pass rates by prompt
@@ -83,21 +85,34 @@ python -m stead factory run --factory feature-builder \
 ```
 
 Every run is planning-first. A thin, vague, or oversized spec is flagged for
-decomposition instead of being built. `method` on the spec is `spec-kit` or
-`builtin`. Both plan before code. Only the tooling changes. See
-[Spec Kit](spec-kit-workflow.md).
+decomposition instead of being built (split large specs into dependency-ordered
+vertical slices with `stead spec split`, or opt small ≤3-file / ≤80-line
+changes into `--profile micro`). Rejected specs can record their approach as a
+private dead-end memory via `stead spec reject` so later drafts avoid repeating
+it. `method` on the spec is `spec-kit` or `builtin`. Both plan before code.
+Only the tooling changes. See [Spec Kit](spec-kit-workflow.md).
 
 **Build** (on the Repos spec, or `stead build --contribution ID`) goes one step
-further. With a model configured it asks for a plan first, lets the model
-list, read, search, edit, write, and delete files inside the repo's `code_path`
-(a long file is read in line ranges and changed by exact replacement),
-runs the repo's `checks:` command, feeds failures back for repair, commits on
-an isolated branch, and stops. `--publish` opens the pull request; `--wait`
-waits for its checks; `--merge` requires explicit Deliver reach and passing
-merge gates. `--resume` continues a failed build. The model never chooses a shell command, cannot
-touch `.git`, cannot leave the checkout, and cannot write protected test or CI
-paths unless the repo opts in. It may `propose` a decision or glossary term to
-the inbox. Each build records its plan and summary under
+further. With a model configured it asks for a plan first, bootstraps the
+worktree if `worktree_setup:` is configured (and mounts optional
+`checks_cache_volumes` in container mode), lets the model list, read, search,
+edit, patch (with whitespace-resilient fallback), write, and delete files
+inside the repo's `code_path`, runs the hollow-test assertion gate
+(`test_quality`), diff-hunk anti-slop gate (`slop`), repo `checks:` command,
+and optional per-spec `acceptance:` command, feeds failures back for repair,
+commits on an isolated branch, and stops. While a build is running or paused,
+an operator can queue mid-build guidance with `stead steer`. Before publishing,
+you can inspect the branch diff with `stead diff`, attach local pre-PR notes
+(`stead review-note add`), fix them locally (`stead address --local`), and run
+an independent review walkthrough (`stead review`). `--publish` opens the pull
+request (add `--include-proof` on `kind: own` repos to attach DLP-scrubbed
+acceptance proof and walkthrough); `--wait` waits for its checks; `--merge`
+requires explicit Deliver reach and passing merge gates. `--resume` continues a
+failed build, and `stead repair` fetches failing CI logs (with local flaky-test
+retries before spending tokens) to repair a red PR. The model never chooses a
+shell command, cannot touch `.git`, cannot leave the checkout, and cannot write
+protected test or CI paths unless the repo opts in. It may `propose` a decision
+or glossary term to the inbox. Each build records its plan and summary under
 `factories/feature-builder/runs/`, and writes a versioned `build-record`
 document under `context/documents/`. On merge it marks the contribution merged
 and closes linked tasks; the next bundle reads the prior records.
@@ -150,13 +165,13 @@ edit those files.
 
 ```bash
 python -m stead factory run --factory context-maintenance --shadow
-python -m stead factory new --name NAME --title "What it drafts"
+python -m stead factory new --name NAME --title "What it drafts" [--input project|repo|workspace] [--template NAME]
 python -m stead factory delete --name NAME [--force]
 ```
 
-`factory new` scaffolds a custom factory that reads a project (its tasks,
-documents, and meetings); the cockpit's guided form does the same and shows the
-result and next step. `factory delete` removes a factory folder. It refuses the
+`factory new` scaffolds a custom factory (either blank or from a starter
+`--template`, reading a project, repo, or workspace); the cockpit's guided form
+does the same and shows the result and next step. `factory delete` removes a factory folder. It refuses the
 four shipped factories and any factory with run logs (the audit trail) unless
 `--force`. Creating or deleting a factory updates only that factory's index
 rows — it does not rebuild the database, so the runs ledger and other factories'

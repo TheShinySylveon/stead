@@ -6,13 +6,14 @@ It does not call a model unless you ask for a draft.
 
 ## Requirements
 
-- Python 3.11 or newer. The standard library is enough. There is no `pip install`.
+- Python 3.11 or newer (CI tests 3.11, 3.12, 3.13, and 3.14 on Linux and Windows). The standard library is enough. There are no third-party runtime dependencies.
 - Git, if you want history. The app does not require a remote.
 - Optional: the [GitHub CLI](https://cli.github.com) (`gh`), signed in, for a
   read-only cache of GitHub issues and pull requests, or for allowed GitHub delivery actions.
 - Optional: the [GitLab CLI](https://gitlab.com/gitlab-org/cli) (`glab`), signed in,
-  for GitLab delivery and repair actions. GitLab issue caching is not supported.
-- Optional: Docker, if several people will use one shared server. The image
+  for read-only GitLab issue/MR caching (`stead sync gitlab`) and GitLab delivery/repair actions.
+- Optional: the Forgejo CLI (`tea`) for Forgejo delivery actions, or `STEAD_LINEAR_API_KEY` / `STEAD_JIRA_TOKEN` for read-only tracker issue sync (`stead sync tracker`).
+- Optional: Docker, if several people will use one shared server, or for containerized `checks_isolation: docker` / `vm` checks. The multi-arch image
   is `ghcr.io/theshinysylveon/stead`. See [Deploy](deploy.md).
 - Optional: [uv](https://docs.astral.sh/uv/) and `specify-cli`, if you later
   want Spec Kit scaffolding in a code repository. The app works without them.
@@ -27,13 +28,15 @@ On Windows, `python` is often the same interpreter.
 
 ## Install
 
-You can install Stead from a **GitHub Release wheel** (shipped factories are bundled inside the wheel, so `stead` works from any directory) or **clone the repository** directly.
+You can install Stead from **PyPI** or a **GitHub Release wheel** (shipped factories are bundled inside the wheel, so `stead` works from any directory) or **clone the repository** directly.
 
-### Option A: Install a release wheel (`pipx` / `uv tool` / `pip`)
+### Option A: Install a release package (`pipx` / `uv tool` / `pip`)
 
-Download `stead-*.whl` from [GitHub Releases](https://github.com/TheShinySylveon/stead/releases) (verify with `SHA256SUMS.txt` if desired) and install with zero third-party dependencies:
+Install from PyPI once published, or download `stead-*.whl` from [GitHub Releases](https://github.com/TheShinySylveon/stead/releases) (verify with `SHA256SUMS.txt` if desired) with zero third-party dependencies:
 
 ```bash
+pipx install stead
+# or from a downloaded release wheel:
 pipx install ./stead-0.1.1-py3-none-any.whl
 # or: uv tool install ./stead-0.1.1-py3-none-any.whl
 # or: python3 -m pip install --no-deps ./stead-0.1.1-py3-none-any.whl
@@ -105,14 +108,18 @@ python3 -m stead --root "$HOME/Stead Workspace" task list --project project-my-p
 
 ### Back up before upgrading
 
-Stop the cockpit, builds, and scheduled jobs. Make a private copy of the
-whole workspace, including hidden files. It can contain credentials and
-model prompts. A clone of the app alone is not a backup of your data.
+Stop the cockpit, builds, and scheduled jobs. Create a verified zip backup with
+`stead --root "$HOME/Stead Workspace" backup` (or make a private copy of the
+whole workspace, including hidden files — it can contain credentials and model
+prompts). A clone of the app alone is not a backup of your data.
 
-Update or replace the app checkout, then launch from that checkout with the
-same `--root`. Check that your tasks and notes are present before resuming
-jobs. To roll back after a failed upgrade, use the previous app version
-with the backup copy as `--root`, leaving the original data untouched.
+Update or replace the app checkout (or wheel), then run `stead --root "$HOME/Stead Workspace" upgrade`
+(preview with `--dry-run`) to pull newly shipped factory prompts and evals
+safely without touching your existing prompt promotions or run logs. Launch
+with the same `--root` and check that your tasks and notes are present before
+resuming jobs. To roll back after a failed upgrade, restore with
+`stead --root <dir> restore <archive.zip>` or use the previous app version with
+the backup copy as `--root`, leaving the original data untouched.
 
 ### Copy an existing workspace
 
@@ -150,7 +157,7 @@ a backup and don't use `--reset` for a routine upgrade.
 | `examples/context/` | Samples. Not part of your data. |
 | `factories/` | The four workflows: digest, project status, feature builder, context maintenance. |
 | `ctx/` | The implementation package. The command is `stead`. |
-| `private/` | Gitignored. Shared-server account hashes. Created on the first `account add`. |
+| `private/` | Gitignored. Shared-server account hashes, mutation audit log, spend/bench/schedule ledgers, and local review/proof/steer sidecars. |
 | `docs/` | These pages. |
 
 ## Report a problem from the Alpha walkthrough
@@ -187,3 +194,4 @@ node --test tests/test_cockpit_js.mjs
 - [Concepts](concepts.md), if you want the model before the screens.
 - [Cockpit](cockpit.md), if you are staying in the browser.
 - [CLI](cli.md), if you want the commands.
+- [MCP Server](mcp.md), if you want to connect external coding agents via MCP.

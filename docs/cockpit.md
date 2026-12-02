@@ -29,6 +29,13 @@ Click **All views (Advanced)** at the bottom of the sidebar (or run
 `stead settings ui --mode advanced`) to show all 10 views (adding **Home**,
 **Tasks**, **Projects**, **Library**, and **Improvements**).
 
+### Color theme (`system`, `dark`, `light`)
+
+The cockpit supports **System** (follows your browser's `prefers-color-scheme`),
+**Dark**, and **Light** themes. Switch themes from the cockpit theme selector
+(or via `stead settings theme --mode system|dark|light`); the choice is saved in
+`stead.json` and mirrored across browser sessions.
+
 ### Command Palette (`Ctrl+K`)
 
 Press `Ctrl+K` (or click **Jump**) to search views, actions, and objects with
@@ -64,10 +71,13 @@ auto-detect checks or (3) configure a model profile. See [First run](first-run.m
 | Inbox | Drop a note, or import a local `.eml`, `.ics`, `.md`, or `.txt` file. File it as a document, meeting, or task, or delete it. |
 | Factories | What a factory is and what each one reads, in plain language. Assemble a shadow run; check Draft with model to write `output.md`. Watch now assembles; Watch and build plans, edits, checks, and commits locally. Guided New factory (a custom factory reads a project). Delete a factory (shipped factories and run logs need force). Check evals shows pass rates for the selected prompt version; set Runs beside a case before clicking Judge. Promote prompt uses that version’s recorded evidence. feature-builder's Draft → Approve → Build → Publish lives on Repos. A shared server refuses any build. |
 | Improvements | Review, edit, accept, or reject proposed changes to evals, prompts, and code tasks. |
-| Settings | This computer or a shared server. IDE & MCP Server config generator and self-test. The rented model (including the call timeout). The install factory default (including build minutes). The build kill switch. The build ledger (metrics) with Correct/Incorrect marking. The weekly job and the hourly/daily monitor cadence. Doctor (with drift check & safe fixes), Context git sync, External `.stead/` Mounts, custom anti-slop rules, GC, backups, quarterly compaction, and bundled factory upgrades. |
+| Settings | This computer or a shared server (accounts, roles `viewer`/`editor`/`admin`, enable/disable/delete, per-repo ACLs, self-service password change, active SQLite sessions list & revoke/revoke-all, and admin-only mutation audit log). Theme (`system`/`dark`/`light`) and view mode (`simplified`/`advanced`). IDE & MCP Server config generator and self-test. The rented model, named profiles, role bindings, bench, and call timeout. The install factory default (including build minutes and spend caps). The build kill switch. The build ledger (metrics) with Correct/Incorrect marking. The weekly job and the hourly/daily monitor cadence. Doctor (with drift check & safe fixes), Context git sync, External `.stead/` Mounts, custom anti-slop rules, GC (with orphaned private sidecar sweep toggle), verified zip backups, quarterly compaction, and bundled factory upgrades. |
 
-Opening a project, task, document, or meeting shows the note and an editor.
-Saving updates the body and the `updated` date. It does not change `created`
+Opening a project, task, document, or meeting shows the note, an editor, and a
+**Related graph** panel traversing incoming and outgoing cross-repo relations.
+Saving updates the body and the `updated` date, and uses optimistic concurrency
+(`expected_updated` / `409 Conflict`) so concurrent edits in another tab or by
+another user do not silently overwrite each other. It does not change `created`
 or `id`. Escape closes the reader. A project also shows a rollup: task counts,
 linked documents and meetings, and its recent runs.
 
@@ -84,11 +94,13 @@ private notes belong in Library. Expanding a card on the Repos tab shows the
 spec, the current stage, and the next action — Draft, Approve, Build, or
 Publish — all in one pane. **Approve** records a hash of the current body; any
 later edit needs re-approval. **Build options** (minutes / tokens / USD / reach)
-bound the build; an explicit `0` turns the token or cost limit off. **Preview
-bundle** assembles the feature-builder bundle without building, and **Review**
-runs the independent reviewer (once a branch exists). Builds, drafts, and
-reviews stream their progress into an inline log. On a shared server, approval,
-the author role, and authoring a spec with acceptance criteria are read-only.
+bound the build; an explicit `0` turns the token or cost limit off. **Preview bundle** assembles the feature-builder bundle without building,
+**Diff** opens a collapsible, refreshable branch diff explorer with inline local
+pre-PR review notes, and **Review** runs the independent reviewer (once a branch
+exists). Active Pipeline cards show an inline **Cancel** button and auto-reattach
+to live SSE progress streams across page reloads. Builds, drafts, and reviews
+stream their progress into an inline log. On a shared server, approval, the
+author role, and authoring a spec with acceptance criteria are read-only.
 
 ## GitHub sync
 

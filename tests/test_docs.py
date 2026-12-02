@@ -11,7 +11,7 @@ from ctx.cli import build_parser
 ROOT = Path(__file__).resolve().parents[1]
 _MD = list(ROOT.glob("*.md")) + list((ROOT / "docs").glob("*.md")) + \
       list((ROOT / "factories").glob("*/FACTORY.md"))
-_CMD = re.compile(r"python -m stead ([a-z]+)(?: ([a-z]+))?")
+_CMD = re.compile(r"python -m stead ([a-z][a-z0-9-]*)(?: ([a-z][a-z0-9-]*))?")
 
 
 def _tops() -> dict:

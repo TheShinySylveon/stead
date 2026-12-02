@@ -147,14 +147,14 @@ python -m stead eval run [--factory F]        # structural check, no model
 python -m stead eval replay [--factory feature-builder] [--case ID] [--live --role R] [--json]  # code-pipeline replay evals
 python -m stead repo set ID --trigger on-demand|watch --reach observe|spec|build|deliver|ghost|shadow|draft-pr|pr|merge [--detect-checks]
 python -m stead repo set ID --set checks_isolation=docker|vm --set checks_image=python:3.12-slim [--set checks_runtime=runsc]
-python -m stead repo set ID --set forge=github|gitlab|local
+python -m stead repo set ID --set forge=github|gitlab|forgejo|local
 python -m stead repo set ID --set tracker=linear|jira|none --set tracker_project=KEY [--set tracker_url=URL]
 python -m stead repo set ID --set executor=cli --set executor_command="codex exec --prompt-file {prompt_file}"
 python -m stead factory stop                  # .stead-stop: halt builds between steps
 python -m stead factory start                 # remove the stop file
 python -m stead factory defaults --max-builds-per-day N --build-minutes N [--max-tokens-per-build N] [--max-cost-per-build USD] [--max-spend-per-day USD] [--max-spend-per-month USD]
 python -m stead factory watch [--build] [--workers N]  # watched feature specs; no push without --publish
-python -m stead factory new --name NAME --title T
+python -m stead factory new [--name NAME --title T] [--input project|repo|workspace] [--template NAME]
 python -m stead factory delete --name NAME [--force]  # refuses shipped factories + run logs without --force
 python -m stead inbox import PATH             # local .eml .ics .md .txt into inbox/
 python -m stead inbox list [--kind KIND]      # read-only: what is waiting in inbox/
@@ -165,23 +165,26 @@ python -m stead improve list                  # model-proposed improvements (eva
 python -m stead improve accept NAME           # apply one: eval-case/prompt write data, code files a task
 python -m stead improve edit NAME --change C  # edit the ## Change section of a proposal
 python -m stead improve reject NAME [--reason R]  # dismiss one
-python -m stead hook set                      # webhook token, printed once
-python -m stead factory publish --contribution ID  # isolated branch + pull request. Never merges.
-python -m stead build --contribution ID [--publish] [--merge] [--resume] [--wait] [--steps N] [--max-tokens N] [--max-cost USD]  # model plans, edits, checks, commits
+python -m stead hook set|show|revoke          # capture webhook token (supports GitHub HMAC & GitLab signed tokens)
+python -m stead backup [--out PATH] [--no-private] [--json]   # verified zip backup (markdown + online SQLite snapshot)
+python -m stead restore ARCHIVE [--force] [--json]            # checksum-verified restore
+python -m stead factory publish --contribution ID [--include-proof]  # isolated branch + pull request. Never merges.
+python -m stead build --contribution ID [--publish] [--merge] [--resume] [--wait] [--steps N] [--max-tokens N] [--max-cost USD] [--include-proof] [--steer TEXT]
 python -m stead steer --contribution ID --note TEXT [--resume]  # queue operator steering for a running/paused build
-python -m stead diff --contribution ID [--stat] [--json]   # inspect committed local git diff on a build branch
-python -m stead review --contribution ID [--require-independent]  # static diff checks + independent reviewer pass
-python -m stead review-note add --contribution ID --body TEXT [--path F --line N]  # local pre-PR review notes
+python -m stead diff --contribution ID [--stat] [--file PATH] [--notes] [--json]   # inspect committed local git diff on a build branch
+python -m stead review --contribution ID [--require-independent] [--walkthrough|--no-walkthrough]  # static diff checks + independent reviewer pass
+python -m stead test-quality [--path FILE | --contribution ID] [--json]  # check tests for hollow or tautological assertions
+python -m stead review-note add|list|clear --contribution ID ...  # local pre-PR inline review notes
 python -m stead address --contribution ID [--local] [--no-push] [--json]  # fix PR or local review comments
-python -m stead repair --contribution ID [--no-push]  # fetch failing CI logs and run a resumable repair build
-python -m stead spec draft --contribution ID [--all] [--redraft]  # issue -> spec (model); --all drafts every open stead-build issue
+python -m stead repair --contribution ID [--no-push] [--flaky-retries N]  # fetch failing CI logs and run a resumable repair build
+python -m stead spec draft --contribution ID [--all] [--redraft] [--profile standard|micro]  # issue -> spec (model)
 python -m stead spec approve --contribution ID [--build [--publish --merge --wait ...]]  # bind approval to spec body + acceptance hash
 python -m stead spec reject --contribution ID --reason TEXT  # clear approval & record private dead-end rejection memory
 python -m stead spec split --contribution ID [--max-slices N] [--deterministic]  # split large spec into dependency slices
 python -m stead spec acceptance --contribution ID [--path DIR]    # run approved per-spec acceptance command
 python -m stead slop check --contribution ID|--path FILE  # run built-in + custom diff-hunk anti-slop rules
-python -m stead slop rules [--repo ID]                    # list active anti-slop rules (plus add/remove)
-python -m stead factory merge --contribution ID    # green checks + independent reviewer. Repo must explicitly allow Deliver.
+python -m stead slop rules|add|remove ...                 # manage active anti-slop rules
+python -m stead factory merge --contribution ID [--cleanup]    # green checks + independent reviewer. Repo must explicitly allow Deliver.
 python -m stead account add --name NAME --actor ACTOR [--role viewer|editor|admin]  # shared-server sign-in. Hash only.
 python -m stead account role --name NAME --role viewer|editor|admin  # update a shared-server account role
 python -m stead account disable --name NAME [--enable]        # disable or re-enable a shared-server account
@@ -199,39 +202,50 @@ python -m stead settings deployment --mode single|multi     # switch deployment 
 python -m stead settings ui --mode simplified|advanced      # switch cockpit Simplified vs Advanced mode
 python -m stead settings theme --mode system|dark|light     # switch cockpit color theme (system/dark/light)
 python -m stead settings rotate                             # rotate shared-server access token
+python -m stead project add|set|list ...                    # manage projects
+python -m stead document add|list ...                       # manage private/public documents
+python -m stead meeting add|list ...                        # manage meeting notes
+python -m stead show TYPE ID [--json]                       # inspect any context object
+python -m stead rename TYPE ID --title T                    # rename without changing id
+python -m stead wiki show|pin|move|request --repo ID ...    # inspect or organize a repo wiki space
 python -m stead task add --title T --project P [--status to-do]
-python -m stead task list [--project P] [--status S] [--sort]
+python -m stead task list [--project P] [--status S] [--sort] [--json]
 python -m stead task set ID --status S
 python -m stead status PROJECT                # task rollup + recent factory runs
 python -m stead context search QUERY [--repo ID] [--repos R1,R2] [--global] [--json]  # FTS5 BM25 + federated/mounted search
 python -m stead context graph ID [--depth N] [--json]         # traverse cross-repo relation graph
 python -m stead context bundle --contribution ID [--budget N] [--include-private] [--json]  # budgeted two-tier context bundle
-python -m stead context publish --repo ID [--dir PATH]     # export public specs, docs, repo.md, glossary.md & events to .stead/
+python -m stead context publish --repo ID [--dir PATH] [--dry-run]  # export public specs, docs, repo.md, glossary.md & events to .stead/
+python -m stead context hydrate [--repo ID] [--json]          # offline import of .stead/ specs, docs & decisions
 python -m stead context timeline [--since YYYY-MM-DD] [--repo ID] [--repos R1,R2] [--kind TYPE] [--limit N] [--global] [--json]  # chronological timeline
-python -m stead context compact --quarter YYYY-QN [--apply] [--include-private]  # quarterly history compaction
+python -m stead context compact --quarter YYYY-QN [--apply] [--include-private] [--generate]  # quarterly history compaction
 python -m stead context mount --repo ID --path DIR [--json]  # mount an external peer .stead/ directory
 python -m stead context unmount --repo ID [--json]           # remove an external peer .stead/ mount
 python -m stead context mounts [--json]                      # list mounted and auto-discovered .stead/ dirs
 
 python -m stead repo add --title T [--url URL] [--kind own|oss] [--status active|paused|archived]
 python -m stead repo list [--kind own|oss] [--json]
-python -m stead contribution add --title T --repo REPO --kind issue|pr --number N [--role author|assignee|reviewer] [--state open|closed|merged] [--ci pending|pass|fail|none] [--method spec-kit|builtin]
-python -m stead contribution list [--repo R] [--kind issue|pr] [--role R] [--state S] [--json] [--count]
-python -m stead contribution set ID [--state S] [--ci C] [--review R] [--role R] [--method spec-kit|builtin] [--acceptance CMD]
+python -m stead contribution add --title T --repo REPO --kind issue|pr --number N [--role author|assignee|reviewer] [--state open|closed|merged] [--ci pending|pass|fail|none] [--method spec-kit|builtin] [--profile standard|micro]
+python -m stead contribution list [--repo R] [--kind issue|pr] [--role R] [--state S] [--ready] [--json] [--count]
+python -m stead contribution set ID [--state S] [--ci C] [--review R] [--role R] [--method spec-kit|builtin] [--profile standard|micro] [--acceptance CMD] [--depends-on IDS]
 python -m stead contribution file --contribution ID [--label L]  # file a local-only issue upstream (opt-in per own repo)
 python -m stead delete TYPE ID [--force]       # TYPE: project task document meeting repo actor contribution
 
-python -m stead sync github [--author @me] [--limit N]   # READ-ONLY refresh via gh
+python -m stead sync github [--author @me] [--limit N] [--inbound-prs]  # READ-ONLY refresh via gh
 python -m stead sync github --offline                    # no network: re-index cache
 python -m stead sync github --digest                     # assemble only if the cache changed
+python -m stead pr-triage --repo REPO [--json]           # deterministic triage of cached inbound PRs
+python -m stead sync gitlab [--offline] [--repo G/N]     # READ-ONLY refresh via glab
 python -m stead sync tracker [--repo ID] [--limit N] [--json]  # READ-ONLY refresh from Linear/Jira
+python -m stead sync context [--push] [--message TEXT]   # git commit + pull --rebase (+ optional push) for context/
 python -m stead schedule show                            # the Friday local jobs
 python -m stead schedule install                         # Windows current user
 python -m stead schedule show --project P                # add a status draft
 python -m stead schedule status [--json]                 # offline scheduled-job health log
 
 python -m stead run log --factory F --task REF --prompt-version V [--output TEXT] [--verdict V]
-python -m stead run verdict --run ID --verdict approved|rejected [--note TEXT]
+python -m stead run verdict --run ID --verdict approved|rejected [--note TEXT] [--remember]
+python -m stead run show ID [--json]                     # inspect run record, prompt, bundle & draft
 python -m stead run file --run ID [--title T]   # approved digest/status -> context/documents/
 python -m stead run tasks [--limit N] [--json]  # list persisted background tasks & metrics
 python -m stead run cancel --id TASK_ID         # cancel a running background task

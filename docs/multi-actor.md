@@ -75,20 +75,23 @@ container. `STEAD_ACCESS_TOKEN` only starts it until the first account exists.
 An account is a password for one actor, used only on a shared server.
 
 ```bash
-python -m stead account add --name ada --actor actor-ada
+python -m stead account add --name ada --actor actor-ada --role editor
 ```
 
 The password is printed once. The hash lives in gitignored
 `private/accounts.json`, not in `context/`. A signed-in write stamps that
-actor. `stead actor use` does the same for this computer, without a password.
+actor and appends an entry to `private/audit.jsonl`. `stead actor use` sets
+attribution for this computer without a password.
 
-This is attribution. It is not a permission check.
+On a shared server, accounts enforce roles (`viewer`, `editor`, or `admin`)
+and optional per-repo ACLs (`stead account repos`). See [Deploy](deploy.md)
+and [Trust](trust.md). On local clones, `actor:` is attribution only.
 
 ## What this does not do
 
-- No per-object permission checks. If you can write the file, you can write
-  the object. Repository or host access is the permission. That is a decision,
-  not a missing feature.
+- No per-object permission checks. Shared-server permissions are role-based and
+  optionally repo-scoped (`allowed_repos`), not per-file ACLs; for local git
+  clones, repository or host access remains the permission boundary.
 - This computer has no password. Sign-in is only for the shared server.
 - Agents are not registered for you. Add an actor file when a new agent
   starts writing.
