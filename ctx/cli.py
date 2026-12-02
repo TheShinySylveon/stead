@@ -782,14 +782,16 @@ def build_parser() -> argparse.ArgumentParser:
     srec.add_argument("--failed", action="store_true", help="mark run as failed")
     srec.add_argument("--summary", default="", help="short run summary")
     srec.add_argument("--error", default="", help="error message on failure")
-    gc_p = sub.add_parser("gc", help="preview or prune old factory run-log folders (dry-run by default)")
+    gc_p = sub.add_parser("gc", help="preview or prune old factory run-log folders and orphaned private sidecars (dry-run by default)")
     gc_p.add_argument("--older-than", type=int, default=30, dest="older_than",
                       help="prune runs older than N days (default 30)")
     gc_p.add_argument("--keep-last", type=int, default=20, dest="keep_last",
                       help="always keep the newest N runs per factory (default 20)")
     gc_p.add_argument("--factory", default="", help="limit pruning to one factory name")
+    gc_p.add_argument("--no-orphans", action="store_true", dest="no_orphans",
+                      help="skip sweeping orphaned private/{local_reviews,proofs,steer} JSON sidecars")
     gc_p.add_argument("--apply", action="store_true",
-                      help="actually delete matching run folders (default is dry-run preview)")
+                      help="actually delete matching run folders and orphaned sidecars (default is dry-run preview)")
     gc_p.add_argument("--json", action="store_true", help="emit JSON")
     bak_p = sub.add_parser("backup", help="create a verified zip backup (markdown + online SQLite snapshot)")
     bak_p.add_argument("--out", default="", help="optional output zip file or directory")

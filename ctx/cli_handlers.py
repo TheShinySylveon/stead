@@ -1085,12 +1085,14 @@ def _handle_schedule(args, root: Path) -> int:
 def _handle_gc(args, root: Path) -> int:
     from ctx.gc import GcError, collect_runs
     dry_run = not bool(getattr(args, "apply", False))
+    prune_orphans = not bool(getattr(args, "no_orphans", False))
     try:
         result = collect_runs(
             root,
             older_than_days=int(getattr(args, "older_than", 30)),
             keep_last=int(getattr(args, "keep_last", 20)),
             factory=str(getattr(args, "factory", "") or ""),
+            prune_orphans=prune_orphans,
             dry_run=dry_run,
         )
     except GcError as exc:
@@ -1100,7 +1102,12 @@ def _handle_gc(args, root: Path) -> int:
         return 0
     verb = "would prune" if dry_run else "pruned"
     kb = result["bytes_reclaimed"] / 1024.0
-    print(f"{verb} {result['pruned_count']} run artifact(s) ({kb:.1f} KiB); "
+    orphan_note = (
+        f" [{result['orphans_pruned']} orphaned sidecar(s)]"
+        if result.get("orphans_pruned")
+        else ""
+    )
+    print(f"{verb} {result['pruned_count']} run artifact(s){orphan_note} ({kb:.1f} KiB); "
           f"kept {result['kept_count']} (older_than={result['older_than_days']}d, "
           f"keep_last={result['keep_last']})")
     if dry_run and result["pruned_count"]:

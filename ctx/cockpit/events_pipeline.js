@@ -767,6 +767,8 @@ async function handlePipelineClick(event) {
     const rawDays = (document.getElementById("gc-days")?.value ?? "").trim();
     const rawKeep = (document.getElementById("gc-keep")?.value ?? "").trim();
     const factory = (document.getElementById("gc-factory")?.value ?? "").trim();
+    const orphansEl = document.getElementById("gc-orphans");
+    const pruneOrphans = orphansEl ? Boolean(orphansEl.checked) : true;
     if (!rawDays || !rawKeep) {
       toast("Enter non-negative whole numbers for days and keep newest.");
       return true;
@@ -780,9 +782,10 @@ async function handlePipelineClick(event) {
     const dryRun = Boolean(gcPrev);
     if (!dryRun) {
       const scope = factory ? ` for ${factory}` : "";
+      const orphanScope = pruneOrphans && !factory ? " and orphaned private/ sidecars" : "";
       if (!(await confirmDialog({
         title: "Prune old factory run logs?",
-        message: `Delete run folders${scope} older than ${days} day(s) beyond the newest ${keep} per factory? context/ markdown and metrics are never touched.`,
+        message: `Delete run folders${scope} older than ${days} day(s) beyond the newest ${keep} per factory${orphanScope}? context/ markdown and metrics are never touched.`,
         confirmLabel: "Prune runs",
         danger: true,
       }))) return true;
@@ -792,11 +795,12 @@ async function handlePipelineClick(event) {
       btn.disabled = true;
       const res = await api("/api/gc", {
         method: "POST",
-        body: JSON.stringify({older_than_days: days, keep_last: keep, factory, dry_run: dryRun, confirm: !dryRun}),
+        body: JSON.stringify({older_than_days: days, keep_last: keep, factory, prune_orphans: pruneOrphans, dry_run: dryRun, confirm: !dryRun}),
       });
       const kb = (res.bytes_reclaimed / 1024).toFixed(1);
       const verb = dryRun ? "Would prune" : "Pruned";
-      const msg = `${verb} ${res.pruned_count} run artifact(s) (${kb} KiB); kept ${res.kept_count}.`;
+      const orphanSuffix = res.orphans_pruned ? ` [${res.orphans_pruned} orphaned sidecar(s)]` : "";
+      const msg = `${verb} ${res.pruned_count} run artifact(s)${orphanSuffix} (${kb} KiB); kept ${res.kept_count}.`;
       const out = document.getElementById("gc-result");
       if (out) out.textContent = msg;
       toast(msg);
