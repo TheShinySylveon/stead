@@ -456,6 +456,28 @@ function renderOnboardingChecklist() {
     <div class="onboarding-grid">${rows}</div>
   </section>`;
 }
+function renderTrustStrip() {
+  if (!state.snap || state.snap.first_run) return "";
+  const spend = state.snap.spend || {};
+  const fdef = state.snap.factory || {};
+  const todayUsd = Number(spend.today_usd || 0);
+  const capDay = Number(fdef.max_spend_per_day_usd || 0);
+  const spendLabel = capDay > 0
+    ? `$${todayUsd.toFixed(2)} / $${capDay.toFixed(2)} today`
+    : `$${todayUsd.toFixed(2)} today`;
+  const openSpecs = (state.snap.pipeline || []).filter(c => c.state !== "closed" && c.state !== "merged").length;
+  const attn = Number((state.snap.counts || {}).attention || 0);
+  const modeTxt = state.snap.shared_server ? "Shared server" : "Local-only";
+  return `<div class="trust-strip" id="trust-strip" aria-label="Workspace telemetry">
+    <span class="trust-pill"><strong>${esc(modeTxt)}</strong></span>
+    <span class="trust-sep" aria-hidden="true">·</span>
+    <span class="trust-pill">Open specs: <strong>${openSpecs}</strong></span>
+    <span class="trust-sep" aria-hidden="true">·</span>
+    <span class="trust-pill">Needs you: <strong>${attn}</strong></span>
+    <span class="trust-sep" aria-hidden="true">·</span>
+    <span class="trust-pill">Model spend: <strong>${esc(spendLabel)}</strong></span>
+  </div>`;
+}
 function inline(s) {
   // Code spans and link tags are set aside first so emphasis cannot touch them.
   const kept = [];

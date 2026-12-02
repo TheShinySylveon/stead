@@ -940,6 +940,27 @@ async function handleUiClick(event) {
     } catch (err) { toast(err.message); }
     return true;
   }
+  const diffLayoutBtn = event.target.closest("[data-diff-layout]");
+  if (diffLayoutBtn) {
+    event.preventDefault();
+    event.stopPropagation();
+    state.diffLayout = diffLayoutBtn.dataset.diffLayout === "split" ? "split" : "unified";
+    const cid = diffLayoutBtn.dataset.diffCid || "";
+    const panel = diffLayoutBtn.closest("[data-diff-panel]");
+    if (panel && cid && state.diffCache[cid]) renderDiffPanel(panel, state.diffCache[cid], cid);
+    return true;
+  }
+  const diffViewedBox = event.target.closest("[data-diff-viewed]");
+  if (diffViewedBox) {
+    event.stopPropagation();
+    const fp = diffViewedBox.dataset.diffViewed;
+    if (diffViewedBox.checked) state.diffViewed.add(fp);
+    else state.diffViewed.delete(fp);
+    const cid = diffViewedBox.dataset.diffCid || "";
+    const panel = diffViewedBox.closest("[data-diff-panel]");
+    if (panel && cid && state.diffCache[cid]) renderDiffPanel(panel, state.diffCache[cid], cid);
+    return true;
+  }
   const mcpExportBtn = event.target.closest("[data-mcp-export]");
   if (mcpExportBtn) {
     try {

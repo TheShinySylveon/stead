@@ -260,6 +260,7 @@ function renderRepos() {
             <button type="button" class="quiet" data-pr-triage="${esc(r.id)}">Triage PRs</button>
             <button type="button" class="quiet" data-repo-settings="${esc(r.id)}">Configure</button>
             <button type="button" class="quiet" data-open data-type="repo" data-id="${esc(r.id)}">Notes</button>
+            ${r.code_path && !state.snap.shared_server ? `<a class="quiet" style="text-decoration:none;display:inline-flex;align-items:center;padding:4px 10px;border:var(--rule-hair) solid var(--color-edge);border-radius:var(--radius-control);font-size:var(--text-xs)" href="vscode://file/${encodeURI(String(r.code_path).replace(/\\/g, "/"))}">VS Code</a><a class="quiet" style="text-decoration:none;display:inline-flex;align-items:center;padding:4px 10px;border:var(--rule-hair) solid var(--color-edge);border-radius:var(--radius-control);font-size:var(--text-xs)" href="cursor://file/${encodeURI(String(r.code_path).replace(/\\/g, "/"))}">Cursor</a><button type="button" class="quiet" data-copy="${esc(r.code_path)}" data-copy-label="Repo path">Copy path</button>` : ""}
           </div>
         </div>`).join("") || `<div class="empty">No repos yet. Add one below or sync GitHub from the Build pipeline tab.</div>`}</div>
       ${disclose("Add a repo manually", `
@@ -389,6 +390,7 @@ function renderRepos() {
       <input type="text" id="sync-scope" placeholder="Scope: owner/name (optional)" aria-label="Sync scope" style="min-width:220px;max-width:300px;flex:1">
     </div>
     ${repoPills}
+    ${renderPipelineDag(contribs)}
     ${state.globalActivity ? `<div class="banner" role="status">${esc(state.globalActivity)}</div>` : ""}
     ${contribs.length
       ? `${sections}${otherHtml}${doneHtml}`
@@ -740,11 +742,112 @@ function renderDiffLines(lines, filePath, cid, canAnnotate) {
     return `<span class="diff-line ${cls}">${triggerBtn}<span class="diff-ln" aria-hidden="true">${esc(lnLabel)}</span>${esc(line)}</span>`;
   }).join("");
 }
+function renderPipelineDag(items) {
+  const list = Array.isArray(items) ? items : [];
+  const withDeps = list.filter(c => Array.isArray(c.depends_on) && c.depends_on.length > 0);
+  if (!withDeps.length) return "";
+  const idSet = new Set();
+  for (const c of withDeps) {
+    idSet.add(c.id || c.act_id);
+    for (const d of c.depends_on) idSet.add(d);
+  }
+  const nodes = Array.from(idSet).map((id, idx) => {
+    const obj = list.find(c => (c.id || c.act_id) === id);
+    const title = (obj && obj.title ? obj.title : id).slice(0, 26);
+    const done = obj && (obj.stage === "merged" || obj.stage === "closed");
+    const blocked = obj && Array.isArray(obj.blocked_by) && obj.blocked_by.length > 0;
+    const stroke = done ? "var(--color-ok)" : (blocked ? "var(--color-accent)" : "var(--color-cool)");
+    return { id, title, x: 16 + (idx % 3) * 210, y: 16 + Math.floor(idx / 3) * 66, stroke };
+  });
+  const byId = new Map(nodes.map(n => [n.id, n]));
+  const edges = [];
+  for (const c of withDeps) {
+    const to = byId.get(c.id || c.act_id);
+    if (!to) continue;
+    for (const depId of c.depends_on) {
+      const from = byId.get(depId);
+      if (from) edges.push([from, to]);
+    }
+  }
+  const height = Math.max(82, (Math.floor((nodes.length - 1) / 3) + 1) * 66 + 22);
+  const width = Math.min(3, nodes.length) * 210 + 24;
+  const edgeSvg = edges.map(([a, b]) =>
+    `<line x1="${a.x + 184}" y1="${a.y + 20}" x2="${b.x}" y2="${b.y + 20}" stroke="var(--color-rule-2)" stroke-width="1.5" marker-end="url(#dag-arrow)" />`
+  ).join("");
+  const nodeSvg = nodes.map(n =>
+    `<g><rect x="${n.x}" y="${n.y}" width="184" height="40" rx="6" fill="var(--color-paper-3)" stroke="${n.stroke}" stroke-width="1.5" /><text x="${n.x + 10}" y="${n.y + 24}" fill="var(--color-ink)" font-size="11" font-family="var(--font-display)">${esc(n.title)}</text></g>`
+  ).join("");
+  return `<div class="dag-panel" id="pipeline-dag" aria-label="Spec dependency graph">
+    <div class="meta" style="margin-bottom:6px"><strong>Spec dependency DAG</strong> (${nodes.length} slices, ${edges.length} link${edges.length === 1 ? "" : "s"})</div>
+    <svg width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" role="img" aria-label="Spec dependency graph">
+      <defs><marker id="dag-arrow" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 z" fill="var(--color-rule-2)" /></marker></defs>
+      ${edgeSvg}${nodeSvg}
+    </svg>
+  </div>`;
+}
+function highlightCodeLine(line, filePath) {
+  const ext = String(filePath || "").split(".").pop().toLowerCase();
+  const safe = esc(line);
+  if (!["py", "js", "ts", "mjs", "jsx", "tsx", "go", "rs", "sh", "json", "yml", "yaml"].includes(ext)) {
+    return safe;
+  }
+  const kwRe = /\b(def|class|return|import|from|if|elif|else|for|while|try|except|with|as|async|await|const|let|var|function|export|true|false|null|None|True|False|fn|pub|struct|func)\b/g;
+  return safe
+    .replace(/(&quot;[^&]*?&quot;|&#39;[^&]*?&#39;)/g, '<span class="syn-str">$1</span>')
+    .replace(/(#.*$|\/\/.*$)/g, '<span class="syn-com">$1</span>')
+    .replace(kwRe, '<span class="syn-kw">$1</span>')
+    .replace(/\b(\d+(?:\.\d+)?)\b/g, '<span class="syn-num">$1</span>');
+}
+function renderDiffSplit(lines, filePath) {
+  const rows = [];
+  let oldLn = 0;
+  let newLn = 0;
+  const dels = [];
+  const adds = [];
+  const flush = () => {
+    const n = Math.max(dels.length, adds.length);
+    for (let i = 0; i < n; i++) {
+      const d = dels[i];
+      const a = adds[i];
+      rows.push(`<tr><td class="diff-ln-cell">${d ? esc(String(d.ln)) : ""}</td><td class="${d ? "diff-del" : ""}">${d ? highlightCodeLine(d.text, filePath) : ""}</td><td class="diff-ln-cell">${a ? esc(String(a.ln)) : ""}</td><td class="${a ? "diff-add" : ""}">${a ? highlightCodeLine(a.text, filePath) : ""}</td></tr>`);
+    }
+    dels.length = 0;
+    adds.length = 0;
+  };
+  for (const line of lines) {
+    if (line.startsWith("diff --git ") || line.startsWith("index ") || line.startsWith("--- ") || line.startsWith("+++ ")) continue;
+    if (line.startsWith("@@")) {
+      flush();
+      const m = line.match(/^@@\s+-(\d+)(?:,\d+)?\s+\+(\d+)(?:,\d+)?\s+@@/);
+      if (m) { oldLn = Number(m[1]); newLn = Number(m[2]); }
+      rows.push(`<tr><td colspan="4" class="diff-hunk">${esc(line)}</td></tr>`);
+      continue;
+    }
+    if (line.startsWith("-")) {
+      dels.push({ ln: oldLn || "", text: line.slice(1) });
+      if (oldLn) oldLn += 1;
+    } else if (line.startsWith("+")) {
+      adds.push({ ln: newLn || "", text: line.slice(1) });
+      if (newLn) newLn += 1;
+    } else {
+      flush();
+      const txt = line.startsWith(" ") ? line.slice(1) : line;
+      const hi = highlightCodeLine(txt, filePath);
+      rows.push(`<tr><td class="diff-ln-cell">${oldLn || ""}</td><td>${hi}</td><td class="diff-ln-cell">${newLn || ""}</td><td>${hi}</td></tr>`);
+      if (oldLn) oldLn += 1;
+      if (newLn) newLn += 1;
+    }
+  }
+  flush();
+  return `<table class="diff-split" aria-label="Side-by-side diff"><tbody>${rows.join("")}</tbody></table>`;
+}
 function renderDiffPanel(el, data, cid = "") {
+  if (cid) state.diffCache[cid] = data;
   const raw = String(data.diff || "");
   const allLines = raw ? raw.replace(/\r?\n$/, "").split(/\r?\n/) : [];
   const sections = parseDiffSections(raw);
   const canAnnotate = Boolean(cid) && !isViewer() && !(state.snap && state.snap.shared_server);
+  const splitMode = state.diffLayout === "split";
   const localNotes = Array.isArray(data.local_notes) ? data.local_notes : [];
   const unresolvedNotes = localNotes.filter(n => !n.resolved);
   const sectionPaths = new Set(sections.map(s => s.filePath).filter(Boolean));
@@ -759,12 +862,14 @@ function renderDiffPanel(el, data, cid = "") {
     }
   }
   const jumpFiles = sections.filter(s => s.filePath);
+  const viewedCount = jumpFiles.filter(s => state.diffViewed.has(s.filePath)).length;
   const jumpBar = jumpFiles.length
     ? `<div class="diff-file-jump" role="navigation" aria-label="Changed files">${jumpFiles.map(sec => {
         const fNotes = notesByFile.get(sec.filePath) || [];
         const fOpen = fNotes.filter(n => !n.resolved).length;
         const noteTag = fOpen ? ` · ${fOpen} note${fOpen === 1 ? "" : "s"}` : "";
-        return `<button type="button" class="quiet diff-jump-btn" data-diff-jump="${esc(sec.filePath)}"><code>${esc(sec.filePath)}</code> <span class="meta">+${sec.adds}/-${sec.dels}${noteTag}</span></button>`;
+        const vMark = state.diffViewed.has(sec.filePath) ? "✓ " : "";
+        return `<button type="button" class="quiet diff-jump-btn" data-diff-jump="${esc(sec.filePath)}"><code>${vMark}${esc(sec.filePath)}</code> <span class="meta">+${sec.adds}/-${sec.dels}${noteTag}</span></button>`;
       }).join("")}</div>`
     : "";
   const addressLocalBtn = (canAnnotate && unresolvedNotes.length > 0)
@@ -784,9 +889,11 @@ function renderDiffPanel(el, data, cid = "") {
     ? `<div class="diff-notes-list diff-notes-top" data-diff-notes-top>${topNotes.map(n => renderDiffNoteItem(n, cid, canAnnotate)).join("")}</div>`
     : "";
   const filesHtml = sections.map(sec => {
-    const linesHtml = renderDiffLines(sec.lines, sec.filePath, cid, canAnnotate);
+    const bodyHtml = splitMode
+      ? renderDiffSplit(sec.lines, sec.filePath)
+      : `<pre class="diff-code"><code>${renderDiffLines(sec.lines, sec.filePath, cid, canAnnotate)}</code></pre>`;
     if (!sec.filePath) {
-      return `<pre class="diff-code"><code>${linesHtml}</code></pre>`;
+      return bodyHtml;
     }
     const fNotes = notesByFile.get(sec.filePath) || [];
     const fOpen = fNotes.filter(n => !n.resolved).length;
@@ -796,12 +903,13 @@ function renderDiffPanel(el, data, cid = "") {
     const notesHtml = fNotes.length
       ? `<div class="diff-notes-list">${fNotes.map(n => renderDiffNoteItem(n, cid, canAnnotate)).join("")}</div>`
       : "";
-    return `<details class="diff-file-group" open data-diff-file="${esc(sec.filePath)}">
+    const isViewed = state.diffViewed.has(sec.filePath);
+    return `<details class="diff-file-group"${isViewed ? "" : " open"} data-diff-file="${esc(sec.filePath)}">
       <summary class="diff-file-head">
         <span><code>${esc(sec.filePath)}</code></span>
-        <span class="chips" style="display:inline-flex;align-items:center;gap:6px"><span class="meta">+${sec.adds}/-${sec.dels}</span>${badge}</span>
+        <span class="chips" style="display:inline-flex;align-items:center;gap:6px"><label class="meta" style="display:inline-flex;gap:4px;align-items:center"><input type="checkbox" data-diff-viewed="${esc(sec.filePath)}" data-diff-cid="${esc(cid)}"${isViewed ? " checked" : ""}> Viewed</label><span class="meta">+${sec.adds}/-${sec.dels}</span>${badge}</span>
       </summary>
-      <pre class="diff-code"><code>${linesHtml}</code></pre>
+      ${bodyHtml}
       ${notesHtml}
     </details>`;
   }).join("");
@@ -809,17 +917,19 @@ function renderDiffPanel(el, data, cid = "") {
   const statHtml = data.stat
     ? `<pre class="diff-stat"><code>${esc(data.stat)}</code></pre>`
     : `<div class="diff-stat"><span class="meta">No committed changes ahead of ${esc(data.base || "main")}.</span></div>`;
+  const layoutBtn = `<button type="button" class="quiet" data-diff-layout="${splitMode ? "unified" : "split"}" data-diff-cid="${esc(cid)}" style="min-height:24px;padding:1px 8px;font-size:var(--text-xs)">${splitMode ? "Unified" : "Side-by-side"}</button>`;
   const refreshBtn = cid
     ? `<button type="button" class="quiet" data-diff-refresh="${esc(cid)}" style="min-height:24px;padding:1px 8px;font-size:var(--text-xs)">Refresh</button>`
     : "";
   const copyBtn = raw
     ? `<button type="button" class="quiet" data-copy="${esc(raw)}" data-copy-label="Diff" style="min-height:24px;padding:1px 8px;font-size:var(--text-xs)">Copy</button>`
     : "";
+  const viewedTxt = jumpFiles.length ? ` · ${viewedCount}/${jumpFiles.length} viewed` : "";
   el.innerHTML = `
     <details class="diff-details" open>
       <summary class="diff-head">
-        <span><code>${esc(data.branch || "")}</code> &larr; <code>${esc(data.base || "")}</code>${allLines.length ? ` · ${allLines.length} lines` : ""}${localNotes.length ? ` · ${unresolvedNotes.length}/${localNotes.length} local notes` : ""}</span>
-        <span class="chips" style="display:inline-flex;align-items:center;gap:6px">${trunc}${refreshBtn}${copyBtn}</span>
+        <span><code>${esc(data.branch || "")}</code> &larr; <code>${esc(data.base || "")}</code>${allLines.length ? ` · ${allLines.length} lines` : ""}${viewedTxt}${localNotes.length ? ` · ${unresolvedNotes.length}/${localNotes.length} local notes` : ""}</span>
+        <span class="chips" style="display:inline-flex;align-items:center;gap:6px">${trunc}${layoutBtn}${refreshBtn}${copyBtn}</span>
       </summary>
       ${statHtml}
       ${jumpBar}

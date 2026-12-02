@@ -37,7 +37,9 @@ const state = { snap: null, view: "home", q: "", onboardResult: null,
   slopRules: null, slopCheckResult: null, mounts: null,
   welcomeStep: 1, welcomeProject: "", welcomeRepoId: "",
   welcomeProbe: null, welcomeProbeLoading: false,
-  welcomeRepoStatus: "", welcomeModelStatus: "", welcomeInWizard: false };
+  welcomeRepoStatus: "", welcomeModelStatus: "", welcomeInWizard: false,
+  diffLayout: "unified", diffViewed: new Set(), diffCache: {},
+  _kbdPrefix: "", _kbdPrefixAt: 0 };
 
 function currentTheme() {
   if (state.uiTheme) return state.uiTheme;
@@ -268,6 +270,7 @@ function openShortcuts() {
     <table class="kbd-table">
       <tr><td>Open command palette (jump / actions)</td><td><kbd>Ctrl</kbd> + <kbd>K</kbd></td></tr>
       <tr><td>Focus filter / global search</td><td><kbd>/</kbd></td></tr>
+      <tr><td>Go to Home / Pipeline / Wiki / Inbox / Tasks / Factories / Settings</td><td><kbd>g</kbd> then <kbd>h</kbd>/<kbd>p</kbd>/<kbd>w</kbd>/<kbd>i</kbd>/<kbd>t</kbd>/<kbd>f</kbd>/<kbd>s</kbd></td></tr>
       <tr><td>Save note or spec while editing</td><td><kbd>Ctrl</kbd> + <kbd>Enter</kbd></td></tr>
       <tr><td>Switch sub-tabs</td><td><kbd>←</kbd> / <kbd>→</kbd></td></tr>
       <tr><td>Close drawer, modal, or clear filter</td><td><kbd>Esc</kbd></td></tr>

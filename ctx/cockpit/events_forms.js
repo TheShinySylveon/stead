@@ -677,6 +677,23 @@ function initCockpitEvents() {
       event.preventDefault();
       const qBox = document.getElementById("q");
       if (qBox) qBox.focus();
+      return;
+    }
+    if (!inField && !modalOpen && !event.ctrlKey && !event.metaKey && !event.altKey) {
+      const k = String(event.key || "").toLowerCase();
+      const now = Date.now();
+      if (state._kbdPrefix === "g" && (now - state._kbdPrefixAt) < 900) {
+        state._kbdPrefix = "";
+        const map = { h: "home", p: "repos", w: "wiki", i: "inbox", t: "tasks", f: "factories", s: "settings" };
+        if (map[k]) {
+          event.preventDefault();
+          go(map[k]);
+          return;
+        }
+      } else if (k === "g") {
+        state._kbdPrefix = "g";
+        state._kbdPrefixAt = now;
+      }
     }
   });
   if (typeof window !== "undefined" && typeof window.addEventListener === "function") {

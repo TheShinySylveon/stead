@@ -1199,7 +1199,8 @@ function render() {
     const attn = Number(state.snap.counts.attention || 0);
     document.title = attn > 0 ? `(${attn}) Stead` : "Stead";
   }
-  const topBanner = renderDemoBanner() + ((state.view === "home" || state.view === "repos") ? renderOnboardingChecklist() : "");
+  const topBanner = renderDemoBanner()
+    + ((state.view === "home" || state.view === "repos") ? renderTrustStrip() + renderOnboardingChecklist() : "");
   document.getElementById("main").innerHTML = topBanner + RENDER[state.view]();
   if (state.view === "settings" && state.settingsTab === "metrics") {
     loadMetrics();

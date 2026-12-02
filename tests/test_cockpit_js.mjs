@@ -2155,3 +2155,61 @@ test("84. Phase 24 executor presets and AGENTS.md / SKILL.md export controls", a
   assert.equal(calls[0], "/api/mcp/export?kind=agents");
   assert.equal(ctx.state.mcpExport.filename, "AGENTS.md");
 });
+
+test("85. Phase 25 Diff Explorer supports side-by-side toggle, offline syntax highlighting, and Viewed checkboxes", async () => {
+  const ctx = loadCockpit();
+  ctx.state.snap = makeBaseSnap({ shared_server: false });
+  const el = makeMockEl({});
+  const diffData = {
+    branch: "feat/demo",
+    base: "main",
+    stat: "1 file changed",
+    diff: "diff --git a/ctx/app.py b/ctx/app.py\n--- a/ctx/app.py\n+++ b/ctx/app.py\n@@ -1,2 +1,2 @@\n-def old(): return 1\n+def new(): return 2\n",
+  };
+
+  ctx.renderDiffPanel(el, diffData, "c-1");
+  assert.match(el.innerHTML, /data-diff-layout="split"/);
+  assert.match(el.innerHTML, /data-diff-viewed="ctx\/app\.py"/);
+  assert.match(el.innerHTML, /0\/1 viewed/);
+
+  // Switch to side-by-side mode
+  ctx.state.diffLayout = "split";
+  ctx.renderDiffPanel(el, diffData, "c-1");
+  assert.match(el.innerHTML, /class="diff-split"/);
+  assert.match(el.innerHTML, /syn-kw/);
+  assert.match(el.innerHTML, /data-diff-layout="unified"/);
+
+  // Mark file viewed
+  ctx.state.diffViewed.add("ctx/app.py");
+  ctx.renderDiffPanel(el, diffData, "c-1");
+  assert.match(el.innerHTML, /1\/1 viewed/);
+});
+
+test("86. Phase 25 renders SVG depends_on DAG, Trust telemetry strip, and IDE deep-links", () => {
+  const ctx = loadCockpit();
+  ctx.state.snap = makeBaseSnap({
+    shared_server: false,
+    spend: { today_usd: 0.42 },
+    factory: { max_spend_per_day_usd: 5.0 },
+    counts: { attention: 2 },
+    repos: [{ id: "r-1", title: "My Repo", kind: "own", code_path: "/tmp/my-repo" }],
+    pipeline: [
+      { id: "c-1", act_id: "c-1", title: "Slice 1", repo: "r-1", stage: "merged", depends_on: [] },
+      { id: "c-2", act_id: "c-2", title: "Slice 2", repo: "r-1", stage: "drafted", depends_on: ["c-1"] },
+    ],
+  });
+
+  const strip = ctx.renderTrustStrip();
+  assert.match(strip, /\$0\.42 \/ \$5\.00 today/);
+  assert.match(strip, /Local-only/);
+
+  const dag = ctx.renderPipelineDag(ctx.state.snap.pipeline);
+  assert.match(dag, /id="pipeline-dag"/);
+  assert.match(dag, /<svg /);
+  assert.match(dag, /Slice 2/);
+
+  ctx.state.reposTab = "repos";
+  const reposHtml = ctx.renderRepos();
+  assert.match(reposHtml, /vscode:\/\/file\/%2Ftmp%2Fmy-repo|vscode:\/\/file\/\/tmp\/my-repo/);
+  assert.match(reposHtml, /cursor:\/\/file\//);
+});
