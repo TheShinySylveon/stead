@@ -193,7 +193,7 @@ python -m stead audit list [--limit N] [--account NAME]       # inspect shared-s
 python -m stead init [--reset] [--update-factories]           # rebuild markdown index (preserves runs unless --reset)
 python -m stead upgrade [--dry-run] [--json]                  # safely pull newly shipped factory prompts & evals
 python -m stead mcp [serve|config|check] [--public-only] [--allow-writes]  # MCP stdio server, IDE config & self-test
-python -m stead gc [--factory F] [--older-than DAYS] [--keep-last N] [--apply]  # prune old factory run artifacts (dry-run default)
+python -m stead gc [--factory F] [--older-than DAYS] [--keep-last N] [--no-orphans] [--apply]  # prune old run artifacts & orphaned sidecars (dry-run default)
 python -m stead lock --contribution ID [--clear] [--force]  # inspect or clear a checkout build lock
 python -m stead settings deployment --mode single|multi     # switch deployment mode
 python -m stead settings ui --mode simplified|advanced      # switch cockpit Simplified vs Advanced mode

@@ -411,7 +411,7 @@ python -m stead run tasks [--limit N] [--json]
 python -m stead run cancel --id TASK_ID
 python -m stead prompt list --factory F
 python -m stead prompt promote --factory F --version V
-python -m stead gc [--factory F] [--older-than DAYS] [--keep-last N] [--apply]
+python -m stead gc [--factory F] [--older-than DAYS] [--keep-last N] [--no-orphans] [--apply]
 python -m stead schedule status [--json]
 python -m stead repair --contribution ID [--no-push]
 python -m stead settings ui --mode simplified|advanced
@@ -424,8 +424,10 @@ python -m stead repo set ID --detect-checks
 
 `run tasks` lists persisted background tasks and step/token/cost metrics from
 `state.db`; `run cancel --id TASK_ID` signals a running background task to stop
-and marks it cancelled. `gc` prunes old `factories/*/runs/` artifacts (dry-run
-by default; never touches `context/` or `stead metrics`). `schedule status`
+and marks it cancelled. `gc` prunes old `factories/*/runs/` artifacts plus
+orphaned `private/{local_reviews,proofs,steer}/` JSON sidecars for deleted
+contributions unless `--no-orphans` is set (dry-run by default; never touches
+`context/`, active sidecars, or `stead metrics`). `schedule status`
 reports offline scheduled-job health (`private/schedule-health.jsonl`). `repair`
 fetches failing CI logs via the repo's forge adapter (GitHub or GitLab) and runs
 a resumable repair build.

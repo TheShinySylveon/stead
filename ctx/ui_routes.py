@@ -1515,6 +1515,7 @@ def _post_gc(ctx: RequestContext) -> dict:
             older_than_days=30 if older_than is None else older_than,
             keep_last=20 if keep_last is None else keep_last,
             factory=str(p.get("factory") or ""),
+            prune_orphans=bool(p.get("prune_orphans", True)),
             dry_run=dry_run,
         )
     except GcError as exc:

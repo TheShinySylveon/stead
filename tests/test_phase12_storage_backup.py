@@ -115,6 +115,83 @@ class Phase12StorageAndBackupTest(unittest.TestCase):
         self.assertFalse(old_eval.exists(), "old eval pipeline run should be pruned")
         self.assertEqual(res["pruned_count"], 1)
 
+    def test_gc_sweeps_orphaned_private_sidecars_and_preserves_active_contributions(self) -> None:
+        import io
+        from contextlib import redirect_stdout
+        from ctx import local_review, proof, steer
+
+        with redirect_stdout(io.StringIO()):
+            cli.main(["--root", str(self.root), "repo", "add", "--title", "GcRepo", "--kind", "own"])
+            cli.main([
+                "--root", str(self.root), "contribution", "add",
+                "--title", "Live Spec", "--repo", "repo-gcrepo", "--kind", "issue", "--number", "1",
+            ])
+            cli.main([
+                "--root", str(self.root), "contribution", "add",
+                "--title", "Deleted Spec", "--repo", "repo-gcrepo", "--kind", "issue", "--number", "2",
+            ])
+
+        live_id = "contribution-gcrepo-issue-1"
+        dead_id = "contribution-gcrepo-issue-2"
+
+        for cid in (live_id, dead_id):
+            local_review.add_note(self.root, cid, path="ctx/cli.py", line=10, body="check")
+            proof.record_proof(
+                self.root, cid, command="pytest -q", exit_code=0, ok=True, duration_ms=12, output="ok"
+            )
+            steer.queue_steer(self.root, cid, "keep minimal")
+
+        # Delete contribution #2 so its 3 private sidecars become orphaned.
+        with redirect_stdout(io.StringIO()):
+            cli.main(["--root", str(self.root), "delete", "contribution", dead_id, "--force"])
+
+        # 1. --no-orphans skips orphan sweep on CLI
+        buf_skip = io.StringIO()
+        with redirect_stdout(buf_skip):
+            rc = cli.main([
+                "--root", str(self.root), "gc", "--older-than", "0", "--keep-last", "0",
+                "--no-orphans", "--json",
+            ])
+        self.assertEqual(rc, 0)
+        skipped = json.loads(buf_skip.getvalue())
+        self.assertFalse(skipped["prune_orphans"])
+        self.assertEqual(skipped["orphans_pruned"], 0)
+
+        # 2. Factory-scoped GC never sweeps global private/ sidecars
+        scoped = gc.collect_runs(
+            self.root, older_than_days=0, keep_last=0, factory="feature-builder", dry_run=False
+        )
+        self.assertEqual(scoped["orphans_pruned"], 0)
+
+        # 3. HTTP POST /api/gc preview reports 3 orphans and keeps 3 live sidecars untouched
+        st_prev, raw_prev, _ct = ui.dispatch(
+            self.root,
+            "POST",
+            "/api/gc",
+            {},
+            {"older_than_days": 30, "keep_last": 20, "prune_orphans": True, "dry_run": True},
+            token_ok=True,
+        )
+        self.assertEqual(st_prev, 200)
+        prev = json.loads(raw_prev)
+        self.assertEqual(prev["orphans_pruned"], 3)
+        self.assertEqual(prev["pruned_count"], 3)
+        self.assertEqual(prev["kept_count"], 3)
+
+        # 4. Apply via CLI deletes the 3 orphaned files while keeping live contribution #1's sidecars
+        buf_apply = io.StringIO()
+        with redirect_stdout(buf_apply):
+            rc2 = cli.main(["--root", str(self.root), "gc", "--apply", "--json"])
+        self.assertEqual(rc2, 0)
+        applied = json.loads(buf_apply.getvalue())
+        self.assertEqual(applied["orphans_pruned"], 3)
+        self.assertEqual(len(local_review.list_notes(self.root, live_id)), 1)
+        self.assertIsNotNone(proof.load_proof(self.root, live_id))
+        self.assertEqual(len(steer.list_steers(self.root, live_id)), 1)
+        for store in ("local_reviews", "proofs", "steer"):
+            files = list((self.root / "private" / store).glob("*.json"))
+            self.assertEqual(len(files), 1, f"expected only live sidecar in {store}, got {files}")
+
     def test_online_backup_and_verified_restore_roundtrip_and_tamper_rejection(self) -> None:
         ui.create_object(self.root, {"type": "project", "title": "BackupProj", "status": "active"})
         status, raw, _ct = ui.dispatch(

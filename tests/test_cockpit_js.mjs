@@ -1985,3 +1985,58 @@ test("80. Phase 22B: data-sync-tracker, tracker safety fields, and External .ste
   const homeHtml = ctx.renderHome();
   assert.match(homeHtml, /id="timeline-global"/);
 });
+
+test("81. Maintenance GC card renders #gc-orphans checkbox and forwards prune_orphans to /api/gc", async () => {
+  const ctx = loadCockpit();
+  ctx.state.view = "settings";
+  ctx.state.settingsTab = "maintenance";
+  ctx.state.snap = makeBaseSnap({
+    ui_mode: "advanced",
+    session_role: "admin",
+    shared_server: false,
+    factories: [{ name: "feature-builder" }],
+  });
+
+  const html = ctx.renderSettings();
+  assert.match(html, /id="gc-orphans"/);
+  assert.match(html, /Sweep orphaned/);
+
+  const elements = {
+    "gc-days": makeMockEl({ value: "30" }),
+    "gc-keep": makeMockEl({ value: "20" }),
+    "gc-factory": makeMockEl({ value: "" }),
+    "gc-orphans": makeMockEl({ checked: false }),
+    "gc-result": makeMockEl({ textContent: "" }),
+  };
+  const origGetById = ctx.document.getElementById.bind(ctx.document);
+  ctx.document.getElementById = (id) => elements[id] || origGetById(id);
+
+  const calls = [];
+  ctx.api = async (url, opts) => {
+    calls.push([url, opts && opts.body ? JSON.parse(opts.body) : null]);
+    return {
+      ok: true,
+      pruned_count: 2,
+      orphans_pruned: 2,
+      kept_count: 5,
+      bytes_reclaimed: 2048,
+    };
+  };
+
+  const prevBtn = makeMockEl({
+    closest: (sel) => (sel === "[data-gc-preview]" ? prevBtn : null),
+  });
+  assert.equal(await ctx.handlePipelineClick({ target: prevBtn }), true);
+  assert.deepEqual(plain(calls[0]), [
+    "/api/gc",
+    {
+      older_than_days: 30,
+      keep_last: 20,
+      factory: "",
+      prune_orphans: false,
+      dry_run: true,
+      confirm: false,
+    },
+  ]);
+  assert.match(elements["gc-result"].textContent, /\[2 orphaned sidecar\(s\)\]/);
+});

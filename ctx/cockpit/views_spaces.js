@@ -713,11 +713,12 @@ function renderSettings() {
     <div class="section-title">Run-log retention (GC)</div>
     <div class="panel" style="padding:14px 16px;margin-bottom:16px">
       <strong>Prune old factory run folders</strong>
-      <p class="meta">Removes old artifacts under <code>factories/*/runs/</code> while keeping <code>context/</code>, <code>build-record</code> documents, evals, and <code>stead metrics</code> untouched. Preview is dry-run.</p>
+      <p class="meta">Removes old artifacts under <code>factories/*/runs/</code> (plus orphaned <code>private/{local_reviews,proofs,steer}</code> sidecars when enabled) while keeping <code>context/</code>, <code>build-record</code> documents, active sidecars, evals, and <code>stead metrics</code> untouched. Preview is dry-run.</p>
       <div class="inline fields" style="margin:0">
         ${field("Factory", `<select id="gc-factory"><option value="">All factories</option>${(state.snap.factories || []).map(f => `<option value="${esc(f.name)}">${esc(f.name)}</option>`).join("")}</select>`)}
         ${field("Older than (days)", `<input type="number" id="gc-days" min="0" value="30" style="width:5.5em">`)}
         ${field("Keep newest", `<input type="number" id="gc-keep" min="0" value="20" style="width:5.5em">`)}
+        <label class="meta" style="display:inline-flex;gap:6px;align-items:center"><input type="checkbox" id="gc-orphans" checked> Sweep orphaned <code>private/</code> sidecars</label>
         <button type="button" class="quiet" data-gc-preview>Preview cleanup</button>
         <button type="button" class="danger" data-gc-apply>Prune old runs</button>
       </div>
