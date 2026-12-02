@@ -114,7 +114,7 @@ def _extract_number(key: str, raw_num=None) -> int:
             if val >= 0:
                 return val
         except (TypeError, ValueError):
-            pass
+            pass  # non-numeric raw_num falls back to trailing digits in key
     match = re.search(r"(\d+)$", str(key or "").strip())
     return int(match.group(1)) if match else 0
 

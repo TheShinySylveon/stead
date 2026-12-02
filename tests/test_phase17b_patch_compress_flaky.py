@@ -8,8 +8,8 @@ import json
 import subprocess
 import tempfile
 import unittest
+import unittest.mock as mock
 from pathlib import Path
-from unittest import mock
 
 from ctx import (
     agent,

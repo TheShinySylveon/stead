@@ -40,7 +40,7 @@ def normalize_depends_on(raw) -> list[str]:
         if not text or text.lower() == "none":
             return []
         items = [part.strip() for part in text.split(",")]
-    elif isinstance(raw, (list, tuple, set)):
+    elif isinstance(raw, list | tuple | set):
         items = [str(item or "").strip() for item in raw]
     else:
         text = str(raw).strip()

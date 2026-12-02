@@ -250,7 +250,7 @@ def _atomic_write_json(path: Path, data: list[dict]) -> None:
         try:
             os.unlink(tmp_name)
         except OSError:
-            pass
+            pass  # best-effort temp-file cleanup before re-raising write failure
         raise
 
 

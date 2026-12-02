@@ -290,10 +290,15 @@ def cmd_contribution_set(root: Path, contrib_id: str, state: str | None = None,
         conn.commit()
     finally:
         conn.close()
-    changed = ", ".join(
-        f"{k}={','.join(v) if isinstance(v, list) else v}"
-        for k, v in updates.items()
-    )
+    parts: list[str] = []
+    for k, v in updates.items():
+        if k == "acceptance":
+            parts.append("acceptance=<set>" if v else "acceptance=<cleared>")
+        elif isinstance(v, list):
+            parts.append(f"{k}={','.join(v)}")
+        else:
+            parts.append(f"{k}={v}")
+    changed = ", ".join(parts)
     print(f"{meta['id']} -> {changed} (file + index updated)")
     return 0
 

@@ -183,7 +183,7 @@ class Phase18AMcpResourcesConfigWritesTests(unittest.TestCase):
             self.root, {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}, allow_writes=True,
         )
         rw_names = {t["name"] for t in rw_tools["result"]["tools"]}
-        self.assertTrue(mcp_server.WRITE_TOOL_NAMES <= rw_names)
+        self.assertTrue(mcp_server.WRITE_TOOL_NAMES.issubset(rw_names))
 
         # 1. inbox_capture writes to inbox/ only
         docs_before = set((self.root / "context" / "documents").glob("*.md"))
