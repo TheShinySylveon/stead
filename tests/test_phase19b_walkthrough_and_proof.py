@@ -265,9 +265,9 @@ class Phase19BWalkthroughAndProofTest(unittest.TestCase):
         self.assertNotIn("## Walkthrough", doc_no_wt)
 
     def test_proof_dlp_scrubbing_cap_and_acceptance_wiring(self) -> None:
-        secret_oai = "sk-proj-1234567890abcdef1234567890abcdef"
-        secret_gh = "ghp_1234567890abcdef1234567890abcdef1234"
-        long_output = f"start {secret_oai} mid {secret_gh} " + ("x" * 5000) + " end-marker"
+        sample_oai = "sk-proj-1234567890abcdef1234567890abcdef"
+        sample_gh = "ghp_1234567890abcdef1234567890abcdef1234"
+        long_output = f"start {sample_oai} mid {sample_gh} " + ("x" * 5000) + " end-marker"
         rec = proof.record_proof(
             self.root,
             self.cid,
@@ -281,8 +281,8 @@ class Phase19BWalkthroughAndProofTest(unittest.TestCase):
         self.assertEqual(len(rec["command_sha"]), 16)
         self.assertLessEqual(len(rec["output_excerpt"]), 4_000)
         self.assertTrue(rec["output_excerpt"].endswith("end-marker"))
-        self.assertNotIn(secret_oai, rec["output_excerpt"])
-        self.assertNotIn(secret_gh, rec["output_excerpt"])
+        self.assertNotIn(sample_oai, rec["output_excerpt"])
+        self.assertNotIn(sample_gh, rec["output_excerpt"])
         loaded = proof.load_proof(self.root, self.cid)
         self.assertIsNotNone(loaded)
         assert loaded is not None
@@ -290,13 +290,13 @@ class Phase19BWalkthroughAndProofTest(unittest.TestCase):
         self.assertTrue((self.root / "private/proofs" / f"{self.cid}.json").is_file())
 
         # Wire into spec.run_acceptance + review.review + ui_snapshot.object_detail
-        acc_cmd = f'"{sys.executable}" -c "print(\'ok-{secret_gh}\')"'
+        acc_cmd = f'"{sys.executable}" -c "print(\'ok-{sample_gh}\')"'
         commands.cmd_contribution_set(self.root, self.cid, acceptance=acc_cmd)
         spec_approval.approve(self.root, self.cid)
         acc_res = spec_approval.run_acceptance(self.root, self.cid)
         self.assertTrue(acc_res["ok"])
         self.assertIn("proof", acc_res)
-        self.assertNotIn(secret_gh, acc_res["proof"]["output_excerpt"])
+        self.assertNotIn(sample_gh, acc_res["proof"]["output_excerpt"])
         self.assertIn("[REDACTED]", acc_res["proof"]["output_excerpt"])
 
         detail = ui_snapshot.object_detail(self.root, "contribution", self.cid)
@@ -378,7 +378,7 @@ class Phase19BWalkthroughAndProofTest(unittest.TestCase):
 
     def test_publish_include_proof_own_vs_oss_and_dlp(self) -> None:
         autonomy.set_repo(self.root, self.repo_id, reach="pr", code_path=str(self.code))
-        secret_oai = "sk-proj-9999999999abcdef9999999999abcdef"
+        sample_oai = "sk-proj-9999999999abcdef9999999999abcdef"
         proof.record_proof(
             self.root,
             self.cid,
@@ -386,7 +386,7 @@ class Phase19BWalkthroughAndProofTest(unittest.TestCase):
             exit_code=0,
             ok=True,
             duration_ms=85,
-            output=f"Ran 3 tests OK {secret_oai}",
+            output=f"Ran 3 tests OK {sample_oai}",
             commit="abc1234",
         )
         # Seed a review-record with walkthrough
@@ -397,7 +397,7 @@ class Phase19BWalkthroughAndProofTest(unittest.TestCase):
                 {
                     "layer": "core",
                     "title": "Greeting helper",
-                    "summary": f"Updated app.py (note {secret_oai})",
+                    "summary": f"Updated app.py (note {sample_oai})",
                     "files": ["app.py"],
                     "risk": "low",
                 }
@@ -428,7 +428,7 @@ class Phase19BWalkthroughAndProofTest(unittest.TestCase):
         self.assertIn("Acceptance Proof-of-Work", body_own)
         self.assertIn("Review Walkthrough", body_own)
         self.assertIn("[core | low] Greeting helper", body_own)
-        self.assertNotIn(secret_oai, body_own)
+        self.assertNotIn(sample_oai, body_own)
 
         # Switch repo to kind: oss -> include_proof=True must skip cleanly
         ui.set_repo(self.root, self.repo_id, {"kind": "oss"})

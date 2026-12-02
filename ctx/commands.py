@@ -250,11 +250,10 @@ def cmd_contribution_set(root: Path, contrib_id: str, state: str | None = None,
             if value not in allowed:
                 raise SystemExit(f"invalid {label} {value!r}; choose from {allowed}")
             updates[label] = value
-    if acceptance is not None:
-        updates["acceptance"] = acceptance.strip()
+    acceptance_val = acceptance.strip() if acceptance is not None else None
     if depends_on is not None:
         updates["depends_on"] = plan_paths.normalize_depends_on(depends_on)
-    if not updates:
+    if not updates and acceptance_val is None:
         raise SystemExit("nothing to set — pass at least one of "
                          "--state/--ci/--review/--role/--method/--profile/--acceptance/--depends-on")
     found = objects.find(root, "contribution", contrib_id)
@@ -273,12 +272,15 @@ def cmd_contribution_set(root: Path, contrib_id: str, state: str | None = None,
         if cycle is not None:
             raise SystemExit(f"dependency cycle in depends_on: {' -> '.join(cycle)}")
     for k, v in updates.items():
-        if k == "acceptance" and v == "":
-            meta.pop("acceptance", None)
-        elif k == "depends_on" and not v:
+        if k == "depends_on" and not v:
             meta.pop("depends_on", None)
         else:
             meta[k] = v
+    if acceptance_val is not None:
+        if acceptance_val == "":
+            meta.pop("acceptance", None)
+        else:
+            meta["acceptance"] = acceptance_val
     meta["updated"] = date.today().isoformat()
     from ctx.actors import stamp
     stamp(root, meta)
@@ -292,12 +294,12 @@ def cmd_contribution_set(root: Path, contrib_id: str, state: str | None = None,
         conn.close()
     parts: list[str] = []
     for k, v in updates.items():
-        if k == "acceptance":
-            parts.append("acceptance=<set>" if v else "acceptance=<cleared>")
-        elif isinstance(v, list):
+        if isinstance(v, list):
             parts.append(f"{k}={','.join(v)}")
         else:
             parts.append(f"{k}={v}")
+    if acceptance_val is not None:
+        parts.append("acceptance=<set>" if acceptance_val else "acceptance=<cleared>")
     changed = ", ".join(parts)
     print(f"{meta['id']} -> {changed} (file + index updated)")
     return 0
