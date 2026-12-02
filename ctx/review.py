@@ -31,6 +31,18 @@ from ctx.publish import PublishError, _run
 
 DIFF_MAX_CHARS = 60_000
 
+WALKTHROUGH_LAYERS = ("schema", "core", "surface", "tests", "docs")
+_WALKTHROUGH_RISKS = ("low", "medium", "high")
+_LAYER_TITLES = {
+    "schema": "Schema & data model",
+    "core": "Core logic",
+    "surface": "CLI & Cockpit surface",
+    "tests": "Tests & specs",
+    "docs": "Documentation",
+}
+_TEST_SEGMENT_RE = re.compile(r"(?:^|[/._-])tests?(?:$|[/._-])")
+_SURFACE_SEGMENT_RE = re.compile(r"(?:^|[/._-])(cli|ui|cockpit)(?:$|[/._-])")
+
 _TEST_SKIP_RE = re.compile(
     r"^\+.*(?:@unittest\.skip|@pytest\.mark\.skip|skipTest\(|xit\(|xdescribe\(|test\.skip\()"
 )
@@ -205,7 +217,175 @@ def static_findings(diff: str, repo_meta: dict) -> list[dict]:
             })
 
     _flush_file()
+    if not safety.truthy(repo_meta.get("allow_smoke_only_tests")):
+        from ctx import test_quality
+        for tf in test_quality.check_diff_tests(diff):
+            detail = (
+                f"{tf['function']}: {tf['message']}"
+                if tf.get("function")
+                else tf["message"]
+            )
+            _add_hard(tf["rule"], tf["path"], detail)
     return findings
+
+
+def _norm_rel_path(rel_path: str) -> str:
+    rel = str(rel_path or "").strip().replace("\\", "/")
+    while rel.startswith("./"):
+        rel = rel[2:]
+    return rel.lstrip("/")
+
+
+def classify_diff_layer(rel_path: str) -> str:
+    """Classify a repo-relative path into one of ``WALKTHROUGH_LAYERS``."""
+    rel = _norm_rel_path(rel_path)
+    low = rel.casefold()
+    if (
+        safety.is_test_path(rel)
+        or _TEST_SEGMENT_RE.search(low)
+        or low.startswith("spec/")
+        or "/spec/" in low
+    ):
+        return "tests"
+    if low.endswith(".md") or low.startswith("docs/") or "/docs/" in low:
+        return "docs"
+    if (
+        low.endswith(".sql")
+        or "schema" in low
+        or "migration" in low
+        or "frontmatter" in low
+        or low == "db.py"
+        or low.endswith("/db.py")
+    ):
+        return "schema"
+    if _SURFACE_SEGMENT_RE.search(low) or low.endswith((".html", ".css", ".js")):
+        return "surface"
+    return "core"
+
+
+def _extract_diff_files(diff: str) -> list[str]:
+    """Return deduplicated changed file paths from a unified git diff in appearance order."""
+    files: list[str] = []
+    seen: set[str] = set()
+    old_path = ""
+    new_path = ""
+
+    def _flush() -> None:
+        candidate = new_path if new_path and new_path != "/dev/null" else old_path
+        if candidate and candidate != "/dev/null":
+            norm = _norm_rel_path(candidate)
+            if norm and norm not in seen:
+                seen.add(norm)
+                files.append(norm)
+
+    for line in (diff or "").splitlines():
+        parsed_hdr = _parse_diff_git_header(line)
+        if parsed_hdr is not None:
+            _flush()
+            old_path, new_path = parsed_hdr
+            continue
+        if line.startswith("rename from "):
+            old_path = _unquote_git_path(line[len("rename from "):])
+            continue
+        if line.startswith("rename to "):
+            new_path = _unquote_git_path(line[len("rename to "):])
+            continue
+        if line.startswith("--- "):
+            raw = _unquote_git_path(line[4:])
+            if raw == "/dev/null":
+                old_path = "/dev/null"
+            elif raw.startswith("a/"):
+                old_path = raw[2:]
+            continue
+        if line.startswith("+++ "):
+            raw = _unquote_git_path(line[4:])
+            if raw == "/dev/null":
+                new_path = "/dev/null"
+            elif raw.startswith("b/"):
+                new_path = raw[2:]
+            continue
+    _flush()
+    return files
+
+
+def synthesize_walkthrough(diff_files: list[str]) -> list[dict]:
+    """Deterministically group changed files into ordered walkthrough steps."""
+    by_layer: dict[str, list[str]] = {layer: [] for layer in WALKTHROUGH_LAYERS}
+    seen: set[str] = set()
+    for raw in diff_files or []:
+        norm = _norm_rel_path(raw)
+        if not norm or norm in seen:
+            continue
+        seen.add(norm)
+        layer = classify_diff_layer(norm)
+        by_layer[layer].append(norm)
+
+    steps: list[dict] = []
+    for layer in WALKTHROUGH_LAYERS:
+        layer_files = by_layer[layer]
+        if not layer_files:
+            continue
+        preview = ", ".join(layer_files[:3])
+        if len(layer_files) > 3:
+            preview += f" (+{len(layer_files) - 3} more)"
+        steps.append({
+            "layer": layer,
+            "title": _LAYER_TITLES[layer],
+            "summary": f"Touches {len(layer_files)} {layer} file(s): {preview}",
+            "files": list(layer_files),
+            "criterion_indices": [],
+            "risk": "medium" if layer in ("schema", "core") else "low",
+        })
+    return steps
+
+
+def _normalize_walkthrough(raw_items: object, diff_files: list[str]) -> list[dict]:
+    """Validate model walkthrough steps against actual diff files; fallback if empty."""
+    valid_by_norm: dict[str, str] = {}
+    for f in diff_files:
+        norm = _norm_rel_path(f)
+        if norm:
+            valid_by_norm[norm] = norm
+    if not isinstance(raw_items, list) or not valid_by_norm:
+        return synthesize_walkthrough(diff_files)
+
+    cleaned: list[dict] = []
+    for item in raw_items:
+        if not isinstance(item, dict):
+            continue
+        raw_files = item.get("files")
+        kept_files: list[str] = []
+        if isinstance(raw_files, list):
+            for f in raw_files:
+                norm = _norm_rel_path(str(f or ""))
+                if norm in valid_by_norm and valid_by_norm[norm] not in kept_files:
+                    kept_files.append(valid_by_norm[norm])
+        if not kept_files:
+            continue
+        raw_layer = str(item.get("layer") or "").strip().lower()
+        layer = raw_layer if raw_layer in WALKTHROUGH_LAYERS else classify_diff_layer(kept_files[0])
+        raw_risk = str(item.get("risk") or "").strip().lower()
+        risk = raw_risk if raw_risk in _WALKTHROUGH_RISKS else "low"
+        title = str(item.get("title") or "").strip() or _LAYER_TITLES[layer]
+        summary = str(item.get("summary") or "").strip()
+        raw_indices = item.get("criterion_indices")
+        indices: list[int] = []
+        if isinstance(raw_indices, list):
+            for idx in raw_indices:
+                if isinstance(idx, int) and not isinstance(idx, bool) and idx >= 0:
+                    indices.append(idx)
+        cleaned.append({
+            "layer": layer,
+            "title": title,
+            "summary": summary,
+            "files": kept_files,
+            "criterion_indices": indices,
+            "risk": risk,
+        })
+    if not cleaned:
+        return synthesize_walkthrough(diff_files)
+    cleaned.sort(key=lambda step: WALKTHROUGH_LAYERS.index(step["layer"]))
+    return cleaned
 
 
 def build_prompt(description: str, criteria: list[tuple[bool, str]], diff: str,
@@ -231,7 +411,10 @@ def build_prompt(description: str, criteria: list[tuple[bool, str]], diff: str,
         '{"verdict":"approve"|"reject","reason":"one or two sentences",'
         '"tests_verified":true|false,'
         '"criteria":[{"criterion":"...","status":"met"|"unmet","evidence":"file or diff cite"}],'
-        '"unmet":["criterion that is not met"]}\n\n'
+        '"unmet":["criterion that is not met"],'
+        '"walkthrough":[{"layer":"schema|core|surface|tests|docs","title":"short step title",'
+        '"summary":"what changed and why","files":["rel/path"],"criterion_indices":[0],'
+        '"risk":"low|medium|high"}]}\n\n'
         "## Approved spec\n"
         f"{description.strip()}\n\n"
         "## Acceptance criteria\n"
@@ -278,6 +461,8 @@ def _parse_structured(text: str, *, expected_criteria: list[str] | None = None) 
                     if normalized != "met" and c_text not in unmet:
                         unmet.append(c_text)
         tests_verified = value.get("tests_verified")
+        raw_walkthrough = value.get("walkthrough")
+        walkthrough_items = raw_walkthrough if isinstance(raw_walkthrough, list) else []
         if verdict in {"approve", "approved", "pass"}:
             # Fail closed on unmet criteria, unverified tests, or incomplete structured checklist.
             if unmet:
@@ -287,6 +472,7 @@ def _parse_structured(text: str, *, expected_criteria: list[str] | None = None) 
                     "criteria": criteria_out,
                     "unmet": unmet,
                     "tests_verified": tests_verified,
+                    "walkthrough": walkthrough_items,
                 }
             if tests_verified is False:
                 return {
@@ -295,6 +481,7 @@ def _parse_structured(text: str, *, expected_criteria: list[str] | None = None) 
                     "criteria": criteria_out,
                     "unmet": unmet,
                     "tests_verified": tests_verified,
+                    "walkthrough": walkthrough_items,
                 }
             if expected_criteria and criteria_out:
                 met_with_evidence = [
@@ -310,6 +497,7 @@ def _parse_structured(text: str, *, expected_criteria: list[str] | None = None) 
                         "criteria": criteria_out,
                         "unmet": unmet,
                         "tests_verified": tests_verified,
+                        "walkthrough": walkthrough_items,
                     }
             return {
                 "verdict": "approve",
@@ -317,6 +505,7 @@ def _parse_structured(text: str, *, expected_criteria: list[str] | None = None) 
                 "criteria": criteria_out,
                 "unmet": [],
                 "tests_verified": tests_verified,
+                "walkthrough": walkthrough_items,
             }
         if verdict in {"reject", "rejected", "fail"}:
             return {
@@ -325,6 +514,7 @@ def _parse_structured(text: str, *, expected_criteria: list[str] | None = None) 
                 "criteria": criteria_out,
                 "unmet": unmet,
                 "tests_verified": tests_verified,
+                "walkthrough": walkthrough_items,
             }
     # Two-line fallback: check reject before approve so ambiguous replies fail closed.
     lowered = cleaned.lower()
@@ -334,16 +524,16 @@ def _parse_structured(text: str, *, expected_criteria: list[str] | None = None) 
         if match:
             reason = match.group(1).strip()
         return {"verdict": "reject", "reason": reason or "the reviewer rejected the change",
-                "criteria": [], "unmet": [], "tests_verified": None}
+                "criteria": [], "unmet": [], "tests_verified": None, "walkthrough": []}
     if re.search(r"^\s*verdict:\s*(approve|approved|pass)\b", lowered, re.M):
         reason = ""
         match = re.search(r"^\s*reason:\s*(.+)$", cleaned, re.M)
         if match:
             reason = match.group(1).strip()
         return {"verdict": "approve", "reason": reason,
-                "criteria": [], "unmet": [], "tests_verified": None}
+                "criteria": [], "unmet": [], "tests_verified": None, "walkthrough": []}
     return {"verdict": "reject", "reason": "the reviewer's reply was not a readable verdict",
-            "criteria": [], "unmet": [], "tests_verified": None}
+            "criteria": [], "unmet": [], "tests_verified": None, "walkthrough": []}
 
 
 def _parse(text: str) -> tuple[str, str]:
@@ -354,7 +544,8 @@ def _parse(text: str) -> tuple[str, str]:
 
 def review(root: Path, contribution_ref: str, *, responder=None,
            runner=None, commit: str | None = None,
-           require_independent: bool = False) -> dict:
+           require_independent: bool = False,
+           walkthrough: bool = True) -> dict:
     """Run the independent reviewer on one commit's diff. Raises ReviewError."""
     found = objects.find(root, "contribution", contribution_ref)
     if found is None:
@@ -387,17 +578,22 @@ def review(root: Path, contribution_ref: str, *, responder=None,
     if not diff.strip():
         raise ReviewError(f"the branch has no diff against {default}")
 
+    cid = str(spec.get("id") or contribution_ref)
+    diff_files = _extract_diff_files(diff)
     must_be_independent = require_independent or safety.truthy(
         repo_meta.get("require_independent_reviewer"))
     findings = static_findings(diff, repo_meta)
     hard_findings = [f for f in findings if f["severity"] == "hard"]
     advisories = [f for f in findings if f["severity"] != "hard"]
 
+    from ctx import proof as proof_mod
     result: dict = {
         "diff_chars": len(diff),
         "static_findings": findings,
         "criteria": [],
         "unmet": [],
+        "walkthrough": [],
+        "proof": proof_mod.load_proof(root, cid),
         "same_model": False,
     }
     if hard_findings:
@@ -407,6 +603,7 @@ def review(root: Path, contribution_ref: str, *, responder=None,
             "reason": f"static review check rejected the diff: {reasons}",
             "model": "static-check",
             "independent": True,
+            "walkthrough": synthesize_walkthrough(diff_files) if walkthrough else [],
         })
     elif len(diff) > DIFF_MAX_CHARS:
         # A reviewer that cannot see the whole diff must not approve it.
@@ -415,6 +612,7 @@ def review(root: Path, contribution_ref: str, *, responder=None,
             "truncated": True,
             "reason": (f"the diff is {len(diff)} characters, over the "
                        f"{DIFF_MAX_CHARS}-character review limit. Split the change."),
+            "walkthrough": synthesize_walkthrough(diff_files) if walkthrough else [],
         })
     else:
         prompt = build_prompt(description, criteria, diff, advisories=advisories)
@@ -443,12 +641,14 @@ def review(root: Path, contribution_ref: str, *, responder=None,
                 p, settings, timeout=settings["call_timeout"], temperature=0)
         text = responder(prompt)
         parsed = _parse_structured(text, expected_criteria=[t for _d, t in criteria])
+        wt = _normalize_walkthrough(parsed.get("walkthrough"), diff_files) if walkthrough else []
         result.update({
             "verdict": parsed["verdict"],
             "reason": parsed["reason"],
             "criteria": parsed["criteria"],
             "unmet": parsed["unmet"],
             "tests_verified": parsed["tests_verified"],
+            "walkthrough": wt,
             "model": model_name,
             "independent": independent,
             "same_model": same_model,
@@ -460,10 +660,13 @@ def review(root: Path, contribution_ref: str, *, responder=None,
         pass  # the verdict stands; a failed record is not a failed review
     try:
         events_mod.record_event(
-            root, "review_completed", target=str(spec.get("id") or contribution_ref),
+            root, "review_completed", target=cid,
             repo=str(spec.get("repo") or ""),
             summary=f"review {result.get('verdict', 'unknown')}",
         )
     except OSError:
         pass  # best-effort event log; review already completed
     return result
+
+
+review_contribution = review

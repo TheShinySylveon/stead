@@ -57,14 +57,17 @@ MAX_NOTE = 200_000
 EDITABLE = ("project", "task", "document", "meeting")
 REPO_SAFETY_BOOLEANS = (
     "allow_comment", "allow_issue_file", "allow_test_edits", "allow_ci_edits",
-    "allow_protected", "merge_without_required_checks", "merge_without_review",
+    "allow_protected", "allow_smoke_only_tests",
+    "merge_without_required_checks", "merge_without_review",
     "require_independent_reviewer",
 )
 REPO_SAFETY_TEXT = (
-    "checks", "checks_isolation", "checks_image", "checks_runtime", "trust_checks", "forge",
-    "executor", "executor_command",
+    "checks", "worktree_setup", "checks_isolation", "checks_image", "checks_runtime",
+    "trust_checks", "forge", "executor", "executor_command",
+    "tracker", "tracker_url", "tracker_project",
 )
-REPO_SAFETY_FIELDS = (*REPO_SAFETY_BOOLEANS, *REPO_SAFETY_TEXT, "protected_paths")
+REPO_SAFETY_NUMBERS = ("max_diff_lines",)
+REPO_SAFETY_FIELDS = (*REPO_SAFETY_BOOLEANS, *REPO_SAFETY_TEXT, *REPO_SAFETY_NUMBERS, "protected_paths", "checks_cache_volumes")
 PROJECT_STATUSES = ("active", "paused", "done")
 
 # What a shadow assemble needs. Unknown factories ask for a project.
@@ -74,6 +77,7 @@ FACTORY_NEEDS = {
     "weekly-project-status": "project",
     factory.FEATURE_BUILDER_FACTORY: "contribution",
 }
+FACTORY_INPUTS = FACTORY_NEEDS
 
 
 class UiError(Exception):
@@ -424,6 +428,7 @@ def create_contribution(root: Path, payload: dict) -> dict:
                 "approve specs on the machine that runs builds.")
     kind = payload.get("kind") or "issue"
     method = payload.get("method") or "spec-kit"
+    profile = payload.get("profile") or "standard"
     role = payload.get("role") or ("assignee" if shared_server(root) else "author")
     found_repo = objects.find(root, "repo", repo)
     if found_repo is None:
@@ -437,7 +442,7 @@ def create_contribution(root: Path, payload: dict) -> dict:
     else:
         ref = f"contribution-{repo_stem}-{kind}-{number}"
     _call(commands.cmd_contribution_add, root, title, repo, kind, number, None,
-          role, "open", "none", "none", method)
+          role, "open", "none", "none", method, profile=profile)
     description = payload.get("description") or ""
     criteria = payload.get("criteria") or ""
     if description.strip() or criteria.strip():
@@ -619,11 +624,41 @@ def set_repo(root: Path, repo_id: str, payload: dict) -> dict:
                     raise UiError(f"invalid forge {val!r} (expected one of {', '.join(FORGES)})")
             if text_field == "trust_checks" and val and val != "host":
                 raise UiError("trust_checks must be 'host' or empty")
+            if text_field == "tracker" and val:
+                from ctx.tracker import TRACKER_KINDS
+                val = val.lower()
+                if val not in TRACKER_KINDS:
+                    raise UiError(f"invalid tracker {val!r} (expected linear, jira, or none)")
+                if val == "none":
+                    val = ""
+            if text_field == "tracker_url" and val:
+                from ctx.tracker import TrackerError, validate_tracker_url
+                try:
+                    val = validate_tracker_url(val)
+                except TrackerError as exc:
+                    raise UiError(str(exc)) from exc
+            if text_field == "tracker_project" and val:
+                from ctx.tracker import TrackerError, validate_tracker_project
+                try:
+                    val = validate_tracker_project(val)
+                except TrackerError as exc:
+                    raise UiError(str(exc)) from exc
             if val:
                 meta[text_field] = val
             else:
                 meta.pop(text_field, None)
             changed = True
+    if "max_diff_lines" in payload:
+        from ctx import autonomy
+        try:
+            parsed_mdl = autonomy.validate_max_diff_lines(payload.get("max_diff_lines"))
+        except autonomy.AutonomyError as exc:
+            raise UiError(str(exc)) from exc
+        if parsed_mdl is not None:
+            meta["max_diff_lines"] = str(parsed_mdl)
+        else:
+            meta.pop("max_diff_lines", None)
+        changed = True
     if "protected_paths" in payload:
         raw_pp = payload.get("protected_paths")
         if isinstance(raw_pp, list):
@@ -634,6 +669,17 @@ def set_repo(root: Path, repo_id: str, payload: dict) -> dict:
             meta["protected_paths"] = items
         else:
             meta.pop("protected_paths", None)
+        changed = True
+    if "checks_cache_volumes" in payload:
+        from ctx import isolation
+        try:
+            parsed_cv = isolation.validate_cache_volumes(payload.get("checks_cache_volumes"))
+        except isolation.IsolationError as exc:
+            raise UiError(str(exc)) from exc
+        if parsed_cv:
+            meta["checks_cache_volumes"] = [f"{v}:{d}" for v, d in parsed_cv]
+        else:
+            meta.pop("checks_cache_volumes", None)
         changed = True
     if not changed:
         raise UiError("nothing to set")
@@ -738,11 +784,23 @@ def triage_inbox(root: Path, name: str, otype: str, project: str | None,
 
 def sync_github(root: Path, offline: bool = False, *, repos: list[str] | None = None,
                 digest: bool = False, all_repos: bool = False,
-                remember: bool = False) -> dict:
+                remember: bool = False, inbound_prs: bool = False) -> dict:
     """Read-only GitHub refresh, or an offline re-index. Never writes remotely."""
+    extra = {"inbound_prs": True} if inbound_prs else {}
     _call(commands.cmd_sync_github, root, "@me", 30, bool(offline),
-          digest=digest, repos=repos or None, all_repos=all_repos, remember=remember)
-    return {"ok": True, "offline": bool(offline)}
+          digest=digest, repos=repos or None, all_repos=all_repos,
+          remember=remember, **extra)
+    return {"ok": True, "offline": bool(offline), "inbound_prs": bool(inbound_prs)}
+
+
+def sync_tracker(root: Path, repo: str = "", limit: int = 50) -> dict:
+    """Read-only Linear/Jira issue sync for configured repos."""
+    require_local_execution(root)
+    from ctx.tracker import TrackerError, sync_tracker as run_sync_tracker
+    try:
+        return run_sync_tracker(root, repo_ref=(repo or "").strip() or None, limit=int(limit or 50))
+    except TrackerError as exc:
+        raise UiError(str(exc)) from exc
 
 
 def log_run(root: Path, factory_name: str, task_ref: str, prompt_version: str,
@@ -767,14 +825,22 @@ def file_run(root: Path, run_id: object, title: str | None = None) -> dict:
     return {"ok": True, "id": filed["id"], "path": _rel(root, filed["path"])}
 
 
-def new_factory(root: Path, name: str, title: str) -> dict:
-    from ctx.scaffold import ScaffoldError, scaffold
+def new_factory(root: Path, name: str = "", title: str = "",
+                input_kind: str = "project", *, template: str = "") -> dict:
+    from ctx.scaffold import ScaffoldError, factory_meta, scaffold
     try:
-        folder = scaffold(root, name, title)
+        folder = scaffold(root, name, title, input_kind=input_kind, template=template)
     except ScaffoldError as exc:
         raise UiError(str(exc)) from exc
     db.index_new_factory(root, folder.name)
-    return {"ok": True, "name": folder.name, "path": _rel(root, folder)}
+    meta = factory_meta(root, folder.name)
+    return {
+        "ok": True,
+        "name": folder.name,
+        "path": _rel(root, folder),
+        "input": str(meta.get("input") or input_kind),
+        "template": str(meta.get("template") or template),
+    }
 
 
 def delete_factory(root: Path, name: str, force: bool = False) -> dict:
@@ -889,6 +955,14 @@ def approve_spec(root: Path, ref: str) -> dict:
     return result
 
 
+def reject_spec(root: Path, ref: str, reason: str) -> dict:
+    from ctx.spec import SpecError, reject
+    try:
+        return reject(root, ref, reason)
+    except SpecError as exc:
+        raise UiError(str(exc)) from exc
+
+
 def _opt_int(payload: dict, key: str) -> int | None:
     raw = payload.get(key)
     if raw in (None, ""):
@@ -938,7 +1012,9 @@ def build_task(root: Path, contribution: str, max_minutes: int | None,
                publish: bool | None = None, merge: bool = False,
                wait: bool = False, wait_minutes: int | None = None,
                repair_rounds: int | None = None,
-               reach: str | None = None) -> dict:
+               reach: str | None = None,
+               include_proof: bool = False,
+               steer_note: str = "") -> dict:
     """Build off the request; poll /api/task. The repo's auto_publish setting
     opens a PR after a successful build when its reach allows it."""
     require_local_execution(root)
@@ -953,7 +1029,8 @@ def build_task(root: Path, contribution: str, max_minutes: int | None,
     def run(progress):
         kwargs = {
             "publish": do_publish, "merge": bool(merge), "resume": bool(resume),
-            "retry": bool(retry), "wait": bool(wait), "progress": progress,
+            "retry": bool(retry), "wait": bool(wait),
+            "include_proof": bool(include_proof), "progress": progress,
         }
         if max_minutes:
             kwargs["max_minutes"] = max_minutes
@@ -967,6 +1044,8 @@ def build_task(root: Path, contribution: str, max_minutes: int | None,
             kwargs["wait_minutes"] = wait_minutes
         if repair_rounds is not None:
             kwargs["repair_rounds"] = max(0, repair_rounds)
+        if steer_note and steer_note.strip():
+            kwargs["steer_note"] = steer_note.strip()
         try:
             return build(root, contribution, **kwargs)
         except (BuildError, ModelError) as exc:
@@ -974,6 +1053,24 @@ def build_task(root: Path, contribution: str, max_minutes: int | None,
         except TimeoutError:
             raise UiError(BUILD_TIMEOUT_FALLBACK) from None
     return {"ok": True, "task": tasks.start("build", contribution, run)}
+
+
+def steer_build(root: Path, contribution: str, note: str,
+                tasks: TaskRunner | None = None, *, resume: bool = False) -> dict:
+    """Queue a trusted operator steering note and optionally resume the build."""
+    require_local_execution(root)
+    from ctx.steer import SteerError, queue_steer
+    try:
+        res = queue_steer(root, contribution, note)
+    except SteerError as exc:
+        raise UiError(str(exc)) from exc
+    if resume:
+        if tasks is None:
+            raise UiError("task runner is required to resume a build")
+        started = build_task(
+            root, res["contribution"], None, None, None, None, tasks, resume=True)
+        return {**res, **started}
+    return res
 
 
 def draft_all_specs_task(root: Path, tasks: TaskRunner) -> dict:
@@ -1012,14 +1109,14 @@ def build_lock(root: Path, contribution: str) -> dict:
     return {"ok": True, **lock_info(_contribution_checkout(root, contribution), branch=branch)}
 
 
-def build_diff(root: Path, contribution: str) -> dict:
+def build_diff(root: Path, contribution: str, *, file_path: str = "") -> dict:
     if shared_server(root):
         raise UiError(
             "on a shared server, local checkout diffs are unavailable. "
             "Inspect diffs on the machine that runs builds.")
     from ctx.agent import BuildError, build_diff as _build_diff
     try:
-        return _build_diff(root, contribution)
+        return _build_diff(root, contribution, file_path=file_path or None)
     except BuildError as exc:
         raise UiError(str(exc)) from exc
 
@@ -1033,21 +1130,22 @@ def clear_build_lock(root: Path, contribution: str, force: bool = False) -> dict
 
 
 def draft_spec_task(root: Path, contribution: str, redraft: bool,
-                    tasks: TaskRunner) -> dict:
+                    tasks: TaskRunner, *, profile: str | None = None) -> dict:
     """Draft a spec off the request; poll /api/task. Never approves."""
     from ctx.models import ModelError
     from ctx.spec import SpecError, draft_spec
 
     def run(_progress):
         try:
-            return draft_spec(root, contribution, redraft=redraft)
+            return draft_spec(root, contribution, redraft=redraft, profile=profile)
         except (SpecError, ModelError, TimeoutError) as exc:
             raise UiError(str(exc)) from exc
     return {"ok": True, "task": tasks.start("draft", contribution, run)}
 
 
 def review_task(root: Path, contribution: str, tasks: TaskRunner, *,
-                require_independent: bool = False) -> dict:
+                require_independent: bool = False,
+                walkthrough: bool = True) -> dict:
     """Run the independent reviewer off the request; poll /api/task."""
     from ctx.models import ModelError
     from ctx.review import ReviewError, review as run_review
@@ -1055,22 +1153,26 @@ def review_task(root: Path, contribution: str, tasks: TaskRunner, *,
     def run(_progress):
         try:
             return run_review(root, contribution,
-                              require_independent=require_independent)
+                              require_independent=require_independent,
+                              walkthrough=walkthrough)
         except (ReviewError, ModelError, TimeoutError) as exc:
             raise UiError(str(exc)) from exc
     return {"ok": True, "task": tasks.start("review", contribution, run)}
 
 
 def address_review_task(root: Path, contribution: str, push: bool,
-                        tasks: TaskRunner) -> dict:
-    """Address a PR's review comments off the request; poll /api/task."""
+                        tasks: TaskRunner, *, local: bool = False) -> dict:
+    """Address a PR's review comments or local review notes off the request; poll /api/task."""
     require_local_execution(root)
     from ctx.agent import BuildError, address_review
     from ctx.models import ModelError
+    effective_push = False if local else push
 
     def run(progress):
         try:
-            return address_review(root, contribution, push=push, progress=progress)
+            return address_review(
+                root, contribution, push=effective_push, local=local, progress=progress,
+            )
         except (BuildError, ModelError, TimeoutError) as exc:
             raise UiError(str(exc)) from exc
     return {"ok": True, "task": tasks.start("address", contribution, run)}
@@ -1089,11 +1191,11 @@ def set_stopped(root: Path, stopped: bool) -> dict:
     return {"ok": True, **safety.set_stopped(root, stopped)}
 
 
-def publish_contribution(root: Path, contribution: str) -> dict:
+def publish_contribution(root: Path, contribution: str, *, include_proof: bool = False) -> dict:
     _refuse_shared_remote(root)
     from ctx.publish import PublishError, publish
     try:
-        result = publish(root, contribution)
+        result = publish(root, contribution, include_proof=include_proof)
     except PublishError as exc:
         raise UiError(str(exc)) from exc
     # Point the branch's build record at the PR, so the pipeline advances past
@@ -1180,9 +1282,10 @@ def rebuild_index(root: Path, *, reset: bool = False) -> dict:
     return {"ok": True, **counts}
 
 
-def doctor_fix(root: Path, *, dry_run: bool = False) -> dict:
+def doctor_fix(root: Path, *, dry_run: bool = False, drift: bool = False,
+               repo: str = "") -> dict:
     from ctx import doctor
-    return doctor.fix(root, dry_run=dry_run)
+    return doctor.fix(root, dry_run=dry_run, drift=drift, repo=repo or None)
 
 
 def hook_view(root: Path) -> dict:
@@ -1288,10 +1391,11 @@ def set_contribution(root: Path, payload: dict) -> dict:
     ref = payload.get("id")
     if not ref:
         raise UiError("contribution id is required")
-    fields = ("state", "ci", "review", "role", "method")
+    fields = ("state", "ci", "review", "role", "method", "profile")
     updates = {key: payload[key] for key in fields if payload.get(key)}
     has_acceptance = "acceptance" in payload
-    if not updates and not has_acceptance:
+    has_depends_on = "depends_on" in payload
+    if not updates and not has_acceptance and not has_depends_on:
         raise UiError("nothing to set")
     if shared_server(root) and ("role" in updates or has_acceptance):
         raise UiError(
@@ -1300,7 +1404,9 @@ def set_contribution(root: Path, payload: dict) -> dict:
     _call(commands.cmd_contribution_set, root, ref,
           updates.get("state"), updates.get("ci"), updates.get("review"),
           updates.get("role"), updates.get("method"),
-          acceptance=str(payload["acceptance"]) if has_acceptance else None)
+          acceptance=str(payload["acceptance"]) if has_acceptance else None,
+          depends_on=payload["depends_on"] if has_depends_on else None,
+          profile=updates.get("profile"))
     return {"ok": True}
 
 
@@ -1364,6 +1470,7 @@ def _public_run(info: dict) -> dict:
         "reach": info.get("reach") or "",
         "ceiling": info.get("ceiling") or "",
         "remote": info.get("remote") or "",
+        "repo": info.get("repo") or "",
     }
 
 
@@ -1371,7 +1478,7 @@ _REVIEW_VERDICTS = ("approved", "rejected")
 
 
 def set_run_verdict(root: Path, run_id: object, verdict: str,
-                    output: str | None = None) -> dict:
+                    output: str | None = None, *, remember: bool = False) -> dict:
     """Record a human review on an existing run. Does not create a new row."""
     if verdict not in _REVIEW_VERDICTS:
         raise UiError("verdict must be approved or rejected")
@@ -1387,24 +1494,56 @@ def set_run_verdict(root: Path, run_id: object, verdict: str,
     conn = db.connect(root)
     try:
         _ensure_note_column(conn)
-        if note:
-            cur = conn.execute("UPDATE runs SET verdict = ?, note = ? WHERE id = ?",
-                               (verdict, note, rid))
-        else:
-            cur = conn.execute("UPDATE runs SET verdict = ?, note = '' WHERE id = ?",
-                               (verdict, rid))
-        conn.commit()
-        if cur.rowcount != 1:
+        run_row = conn.execute(
+            "SELECT factory, task_ref, project FROM runs WHERE id = ?", (rid,)
+        ).fetchone()
+        if run_row is None:
             raise UiError(f"run not found: {rid}", 404)
+        if note:
+            conn.execute("UPDATE runs SET verdict = ?, note = ? WHERE id = ?",
+                         (verdict, note, rid))
+        else:
+            conn.execute("UPDATE runs SET verdict = ?, note = '' WHERE id = ?",
+                         (verdict, rid))
+        conn.commit()
     finally:
         conn.close()
-    return {"ok": True, "id": rid, "verdict": verdict}
+    res: dict = {"ok": True, "id": rid, "verdict": verdict}
+    if remember and verdict == "rejected" and note:
+        from ctx.drift import record_rejection_memory
+        task_ref = str(run_row["task_ref"] or "").strip()
+        proj_id = str(run_row["project"] or "").strip()
+        repo_id = ""
+        title = f"Rejected run #{rid}: {run_row['factory']} ({task_ref or 'run'})"
+        source_ref = task_ref
+        if task_ref:
+            found_c = objects.find(root, "contribution", task_ref)
+            if found_c is not None:
+                cmeta = found_c[1]
+                repo_id = str(cmeta.get("repo") or "").strip()
+                title = f"Rejected: {cmeta.get('title') or task_ref}"
+                source_ref = str(cmeta.get("id") or task_ref)
+        mem = record_rejection_memory(
+            root,
+            title=title,
+            reason=note,
+            repo=repo_id,
+            project=proj_id,
+            source_ref=source_ref,
+        )
+        res["document_id"] = mem["document_id"]
+        res["path"] = mem["path"]
+    return res
 
 
 def shadow_run(root: Path, payload: dict) -> dict:
     if payload.get("live") or payload.get("mode") == "live":
         raise UiError("the cockpit only assembles shadow runs — no remote writes")
+    from ctx.scaffold import factory_meta
+
     name = payload.get("factory") or ""
+    fmeta = factory_meta(root, name)
+    needs = str(fmeta.get("input") or FACTORY_NEEDS.get(name, "project"))
     try:
         if name == factory.FEATURE_BUILDER_FACTORY:
             if not payload.get("contribution"):
@@ -1415,6 +1554,12 @@ def shadow_run(root: Path, payload: dict) -> dict:
             info = factory.assemble_digest(root, mode="shadow")
         elif name == factory.MAINTENANCE_FACTORY:
             info = factory.assemble_maintenance(root, mode="shadow")
+        elif needs == "repo":
+            if not payload.get("repo"):
+                raise UiError(f"{name or 'this factory'} needs a repo")
+            info = factory.assemble_repo(root, name, payload["repo"], mode="shadow")
+        elif needs == "none":
+            info = factory.assemble_digest(root, factory=name, mode="shadow")
         else:
             if not payload.get("project"):
                 raise UiError(f"{name or 'this factory'} needs a project")

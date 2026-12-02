@@ -160,12 +160,22 @@ async function handleUiClick(event) {
   const verdict = event.target.closest("[data-verdict]");
   if (verdict) {
     try {
-      const note = verdict.parentElement && verdict.parentElement.querySelector("[data-run-note]");
+      const container = verdict.parentElement;
+      const note = container && container.querySelector("[data-run-note]");
+      const rememberEl = container && container.querySelector("[data-run-remember]");
       const runId = Number(verdict.dataset.run);
-      await api("/api/run/verdict", {method: "POST", body: JSON.stringify({
-        id: runId, verdict: verdict.dataset.verdict, output: note ? note.value : "",
-      })});
-      toast(verdict.dataset.verdict === "approved" ? "Run approved" : "Run rejected");
+      const payload = {
+        id: runId,
+        verdict: verdict.dataset.verdict,
+        output: note ? note.value : "",
+      };
+      if (verdict.dataset.verdict === "rejected" && rememberEl && rememberEl.checked) {
+        payload.remember = true;
+      }
+      const res = await api("/api/run/verdict", {method: "POST", body: JSON.stringify(payload)});
+      toast(verdict.dataset.verdict === "approved"
+        ? "Run approved"
+        : (res && res.document_id ? "Run rejected & dead-end saved" : "Run rejected"));
       await load();
       if (document.getElementById("reader").open && state.readerObj && state.readerObj.type === "run") {
         await openRun(runId);
@@ -328,6 +338,7 @@ async function handleUiClick(event) {
       if (state.timelineKind) qs.set("kind", state.timelineKind);
       if (state.timelineRepo) qs.set("repo", state.timelineRepo);
       if (state.timelineSince) qs.set("since", state.timelineSince);
+      if (state.timelineGlobal) qs.set("global", "1");
       const rows = await api("/api/context/timeline?" + qs.toString());
       const blob = new Blob([JSON.stringify(rows, null, 2)], {type: "application/json"});
       const a = document.createElement("a");
@@ -387,7 +398,9 @@ async function handleUiClick(event) {
   if (event.target.closest("[data-doctor]")) {
     const out = document.getElementById("doctor-result");
     try {
-      const report = await api("/api/doctor");
+      const driftEl = document.getElementById("doctor-drift") || document.querySelector("[data-doctor-drift]");
+      const drift = Boolean(driftEl && driftEl.checked);
+      const report = await api(drift ? "/api/doctor?drift=1" : "/api/doctor");
       if (out) out.innerHTML = renderDoctorReport(report);
     } catch (err) { if (out) out.textContent = err.message; toast(err.message); }
     return true;
@@ -396,12 +409,14 @@ async function handleUiClick(event) {
   if (doctorFixBtn) {
     const dryRun = doctorFixBtn.hasAttribute("data-doctor-preview");
     try {
+      const driftEl = document.getElementById("doctor-drift") || document.querySelector("[data-doctor-drift]");
+      const drift = Boolean(driftEl && driftEl.checked);
       const result = await api("/api/doctor/fix", {
         method: "POST",
-        body: JSON.stringify({dry_run: dryRun}),
+        body: JSON.stringify({dry_run: dryRun, drift}),
       });
       const fixed = result.fixed || [];
-      const report = result.report || await api("/api/doctor");
+      const report = result.report || await api(drift ? "/api/doctor?drift=1" : "/api/doctor");
       toast(fixed.length
         ? (dryRun ? "Preview: " : "Fixed ") + fixed.length + " file(s)"
         : "No safe fixes needed");
@@ -591,6 +606,60 @@ async function handleUiClick(event) {
     } catch (err) { toast(err.message); }
     return true;
   }
+  if (event.target.closest("[data-mcp-config]")) {
+    const clientEl = document.getElementById("mcp-client");
+    const pubEl = document.getElementById("mcp-public-only");
+    const wrEl = document.getElementById("mcp-allow-writes");
+    const client = (clientEl && clientEl.value) || state.mcpClient || "claude-code";
+    const publicOnly = Boolean(pubEl ? pubEl.checked : state.mcpPublicOnly);
+    const allowWrites = Boolean(wrEl ? wrEl.checked : state.mcpAllowWrites);
+    state.mcpClient = client;
+    state.mcpPublicOnly = publicOnly;
+    state.mcpAllowWrites = allowWrites;
+    try {
+      const qs = new URLSearchParams({
+        client,
+        public_only: publicOnly ? "1" : "0",
+        allow_writes: allowWrites ? "1" : "0",
+      });
+      const res = await api("/api/mcp/config?" + qs.toString());
+      state.mcpConfig = res;
+      const out = document.getElementById("mcp-config-out");
+      if (out) {
+        out.hidden = false;
+        out.textContent = res.snippet || "";
+      }
+      render();
+    } catch (err) { toast(err.message); }
+    return true;
+  }
+  if (event.target.closest("[data-mcp-copy]")) {
+    if (state.mcpConfig && state.mcpConfig.snippet) {
+      await copyText(state.mcpConfig.snippet, `${state.mcpConfig.client || "MCP"} config`);
+    }
+    return true;
+  }
+  if (event.target.closest("[data-mcp-check]")) {
+    const pubEl = document.getElementById("mcp-public-only");
+    const wrEl = document.getElementById("mcp-allow-writes");
+    const publicOnly = Boolean(pubEl ? pubEl.checked : state.mcpPublicOnly);
+    const allowWrites = Boolean(wrEl ? wrEl.checked : state.mcpAllowWrites);
+    state.mcpPublicOnly = publicOnly;
+    state.mcpAllowWrites = allowWrites;
+    try {
+      const res = await api("/api/mcp/check", {
+        method: "POST",
+        body: JSON.stringify({ public_only: publicOnly, allow_writes: allowWrites }),
+      });
+      state.mcpCheckResult = res;
+      const msg = `${res.ok ? "OK" : "FAILED"} · protocol ${res.protocol_version} · ${res.tool_count} tools · ${res.resource_count} resources · ${res.doctor_checked} checked`;
+      const out = document.getElementById("mcp-check-result");
+      if (out) out.textContent = msg;
+      toast(res.ok ? "MCP self-test passed" : "MCP self-test failed");
+      render();
+    } catch (err) { toast(err.message); }
+    return true;
+  }
   const upgPrev = event.target.closest("[data-upgrade-preview]");
   const upgApply = event.target.closest("[data-upgrade-apply]");
   if (upgPrev || upgApply) {
@@ -604,6 +673,38 @@ async function handleUiClick(event) {
       if (out) out.textContent = msg;
       toast(msg);
       if (!dryRun) await load();
+    } catch (err) { toast(err.message); }
+    return true;
+  }
+  if (event.target.closest("[data-slop-load]")) {
+    try {
+      state.slopRules = await api("/api/slop/rules");
+      render();
+    } catch (err) { toast(err.message); }
+    return true;
+  }
+  const removeSlop = event.target.closest("[data-slop-remove]");
+  if (removeSlop) {
+    try {
+      const id = removeSlop.dataset.slopRemove;
+      await api("/api/slop/rules/remove", {method: "POST", body: JSON.stringify({id})});
+      state.slopRules = await api("/api/slop/rules").catch(() => null);
+      toast("Removed anti-slop rule " + id);
+      await load();
+    } catch (err) { toast(err.message); }
+    return true;
+  }
+  if (event.target.closest("[data-slop-check]")) {
+    const cEl = document.getElementById("slop-check-contribution");
+    const fEl = document.getElementById("slop-check-filename");
+    const tEl = document.getElementById("slop-check-text");
+    const contribution = (cEl && cEl.value) || "";
+    const relPath = (fEl && fEl.value) || "snippet.py";
+    const text = (tEl && tEl.value) || "";
+    try {
+      const body = contribution ? {contribution} : {text, rel_path: relPath};
+      state.slopCheckResult = await api("/api/slop/check", {method: "POST", body: JSON.stringify(body)});
+      render();
     } catch (err) { toast(err.message); }
     return true;
   }
@@ -724,6 +825,28 @@ async function handleUiClick(event) {
       })});
       toast("Request closed");
       await openWikiPage(state.wikiPath);
+    } catch (err) { toast(err.message); }
+    return true;
+  }
+  if (event.target.closest("[data-mounts-refresh]")) {
+    try {
+      const res = await api("/api/context/mounts");
+      state.mounts = res.mounts || [];
+      render();
+    } catch (err) { toast(err.message); }
+    return true;
+  }
+  const mountRemBtn = event.target.closest("[data-mount-remove]");
+  if (mountRemBtn) {
+    try {
+      const repoId = mountRemBtn.dataset.mountRemove;
+      await api("/api/context/unmount", {method: "POST", body: JSON.stringify({repo: repoId})});
+      toast(`Unmounted ${repoId}`);
+      try {
+        const res = await api("/api/context/mounts");
+        state.mounts = res.mounts || [];
+      } catch {}
+      await load();
     } catch (err) { toast(err.message); }
     return true;
   }

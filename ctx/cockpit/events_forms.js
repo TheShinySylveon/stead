@@ -4,6 +4,7 @@ async function fetchTimeline() {
   if (state.timelineKind) qs.set("kind", state.timelineKind);
   if (state.timelineRepo) qs.set("repo", state.timelineRepo);
   if (state.timelineSince) qs.set("since", state.timelineSince);
+  if (state.timelineGlobal) qs.set("global", "1");
   if (!qs.toString()) {
     state.timelineItems = null;
     render();
@@ -32,6 +33,15 @@ async function handleChange(event) {
     await fetchTimeline();
     return;
   }
+  if (event.target.id === "timeline-global") {
+    state.timelineGlobal = !!event.target.checked;
+    await fetchTimeline();
+    return;
+  }
+  if (event.target.id === "wiki-search-global") {
+    state.wikiSearchGlobal = !!event.target.checked;
+    return;
+  }
   const roleSel = event.target.closest("[data-account-role]");
   if (roleSel) {
     try {
@@ -39,6 +49,14 @@ async function handleChange(event) {
       toast(`Role for ${roleSel.dataset.accountRole} set to ${roleSel.value}`);
       await load();
     } catch (err) { toast(err.message); }
+    return;
+  }
+  if (event.target.closest && event.target.closest("#new-factory") && event.target.name === "template") {
+    const form = event.target.closest("#new-factory");
+    const inputSel = form && form.querySelector('select[name="input"]');
+    if (inputSel && event.target.value === "inbound-pr-triage") {
+      inputSel.value = "repo";
+    }
     return;
   }
   if (event.target.id === "task-project-filter") {
@@ -87,7 +105,11 @@ async function handleChange(event) {
     } else if (event.target.closest("[data-set-repo-text]")) {
       const repo = event.target.closest("[data-set-repo-text]");
       await api("/api/repo", {method: "POST", body: JSON.stringify({id: repo.dataset.id, [repo.dataset.field]: repo.value})});
-      const labels = {code_path: "Code path", default_branch: "Default branch", url: "Repo URL", notes: "Notes"};
+      const labels = {
+        code_path: "Code path", default_branch: "Default branch", url: "Repo URL",
+        notes: "Notes", worktree_setup: "Worktree setup", checks_cache_volumes: "Cache volumes",
+        max_diff_lines: "Max diff lines",
+      };
       toast((labels[repo.dataset.field] || "Repo") + " saved");
       await load();
     } else if (event.target.closest("[data-model-role]")) {
@@ -153,7 +175,7 @@ async function handleSubmit(event) {
     || form.id === "save-object" || form.id === "save-spec"
     || form.id === "add-spec" || form.id === "onboard" || form.id === "welcome"
     || form.id === "add-actor" || form.id === "use-actor" || form.id === "add-account" || form.id === "change-password" || form.id === "set-model" || form.id === "set-factory"
-    || form.id === "add-model"
+    || form.id === "add-model" || form.id === "add-slop-rule"
     || form.id === "new-factory" || form.id === "log-run" || form.id === "import-inbox" || form.dataset.promote
     || form.id === "wiki-request" || form.id === "wiki-search"
     || form.dataset.factory || form.dataset.triage;
@@ -220,6 +242,19 @@ async function handleSubmit(event) {
       if (pcEl) body.prompt_caching = Boolean(pcEl.checked);
       await api("/api/model/add", {method: "POST", body: JSON.stringify(body)});
       toast("Profile saved");
+    } else if (form.id === "add-slop-rule") {
+      const advEl = form.querySelector('[name="advisory"]');
+      const advisory = Boolean(advEl && advEl.checked);
+      await api("/api/slop/rules/add", {method: "POST", body: JSON.stringify({
+        id: data.id,
+        extensions: data.extensions || "*",
+        pattern: data.pattern,
+        message: data.message,
+        hard: !advisory,
+      })});
+      state.slopRules = await api("/api/slop/rules").catch(() => null);
+      toast("Custom anti-slop rule added");
+      form.reset();
     } else if (form.id === "use-actor") {
       await api("/api/actor/use", {method: "POST", body: JSON.stringify({id: data.id})});
       toast("Writing as " + data.id);
@@ -241,7 +276,13 @@ async function handleSubmit(event) {
       toast("Actor added");
       form.reset();
     } else if (form.id === "new-factory") {
-      const result = await api("/api/factory/new", {method: "POST", body: JSON.stringify({name: data.name, title: data.title})});
+      const payload = {
+        name: data.name || "",
+        title: data.title || "",
+        input: data.input || "project",
+        template: data.template || "",
+      };
+      const result = await api("/api/factory/new", {method: "POST", body: JSON.stringify(payload)});
       toast("Created " + result.name + ". Next: Check evals, then Assemble shadow.");
       form.reset();
       await load();
@@ -271,16 +312,32 @@ async function handleSubmit(event) {
       await load();
     } else if (form.id === "wiki-search") {
       const q = String(data.q || "").trim();
+      const globalEl = form.querySelector("#wiki-search-global");
+      const globalFlag = globalEl ? !!globalEl.checked : !!state.wikiSearchGlobal;
+      state.wikiSearchGlobal = globalFlag;
       state.wikiSearchQ = q;
       if (!q) {
         state.wikiSearchResults = null;
       } else {
         state.wikiSearchResults = await api(
-          "/api/search?q=" + encodeURIComponent(q) + "&repo=" + encodeURIComponent(state.wikiRepo || ""),
+          "/api/search?q=" + encodeURIComponent(q)
+            + "&repo=" + encodeURIComponent(state.wikiRepo || "")
+            + (globalFlag ? "&global=1" : ""),
         );
       }
       render();
       return;
+    } else if (form.id === "add-mount") {
+      const res = await api("/api/context/mount", {
+        method: "POST",
+        body: JSON.stringify({repo: String(data.repo || "").trim(), path: String(data.path || "").trim()}),
+      });
+      toast(`Mounted ${res.repo}`);
+      try {
+        const listed = await api("/api/context/mounts");
+        state.mounts = listed.mounts || [];
+      } catch {}
+      form.reset();
     } else if (form.id === "wiki-request") {
       const result = await api("/api/wiki/action", {method: "POST", body: JSON.stringify({
         action: "request", repo: form.dataset.repo, page: form.dataset.page,
@@ -364,6 +421,7 @@ async function handleSubmit(event) {
     } else {
       const payload = {factory: form.dataset.factory};
       if (form.dataset.needs === "project") payload.project = data.project;
+      if (form.dataset.needs === "repo") payload.repo = data.repo;
       if (form.dataset.needs === "contribution") {
         payload.contribution = data.contribution;
         if (data.reach) payload.reach = data.reach;

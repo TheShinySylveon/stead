@@ -13,9 +13,9 @@ from pathlib import Path
 from ctx import autonomy, db, factory, objects, task_query
 from ctx.commands import (
     CONTRIB_CI, CONTRIB_KINDS, CONTRIB_METHODS, CONTRIB_REVIEW, CONTRIB_ROLES,
-    CONTRIB_STATES, REPO_KINDS, REPO_STATUSES, TASK_STATUSES, _info, _maybe_draft,
-    _print_draft, cmd_digest, cmd_prompt_promote, cmd_sync_github, cmd_task_add,
-    cmd_task_set, log_run as _log_run,
+    CONTRIB_STATES, REPO_KINDS, REPO_STATUSES, SPEC_PROFILES, TASK_STATUSES,
+    _info, _maybe_draft, _print_draft, cmd_digest, cmd_prompt_promote,
+    cmd_sync_github, cmd_task_add, cmd_task_set, log_run as _log_run,
 )
 from ctx.commands import (  # noqa: F401
     cmd_contribution_add,
@@ -118,7 +118,10 @@ def cmd_repo_list(root: Path, kind: str | None = None, json: bool = False) -> in
 
 def cmd_contribution_list(root: Path, repo: str | None = None, kind: str | None = None,
                           role: str | None = None, state: str | None = None,
-                          json: bool = False, count: bool = False) -> int:
+                          json: bool = False, count: bool = False,
+                          ready: bool = False) -> int:
+    from ctx import plan_paths
+
     db.require_db(root)
     query = "SELECT id, repo, kind, number, role, state, ci, title FROM contributions"
     clauses, params = [], []
@@ -132,7 +135,7 @@ def cmd_contribution_list(root: Path, repo: str | None = None, kind: str | None 
             params.append(value)
     if clauses:
         query += " WHERE " + " AND ".join(clauses)
-    if count:
+    if count and not ready:
         count_query = "SELECT COUNT(*) AS n FROM contributions"
         if clauses:
             count_query += " WHERE " + " AND ".join(clauses)
@@ -153,6 +156,21 @@ def cmd_contribution_list(root: Path, repo: str | None = None, kind: str | None 
         rows = conn.execute(query, params).fetchall()
     finally:
         conn.close()
+    if ready:
+        filtered = []
+        for r in rows:
+            found_c = objects.find(root, "contribution", r["id"])
+            if found_c is None or plan_paths.is_ready_spec(root, found_c[1]):
+                filtered.append(r)
+        rows = filtered
+    if count:
+        n = len(rows)
+        if json:
+            import json as _json
+            print(_json.dumps(n))
+        else:
+            print(n)
+        return 0
     if not rows:
         if json:
             print("[]")
@@ -322,19 +340,27 @@ def cmd_feature_build(root: Path, contribution: str, live: bool = False,
 
 def cmd_factory_run(root: Path, factory_name: str, project: str | None,
                     live: bool = False, contribution: str | None = None,
-                    *, generate: bool = False, reach: str | None = None) -> int:
+                    *, generate: bool = False, reach: str | None = None,
+                    repo: str | None = None) -> int:
+    from ctx import scaffold
+
     mode = "live" if live else "shadow"
     if reach and factory_name != factory.FEATURE_BUILDER_FACTORY:
         raise SystemExit("--reach is only valid for --factory feature-builder")
     if contribution is not None and factory_name != factory.FEATURE_BUILDER_FACTORY:
         raise SystemExit("--contribution is only valid for --factory feature-builder")
+    fmeta = scaffold.factory_meta(root, factory_name)
+    declared_input = str(fmeta.get("input") or "").strip()
+    if repo is not None and declared_input != "repo":
+        raise SystemExit(f"--repo is only valid for repo-scoped factories (got input={declared_input or 'project'!r})")
     if factory_name == factory.MAINTENANCE_FACTORY:
         info = _maybe_draft(root, factory.assemble_maintenance(root, mode=mode), generate)
         print(f"run {info['run_id']} recorded [{mode}] — {info['factory']} "
               f"prompt {info['prompt_version']}")
         c = info["counts"]
         print(f"bundle: {c['inbox']} inbox, {c['broken']} broken relations, "
-              f"{c['stale']} stale, {c['duplicates']} duplicate titles")
+              f"{c['stale']} stale, {c['duplicates']} duplicate titles, "
+              f"{len(info.get('drift') or [])} drift")
         print(f"run dir: {info['run_dir']}/ (bundle.md, prompt.md, run.json)")
         print("no files were edited. Nothing was posted, pushed, or merged.")
         _print_draft(info, generate)
@@ -345,10 +371,38 @@ def cmd_factory_run(root: Path, factory_name: str, project: str | None,
                              "(a spec contribution: kind issue, role author, "
                              "with a ## Acceptance criteria checklist)")
         return cmd_feature_build(root, contribution, live=live, generate=generate, reach=reach)
-    if factory_name == factory.DIGEST_FACTORY or project is None:
-        if factory_name != factory.DIGEST_FACTORY and project is None:
-            raise SystemExit(f"--project is required for factory {factory_name!r}")
+    if factory_name == factory.DIGEST_FACTORY:
         return cmd_digest(root, live=live, generate=generate)
+    if declared_input == "repo":
+        if not repo:
+            raise SystemExit(f"--repo is required for factory {factory_name!r}")
+        info = _maybe_draft(root, factory.assemble_repo(root, factory_name, repo, mode=mode), generate)
+        print(f"run {info['run_id']} recorded [{mode}] — {info['factory']} "
+              f"prompt {info['prompt_version']} for {info['repo']}")
+        c = info["counts"]
+        if "quick_win" in c:
+            print(
+                f"bundle: {c.get('open_prs', 0)} open PR(s) "
+                f"(quick_win={c['quick_win']}, contested={c['contested']}, "
+                f"slop_or_gate_risk={c['slop_or_gate_risk']}, "
+                f"needs_arch_review={c['needs_arch_review']})"
+            )
+        else:
+            print(f"bundle: {c.get('contributions', 0)} contributions")
+        print(f"run dir: {info['run_dir']}/ (bundle.md, prompt.md, run.json)")
+        _print_draft(info, generate)
+        return 0
+    if declared_input == "none":
+        info = _maybe_draft(root, factory.assemble_digest(root, factory=factory_name, mode=mode), generate)
+        print(f"run {info['run_id']} recorded [{mode}] — {info['factory']} "
+              f"prompt {info['prompt_version']}")
+        print(f"run dir: {info['run_dir']}/ (bundle.md, prompt.md, run.json)")
+        _print_draft(info, generate)
+        return 0
+    if project is None:
+        if factory_name != "weekly-project-status" and not fmeta:
+            return cmd_digest(root, live=live, generate=generate)
+        raise SystemExit(f"--project is required for factory {factory_name!r}")
     info = _maybe_draft(root, factory.assemble(root, factory_name, project, mode=mode), generate)
     print(f"run {info['run_id']} recorded [{mode}] — {info['factory']} "
           f"prompt {info['prompt_version']} for {info['project']}")
@@ -382,6 +436,10 @@ def build_parser() -> argparse.ArgumentParser:
                      help="safely repair mechanical frontmatter/index drift")
     doc.add_argument("--dry-run", action="store_true",
                      help="preview --fix repairs without writing to disk")
+    doc.add_argument("--drift", action="store_true",
+                     help="check for context drift (dead paths/symbols, broken supersession chains)")
+    doc.add_argument("--repo", default="",
+                     help="with --drift, limit drift checks to one repo id")
     doc.add_argument("--json", action="store_true", help="machine-readable report")
     met = sub.add_parser("metrics", help="dogfood numbers from the build records")
     met.add_argument("--repo", help="only this repo id")
@@ -495,7 +553,9 @@ def build_parser() -> argparse.ArgumentParser:
     rs.add_argument("--detect-checks", action="store_true",
                     help="auto-detect a test command from the repo's local checkout and save it to checks:")
     rs.add_argument("--set", action="append", default=[], metavar="KEY=VALUE",
-                    help="set any repo field, e.g. checks_isolation=docker. "
+                    help="set any repo field, e.g. checks_isolation=docker, "
+                         "worktree_setup='uv sync --frozen', or "
+                         "checks_cache_volumes=stead-uv:/root/.cache/uv. "
                          "true/false become booleans; commas become lists")
 
     contrib = sub.add_parser("contribution", help="manage issues/PRs you're involved with").add_subparsers(dest="sub", required=True)
@@ -512,6 +572,8 @@ def build_parser() -> argparse.ArgumentParser:
     ca.add_argument("--method", default="spec-kit", choices=CONTRIB_METHODS,
                     help="feature-builder tooling (default: spec-kit; planning "
                          "before code is unconditional in both)")
+    ca.add_argument("--profile", default="standard", choices=SPEC_PROFILES,
+                    help="spec profile: standard (default) or micro (<=3 files / <=80 diff lines)")
     cl = contrib.add_parser("list", help="list contributions")
     cl.add_argument("--repo")
     cl.add_argument("--kind", choices=CONTRIB_KINDS)
@@ -520,6 +582,8 @@ def build_parser() -> argparse.ArgumentParser:
     cl.add_argument("--json", action="store_true", help="machine-readable list")
     cl.add_argument("--count", action="store_true",
                     help="print only the number of matching contributions")
+    cl.add_argument("--ready", action="store_true",
+                    help="only show contributions whose depends_on dependencies are all merged")
     cs = contrib.add_parser("set", help="update contribution fields (file + index)")
     cs.add_argument("id")
     cs.add_argument("--state", choices=CONTRIB_STATES)
@@ -527,7 +591,10 @@ def build_parser() -> argparse.ArgumentParser:
     cs.add_argument("--review", choices=CONTRIB_REVIEW)
     cs.add_argument("--role", choices=CONTRIB_ROLES)
     cs.add_argument("--method", choices=CONTRIB_METHODS)
+    cs.add_argument("--profile", choices=SPEC_PROFILES)
     cs.add_argument("--acceptance", help="per-spec acceptance check command (blank clears)")
+    cs.add_argument("--depends-on", dest="depends_on", default=None,
+                    help="comma-separated dependency contribution IDs (empty or 'none' clears)")
     cf = contrib.add_parser("file", help="file a local-only issue upstream on GitHub (opt-in per repo)")
     cf.add_argument("--contribution", required=True)
     cf.add_argument("--label", action="append", default=[], help="optional GitHub label(s)")
@@ -545,6 +612,8 @@ def build_parser() -> argparse.ArgumentParser:
     cs.add_argument("query", help="text to find in titles or bodies")
     cs.add_argument("--repo", help="only this repo id and objects that reference it")
     cs.add_argument("--repos", default="", help="comma-separated repo ids/slugs for federated multi-repo search")
+    cs.add_argument("--global", dest="global_mounts", action="store_true",
+                    help="include mounted external .stead/ directories in search")
     cs.add_argument("--json", action="store_true", help="machine-readable list")
     cpub = ctx.add_parser("publish", help="export a repo's opted-in public context to .stead/")
     cpub.add_argument("--repo", required=True, help="repo id or slug")
@@ -558,6 +627,8 @@ def build_parser() -> argparse.ArgumentParser:
     ctim.add_argument("--repos", default="", help="comma-separated repo ids/slugs for federated multi-repo timeline")
     ctim.add_argument("--kind", default="", help="filter by type (project, task, document, meeting, repo, contribution, run, event)")
     ctim.add_argument("--limit", type=int, default=50, help="max entries (default 50)")
+    ctim.add_argument("--global", dest="global_mounts", action="store_true",
+                      help="include mounted external .stead/ directories in timeline")
     ctim.add_argument("--json", action="store_true", help="machine-readable list")
     cgr = ctx.add_parser("graph", help="traverse incoming and outgoing cross-repo relations from one object")
     cgr.add_argument("id", help="starting object id or slug")
@@ -577,6 +648,15 @@ def build_parser() -> argparse.ArgumentParser:
     chyd = ctx.add_parser("hydrate", help="offline import of .stead/ specs, docs, and decisions into context/")
     chyd.add_argument("--repo", default="", help="optional repo id or slug (defaults to all repos)")
     chyd.add_argument("--json", action="store_true", help="emit JSON")
+    cmnt = ctx.add_parser("mount", help="mount an external peer .stead/ directory in context/mounts.json")
+    cmnt.add_argument("--repo", required=True, help="peer repo id (e.g. repo-peer-app)")
+    cmnt.add_argument("--path", required=True, help="checkout root or .stead/ directory path")
+    cmnt.add_argument("--json", action="store_true", help="emit JSON")
+    cumnt = ctx.add_parser("unmount", help="remove an external peer .stead/ mount from context/mounts.json")
+    cumnt.add_argument("--repo", required=True, help="peer repo id")
+    cumnt.add_argument("--json", action="store_true", help="emit JSON")
+    cmnts = ctx.add_parser("mounts", help="list mounted and auto-discovered .stead/ directories")
+    cmnts.add_argument("--json", action="store_true", help="emit JSON")
 
     account = sub.add_parser("account", help="shared-server sign-in. Not a login on this computer.").add_subparsers(dest="sub", required=True)
     ac = account.add_parser("add", help="add a person. Prints a password once.")
@@ -644,6 +724,26 @@ def build_parser() -> argparse.ArgumentParser:
     imp_edit = improve.add_parser("edit", help="replace the ## Change section of a proposed improvement")
     imp_edit.add_argument("name")
     imp_edit.add_argument("--change", required=True, help="replacement text for ## Change")
+
+    slop_p = sub.add_parser("slop", help="inspect and manage deterministic anti-slop rules").add_subparsers(dest="sub", required=True)
+    slop_chk = slop_p.add_parser("check", help="check a contribution diff or file against built-in + custom rules")
+    slop_chk_tgt = slop_chk.add_mutually_exclusive_group(required=True)
+    slop_chk_tgt.add_argument("--contribution", help="contribution id whose branch diff hunks to check")
+    slop_chk_tgt.add_argument("--path", help="local file path to check")
+    slop_chk.add_argument("--json", action="store_true", help="emit JSON")
+    slop_rules = slop_p.add_parser("rules", help="list built-in and custom anti-slop rules")
+    slop_rules.add_argument("--repo", default="", help="optional repo id to include .stead/slop-rules.json")
+    slop_rules.add_argument("--json", action="store_true", help="emit JSON")
+    slop_add = slop_p.add_parser("add", help="add or update a custom rule in context/slop-rules.json")
+    slop_add.add_argument("--id", required=True, help="rule id (lowercase slug)")
+    slop_add.add_argument("--pattern", required=True, help="regex pattern (<= 240 chars, ReDoS-checked)")
+    slop_add.add_argument("--message", required=True, help="diagnostic message (<= 300 chars)")
+    slop_add.add_argument("--ext", default="*", help="comma-separated extensions e.g. .py,.js (default *)")
+    slop_add.add_argument("--advisory", action="store_true", help="mark rule advisory instead of hard-blocking")
+    slop_add.add_argument("--json", action="store_true", help="emit JSON")
+    slop_rem = slop_p.add_parser("remove", help="remove a custom rule from context/slop-rules.json")
+    slop_rem.add_argument("--id", required=True, help="custom rule id to remove")
+    slop_rem.add_argument("--json", action="store_true", help="emit JSON")
     lk = sub.add_parser("lock", help="inspect or clear the build lock for a contribution's checkout")
     lk.add_argument("--contribution", required=True)
     lk.add_argument("--clear", action="store_true", help="remove a stale lock (or any lock with --force)")
@@ -737,18 +837,57 @@ def build_parser() -> argparse.ArgumentParser:
     bld.add_argument("--max-cost", type=float,
                      help="USD budget for this build (needs model prices). "
                           "Defaults to the install default.")
+    bld.add_argument("--include-proof", action="store_true",
+                     help="with --publish on kind: own repos, include verified acceptance proof & walkthrough in PR body")
+    bld.add_argument("--steer", default="",
+                     help="queue a trusted operator steering note before the build starts")
+    st_p = sub.add_parser("steer", help="queue a trusted operator steering note for a running or paused build")
+    st_p.add_argument("--contribution", required=True)
+    st_p.add_argument("--note", required=True, help="trusted operator amendment (<= 2000 chars)")
+    st_p.add_argument("--resume", action="store_true",
+                      help="also resume the build branch after queueing the steer note")
+    st_p.add_argument("--json", action="store_true", help="emit machine-readable JSON")
     df = sub.add_parser("diff", help="inspect the committed local git diff on a contribution's build branch")
     df.add_argument("--contribution", required=True)
     df.add_argument("--stat", action="store_true",
                     help="show only the diffstat summary")
+    df.add_argument("--file", default="", dest="file_path",
+                    help="filter diff and local notes to a single repository-relative path")
+    df.add_argument("--notes", action="store_true",
+                    help="also display local pre-PR review notes")
     df.add_argument("--json", action="store_true",
                     help="emit machine-readable JSON")
     rev = sub.add_parser("review", help="independent reviewer pass on a build branch. Approve or reject.")
     rev.add_argument("--contribution", required=True)
     rev.add_argument("--require-independent", action="store_true",
                      help="refuse to run unless the reviewer model is distinct from the builder model")
-    adr = sub.add_parser("address", help="address the review comments on a published PR: fix, commit, push")
+    rev.add_argument("--walkthrough", action=argparse.BooleanOptionalAction, default=True,
+                     help="include intent-grouped diff walkthrough (default: on)")
+    rev.add_argument("--json", action="store_true",
+                     help="emit machine-readable JSON")
+    tq = sub.add_parser("test-quality", help="check a test file or build branch diff for hollow or tautological assertions")
+    tq.add_argument("--path", default="", help="repository-relative or local test file path")
+    tq.add_argument("--contribution", default="", help="contribution id whose build branch diff tests to inspect")
+    tq.add_argument("--json", action="store_true", help="emit machine-readable JSON")
+    rn_note = sub.add_parser("review-note", help="manage local pre-PR inline review notes").add_subparsers(dest="sub", required=True)
+    rna = rn_note.add_parser("add", help="attach a local review note to a file and line")
+    rna.add_argument("--contribution", required=True)
+    rna.add_argument("--path", required=True, help="repository-relative file path")
+    rna.add_argument("--line", required=True, type=int, help="1-based target line number")
+    rna.add_argument("--body", required=True, help="review note text")
+    rna.add_argument("--json", action="store_true", help="emit machine-readable JSON")
+    rnl = rn_note.add_parser("list", help="list local review notes for a contribution")
+    rnl.add_argument("--contribution", required=True)
+    rnl.add_argument("--unresolved", action="store_true", help="only show unresolved notes")
+    rnl.add_argument("--json", action="store_true", help="emit machine-readable JSON")
+    rnc = rn_note.add_parser("clear", help="remove one or all local review notes")
+    rnc.add_argument("--contribution", required=True)
+    rnc.add_argument("--id", dest="note_id", default=None, help="optional note id to remove")
+    rnc.add_argument("--json", action="store_true", help="emit machine-readable JSON")
+    adr = sub.add_parser("address", help="address review comments on a published PR or local review notes")
     adr.add_argument("--contribution", required=True)
+    adr.add_argument("--local", action="store_true",
+                     help="address local pre-PR review notes on the build branch without pushing")
     adr.add_argument("--no-push", action="store_true",
                      help="commit the fix locally; do not push to the PR")
     adr.add_argument("--json", action="store_true",
@@ -775,6 +914,8 @@ def build_parser() -> argparse.ArgumentParser:
     spa.add_argument("--max-minutes", type=int, default=240)
     spa.add_argument("--max-tokens", type=int, default=None)
     spa.add_argument("--max-cost", type=float, default=None)
+    spa.add_argument("--include-proof", action="store_true",
+                     help="with --build --publish on kind: own repos, include acceptance proof & walkthrough in PR body")
     spd = sp.add_parser("draft", help="draft a feature spec from a raw issue in one model call")
     spd.add_argument("--contribution",
                      help="the source issue id (mutually exclusive with --all)")
@@ -782,9 +923,23 @@ def build_parser() -> argparse.ArgumentParser:
                      help="draft every open stead-build issue with no draft yet. Never approves.")
     spd.add_argument("--redraft", action="store_true",
                      help="replace the body of the existing draft and clear its approval")
+    spd.add_argument("--profile", choices=SPEC_PROFILES, default=None,
+                     help="draft for standard (default) or micro spec profile")
     spx = sp.add_parser("acceptance", help="run a contribution's approved acceptance: check command")
     spx.add_argument("--contribution", required=True)
     spx.add_argument("--path", help="override repo checkout path (useful in CI)")
+    spx.add_argument("--json", action="store_true", help="emit machine-readable JSON")
+    spr = sp.add_parser("reject", help="reject a spec and record its approach as a private dead-end memory")
+    spr.add_argument("--contribution", required=True)
+    spr.add_argument("--reason", required=True, help="why this spec/approach was rejected")
+    spr.add_argument("--json", action="store_true", help="emit machine-readable JSON")
+    sps = sp.add_parser("split", help="split a large feature spec into dependency-linked slice specs")
+    sps.add_argument("--contribution", required=True)
+    sps.add_argument("--max-slices", type=int, default=4,
+                     help="maximum number of child slices to create (2..6, default 4)")
+    sps.add_argument("--deterministic", action="store_true",
+                     help="use deterministic vertical slicer without calling a model")
+    sps.add_argument("--json", action="store_true", help="emit machine-readable JSON")
 
     sy = sub.add_parser("sync", help="sync external context or git-sync local context").add_subparsers(dest="sub", required=True)
     sg = sy.add_parser("github", help="cache your GitHub PRs/reviews/issues via gh (READ-ONLY)")
@@ -800,6 +955,11 @@ def build_parser() -> argparse.ArgumentParser:
                     help="ignore the saved scope for this run")
     sg.add_argument("--remember", action="store_true",
                     help="save --repo as this store's default scope (or clear it with --all-repos)")
+    sg.add_argument("--inbound-prs", action="store_true", dest="inbound_prs",
+                    help="also fetch open inbound PRs for scoped or tracked GitHub repos (READ-ONLY)")
+    pt = sub.add_parser("pr-triage", help="deterministically triage cached open inbound PRs for a repo")
+    pt.add_argument("--repo", required=True, help="repo id, slug, or owner/name")
+    pt.add_argument("--json", action="store_true", help="emit JSON")
     sgl = sy.add_parser("gitlab", help="cache your GitLab MRs and issues via glab (READ-ONLY)")
     sgl.add_argument("--offline", action="store_true",
                      help="skip network; re-index existing contribution files")
@@ -813,6 +973,10 @@ def build_parser() -> argparse.ArgumentParser:
                     help="custom commit message (default: stead: sync context (YYYY-MM-DD))")
     sc.add_argument("--json", action="store_true",
                     help="emit machine-readable JSON")
+    st = sy.add_parser("tracker", help="cache open issues from configured Linear/Jira trackers (READ-ONLY)")
+    st.add_argument("--repo", default="", help="only this repo id or slug")
+    st.add_argument("--limit", type=int, default=50, help="max open issues per repo (default 50)")
+    st.add_argument("--json", action="store_true", help="emit machine-readable JSON")
 
     model = sub.add_parser("model", help="the rented model factories may draft with").add_subparsers(dest="sub", required=True)
     model.add_parser("show", help="show the configured model. Never prints the key.")
@@ -933,6 +1097,8 @@ def build_parser() -> argparse.ArgumentParser:
     rv.add_argument("--run", required=True)
     rv.add_argument("--verdict", required=True, choices=("approved", "rejected"))
     rv.add_argument("--note", default="", help="optional review note")
+    rv.add_argument("--remember", action="store_true",
+                    help="when rejecting with --note, also save a private rejection-memory document")
     rt = run.add_parser("tasks", help="list recent persisted background tasks and metrics")
     rt.add_argument("--limit", type=int, default=20, help="max tasks to display (default 20)")
     rt.add_argument("--json", action="store_true", help="emit JSON")
@@ -948,11 +1114,13 @@ def build_parser() -> argparse.ArgumentParser:
     pp.add_argument("--factory", required=True)
     pp.add_argument("--version", required=True)
 
+    from ctx.scaffold import INPUTS as SCAFFOLD_INPUTS, TEMPLATES as SCAFFOLD_TEMPLATES
     fr = sub.add_parser("factory", help="factory runner").add_subparsers(dest="sub", required=True)
     frun = fr.add_parser("run", help="assemble a bundle. --generate drafts with the configured model.")
     frun.add_argument("--factory", required=True)
     frun.add_argument("--project", help="project id. Not needed for weekly-contribution-digest or context-maintenance")
     frun.add_argument("--contribution", help="spec contribution id (required for feature-builder)")
+    frun.add_argument("--repo", help="repo id (required for repo-scoped factories)")
     frun.add_argument("--shadow", action="store_true", help="shadow mode (default)")
     frun.add_argument("--live", action="store_true", help="record as live. Still does not push or open a PR.")
     frun.add_argument("--generate", action="store_true",
@@ -970,14 +1138,18 @@ def build_parser() -> argparse.ArgumentParser:
     fwatch.add_argument("--workers", type=int, default=1,
                         help="max concurrent cross-repo builds when --build is set (1-8, default 1)")
     fnew = fr.add_parser("new", help="scaffold a factory folder. Does not call a model.")
-    fnew.add_argument("--name", required=True)
-    fnew.add_argument("--title", required=True)
+    fnew.add_argument("--name", default="")
+    fnew.add_argument("--title", default="")
+    fnew.add_argument("--input", default="project", choices=SCAFFOLD_INPUTS)
+    fnew.add_argument("--template", default="", choices=SCAFFOLD_TEMPLATES)
     fdel = fr.add_parser("delete", help="remove a factory folder. Refuses shipped factories and run logs without --force.")
     fdel.add_argument("--name", required=True)
     fdel.add_argument("--force", action="store_true",
                       help="also delete a shipped factory or its run logs (audit trail)")
     fpub = fr.add_parser("publish", help="push an isolated branch and open a pull request. Never merges.")
     fpub.add_argument("--contribution", required=True)
+    fpub.add_argument("--include-proof", action="store_true",
+                      help="for kind: own repos, include verified acceptance proof & walkthrough in PR body")
     fmerge = fr.add_parser("merge", help="merge a green pull request. Repo must say reach: merge. Never bypasses protection.")
     fmerge.add_argument("--contribution", required=True)
     fmerge.add_argument("--cleanup", action="store_true",
@@ -985,6 +1157,8 @@ def build_parser() -> argparse.ArgumentParser:
     rep = sub.add_parser("repair", help="fetch failing CI logs for a PR and run a resumable repair build")
     rep.add_argument("--contribution", required=True)
     rep.add_argument("--no-push", action="store_true", help="commit locally without pushing")
+    rep.add_argument("--flaky-retries", type=int, default=1,
+                     help="local check retries on branch before spending repair tokens (0 disables, default 1)")
     rep.add_argument("--json", action="store_true", help="emit JSON")
     fcomment = fr.add_parser("comment", help="comment on the issue linking the PR. Gated: allow_comment + kind own.")
     fcomment.add_argument("--contribution", required=True)
@@ -1039,9 +1213,32 @@ def build_parser() -> argparse.ArgumentParser:
     cockpit.add_argument("--tls-key", default=None,
                          help="optional PEM private key file for native HTTPS (pair with --tls-cert)")
 
-    mcp_p = sub.add_parser("mcp", help="run the built-in read-only MCP stdio JSON-RPC server")
+    from ctx.mcp_server import SUPPORTED_CLIENTS
+    mcp_p = sub.add_parser("mcp", help="run the built-in MCP stdio server, config generator, or self-test")
     mcp_p.add_argument("--public-only", action="store_true", dest="public_only",
                        help="expose only public repos/contributions (hide private notes/meetings)")
+    mcp_p.add_argument("--allow-writes", action="store_true", dest="allow_writes",
+                       help="opt in to safe inbox capture, decision proposal, and task status write tools")
+    mcp_sub = mcp_p.add_subparsers(dest="mcp_sub")
+    mcp_serve = mcp_sub.add_parser("serve", help="run the MCP stdio JSON-RPC server (default)")
+    mcp_serve.add_argument("--public-only", action="store_true", dest="public_only", default=argparse.SUPPRESS,
+                           help="expose only public repos/contributions (hide private notes/meetings)")
+    mcp_serve.add_argument("--allow-writes", action="store_true", dest="allow_writes", default=argparse.SUPPRESS,
+                           help="opt in to safe inbox capture, decision proposal, and task status write tools")
+    mcp_cfg = mcp_sub.add_parser("config", help="generate IDE/client MCP configuration snippet")
+    mcp_cfg.add_argument("--client", default="claude-code", choices=SUPPORTED_CLIENTS,
+                         help="target client (claude-code, cursor, codex, windsurf, antigravity)")
+    mcp_cfg.add_argument("--public-only", action="store_true", dest="public_only", default=argparse.SUPPRESS,
+                         help="include --public-only in generated args")
+    mcp_cfg.add_argument("--allow-writes", action="store_true", dest="allow_writes", default=argparse.SUPPRESS,
+                         help="include --allow-writes in generated args")
+    mcp_cfg.add_argument("--json", action="store_true", help="emit JSON metadata + snippet")
+    mcp_chk = mcp_sub.add_parser("check", help="run an in-memory MCP stdio round-trip self-test")
+    mcp_chk.add_argument("--public-only", action="store_true", dest="public_only", default=argparse.SUPPRESS,
+                         help="test with --public-only enabled")
+    mcp_chk.add_argument("--allow-writes", action="store_true", dest="allow_writes", default=argparse.SUPPRESS,
+                         help="test with --allow-writes enabled")
+    mcp_chk.add_argument("--json", action="store_true", help="emit JSON self-test report")
 
     return p
 
@@ -1083,16 +1280,24 @@ def main(argv: list[str] | None = None) -> int:
             print(f"  ~ {path}")
         return 0
     if args.command == "mcp":
-        from ctx.mcp_server import serve_stdio
-        return serve_stdio(root, public_only=bool(args.public_only))
+        from ctx import cli_handlers as handlers
+        return handlers._handle_mcp(args, root)
     if args.command == "doctor":
         import json as _json
         from ctx import doctor
         if args.fix:
-            result = doctor.fix(root, dry_run=args.dry_run)
+            result = doctor.fix(
+                root, dry_run=args.dry_run,
+                drift=bool(getattr(args, "drift", False)),
+                repo=(getattr(args, "repo", "") or None),
+            )
             print(_json.dumps(result, indent=2) if args.json else doctor.render_fix(result))
             return 1 if result["report"]["errors"] else 0
-        report = doctor.run(root)
+        report = doctor.run(
+            root,
+            drift=bool(getattr(args, "drift", False)),
+            repo=(getattr(args, "repo", "") or None),
+        )
         print(_json.dumps(report, indent=2) if args.json else doctor.render(report))
         return 1 if report["errors"] else 0
     if args.command == "metrics":
@@ -1116,9 +1321,10 @@ def main(argv: list[str] | None = None) -> int:
         if args.sub == "set":
             return cmd_task_set(root, args.id, args.status)
     if args.command == "sync" and args.sub == "github":
+        sync_cmd_kw = {"inbound_prs": True} if getattr(args, "inbound_prs", False) else {}
         return cmd_sync_github(root, args.author, args.limit, args.offline, digest=args.digest,
                                repos=args.repo, all_repos=args.all_repos,
-                               remember=args.remember)
+                               remember=args.remember, **sync_cmd_kw)
     if args.command == "sync" and args.sub == "gitlab":
         import json as _json
         from ctx import sync as sync_mod
@@ -1131,6 +1337,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "sync" and args.sub == "context":
         from ctx import cli_handlers as handlers
         return handlers._handle_sync_context(args, root)
+    if args.command == "sync" and args.sub == "tracker":
+        from ctx import cli_handlers as handlers
+        return handlers._handle_sync_tracker(args, root)
     if args.command == "digest":
         return cmd_digest(root, live=args.live, generate=args.generate)
     if args.command == "status":
@@ -1286,11 +1495,15 @@ def main(argv: list[str] | None = None) -> int:
         "run": handlers._handle_run,
         "inbox": handlers._handle_inbox,
         "improve": handlers._handle_improve,
+        "slop": handlers._handle_slop,
         "spec": handlers._handle_spec,
         "review": handlers._handle_review,
+        "test-quality": handlers._handle_test_quality,
+        "review-note": handlers._handle_review_note,
         "address": handlers._handle_address,
         "repair": handlers._handle_repair,
         "build": handlers._handle_build,
+        "steer": handlers._handle_steer,
         "diff": handlers._handle_diff,
         "schedule": handlers._handle_schedule,
         "gc": handlers._handle_gc,
@@ -1311,6 +1524,7 @@ def main(argv: list[str] | None = None) -> int:
         "show": handlers._handle_show,
         "rename": handlers._handle_rename,
         "wiki": handlers._handle_wiki,
+        "pr-triage": handlers._handle_pr_triage,
     }
     handler = dispatch_table.get(args.command)
     if handler is not None:

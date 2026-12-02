@@ -68,8 +68,9 @@ def _summary(root: Path, otype: str, path: Path, meta: dict) -> dict:
         "path": ui._rel(root, path),
     }
     for key in ("status", "project", "repo", "kind", "url", "role", "state",
-                "ci", "review", "method", "number", "trigger", "reach",
-                "code_path", "default_branch", "drafted_from", "spec_sha", "checks_runtime", "forge",
+                "ci", "review", "method", "profile", "number", "trigger", "reach",
+                "code_path", "default_branch", "drafted_from", "parent_spec",
+                "spec_sha", "checks_runtime", "forge",
                 "auto_publish", "require_tests", "slop_gate"):
         if meta.get(key) not in (None, ""):
             item[key] = meta[key]
@@ -260,9 +261,12 @@ def _spec_summary(root: Path, meta: dict, body: str) -> dict | None:
     if not (meta.get("drafted_from") or _is_authored_spec(meta) or meta.get("spec_sha")):
         return None
     from ctx import factory, spec as specmod
+    profile = str(meta.get("profile") or factory.DEFAULT_SPEC_PROFILE).strip().lower()
+    if profile not in factory.SPEC_PROFILES:
+        profile = factory.DEFAULT_SPEC_PROFILE
     description, criteria = factory.split_spec(body)
     plan = factory.spec_plan(body)
-    warnings = list(factory.spec_flags(description, criteria, plan=plan))
+    warnings = list(factory.spec_flags(description, criteria, plan=plan, profile=profile))
     if plan and specmod._PLAN_FLAG.search(plan):
         repo_meta = _repo_for(root, meta)
         raw_code = str((repo_meta or {}).get("code_path") or "").strip()
@@ -273,6 +277,7 @@ def _spec_summary(root: Path, meta: dict, body: str) -> dict | None:
     approved = specmod.is_approved(meta, body)
     stale = bool(meta.get("spec_sha")) and not approved
     return {
+        "profile": profile,
         "criteria_count": len(criteria),
         "gate_warnings": warnings,
         "approved": approved,
@@ -330,10 +335,16 @@ def _flow_for(root: Path, meta: dict, body: str, drafts: dict,
     cid = str(meta.get("id") or "")
 
     def _with_readiness(flow: dict, target_meta: dict, target_body: str) -> dict:
+        from ctx import plan_paths
         flow["readiness"] = _readiness(
             root, flow["stage"], target_meta, target_body,
             shared=shared, model_cache=model_cache,
         )
+        deps = plan_paths.normalize_depends_on(target_meta.get("depends_on") or meta.get("depends_on"))
+        unmet = plan_paths.unmet_dependencies(root, {"depends_on": deps})
+        flow["depends_on"] = deps
+        flow["unmet_dependencies"] = unmet
+        flow["ready"] = not unmet
         return flow
 
     if meta.get("drafted_from"):
@@ -581,6 +592,7 @@ def _factories(root: Path, runs: list[dict]) -> list[dict]:
             "name": fdir.name,
             "needs": declared if declared in INPUTS else ui.FACTORY_NEEDS.get(fdir.name, "project"),
             "blurb": str(meta.get("title") or ""),
+            "template": str(meta.get("template") or ""),
             "shipped": fdir.name in shipped,
             "prompts": prompts,
             "evals": evals,
@@ -829,8 +841,9 @@ def snapshot(root: Path, port: int | None = None, session_actor: str = "", *,
     meetings = _keep("meeting", _list(root, "meeting"))
     repos = _keep("repo", _list(root, "repo"))
     inbox = [] if allowed_repos is not None else list_inbox(root)
-    from ctx import safety, writeback
+    from ctx import safety, slop, writeback
     improvements = [] if allowed_repos is not None else writeback.list_improvements(root)
+    slop_rules = [] if allowed_repos is not None else slop.load_custom_rules(root)
     runs = _runs(root)
     projects = _keep("project", _list(root, "project"))
     by_project: dict[str, dict[str, int]] = {}
@@ -854,6 +867,8 @@ def snapshot(root: Path, port: int | None = None, session_actor: str = "", *,
             if str(e.get("repo") or "") in allowed_repos
         ]
 
+    from ctx import federation
+    mounts = [] if shared else federation.list_mounts(root)
     attention = _attention(tasks, contribs, inbox)
     open_tasks = sum(1 for t in tasks if t.get("status") != "done")
     pending = sum(1 for r in runs if r["verdict"] == "pending")
@@ -901,6 +916,8 @@ def snapshot(root: Path, port: int | None = None, session_actor: str = "", *,
         "pipeline": pipeline,
         "inbox": inbox,
         "improvements": improvements,
+        "slop_rules": slop_rules,
+        "mounts": mounts,
         "factories": factories,
         "runs": runs,
         "schedule_health": _schedule_health(root),
@@ -913,6 +930,7 @@ def snapshot(root: Path, port: int | None = None, session_actor: str = "", *,
             "contrib_review": list(commands.CONTRIB_REVIEW),
             "contrib_role": list(commands.CONTRIB_ROLES),
             "method": list(commands.CONTRIB_METHODS),
+            "spec_profile": list(commands.SPEC_PROFILES),
             "contrib_kind": list(commands.CONTRIB_KINDS),
             "project_status": list(ui.PROJECT_STATUSES),
             "repo_kind": list(commands.REPO_KINDS),
@@ -920,6 +938,8 @@ def snapshot(root: Path, port: int | None = None, session_actor: str = "", *,
             "factory_trigger": ["on-demand", "watch"],
             "factory_reach": list(autonomy.REACHES),
             "factory_reach_install": list(autonomy.INSTALL_REACHES),
+            "factory_input": list(__import__("ctx.scaffold", fromlist=["INPUTS"]).INPUTS),
+            "factory_template": list(__import__("ctx.scaffold", fromlist=["TEMPLATES"]).TEMPLATES),
             "model_provider": _model_providers(),
         },
     }
@@ -973,6 +993,8 @@ def object_detail(root: Path, otype: str, ref: str, *,
         spec_summary = _spec_summary(root, meta, body)
         if spec_summary is not None:
             detail["spec_summary"] = spec_summary
+        from ctx import proof as proof_mod
+        detail["proof"] = proof_mod.load_proof(root, detail["id"])
     return detail
 
 
@@ -1022,9 +1044,9 @@ def metrics_report(root: Path, repo: str = "", since: str = "") -> dict:
         raise ui.UiError(str(exc)) from exc
 
 
-def doctor_report(root: Path) -> dict:
+def doctor_report(root: Path, *, drift: bool = False, repo: str = "") -> dict:
     from ctx import doctor
-    return doctor.run(root)
+    return doctor.run(root, drift=drift, repo=repo or None)
 
 
 def search_objects(root: Path, query: str, repo: str = "", *,

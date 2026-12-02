@@ -75,7 +75,7 @@ def _load_markdown_graph(root: Path) -> tuple[dict[str, dict], list[tuple[str, s
                 "visibility": str(meta.get("visibility") or ("public" if otype in ("repo", "contribution") else "private")),
                 "path": rel,
             }
-            for rel_type in ("project", "repo", "contribution", "related", "drafted_from"):
+            for rel_type in ("project", "repo", "contribution", "related", "drafted_from", "superseded_by", "depends_on", "parent_spec"):
                 val = meta.get(rel_type)
                 targets = val if isinstance(val, list) else ([val] if val else [])
                 for dst in targets:
@@ -255,9 +255,11 @@ def federated_search(
     *,
     limit: int = 50,
     public_only: bool = False,
+    include_mounts: bool = False,
 ) -> list[dict]:
     """Search across one or multiple repositories, deduplicated by path."""
     repo_ids = _normalize_repo_ids(root, repos)
+    lim = max(1, int(limit or 50))
     hits: list[dict] = []
     seen: set[str] = set()
     if not repo_ids:
@@ -284,8 +286,18 @@ def federated_search(
                 continue
         seen.add(p)
         hits.append(h)
-        if len(hits) >= max(1, int(limit or 50)):
-            break
+        if len(hits) >= lim:
+            return hits
+    if include_mounts:
+        from ctx import federation
+        for mh in federation.search_mounts(root, query, repos=repo_ids or None, limit=lim):
+            p = str(mh.get("path") or "")
+            if p in seen:
+                continue
+            seen.add(p)
+            hits.append(mh)
+            if len(hits) >= lim:
+                break
     return hits
 
 
@@ -297,6 +309,7 @@ def federated_timeline(
     kind: str = "",
     limit: int = 50,
     public_only: bool = False,
+    include_mounts: bool = False,
 ) -> list[dict]:
     """Chronological timeline across one or multiple repositories, newest first."""
     repo_ids = _normalize_repo_ids(root, repos)
@@ -324,4 +337,21 @@ def federated_timeline(
                 "public" if (e.get("type") or e.get("kind")) in ("repo", "contribution") else "private"
             )).lower() == "public"
         ]
+    if include_mounts:
+        from ctx import federation
+        mount_entries = federation.timeline_mounts(
+            root, since=since, repos=repo_ids or None, kind=kind, limit=lim,
+        )
+        seen_all: set[tuple[str, str, str]] = set()
+        combined: list[dict] = []
+        for item in entries + mount_entries:
+            when = str(item.get("when") or item.get("ts") or "")
+            kind_key = str(item.get("type") or item.get("kind") or "")
+            key = (when, kind_key, str(item.get("id") or item.get("path") or ""))
+            if key in seen_all:
+                continue
+            seen_all.add(key)
+            combined.append(item)
+        combined.sort(key=lambda e: str(e.get("when") or e.get("ts") or ""), reverse=True)
+        entries = combined
     return entries[:lim]

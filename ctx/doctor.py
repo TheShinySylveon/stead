@@ -13,13 +13,14 @@ from pathlib import Path
 import re
 import sqlite3
 
-from ctx import frontmatter
+from ctx import frontmatter, plan_paths
 from ctx.objects import TYPE_DIRS
 
 REQUIRED = ("id", "type", "title", "created", "updated")
 STATUSES = {
     "task": {"to-do", "doing", "done", "blocked"},
     "project": {"active", "paused", "done"},
+    "document": {"active", "draft", "superseded", "rejected"},
     "repo": {"active", "paused", "archived"},
     "contribution": {"open", "closed", "merged"},
 }
@@ -27,12 +28,14 @@ REQUIRED_RELATIONS = {"task": ("project",), "contribution": ("repo",)}
 OPTIONAL_RELATIONS = {"document": ("project",), "meeting": ("project",)}
 
 
-def run(root: Path) -> dict:
+def run(root: Path, *, drift: bool = False, repo: str | None = None) -> dict:
     errors: list[dict] = []
     warnings: list[dict] = []
     ids: dict[str, Path] = {}
     known: dict[str, Path] = {}
     id_cache: dict[str, set[str]] = {}
+    contrib_edges: dict[str, list[str]] = {}
+    contrib_paths: dict[str, str] = {}
     checked = 0
     for otype, folder_name in TYPE_DIRS.items():
         folder = root / "context" / folder_name
@@ -97,12 +100,31 @@ def run(root: Path) -> dict:
                     raw_tags = [raw_tags]
                 tag_set = {str(t).lower() for t in raw_tags}
                 if tag_set & {"stead-build", "feature-spec"}:
+                    raw_profile = str(meta.get("profile") or "").strip()
+                    profile = (raw_profile or "standard").lower()
+                    if raw_profile and profile not in {"standard", "micro"}:
+                        warnings.append(_issue(
+                            relative, f"unusual profile {raw_profile!r}", otype, identifier))
                     spec_sha = str(meta.get("spec_sha") or "")
                     if not spec_sha:
                         warnings.append(_issue(relative, "no spec_sha (unapproved)", otype, identifier))
-                    elif spec_sha != _body_hash(body, str(meta.get("acceptance") or "")):
+                    elif spec_sha != _body_hash(body, str(meta.get("acceptance") or ""), profile=profile):
                         warnings.append(_issue(
                             relative, "body changed (spec_sha mismatch)", otype, identifier))
+                deps = plan_paths.normalize_depends_on(meta.get("depends_on"))
+                if deps:
+                    known_contribs = id_cache.setdefault("contribution", _all_ids(root, "contribution"))
+                    for dep_id in deps:
+                        if dep_id not in known_contribs:
+                            errors.append(_issue(
+                                relative,
+                                f"depends_on points at missing contribution {dep_id!r}",
+                                otype,
+                                identifier,
+                            ))
+                    if identifier:
+                        contrib_edges[identifier] = deps
+                        contrib_paths[identifier] = relative
             if otype == "repo":
                 from ctx import safety
                 preflight = safety.check_isolation_preflight(meta)
@@ -112,7 +134,39 @@ def run(root: Path) -> dict:
                 if raw_code and Path(raw_code).is_dir():
                     for msg in safety.runner_warnings(Path(raw_code), meta):
                         warnings.append(_issue(relative, msg, otype, identifier))
-    return {"checked": checked, "errors": errors, "warnings": warnings}
+    remaining_edges = {k: list(v) for k, v in contrib_edges.items()}
+    while remaining_edges:
+        cycle = plan_paths.detect_dependency_cycle(remaining_edges)
+        if cycle is None:
+            break
+        anchor = cycle[0]
+        errors.append(_issue(
+            contrib_paths.get(anchor, "context/contributions"),
+            f"dependency cycle in depends_on: {' -> '.join(cycle)}",
+            "contribution",
+            anchor,
+        ))
+        cycle_nodes = set(cycle)
+        remaining_edges = {
+            k: [d for d in v if d not in cycle_nodes]
+            for k, v in remaining_edges.items()
+            if k not in cycle_nodes
+        }
+    report: dict = {"checked": checked, "errors": errors, "warnings": warnings}
+    if drift:
+        from ctx import drift as drift_mod
+        drift_items = drift_mod.check_drift(root, repo_id=repo)
+        report["drift"] = drift_items
+        for item in drift_items:
+            warn = {
+                "path": item["path"],
+                "message": f"[{item['kind']}] {item['message']}",
+                "kind": item["kind"],
+            }
+            if item.get("repo"):
+                warn["repo"] = item["repo"]
+            warnings.append(warn)
+    return report
 
 
 def _all_ids(root: Path, otype: str) -> set[str]:
@@ -147,11 +201,11 @@ def _issue(path: str, message: str, otype: str = "", obj_id: str = "") -> dict:
     return item
 
 
-def _body_hash(body: str, acceptance: str = "") -> str:
+def _body_hash(body: str, acceptance: str = "", *, profile: str = "standard") -> str:
     """The approval hash `spec_sha` stores. Delegates to `ctx.spec.body_hash`
     so doctor flags exactly what approval would flag."""
     from ctx.spec import body_hash
-    return body_hash(body, acceptance)
+    return body_hash(body, acceptance, profile=profile)
 
 
 def _infer_title(body: str, path: Path) -> str:
@@ -193,7 +247,8 @@ def _patch_frontmatter(raw_text: str, updates: dict[str, str]) -> str:
     return "".join([lines[0], *fm_lines, *lines[end:]])
 
 
-def fix(root: Path, *, dry_run: bool = False) -> dict:
+def fix(root: Path, *, dry_run: bool = False, drift: bool = False,
+        repo: str | None = None) -> dict:
     """Safely repair mechanical frontmatter/index drift without altering semantic content.
 
     Only fills:
@@ -254,7 +309,7 @@ def fix(root: Path, *, dry_run: bool = False) -> dict:
             reindexed = False
             reindex_error = str(exc)
 
-    report = run(root)
+    report = run(root, drift=drift, repo=repo)
     if reindex_error:
         report["errors"].append(_issue("state.db", f"index rebuild failed: {reindex_error}"))
 

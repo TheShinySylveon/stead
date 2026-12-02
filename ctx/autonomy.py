@@ -231,6 +231,24 @@ def repo_auto_publish(root: Path, contribution: str) -> bool:
 _IMMUTABLE_REPO_KEYS = {"id", "type", "created"}
 
 
+def validate_max_diff_lines(raw) -> int | None:
+    """Parse a non-negative max_diff_lines cap; 0 or blank returns None (disabled)."""
+    if raw is None:
+        return None
+    if isinstance(raw, bool):
+        raise AutonomyError("max_diff_lines must be a non-negative integer")
+    text = str(raw).strip()
+    if not text:
+        return None
+    try:
+        val = int(text)
+    except ValueError as exc:
+        raise AutonomyError("max_diff_lines must be a non-negative integer") from exc
+    if val < 0:
+        raise AutonomyError("max_diff_lines must be a non-negative integer")
+    return None if val == 0 else val
+
+
 def set_repo(root: Path, repo_id: str, *, trigger: str | None = None,
              reach: str | None = None, code_path: str | None = None,
              extra: dict | None = None) -> dict:
@@ -265,6 +283,45 @@ def set_repo(root: Path, repo_id: str, *, trigger: str | None = None,
             if norm not in REACHES:
                 raise AutonomyError(f"invalid reach {value!r}")
             value = norm
+        if key_s == "checks_cache_volumes":
+            from ctx import isolation
+            try:
+                parsed_cv = isolation.validate_cache_volumes(value)
+            except isolation.IsolationError as exc:
+                raise AutonomyError(str(exc)) from exc
+            value = [f"{v}:{d}" for v, d in parsed_cv] if parsed_cv else None
+        if key_s == "worktree_setup":
+            val_s = "" if value is None else str(value).strip()
+            value = val_s or None
+        if key_s == "max_diff_lines":
+            parsed_mdl = validate_max_diff_lines(value)
+            value = str(parsed_mdl) if parsed_mdl is not None else None
+        if key_s == "tracker":
+            from ctx.tracker import TRACKER_KINDS
+            val_s = "" if value is None else str(value).strip().lower()
+            if val_s not in TRACKER_KINDS:
+                raise AutonomyError(f"invalid tracker {value!r} (expected linear, jira, or none)")
+            value = None if val_s in ("", "none") else val_s
+        if key_s == "tracker_url":
+            from ctx.tracker import TrackerError, validate_tracker_url
+            val_s = "" if value is None else str(value).strip()
+            if not val_s:
+                value = None
+            else:
+                try:
+                    value = validate_tracker_url(val_s)
+                except TrackerError as exc:
+                    raise AutonomyError(str(exc)) from exc
+        if key_s == "tracker_project":
+            from ctx.tracker import TrackerError, validate_tracker_project
+            val_s = "" if value is None else str(value).strip()
+            if not val_s:
+                value = None
+            else:
+                try:
+                    value = validate_tracker_project(val_s)
+                except TrackerError as exc:
+                    raise AutonomyError(str(exc)) from exc
         if value is None:
             meta.pop(key_s, None)
         else:

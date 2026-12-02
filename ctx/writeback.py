@@ -51,7 +51,11 @@ def spec_sha_of(root: Path, contribution_ref: str) -> str:
     if found is None:
         return ""
     from ctx import spec as spec_approval
-    return spec_approval.body_hash(found[2], str(found[1].get("acceptance") or ""))
+    return spec_approval.body_hash(
+        found[2],
+        str(found[1].get("acceptance") or ""),
+        profile=str(found[1].get("profile") or "standard").strip().lower(),
+    )
 
 
 def _max_step(result: dict, key: str) -> int:
@@ -121,6 +125,10 @@ def record_delivery(root: Path, contribution_ref: str, result: dict,
         meta["commit"] = result["commit"]
     if result.get("prompt_version"):
         meta["prompt_version"] = str(result["prompt_version"])
+    if result.get("steer_count"):
+        meta["steer_count"] = str(int(result["steer_count"]))
+    if result.get("amended_spec_sha"):
+        meta["amended_spec_sha"] = str(result["amended_spec_sha"])
     if result.get("pr_url"):
         meta["pr_url"] = result["pr_url"]
     if result.get("pr_checks_error"):
@@ -169,6 +177,10 @@ def _record_body(contrib: dict, result: dict, outcome: str) -> str:
         lines.append("- tests touched: " + ", ".join(f"`{p}`" for p in result["tests_touched"]))
     if result.get("tests_deleted"):
         lines.append("- tests deleted: " + ", ".join(f"`{p}`" for p in result["tests_deleted"]))
+    if result.get("steer_count"):
+        lines.append(f"- operator steers applied: {result['steer_count']}")
+    if result.get("amended_spec_sha"):
+        lines.append(f"- amended_spec_sha: `{result['amended_spec_sha']}`")
     if result.get("summary"):
         lines += ["", "## Summary (model)", "", str(result["summary"]).strip()]
     lines += ["", "Factual record written by Stead on delivery. Interpretive notes "
@@ -293,11 +305,75 @@ def record_review(root: Path, contribution_ref: str, result: dict) -> dict:
         ]
         if c_lines:
             sections.append("## Acceptance criteria check\n\n" + "\n".join(c_lines) + "\n")
+    walkthrough_items = result.get("walkthrough") or []
+    if walkthrough_items:
+        w_lines = []
+        for step in walkthrough_items:
+            if not isinstance(step, dict):
+                continue
+            layer = str(step.get("layer") or "core")
+            risk = str(step.get("risk") or "low")
+            w_title = str(step.get("title") or layer)
+            w_summary = str(step.get("summary") or "").strip()
+            w_files = ", ".join(f"`{f}`" for f in (step.get("files") or []) if f)
+            line = f"- **[{layer} | {risk}] {w_title}**"
+            if w_files:
+                line += f" ({w_files})"
+            if w_summary:
+                line += f": {w_summary}"
+            w_lines.append(line)
+        if w_lines:
+            sections.append("## Walkthrough\n\n" + "\n".join(w_lines) + "\n")
     sections.append(note)
     body = "\n".join(sections)
     objects.write_object(root, "document", path, meta, body)
     return {"id": doc_id, "path": path.relative_to(root).as_posix(),
             "verdict": verdict}
+
+
+def latest_review_record(root: Path, contribution_ref: str):
+    """The newest review-record document for one contribution, or None."""
+    wanted = _canonical_contribution_id(root, contribution_ref)
+    candidates = {wanted, str(contribution_ref or "")}
+    found = []
+    for path, meta, body in objects.iter_objects(root, "document"):
+        raw_tags = meta.get("tags") or []
+        if isinstance(raw_tags, str):
+            raw_tags = [raw_tags]
+        tags = {str(t).lower() for t in raw_tags}
+        if REVIEW_TAG not in tags:
+            continue
+        if str(meta.get("contribution") or "") not in candidates:
+            continue
+        found.append((path, meta, body))
+    found.sort(key=lambda item: (str(item[1].get("created") or ""),
+                                 _record_order(item[0])), reverse=True)
+    return found[0] if found else None
+
+
+def latest_review_walkthrough(root: Path, contribution_ref: str) -> str:
+    """Return the ``## Walkthrough`` section bullets from the latest review-record, or ''."""
+    latest = latest_review_record(root, contribution_ref)
+    if latest is None:
+        return ""
+    _path, _meta, body = latest
+    lines = (body or "").splitlines()
+    out: list[str] = []
+    active = False
+    for line in lines:
+        stripped = line.strip()
+        if not active:
+            if stripped.lower() == "## walkthrough":
+                active = True
+            continue
+        if stripped.startswith("## "):
+            break
+        if out and stripped and not stripped.startswith(("-", "*")):
+            break
+        if out or stripped:
+            if stripped.startswith(("-", "*")):
+                out.append(line)
+    return "\n".join(out).strip()
 
 
 _STAMP_RE = re.compile(r"(\d{8}T\d{6}Z)(?:-(\d+))?$")
@@ -632,11 +708,30 @@ def mark_correct(root: Path, record_ref: str, correct: bool, rule: str = "") -> 
     _patch(root, "document", meta.get("id") or path.stem, {"correct": verdict})
     result = {"id": meta.get("id") or path.stem, "correct": verdict}
     if rule and rule.strip():
+        rec_id = str(meta.get("id") or path.stem)
+        raw_rule = rule.strip()
         note = propose_note(
             root, "rule",
-            f"Anti-slop rule from {meta.get('id') or path.stem}",
-            rule.strip(), source=meta.get("id") or path.stem)
+            f"Anti-slop rule from {rec_id}",
+            raw_rule, source=rec_id)
         result["rule_note"] = note["path"]
+        try:
+            _parse_slop_rule_change(
+                raw_rule, title=f"Anti-slop rule from {rec_id}", source=rec_id)
+            change_text = raw_rule
+        except WritebackError:
+            change_text = (
+                "# Fill in a regex pattern before accepting\n"
+                f"pattern: \nextensions: *\nhard: true\nmessage: {raw_rule}\n"
+            )
+        imp = propose_improvement(
+            root, "slop-rule",
+            f"Anti-slop rule from {rec_id}",
+            raw_rule,
+            change_text,
+            source=rec_id,
+        )
+        result["improvement_path"] = imp["path"]
     return result
 
 
@@ -878,7 +973,7 @@ def propose_note(root: Path, kind: str, title: str, text: str,
 # goes through the normal build/PR containment. Nothing is applied without a
 # person.
 
-IMPROVEMENT_TYPES = ("eval-case", "pipeline-eval", "prompt", "code")
+IMPROVEMENT_TYPES = ("eval-case", "pipeline-eval", "prompt", "code", "slop-rule")
 
 
 def _safe_component(value: str, label: str) -> str:
@@ -1000,6 +1095,17 @@ def accept_improvement(root: Path, name: str) -> dict:
             result["path"] = _write_pipeline_eval(root, factory, title, rationale, change)
         else:
             result["path"] = _write_eval_case(root, factory, title, rationale, change)
+    elif itype == "slop-rule":
+        from ctx import slop
+        rule_obj = _parse_slop_rule_change(
+            change,
+            title=title,
+            rationale=rationale,
+            source=str(meta.get("source") or ""),
+        )
+        saved = slop.add_custom_rule(root, rule_obj)
+        result["path"] = slop.rules_path(root).relative_to(root).as_posix()
+        result["rule"] = saved
     elif itype == "prompt":
         result["path"] = _write_prompt(root, factory, change)
         from ctx import models as models_mod
@@ -1053,6 +1159,83 @@ def edit_improvement(root: Path, name: str, change: str) -> dict:
                 f"## Change\n\n{(change or '').strip()}\n")
     path.write_text(frontmatter.dumps(meta, new_body), encoding="utf-8")
     return {"name": name, "change": (change or "").strip()}
+
+
+def _parse_slop_rule_change(change: str, *, title: str = "", rationale: str = "",
+                            source: str = "") -> dict:
+    from ctx import slop
+    text = (change or "").strip()
+    if text.startswith("```"):
+        lines = text.splitlines()
+        if len(lines) >= 3 and lines[-1].strip() == "```":
+            text = "\n".join(lines[1:-1]).strip()
+    slug = re.sub(r"[^a-z0-9]+", "-", (title or "custom-rule").lower()).strip("-")
+    if len(slug) < 2 or not slug[0].isalnum():
+        slug = "custom-rule"
+    default_id = slug[:64].rstrip("-_") or "custom-rule"
+    if len(default_id) < 2:
+        default_id = "custom-rule"
+    payload: dict | None = None
+    if text.startswith("{"):
+        try:
+            parsed = json.loads(text)
+        except json.JSONDecodeError as exc:
+            raise WritebackError(f"invalid slop-rule JSON: {exc}") from exc
+        if not isinstance(parsed, dict):
+            raise WritebackError("slop-rule JSON must be an object")
+        payload = dict(parsed)
+    else:
+        kv: dict[str, str] = {}
+        for line in text.splitlines():
+            stripped = line.strip()
+            if not stripped or stripped.startswith("#") or ":" not in stripped:
+                continue
+            key, val = stripped.split(":", 1)
+            k = key.strip().lower()
+            if k in {"id", "pattern", "extensions", "message", "hard", "source"}:
+                kv[k] = val.strip()
+        if kv.get("pattern"):
+            payload = {}
+            if kv.get("id"):
+                payload["id"] = kv["id"]
+            payload["pattern"] = kv["pattern"]
+            if kv.get("message"):
+                payload["message"] = kv["message"]
+            if "extensions" in kv:
+                raw_ext = kv["extensions"].strip()
+                if not raw_ext or raw_ext == "*":
+                    payload["extensions"] = ["*"]
+                else:
+                    payload["extensions"] = [e.strip() for e in raw_ext.split(",") if e.strip()]
+            if "hard" in kv:
+                hv = kv["hard"].strip().lower()
+                if hv in {"true", "1", "yes", "on"}:
+                    payload["hard"] = True
+                elif hv in {"false", "0", "no", "off"}:
+                    payload["hard"] = False
+                else:
+                    raise WritebackError(f"invalid slop-rule hard boolean: {kv['hard']!r}")
+            if kv.get("source"):
+                payload["source"] = kv["source"]
+    if payload is None:
+        raise WritebackError(
+            "slop-rule change must be JSON {id, extensions, pattern, message, hard} "
+            "or include 'pattern: <regex>'"
+        )
+    if not payload.get("id"):
+        payload["id"] = default_id
+    if "extensions" not in payload:
+        payload["extensions"] = ["*"]
+    if "hard" not in payload:
+        payload["hard"] = True
+    if not payload.get("message"):
+        payload["message"] = (rationale or title or "").strip()[:300]
+    if source and not payload.get("source"):
+        payload["source"] = source
+    try:
+        return slop.validate_custom_rule(payload)
+    except ValueError as exc:
+        raise WritebackError(str(exc)) from exc
 
 
 def _parse_pipeline_eval_json(change: str) -> dict | None:

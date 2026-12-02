@@ -1,21 +1,30 @@
-"""Built-in stdlib-only read-only MCP stdio server (``python -m stead mcp``).
+"""Built-in stdlib-only MCP stdio server (``python -m stead mcp``).
 
 Exposes Stead's markdown context, budgeted bundles, timeline, relation graph,
-project status, and doctor checks to external coding agents (Claude Code,
-Codex, Cursor, Antigravity, Hermes) over JSON-RPC 2.0 stdio with zero third-party
-SDK dependencies. Strictly read-only: never modifies files or runs commands.
+project status, doctor checks, and MCP resources (``stead://repos``,
+``stead://repo/<id>``, ``stead://wiki/<repo>/<page>``) to external coding
+agents (Claude Code, Codex, Cursor, Windsurf, Antigravity, Hermes) over
+JSON-RPC 2.0 stdio with zero third-party SDK dependencies.
+
+Read-only by default (``allow_writes=False``). Opt-in ``--allow-writes``
+unlocks safe governance-preserving write tools (``inbox_capture``,
+``propose_decision``, ``task_set_status``) which write only to ``inbox/`` or
+update existing task statuses — never modifying canonical docs or running shell
+commands.
 """
 
 from __future__ import annotations
 
+import io
 import json
 import sys
 from pathlib import Path
 from typing import BinaryIO
 
-from ctx import __version__, bundle, doctor, graph, objects
+from ctx import __version__, bundle, doctor, frontmatter, graph, objects, wiki
 
 PROTOCOL_VERSION = "2024-11-05"
+SUPPORTED_CLIENTS = ("claude-code", "cursor", "codex", "windsurf", "antigravity")
 
 TOOLS_SPEC: list[dict] = [
     {
@@ -30,6 +39,10 @@ TOOLS_SPEC: list[dict] = [
                     "type": "array",
                     "items": {"type": "string"},
                     "description": "Optional list of repo ids/slugs for cross-repo federated search.",
+                },
+                "global": {
+                    "type": "boolean",
+                    "description": "Include mounted peer .stead/ workspaces (default false).",
                 },
                 "limit": {"type": "integer", "description": "Max results (default 20)."},
             },
@@ -61,6 +74,10 @@ TOOLS_SPEC: list[dict] = [
                     "type": "array",
                     "items": {"type": "string"},
                     "description": "Optional list of repo ids/slugs for federated timeline.",
+                },
+                "global": {
+                    "type": "boolean",
+                    "description": "Include mounted peer .stead/ workspaces (default false).",
                 },
                 "kind": {"type": "string", "description": "Optional kind filter (project, task, document, meeting, repo, contribution, run, event)."},
                 "limit": {"type": "integer", "description": "Max entries (default 30)."},
@@ -104,14 +121,310 @@ TOOLS_SPEC: list[dict] = [
     },
     {
         "name": "doctor",
-        "description": "Run read-only frontmatter, relation, date, and index lint checks across the Stead workspace.",
-        "inputSchema": {"type": "object", "properties": {}},
+        "description": "Run read-only frontmatter, relation, date, index, and optional context-drift lint checks across the Stead workspace.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "drift": {
+                    "type": "boolean",
+                    "description": "Include dead path, dead symbol, and supersession drift checks (default false; disabled in --public-only mode).",
+                },
+                "repo": {
+                    "type": "string",
+                    "description": "Optional repo id/slug filter when drift=true.",
+                },
+            },
+        },
     },
 ]
 
+WRITE_TOOLS_SPEC: list[dict] = [
+    {
+        "name": "inbox_capture",
+        "description": "Capture an unsorted note into inbox/ without modifying canonical context/ documents.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "title": {"type": "string", "description": "Short note title."},
+                "body": {"type": "string", "description": "Optional note body text."},
+                "kind": {"type": "string", "description": "Optional note kind tag (e.g. note, idea, bug)."},
+            },
+            "required": ["title"],
+        },
+    },
+    {
+        "name": "propose_decision",
+        "description": "Write a structured ADR/decision proposal into inbox/ for human triage (never writes directly to context/documents/).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "title": {"type": "string", "description": "Decision title."},
+                "summary": {"type": "string", "description": "Decision summary, context, and rationale."},
+                "repo": {"type": "string", "description": "Optional related repo id or slug."},
+                "project": {"type": "string", "description": "Optional related project id or slug."},
+            },
+            "required": ["title", "summary"],
+        },
+    },
+    {
+        "name": "task_set_status",
+        "description": "Update an existing task's status (to-do, doing, done, blocked) across markdown and SQLite index.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "id": {"type": "string", "description": "Task id or slug."},
+                "status": {
+                    "type": "string",
+                    "enum": ["to-do", "doing", "done", "blocked"],
+                    "description": "New task status.",
+                },
+            },
+            "required": ["id", "status"],
+        },
+    },
+]
+
+WRITE_TOOL_NAMES = frozenset(t["name"] for t in WRITE_TOOLS_SPEC)
+
+
+def list_tools(*, allow_writes: bool = False) -> list[dict]:
+    """Return MCP tool definitions, including write tools only when ``allow_writes=True``."""
+    if allow_writes:
+        return list(TOOLS_SPEC) + list(WRITE_TOOLS_SPEC)
+    return list(TOOLS_SPEC)
+
+
+def _object_visibility(otype: str, meta: dict) -> str:
+    default_vis = "public" if otype in ("repo", "contribution") else "private"
+    return str(meta.get("visibility") or default_vis).strip().lower()
+
+
+def _visible_repos(root: Path, *, public_only: bool) -> list[tuple[Path, dict, str]]:
+    repos: list[tuple[Path, dict, str]] = []
+    for path, meta, body in objects.iter_objects(root, "repo"):
+        if public_only and _object_visibility("repo", meta) != "public":
+            continue
+        repos.append((path, meta, body))
+    repos.sort(key=lambda item: str(item[1].get("id") or item[0].stem))
+    return repos
+
+
+def list_resources(root: Path, *, public_only: bool = False) -> list[dict]:
+    """Return MCP resource descriptors visible in this mode."""
+    resources: list[dict] = [
+        {
+            "uri": "stead://repos",
+            "name": "Stead Repositories",
+            "description": "JSON summary of visible repositories in this Stead workspace.",
+            "mimeType": "application/json",
+        }
+    ]
+    for path, meta, _body in _visible_repos(root, public_only=public_only):
+        repo_id = str(meta.get("id") or path.stem)
+        title = str(meta.get("title") or repo_id)
+        resources.append({
+            "uri": f"stead://repo/{repo_id}",
+            "name": f"Repo: {title}",
+            "description": f"Markdown metadata and notes for repository {repo_id}.",
+            "mimeType": "text/markdown",
+        })
+        resources.append({
+            "uri": f"stead://wiki/{repo_id}/home",
+            "name": f"Wiki Home: {title}",
+            "description": f"Generated wiki home space summary for repository {repo_id}.",
+            "mimeType": "text/markdown",
+        })
+    return resources
+
+
+def _public_tree_item_visible(root: Path, slug: str) -> bool:
+    group, _, object_id = slug.partition("/")
+    if not object_id:
+        return group in ("specs",)
+    if group == "specs":
+        found = objects.find(root, "contribution", object_id)
+        return found is not None and _object_visibility("contribution", found[1]) == "public"
+    if group in ("decisions", "glossary"):
+        found = objects.find(root, "document", object_id)
+        return found is not None and _object_visibility("document", found[1]) == "public"
+    return False
+
+
+def _render_wiki_home(root: Path, repo_id: str, rmeta: dict, rbody: str, *, public_only: bool) -> str:
+    try:
+        idx = wiki.index(root, repo_id)
+    except wiki.WikiError as exc:
+        raise ValueError(str(exc)) from exc
+    repo_info = idx["repo"]
+    lines = [f"# {repo_info['title']} — Wiki Home", ""]
+    summary = str(idx.get("summary") or "").strip()
+    if public_only:
+        proj_id = str(rmeta.get("project") or "")
+        pfound = objects.find(root, "project", proj_id) if proj_id else None
+        if pfound is not None and _object_visibility("project", pfound[1]) != "public":
+            summary = wiki._first_paragraph(rbody)
+    if summary:
+        lines.extend([summary, ""])
+    lines.append(f"- Repo ID: `{repo_id}`")
+    lines.append(f"- Kind: `{repo_info.get('kind') or 'oss'}` · Status: `{repo_info.get('status') or 'active'}`")
+    if repo_info.get("url"):
+        lines.append(f"- URL: {repo_info['url']}")
+    counts = idx.get("counts") or {}
+    if not public_only:
+        lines.extend([
+            "",
+            "## Counts",
+            f"- Open specs: {counts.get('specs_open', 0)}",
+            f"- Decisions: {counts.get('decisions', 0)}",
+            f"- Open tasks: {counts.get('tasks_open', 0)}",
+            f"- Merged PRs: {counts.get('merged', 0)}",
+            f"- Open change requests: {counts.get('requests_open', 0)}",
+        ])
+    tree_lines: list[str] = []
+    for node in idx.get("tree") or []:
+        children = node.get("children") or []
+        if public_only:
+            children = [ch for ch in children if _public_tree_item_visible(root, ch["slug"])]
+            if node["slug"] not in ("specs",) and not children:
+                continue
+        tree_lines.append(f"- **{node['title']}** (`stead://wiki/{repo_id}/{node['slug']}`)")
+        for ch in children:
+            tree_lines.append(f"  - [{ch['title']}](stead://wiki/{repo_id}/{ch['slug']})")
+    if tree_lines:
+        lines.extend(["", "## Pages", *tree_lines])
+    return "\n".join(lines).strip() + "\n"
+
+
+def _enforce_wiki_page_public_only(
+    root: Path, rmeta: dict, page_ref: str, pg: dict,
+) -> None:
+    group = page_ref.split("/", 1)[0]
+    has_id = "/" in page_ref
+    stype = str(pg.get("source_type") or "")
+    sid = str(pg.get("source_id") or "")
+    if stype and sid:
+        sfound = objects.find(root, stype, sid)
+        if sfound is not None and _object_visibility(stype, sfound[1]) != "public":
+            raise PermissionError("private wiki pages are hidden in --public-only mode")
+        if group == "overview":
+            proj_id = str(rmeta.get("project") or "")
+            if proj_id:
+                pfound = objects.find(root, "project", proj_id)
+                if pfound is not None and _object_visibility("project", pfound[1]) != "public":
+                    raise PermissionError("private wiki overview is hidden in --public-only mode")
+        return
+    if has_id:
+        return
+    if group == "specs":
+        kept = []
+        for ch in pg.get("children") or []:
+            cid = ch["slug"].split("/", 1)[1]
+            cf = objects.find(root, "contribution", cid)
+            if cf is not None and _object_visibility("contribution", cf[1]) == "public":
+                kept.append(ch)
+        pg["children"] = kept
+        return
+    if group in ("decisions", "glossary"):
+        kept = []
+        for ch in pg.get("children") or []:
+            did = ch["slug"].split("/", 1)[1]
+            df = objects.find(root, "document", did)
+            if df is not None and _object_visibility("document", df[1]) == "public":
+                kept.append(ch)
+        if not kept and (pg.get("children") or rmeta.get("project")):
+            raise PermissionError("private wiki pages are hidden in --public-only mode")
+        pg["children"] = kept
+        return
+    raise PermissionError("private wiki pages are hidden in --public-only mode")
+
+
+def read_resource(root: Path, uri: str, *, public_only: bool = False) -> dict:
+    """Read one ``stead://`` MCP resource, enforcing ``public_only`` visibility."""
+    raw_uri = str(uri or "").strip()
+    if not raw_uri:
+        raise ValueError("resource uri is required")
+
+    if raw_uri == "stead://repos":
+        rows = []
+        for path, meta, _body in _visible_repos(root, public_only=public_only):
+            rows.append({
+                "id": str(meta.get("id") or path.stem),
+                "title": str(meta.get("title") or path.stem),
+                "kind": str(meta.get("kind") or "oss"),
+                "status": str(meta.get("status") or "active"),
+                "url": str(meta.get("url") or ""),
+                "project": str(meta.get("project") or ""),
+                "default_branch": str(meta.get("default_branch") or ""),
+                "visibility": _object_visibility("repo", meta),
+                "updated": str(meta.get("updated") or ""),
+            })
+        return {
+            "uri": "stead://repos",
+            "mimeType": "application/json",
+            "text": json.dumps({"repos": rows, "count": len(rows)}, indent=2, ensure_ascii=False),
+        }
+
+    if raw_uri.startswith("stead://repo/"):
+        repo_ref = raw_uri[len("stead://repo/"):].strip("/")
+        if not repo_ref or "/" in repo_ref:
+            raise ValueError(f"invalid repo resource URI: {raw_uri}")
+        found = objects.find(root, "repo", repo_ref)
+        if found is None:
+            raise ValueError(f"repo not found: {repo_ref}")
+        _path, meta, body = found
+        if public_only and _object_visibility("repo", meta) != "public":
+            raise PermissionError("private repo resources are hidden in --public-only mode")
+        return {
+            "uri": raw_uri,
+            "mimeType": "text/markdown",
+            "text": frontmatter.dumps(meta, body),
+        }
+
+    if raw_uri.startswith("stead://wiki/"):
+        rest = raw_uri[len("stead://wiki/"):].strip("/")
+        repo_ref, _, page_ref = rest.partition("/")
+        repo_ref = repo_ref.strip()
+        page_ref = page_ref.strip() or "home"
+        if not repo_ref:
+            raise ValueError(f"invalid wiki resource URI: {raw_uri}")
+        found_repo = objects.find(root, "repo", repo_ref)
+        if found_repo is None:
+            raise ValueError(f"repo not found: {repo_ref}")
+        rpath, rmeta, rbody = found_repo
+        repo_id = str(rmeta.get("id") or rpath.stem)
+        if public_only and _object_visibility("repo", rmeta) != "public":
+            raise PermissionError("private wiki resources are hidden in --public-only mode")
+        if page_ref == "home":
+            return {
+                "uri": raw_uri,
+                "mimeType": "text/markdown",
+                "text": _render_wiki_home(root, repo_id, rmeta, rbody, public_only=public_only),
+            }
+        try:
+            data = wiki.page(root, repo_id, page_ref)
+        except wiki.WikiError as exc:
+            raise ValueError(str(exc)) from exc
+        pg = data["page"]
+        if public_only:
+            _enforce_wiki_page_public_only(root, rmeta, page_ref, pg)
+        lines = [f"# {pg['title']}", ""]
+        if pg.get("markdown"):
+            lines.append(str(pg["markdown"]).strip())
+        if pg.get("children"):
+            lines.extend(["", "## Pages", ""])
+            for ch in pg["children"]:
+                meta_txt = f" — {ch['meta']}" if ch.get("meta") else ""
+                lines.append(f"- [{ch['title']}](stead://wiki/{repo_id}/{ch['slug']}){meta_txt}")
+        return {
+            "uri": raw_uri,
+            "mimeType": "text/markdown",
+            "text": "\n".join(lines).strip() + "\n",
+        }
+
+    raise ValueError(f"unknown resource URI: {raw_uri}")
+
 
 def _read_context_object(root: Path, args: dict, *, public_only: bool) -> dict:
-    from ctx import frontmatter
     otype = str(args.get("type") or "").strip().lower()
     oid = str(args.get("id") or "").strip()
     rel_path = str(args.get("path") or "").strip()
@@ -180,9 +493,103 @@ def _project_status(root: Path, project_ref: str, *, public_only: bool) -> dict:
     }
 
 
-def call_tool(root: Path, name: str, arguments: dict | None = None, *, public_only: bool = False) -> dict:
-    """Execute one read-only Stead MCP tool and return a structured result dict."""
+def _inbox_capture(root: Path, args: dict) -> dict:
+    from ctx import ui
+    title = str(args.get("title") or "").strip()
+    body = str(args.get("body") or "").strip()
+    kind = str(args.get("kind") or "").strip()
+    note_body = body
+    if kind and kind.lower() != "note":
+        note_body = f"Kind: {kind}\n\n{body}".strip() if body else f"Kind: {kind}"
+    try:
+        res = ui.capture(root, title, note_body, source="MCP")
+    except ui.UiError as exc:
+        raise ValueError(str(exc)) from exc
+    return {
+        "ok": True,
+        "name": res["name"],
+        "path": res["path"],
+        "title": title,
+        "kind": kind or "note",
+    }
+
+
+def _propose_decision(root: Path, args: dict) -> dict:
+    from ctx import writeback
+    title = str(args.get("title") or "").strip()
+    summary = str(args.get("summary") or "").strip()
+    repo = str(args.get("repo") or "").strip()
+    project = str(args.get("project") or "").strip()
+    parts: list[str] = []
+    if repo or project:
+        ctx_lines = []
+        if repo:
+            ctx_lines.append(f"- Repo: `{repo}`")
+        if project:
+            ctx_lines.append(f"- Project: `{project}`")
+        parts.append("\n".join(ctx_lines))
+    if summary:
+        parts.append(summary)
+    text = "\n\n".join(parts)
+    try:
+        res = writeback.propose_note(root, "decision", title, text, source="MCP")
+    except writeback.WritebackError as exc:
+        raise ValueError(str(exc)) from exc
+    out = {
+        "ok": True,
+        "name": Path(res["path"]).name,
+        "path": res["path"],
+        "kind": "decision",
+        "title": res["title"],
+    }
+    if repo:
+        out["repo"] = repo
+    if project:
+        out["project"] = project
+    return out
+
+
+def _task_set_status(root: Path, args: dict) -> dict:
+    from ctx import ui
+    task_id = str(args.get("id") or "").strip()
+    status = str(args.get("status") or "").strip()
+    try:
+        ui.set_task_status(root, task_id, status)
+    except ui.UiError as exc:
+        raise ValueError(str(exc)) from exc
+    found = objects.find(root, "task", task_id)
+    resolved_id = str(found[1].get("id") or task_id) if found is not None else task_id
+    updated = str(found[1].get("updated") or "") if found is not None else ""
+    return {
+        "ok": True,
+        "id": resolved_id,
+        "status": status,
+        "updated": updated,
+    }
+
+
+def call_tool(
+    root: Path,
+    name: str,
+    arguments: dict | None = None,
+    *,
+    public_only: bool = False,
+    allow_writes: bool = False,
+) -> dict:
+    """Execute one Stead MCP tool and return a structured result dict."""
     args = arguments if isinstance(arguments, dict) else {}
+    if name in WRITE_TOOL_NAMES:
+        if not allow_writes:
+            raise PermissionError("write tools require --allow-writes")
+        if public_only:
+            raise PermissionError("write tools are disabled in --public-only mode")
+        if name == "inbox_capture":
+            return _inbox_capture(root, args)
+        if name == "propose_decision":
+            return _propose_decision(root, args)
+        if name == "task_set_status":
+            return _task_set_status(root, args)
+
     if name == "context_search":
         repos = args.get("repos") or ([args["repo"]] if args.get("repo") else [])
         hits = graph.federated_search(
@@ -191,6 +598,7 @@ def call_tool(root: Path, name: str, arguments: dict | None = None, *, public_on
             repos=repos,
             limit=int(args.get("limit") or 20),
             public_only=public_only,
+            include_mounts=bool(args.get("global", False)),
         )
         return {"results": hits, "count": len(hits)}
 
@@ -212,6 +620,7 @@ def call_tool(root: Path, name: str, arguments: dict | None = None, *, public_on
             kind=str(args.get("kind") or ""),
             limit=int(args.get("limit") or 30),
             public_only=public_only,
+            include_mounts=bool(args.get("global", False)),
         )
         return {"entries": entries, "count": len(entries)}
 
@@ -230,12 +639,20 @@ def call_tool(root: Path, name: str, arguments: dict | None = None, *, public_on
         return _project_status(root, str(args.get("project") or ""), public_only=public_only)
 
     if name == "doctor":
-        return doctor.run(root)
+        drift_flag = False if public_only else bool(args.get("drift", False))
+        repo_filter = str(args.get("repo") or "").strip() or None
+        return doctor.run(root, drift=drift_flag, repo=repo_filter)
 
     raise KeyError(f"unknown tool: {name}")
 
 
-def handle_rpc(root: Path, request: dict, *, public_only: bool = False) -> dict | None:
+def handle_rpc(
+    root: Path,
+    request: dict,
+    *,
+    public_only: bool = False,
+    allow_writes: bool = False,
+) -> dict | None:
     """Handle one JSON-RPC 2.0 request dict; returns response dict or None for notifications."""
     method = request.get("method")
     req_id = request.get("id")
@@ -254,18 +671,24 @@ def handle_rpc(root: Path, request: dict, *, public_only: bool = False) -> dict 
     if method == "initialize":
         return _ok({
             "protocolVersion": PROTOCOL_VERSION,
-            "capabilities": {"tools": {}},
+            "capabilities": {"tools": {}, "resources": {}},
             "serverInfo": {"name": "stead", "version": __version__},
         })
     if method == "ping":
         return _ok({})
     if method == "tools/list":
-        return _ok({"tools": TOOLS_SPEC})
+        return _ok({"tools": list_tools(allow_writes=allow_writes)})
     if method == "tools/call":
         tool_name = str(params.get("name") or "")
         tool_args = params.get("arguments") if isinstance(params.get("arguments"), dict) else {}
         try:
-            data = call_tool(root, tool_name, tool_args, public_only=public_only)
+            data = call_tool(
+                root,
+                tool_name,
+                tool_args,
+                public_only=public_only,
+                allow_writes=allow_writes,
+            )
             return _ok({
                 "content": [{"type": "text", "text": json.dumps(data, indent=2, ensure_ascii=False)}],
                 "structuredContent": data,
@@ -278,6 +701,17 @@ def handle_rpc(root: Path, request: dict, *, public_only: bool = False) -> dict 
                 "content": [{"type": "text", "text": str(exc)}],
                 "isError": True,
             })
+    if method == "resources/list":
+        return _ok({"resources": list_resources(root, public_only=public_only)})
+    if method == "resources/read":
+        uri = str(params.get("uri") or "")
+        try:
+            item = read_resource(root, uri, public_only=public_only)
+            return _ok({"contents": [item]})
+        except PermissionError as exc:
+            return _err(-32001, str(exc))
+        except ValueError as exc:
+            return _err(-32602, str(exc))
     return _err(-32601, f"method not found: {method}")
 
 
@@ -324,10 +758,11 @@ def serve_stdio(
     root: Path,
     *,
     public_only: bool = False,
+    allow_writes: bool = False,
     stdin: BinaryIO | None = None,
     stdout: BinaryIO | None = None,
 ) -> int:
-    """Run the read-only Stead MCP JSON-RPC 2.0 server loop over stdio."""
+    """Run the Stead MCP JSON-RPC 2.0 server loop over stdio."""
     in_stream = stdin if stdin is not None else sys.stdin.buffer
     out_stream = stdout if stdout is not None else sys.stdout.buffer
     while True:
@@ -347,7 +782,116 @@ def serve_stdio(
                 "error": {"code": -32600, "message": "invalid request"},
             }, framing)
             continue
-        reply = handle_rpc(root, msg, public_only=public_only)
+        reply = handle_rpc(root, msg, public_only=public_only, allow_writes=allow_writes)
         if reply is not None:
             _write_message(out_stream, reply, framing)
     return 0
+
+
+def generate_client_config(
+    root: Path,
+    client: str = "claude-code",
+    *,
+    public_only: bool = False,
+    allow_writes: bool = False,
+    python_cmd: str = "python",
+) -> dict:
+    """Generate an IDE/agent MCP client configuration snippet for this Stead workspace."""
+    client_key = (client or "claude-code").strip().lower()
+    if client_key not in SUPPORTED_CLIENTS:
+        raise ValueError(
+            f"unsupported client: {client!r}; choose from {', '.join(SUPPORTED_CLIENTS)}"
+        )
+    ws_root = str(Path(root).resolve())
+    cmd = (python_cmd or "python").strip() or "python"
+    args = ["-m", "stead", "--root", ws_root, "mcp"]
+    if public_only:
+        args.append("--public-only")
+    if allow_writes:
+        args.append("--allow-writes")
+
+    if client_key == "codex":
+        fmt = "toml"
+        snippet = (
+            "[mcp_servers.stead]\n"
+            f"command = {json.dumps(cmd)}\n"
+            f"args = {json.dumps(args)}\n"
+        )
+    else:
+        fmt = "json"
+        payload = {
+            "mcpServers": {
+                "stead": {
+                    "command": cmd,
+                    "args": args,
+                }
+            }
+        }
+        snippet = json.dumps(payload, indent=2, ensure_ascii=False)
+
+    return {
+        "client": client_key,
+        "format": fmt,
+        "command": cmd,
+        "args": args,
+        "public_only": bool(public_only),
+        "allow_writes": bool(allow_writes),
+        "snippet": snippet,
+    }
+
+
+def run_self_test(
+    root: Path,
+    *,
+    public_only: bool = False,
+    allow_writes: bool = False,
+) -> dict:
+    """Run an in-memory JSON-RPC 2.0 round-trip self-test through ``serve_stdio``."""
+    requests = [
+        {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}},
+        {"jsonrpc": "2.0", "method": "notifications/initialized"},
+        {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
+        {"jsonrpc": "2.0", "id": 3, "method": "resources/list"},
+        {"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "doctor", "arguments": {}}},
+    ]
+    stdin_buf = io.BytesIO(("\n".join(json.dumps(r) for r in requests) + "\n").encode("utf-8"))
+    stdout_buf = io.BytesIO()
+    rc = serve_stdio(
+        root,
+        public_only=public_only,
+        allow_writes=allow_writes,
+        stdin=stdin_buf,
+        stdout=stdout_buf,
+    )
+    replies = [
+        json.loads(line)
+        for line in stdout_buf.getvalue().decode("utf-8").splitlines()
+        if line.strip()
+    ]
+    by_id = {r.get("id"): r for r in replies if isinstance(r, dict)}
+    init_res = (by_id.get(1) or {}).get("result") or {}
+    tools_res = ((by_id.get(2) or {}).get("result") or {}).get("tools") or []
+    resources_res = ((by_id.get(3) or {}).get("result") or {}).get("resources") or []
+    doctor_res = (by_id.get(4) or {}).get("result") or {}
+    doctor_data = doctor_res.get("structuredContent") or {}
+    protocol_version = str(init_res.get("protocolVersion") or "")
+    tool_count = len(tools_res)
+    resource_count = len(resources_res)
+    doctor_checked = int(doctor_data.get("checked") or 0)
+    ok = (
+        rc == 0
+        and len(replies) == 4
+        and protocol_version == PROTOCOL_VERSION
+        and tool_count >= len(TOOLS_SPEC)
+        and resource_count >= 1
+        and not bool(doctor_res.get("isError", False))
+    )
+    return {
+        "ok": ok,
+        "protocol_version": protocol_version,
+        "tool_count": tool_count,
+        "resource_count": resource_count,
+        "allow_writes": bool(allow_writes),
+        "public_only": bool(public_only),
+        "doctor_checked": doctor_checked,
+    }

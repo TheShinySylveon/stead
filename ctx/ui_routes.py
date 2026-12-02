@@ -121,16 +121,22 @@ def _get_metrics(ctx: RequestContext) -> tuple[int, bytes, str]:
 
 def _get_doctor(ctx: RequestContext) -> tuple[int, bytes, str]:
     ui = _ui()
-    return _json_resp(ui, ui.doctor_report(ctx.root))
+    drift = ctx.query.get("drift", "").lower() in ("1", "true", "yes")
+    repo = ctx.query.get("repo", "")
+    return _json_resp(ui, ui.doctor_report(ctx.root, drift=drift, repo=repo))
 
 
 def _get_search(ctx: RequestContext) -> tuple[int, bytes, str]:
     ui = _ui()
     repos_raw = ctx.query.get("repos", "")
-    if repos_raw:
+    global_flag = ctx.query.get("global", "").strip().lower() in ("1", "true", "yes")
+    if repos_raw or global_flag:
         from ctx import graph
+        target_repos = repos_raw or ctx.query.get("repo", "") or None
         try:
-            hits = graph.federated_search(ctx.root, ctx.query.get("q", ""), repos=repos_raw)
+            hits = graph.federated_search(
+                ctx.root, ctx.query.get("q", ""), repos=target_repos, include_mounts=global_flag,
+            )
         except ValueError as exc:
             raise ui.UiError(str(exc)) from exc
         if ctx.allowed_repos is not None:
@@ -138,6 +144,10 @@ def _get_search(ctx: RequestContext) -> tuple[int, bytes, str]:
             proj_repos = ui_snapshot._project_repo_map(ctx.root)
             filtered = []
             for h in hits:
+                if h.get("mounted"):
+                    if str(h.get("repo") or "") in ctx.allowed_repos:
+                        filtered.append(h)
+                    continue
                 otype = str(h.get("type") or "")
                 oid = str(h.get("id") or "")
                 found = objects.find(ctx.root, otype, oid) if otype in objects.TYPE_DIRS else None
@@ -178,13 +188,16 @@ def _get_context_timeline(ctx: RequestContext) -> tuple[int, bytes, str]:
     except ValueError:
         lim = 50
     repos_raw = ctx.query.get("repos", "")
-    if repos_raw:
+    global_flag = ctx.query.get("global", "").strip().lower() in ("1", "true", "yes")
+    if repos_raw or global_flag:
+        target_repos = repos_raw or ctx.query.get("repo", "") or None
         entries = graph.federated_timeline(
             ctx.root,
             since=ctx.query.get("since", ""),
-            repos=repos_raw,
+            repos=target_repos,
             kind=ctx.query.get("kind", ""),
             limit=lim,
+            include_mounts=global_flag,
         )
     else:
         entries = build_timeline(
@@ -197,6 +210,17 @@ def _get_context_timeline(ctx: RequestContext) -> tuple[int, bytes, str]:
     if ctx.allowed_repos is not None:
         entries = [e for e in entries if str(e.get("repo") or "") in ctx.allowed_repos]
     return _json_resp(_ui(), entries)
+
+
+def _get_context_mounts(ctx: RequestContext) -> tuple[int, bytes, str]:
+    ui = _ui()
+    if ui.shared_server(ctx.root):
+        return _json_resp(ui, {"ok": True, "mounts": []})
+    from ctx import federation
+    mounts = federation.list_mounts(ctx.root)
+    if ctx.allowed_repos is not None:
+        mounts = [m for m in mounts if m.get("repo") in ctx.allowed_repos]
+    return _json_resp(ui, {"ok": True, "mounts": mounts})
 
 
 def _get_context_graph(ctx: RequestContext) -> tuple[int, bytes, str]:
@@ -238,7 +262,39 @@ def _get_build_lock(ctx: RequestContext) -> tuple[int, bytes, str]:
 
 def _get_build_diff(ctx: RequestContext) -> tuple[int, bytes, str]:
     ui = _ui()
-    return _json_resp(ui, ui.build_diff(ctx.root, ctx.query.get("contribution", "")))
+    return _json_resp(ui, ui.build_diff(
+        ctx.root,
+        ctx.query.get("contribution", ""),
+        file_path=ctx.query.get("file", ""),
+    ))
+
+
+def _get_build_steer(ctx: RequestContext) -> tuple[int, bytes, str]:
+    ui = _ui()
+    from ctx.steer import SteerError, list_steers
+    cid = ctx.query.get("contribution", "").strip()
+    if not cid:
+        raise ui.UiError("contribution is required")
+    found = objects.find(ctx.root, "contribution", cid)
+    if found is None:
+        raise ui.UiError(f"contribution not found: {cid}", 404)
+    if ctx.allowed_repos is not None:
+        from ctx import ui_snapshot
+        if not ui_snapshot._object_visible("contribution", found[1], ctx.allowed_repos, {}):
+            raise ui.UiError("access denied for this repository", 403)
+    canonical = str(found[1].get("id") or cid)
+    pending_only = str(ctx.query.get("pending", "")).strip().lower() in ("1", "true", "yes")
+    try:
+        items = list_steers(ctx.root, canonical, pending_only=pending_only)
+    except SteerError as exc:
+        raise ui.UiError(str(exc)) from exc
+    pending_count = sum(1 for item in items if not item.get("consumed"))
+    return _json_resp(ui, {
+        "ok": True,
+        "contribution": canonical,
+        "steers": items,
+        "pending_count": pending_count,
+    })
 
 
 def _get_account_sessions(ctx: RequestContext) -> tuple[int, bytes, str]:
@@ -270,6 +326,56 @@ def _get_audit(ctx: RequestContext) -> tuple[int, bytes, str]:
     return _json_resp(ui, {"ok": True, "entries": rows})
 
 
+def _get_mcp_config(ctx: RequestContext) -> tuple[int, bytes, str]:
+    ui = _ui()
+    from ctx import mcp_server
+    client = str(ctx.query.get("client") or "claude-code").strip() or "claude-code"
+    public_only = str(ctx.query.get("public_only") or "").strip().lower() in ("1", "true", "yes")
+    allow_writes = str(ctx.query.get("allow_writes") or "").strip().lower() in ("1", "true", "yes")
+    try:
+        res = mcp_server.generate_client_config(
+            ctx.root,
+            client=client,
+            public_only=public_only,
+            allow_writes=allow_writes,
+        )
+    except ValueError as exc:
+        raise ui.UiError(str(exc)) from exc
+    return _json_resp(ui, {"ok": True, **res})
+
+
+def _get_slop_rules(ctx: RequestContext) -> tuple[int, bytes, str]:
+    ui = _ui()
+    from ctx import slop
+
+    try:
+        res = slop.rules_view(ctx.root, repo=ctx.query.get("repo", ""))
+    except ValueError as exc:
+        raise ui.UiError(str(exc)) from exc
+    return _json_resp(ui, res)
+
+
+def _get_pr_triage(ctx: RequestContext) -> tuple[int, bytes, str]:
+    ui = _ui()
+    from ctx import pr_triage
+
+    repo_ref = ctx.query.get("repo", "").strip()
+    if not repo_ref:
+        raise ui.UiError("repo is required")
+    try:
+        rpath, rmeta, _rbody = pr_triage._resolve_repo(ctx.root, repo_ref)
+    except pr_triage.PrTriageError as exc:
+        raise ui.UiError(str(exc), 404) from exc
+    repo_id = str(rmeta.get("id") or rpath.stem)
+    if ctx.allowed_repos is not None and repo_id not in ctx.allowed_repos:
+        raise ui.UiError("access denied for this repository", 403)
+    try:
+        report = pr_triage.triage_repo_prs(ctx.root, repo_id)
+    except pr_triage.PrTriageError as exc:
+        raise ui.UiError(str(exc), 404) from exc
+    return _json_resp(ui, {**report, "markdown": pr_triage.format_triage_markdown(report)})
+
+
 GET_ROUTES: dict[str, Callable[[RequestContext], tuple[int, bytes, str]]] = {
     "/": _get_index,
     "/favicon.ico": _get_favicon,
@@ -287,13 +393,18 @@ GET_ROUTES: dict[str, Callable[[RequestContext], tuple[int, bytes, str]]] = {
     "/api/context/bundle": _get_context_bundle,
     "/api/context/timeline": _get_context_timeline,
     "/api/context/graph": _get_context_graph,
+    "/api/context/mounts": _get_context_mounts,
     "/api/model/profiles": _get_model_profiles,
     "/api/tasks": _get_tasks,
     "/api/schedule/status": _get_schedule_status,
     "/api/build/lock": _get_build_lock,
     "/api/build/diff": _get_build_diff,
+    "/api/build/steer": _get_build_steer,
     "/api/account/sessions": _get_account_sessions,
     "/api/audit": _get_audit,
+    "/api/mcp/config": _get_mcp_config,
+    "/api/slop/rules": _get_slop_rules,
+    "/api/pr-triage": _get_pr_triage,
 }
 
 
@@ -500,6 +611,7 @@ def _post_sync(ctx: RequestContext) -> dict:
         digest=bool(p.get("digest")),
         all_repos=bool(p.get("all_repos")),
         remember=bool(p.get("remember")),
+        inbound_prs=bool(p.get("inbound_prs")),
     )
 
 
@@ -515,6 +627,44 @@ def _post_sync_context(ctx: RequestContext) -> dict:
         return sync_context(ctx.root, push=push, message=str(p.get("message") or ""))
     except ContextSyncError as exc:
         raise ui.UiError(str(exc)) from exc
+
+
+def _post_sync_tracker(ctx: RequestContext) -> dict:
+    ui = _ui()
+    p = ctx.payload
+    try:
+        limit = int(p.get("limit") or 50)
+    except (TypeError, ValueError) as exc:
+        raise ui.UiError("limit must be an integer") from exc
+    return ui.sync_tracker(ctx.root, repo=str(p.get("repo") or ""), limit=limit)
+
+
+def _post_context_mount(ctx: RequestContext) -> dict:
+    ui = _ui()
+    ui.require_local_execution(ctx.root)
+    p = ctx.payload
+    from ctx.federation import FederationError, mount_stead
+    try:
+        return mount_stead(
+            ctx.root,
+            str(p.get("repo") or p.get("repo_id") or ""),
+            str(p.get("path") or ""),
+        )
+    except FederationError as exc:
+        raise ui.UiError(str(exc)) from exc
+
+
+def _post_context_unmount(ctx: RequestContext) -> dict:
+    ui = _ui()
+    ui.require_local_execution(ctx.root)
+    p = ctx.payload
+    from ctx.federation import FederationError, unmount_stead
+    rid = str(p.get("repo") or p.get("repo_id") or "")
+    try:
+        removed = unmount_stead(ctx.root, rid)
+    except FederationError as exc:
+        raise ui.UiError(str(exc)) from exc
+    return {"ok": True, "removed": removed, "repo": rid}
 
 
 def _model_common_kwargs(ui, p: dict) -> dict:
@@ -723,7 +873,10 @@ def _post_factory_run(ctx: RequestContext) -> dict:
 
 def _post_run_verdict(ctx: RequestContext) -> dict:
     p = ctx.payload
-    return _ui().set_run_verdict(ctx.root, p.get("id"), p.get("verdict") or "", p.get("output"))
+    return _ui().set_run_verdict(
+        ctx.root, p.get("id"), p.get("verdict") or "", p.get("output"),
+        remember=bool(p.get("remember")),
+    )
 
 
 def _post_run_log(ctx: RequestContext) -> dict:
@@ -786,7 +939,13 @@ def _post_factory_defaults(ctx: RequestContext) -> dict:
 
 def _post_factory_new(ctx: RequestContext) -> dict:
     p = ctx.payload
-    return _ui().new_factory(ctx.root, p.get("name") or "", p.get("title") or "")
+    return _ui().new_factory(
+        ctx.root,
+        p.get("name") or "",
+        p.get("title") or "",
+        input_kind=str(p.get("input") or "project"),
+        template=str(p.get("template") or ""),
+    )
 
 
 def _post_factory_delete(ctx: RequestContext) -> dict:
@@ -833,7 +992,10 @@ def _post_factory_start(ctx: RequestContext) -> dict:
 def _post_factory_publish(ctx: RequestContext) -> dict:
     ui = _ui()
     ui._require_confirm(ctx.payload, "publish")
-    return ui.publish_contribution(ctx.root, ctx.payload.get("contribution") or "")
+    return ui.publish_contribution(
+        ctx.root, ctx.payload.get("contribution") or "",
+        include_proof=bool(ctx.payload.get("include_proof")),
+    )
 
 
 def _post_factory_merge(ctx: RequestContext) -> dict:
@@ -895,6 +1057,7 @@ def _post_spec_approve(ctx: RequestContext) -> dict:
             wait_minutes=build_opts[4],
             repair_rounds=build_opts[5],
             reach=p.get("reach") or None,
+            include_proof=bool(p.get("include_proof")),
         )
         result = {**result, **started}
     return result
@@ -906,9 +1069,38 @@ def _post_spec_acceptance(ctx: RequestContext) -> dict:
         ctx.root, p.get("contribution") or "", code_path=str(p.get("path") or ""))
 
 
+def _post_spec_reject(ctx: RequestContext) -> dict:
+    p = ctx.payload
+    return _ui().reject_spec(
+        ctx.root, p.get("contribution") or "", p.get("reason") or "")
+
+
+def _post_spec_split(ctx: RequestContext) -> dict:
+    ui = _ui()
+    p = ctx.payload
+    contribution = str(p.get("contribution") or "").strip()
+    if not contribution:
+        raise ui.UiError("contribution is required")
+    max_slices = ui._opt_int(p, "max_slices")
+    deterministic = bool(p.get("deterministic"))
+    from ctx.spec_split import split_spec_into_slices
+    try:
+        return split_spec_into_slices(
+            ctx.root,
+            contribution,
+            max_slices=max_slices if max_slices is not None else 4,
+            deterministic=deterministic,
+        )
+    except ValueError as exc:
+        raise ui.UiError(str(exc)) from exc
+
+
 def _post_spec_draft(ctx: RequestContext) -> dict:
     p = ctx.payload
-    return _ui().draft_spec_task(ctx.root, p.get("contribution") or "", bool(p.get("redraft")), ctx.tasks)
+    prof = str(p.get("profile") or "").strip().lower() or None
+    return _ui().draft_spec_task(
+        ctx.root, p.get("contribution") or "", bool(p.get("redraft")),
+        ctx.tasks, profile=prof)
 
 
 def _post_spec_draft_all(ctx: RequestContext) -> dict:
@@ -936,6 +1128,19 @@ def _post_build(ctx: RequestContext) -> dict:
         wait_minutes=ui._opt_int(p, "wait_minutes"),
         repair_rounds=ui._opt_int(p, "repair_rounds"),
         reach=p.get("reach") or None,
+        include_proof=bool(p.get("include_proof")),
+        steer_note=str(p.get("steer") or p.get("steer_note") or ""),
+    )
+
+
+def _post_build_steer(ctx: RequestContext) -> dict:
+    p = ctx.payload
+    return _ui().steer_build(
+        ctx.root,
+        str(p.get("contribution") or ""),
+        str(p.get("note") or ""),
+        ctx.tasks,
+        resume=bool(p.get("resume")),
     )
 
 
@@ -962,14 +1167,19 @@ def _post_repair(ctx: RequestContext) -> dict:
         ui._require_confirm(p, "CI repair push")
         ui._refuse_shared_remote(ctx.root)
     contribution = p.get("contribution") or ""
+    flaky_opt = ui._opt_int(p, "flaky_retries")
+    flaky_retries = 1 if flaky_opt is None else max(0, flaky_opt)
     from ctx.repair import RepairError, repair_ci
     if ctx.tasks is not None:
         def _run_repair(progress):
-            return repair_ci(ctx.root, contribution, push=push, progress=progress)
+            return repair_ci(
+                ctx.root, contribution, push=push,
+                flaky_retries=flaky_retries, progress=progress,
+            )
         tid = ctx.tasks.start("repair", contribution, _run_repair)
         return {"ok": True, "task": tid}
     try:
-        return repair_ci(ctx.root, contribution, push=push)
+        return repair_ci(ctx.root, contribution, push=push, flaky_retries=flaky_retries)
     except RepairError as exc:
         raise ui.UiError(str(exc)) from exc
 
@@ -989,17 +1199,81 @@ def _post_review(ctx: RequestContext) -> dict:
     return _ui().review_task(
         ctx.root, p.get("contribution") or "", ctx.tasks,
         require_independent=bool(p.get("require_independent")),
+        walkthrough=bool(p.get("walkthrough", True)),
     )
+
+
+def _post_test_quality(ctx: RequestContext) -> dict:
+    ui = _ui()
+    ui.require_local_execution(ctx.root)
+    p = ctx.payload
+    from ctx.test_quality import TestQualityError, inspect_target
+    try:
+        return inspect_target(
+            ctx.root,
+            path=str(p.get("path") or ""),
+            contribution=str(p.get("contribution") or ""),
+            allow_arbitrary_path=False,
+        )
+    except TestQualityError as exc:
+        raise ui.UiError(str(exc)) from exc
+
+
+def _require_local_note_access(ui, ctx: RequestContext) -> None:
+    if ui.shared_server(ctx.root):
+        raise ui.UiError(
+            "on a shared server, local review notes are unavailable. "
+            "Manage local review notes on the machine that runs builds.")
+    if (ctx.session_role or "admin").strip().lower() == "viewer":
+        raise ui.UiError("viewer accounts are read-only", 403)
+
+
+def _post_review_note_add(ctx: RequestContext) -> dict:
+    ui = _ui()
+    _require_local_note_access(ui, ctx)
+    p = ctx.payload
+    from ctx.local_review import LocalReviewError, add_note
+    try:
+        note = add_note(
+            ctx.root,
+            str(p.get("contribution") or ""),
+            path=str(p.get("path") or ""),
+            line=p.get("line"),
+            body=str(p.get("body") or ""),
+        )
+    except LocalReviewError as exc:
+        raise ui.UiError(str(exc)) from exc
+    return {"ok": True, "note": note}
+
+
+def _post_review_note_clear(ctx: RequestContext) -> dict:
+    ui = _ui()
+    _require_local_note_access(ui, ctx)
+    p = ctx.payload
+    from ctx.local_review import LocalReviewError, clear_notes
+    note_id = p.get("id") if p.get("id") is not None else p.get("note_id")
+    try:
+        removed = clear_notes(
+            ctx.root,
+            str(p.get("contribution") or ""),
+            note_id=str(note_id).strip() if note_id is not None else None,
+        )
+    except LocalReviewError as exc:
+        raise ui.UiError(str(exc)) from exc
+    return {"ok": True, "removed": removed}
 
 
 def _post_review_address(ctx: RequestContext) -> dict:
     ui = _ui()
     p = ctx.payload
-    push = not bool(p.get("no_push"))
+    local = bool(p.get("local"))
+    push = False if local else (not bool(p.get("no_push")))
     if push:
         ui._refuse_shared_remote(ctx.root, "address review push")
         ui._require_confirm(p, "address review push")
-    return ui.address_review_task(ctx.root, p.get("contribution") or "", push, ctx.tasks)
+    return ui.address_review_task(
+        ctx.root, p.get("contribution") or "", push, ctx.tasks, local=local,
+    )
 
 
 def _post_metrics_mark(ctx: RequestContext) -> dict:
@@ -1216,7 +1490,13 @@ def _post_upgrade(ctx: RequestContext) -> dict:
 
 
 def _post_doctor_fix(ctx: RequestContext) -> dict:
-    return _ui().doctor_fix(ctx.root, dry_run=bool(ctx.payload.get("dry_run")))
+    p = ctx.payload
+    return _ui().doctor_fix(
+        ctx.root,
+        dry_run=bool(p.get("dry_run")),
+        drift=bool(p.get("drift")),
+        repo=str(p.get("repo") or ""),
+    )
 
 
 def _post_gc(ctx: RequestContext) -> dict:
@@ -1284,6 +1564,56 @@ def _post_schedule(ctx: RequestContext) -> dict:
         ctx.root, p.get("project") or None, interval=interval, watch=watch, merge=merge)
 
 
+def _post_mcp_check(ctx: RequestContext) -> dict:
+    from ctx import mcp_server
+    p = ctx.payload
+    return mcp_server.run_self_test(
+        ctx.root,
+        public_only=bool(p.get("public_only", False)),
+        allow_writes=bool(p.get("allow_writes", False)),
+    )
+
+
+def _post_slop_rules_add(ctx: RequestContext) -> dict:
+    ui = _ui()
+    from ctx import slop
+
+    try:
+        return slop.add_rule_from_payload(ctx.root, ctx.payload)
+    except ValueError as exc:
+        raise ui.UiError(str(exc)) from exc
+
+
+def _post_slop_rules_remove(ctx: RequestContext) -> dict:
+    ui = _ui()
+    from ctx import slop
+
+    try:
+        return slop.remove_rule_by_id(ctx.root, ctx.payload.get("id") or "")
+    except ValueError as exc:
+        raise ui.UiError(str(exc)) from exc
+
+
+def _post_slop_check(ctx: RequestContext) -> dict:
+    ui = _ui()
+    from ctx import slop
+
+    p = ctx.payload
+    if str(p.get("contribution") or "").strip() or str(p.get("path") or "").strip():
+        ui.require_local_execution(ctx.root)
+    try:
+        return slop.check_target(
+            ctx.root,
+            contribution=str(p.get("contribution") or ""),
+            path=str(p.get("path") or ""),
+            text=p.get("text"),
+            rel_path=str(p.get("rel_path") or "snippet.py"),
+            allow_arbitrary_path=False,
+        )
+    except ValueError as exc:
+        raise ui.UiError(str(exc)) from exc
+
+
 POST_ROUTES: dict[str, Callable[[RequestContext], dict]] = {
     "/api/task": _post_task,
     "/api/task/status": _post_task_status,
@@ -1309,6 +1639,9 @@ POST_ROUTES: dict[str, Callable[[RequestContext], dict]] = {
     "/api/onboard": _post_onboard,
     "/api/sync": _post_sync,
     "/api/sync/context": _post_sync_context,
+    "/api/sync/tracker": _post_sync_tracker,
+    "/api/context/mount": _post_context_mount,
+    "/api/context/unmount": _post_context_unmount,
     "/api/model": _post_model,
     "/api/model/test": _post_model_test,
     "/api/model/bench": _post_model_bench,
@@ -1336,14 +1669,21 @@ POST_ROUTES: dict[str, Callable[[RequestContext], dict]] = {
     "/api/run/file": _post_run_file,
     "/api/task/cancel": _post_task_cancel,
     "/api/spec/approve": _post_spec_approve,
+    "/api/spec/reject": _post_spec_reject,
+    "/api/spec/split": _post_spec_split,
     "/api/spec/acceptance": _post_spec_acceptance,
     "/api/spec/draft": _post_spec_draft,
     "/api/spec/draft-all": _post_spec_draft_all,
     "/api/build": _post_build,
+    "/api/build/steer": _post_build_steer,
     "/api/build/lock/remove": _post_build_lock_remove,
     "/api/repair": _post_repair,
     "/api/review": _post_review,
+    "/api/test-quality": _post_test_quality,
     "/api/review/address": _post_review_address,
+    "/api/address": _post_review_address,
+    "/api/review-note/add": _post_review_note_add,
+    "/api/review-note/clear": _post_review_note_clear,
     "/api/metrics/mark": _post_metrics_mark,
     "/api/context/compact": _post_context_compact,
     "/api/context/publish": _post_context_publish,
@@ -1367,6 +1707,10 @@ POST_ROUTES: dict[str, Callable[[RequestContext], dict]] = {
     "/api/backup": _post_backup,
     "/api/hook": _post_hook,
     "/api/schedule": _post_schedule,
+    "/api/mcp/check": _post_mcp_check,
+    "/api/slop/rules/add": _post_slop_rules_add,
+    "/api/slop/rules/remove": _post_slop_rules_remove,
+    "/api/slop/check": _post_slop_check,
 }
 
 

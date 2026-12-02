@@ -1118,7 +1118,7 @@ class FailBeforeTest(BuildFixture):
             {"action": "plan", "summary": "Add flag + test."},
             {"action": "write", "path": "app.py", "content": "print('ok')\n"},
             {"action": "write", "path": "tests/test_flag.py",
-             "content": "def test_flag():\n    assert True\n"},
+             "content": "import app\ndef test_flag():\n    assert app.__name__ == 'app'\n"},
             {"action": "finish", "summary": "Done."},
         ])
         with self.assertRaises(agent.BuildError) as caught:
@@ -1137,10 +1137,10 @@ class FailBeforeTest(BuildFixture):
             {"action": "plan", "summary": "Add flag + test."},
             {"action": "write", "path": "app.py", "content": "# FEATURE\nprint('ok')\n"},
             {"action": "write", "path": "tests/test_flag.py",
-             "content": "def test_flag():\n    assert True\n"},  # trivial first
+             "content": "import app\ndef test_flag():\n    assert app.__name__ == 'app'\n"},  # passes on base
             {"action": "finish", "summary": "First try."},
             {"action": "write", "path": "tests/test_flag.py",
-             "content": "# FEATURE\ndef test_flag():\n    assert True\n"},  # now fails before
+             "content": "# FEATURE\nimport app\ndef test_flag():\n    assert app.__name__ == 'app'\n"},  # now fails before
             {"action": "finish", "summary": "Fixed the test."},
         ])
         result = agent.build(self.root, "contribution-me-app-issue-42",
@@ -1161,7 +1161,7 @@ class FailBeforeTest(BuildFixture):
             {"action": "plan", "summary": "Add flag + test."},
             {"action": "write", "path": "app.py", "content": "# FEATURE\nprint('ok')\n"},
             {"action": "write", "path": "tests/test_flag.py",
-             "content": "# FEATURE\ndef test_flag():\n    assert True\n"},
+             "content": "# FEATURE\nimport app\ndef test_flag():\n    assert app.__name__ == 'app'\n"},
             {"action": "finish", "summary": "Done."},
         ])
         result = agent.build(self.root, "contribution-me-app-issue-42",

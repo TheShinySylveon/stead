@@ -52,13 +52,18 @@ function renderWiki() {
     </div>
     <form class="inline" id="wiki-search" style="margin:8px 0 6px">
       <input type="search" name="q" value="${esc(state.wikiSearchQ || "")}" placeholder="Search ${esc(data.repo.title)}…" aria-label="Search this repo wiki" style="flex:1;min-width:180px">
+      <label class="meta" style="display:inline-flex;gap:4px;align-items:center"><input type="checkbox" name="global" id="wiki-search-global"${state.wikiSearchGlobal ? " checked" : ""}> Global (.stead/ mounts)</label>
       <button type="submit" class="quiet">Search wiki</button>
       ${state.wikiSearchResults !== null ? `<button type="button" class="quiet" data-wiki-search-clear>Clear</button>` : ""}
     </form>
     ${state.wikiSearchResults !== null ? `<div class="panel" style="padding:10px 12px;margin-bottom:10px" data-wiki-search-results>
       <div class="meta" style="margin-bottom:6px">Wiki search “${esc(state.wikiSearchQ)}”: ${state.wikiSearchResults.length} match${state.wikiSearchResults.length === 1 ? "" : "es"}</div>
-      ${state.wikiSearchResults.length ? `<div class="list">${state.wikiSearchResults.map(r => `
-        <button type="button" class="row" data-open data-type="${esc(r.type)}" data-id="${esc(r.id)}">
+      ${state.wikiSearchResults.length ? `<div class="list">${state.wikiSearchResults.map(r => r.mounted
+        ? `<div class="row" style="cursor:default">
+          <span><strong>${esc(r.title || r.id)}</strong><br><small>${esc(r.snippet || "")}</small></span>
+          <span class="chips">${chip("mounted · " + (r.repo || ""))}${chip(TYPE_LABEL[r.type] || r.type)}</span>
+        </div>`
+        : `<button type="button" class="row" data-open data-type="${esc(r.type)}" data-id="${esc(r.id)}">
           <span><strong>${esc(r.title || objectTitle(r.type, r.id))}</strong><br><small>${esc(r.snippet || "")}</small></span>
           ${chip(TYPE_LABEL[r.type] || r.type)}
         </button>`).join("")}</div>` : `<div class="empty">No matches in this repo.</div>`}
@@ -200,8 +205,8 @@ function renderInbox() {
 }
 function renderImprovements() {
   const items = (state.snap.improvements || []).filter(match);
-  const typeLabel = t => ({ "eval-case": "Eval case", "pipeline-eval": "Pipeline eval", "prompt": "Prompt", "code": "Code" }[t] || t);
-  const typeTone = t => ({ "eval-case": "done", "prompt": "review", "code": "doing" }[t] || "");
+  const typeLabel = t => ({ "eval-case": "Eval case", "pipeline-eval": "Pipeline eval", "prompt": "Prompt", "code": "Code", "slop-rule": "Anti-slop rule" }[t] || t);
+  const typeTone = t => ({ "eval-case": "done", "prompt": "review", "code": "doing", "slop-rule": "review" }[t] || "");
   return `
     <p class="meta">The model proposes a concrete change (an eval case, a prompt, or a code fix). Accept applies the data types directly and files a task for code; reject dismisses; edit rewrites the change before you accept.</p>
     <div class="section-title">Proposed${items.length ? ` (${items.length})` : ""}</div>
@@ -232,7 +237,7 @@ function renderFactories() {
     "feature-builder": "Turns an approved spec into a branch and PR.",
     "context-maintenance": "A triage note for the inbox, broken relations, stale objects, and duplicates.",
   };
-  const NEEDS = {project: "a project", contribution: "an approved spec", none: "no input (whole cache)"};
+  const NEEDS = {project: "a project", contribution: "an approved spec", repo: "a repository", none: "no input (whole cache)"};
   const factories = state.snap.factories
     .filter(f => match({title: f.name, id: f.name}))
     .sort((a, b) => (rank.indexOf(a.name) + 1 || 99) - (rank.indexOf(b.name) + 1 || 99) || a.name.localeCompare(b.name));
@@ -249,6 +254,13 @@ function renderFactories() {
           <select name="project" aria-label="Project for ${esc(f.name)}">${opts}</select>
           ${draftBox}
           <button class="primary" type="submit">Assemble shadow</button></form>`;
+    } else if (f.needs === "repo") {
+      const opts = (state.snap.repos || []).map(r => `<option value="${esc(r.id)}">${esc(r.title)}</option>`).join("");
+      form = `<p class="meta">Assembles a local shadow bundle for one repo. Check Draft with model to write output.md. Nothing is posted to GitHub.</p>
+        <form class="inline" data-factory="${esc(f.name)}" data-needs="repo">
+          <select name="repo" aria-label="Repo for ${esc(f.name)}" ${(state.snap.repos || []).length ? "" : "disabled"}>${opts}</select>
+          ${draftBox}
+          <button class="primary" type="submit" ${(state.snap.repos || []).length ? "" : "disabled"}>Assemble shadow</button></form>`;
     } else {
       form = `<p class="meta">Assembles a local shadow bundle. Check Draft with model to write output.md. Nothing is posted to GitHub.</p>
         <form class="inline" data-factory="${esc(f.name)}" data-needs="none">
@@ -319,6 +331,7 @@ function renderFactories() {
         </div>
         <div style="display:flex;gap:6px;align-items:center">
           ${chip(t.status, tone)}
+          ${t.status === "running" && t.kind === "build" && t.target && !state.snap.shared_server && !isViewer() ? `<button type="button" class="quiet" data-steer-build="${esc(t.target)}">Steer</button>` : ""}
           ${t.status === "running" ? `<button type="button" class="danger" data-cancel-task="${esc(t.id)}">Cancel</button>` : ""}
         </div>
       </div>`;
@@ -339,9 +352,13 @@ function renderFactories() {
       </div>
       <form class="stack" id="new-factory" style="margin:0">
         <div class="section-title">New factory</div>
-        <p class="meta">A custom factory reads a project (its tasks, documents, and meetings). Trigger, autonomy ceiling, and checks live on the repo, not here.</p>
-        <input type="text" name="name" placeholder="factory-name" required maxlength="40" pattern="[a-z][a-z0-9-]*" aria-label="New factory name">
-        <input type="text" name="title" placeholder="What it drafts (one line)" required maxlength="80" aria-label="New factory title">
+        <p class="meta">Create a blank custom factory or start from a built-in template (e.g. Inbound OSS PR triage, which scaffolds a repo-scoped read-only preset).</p>
+        <div class="inline fields" style="margin:0">
+          ${field("Template", `<select name="template" aria-label="Factory template"><option value="">Blank</option><option value="inbound-pr-triage">Inbound OSS PR triage</option></select>`)}
+          ${field("Input", `<select name="input" aria-label="Factory input"><option value="project">project</option><option value="contribution">contribution</option><option value="repo">repo</option><option value="none">none</option></select>`)}
+        </div>
+        <input type="text" name="name" placeholder="factory-name (optional for preset)" maxlength="40" pattern="[a-z][a-z0-9-]*" aria-label="New factory name">
+        <input type="text" name="title" placeholder="What it drafts (one line; optional for preset)" maxlength="80" aria-label="New factory title">
         <div><button class="primary" type="submit">Create factory</button></div>
       </form>
       <form class="stack" id="log-run" style="margin:12px 0 0">
@@ -578,6 +595,21 @@ function renderSettings() {
         ${d.deployment === "multi" && state.snap.signed_in ? `<button type="button" class="quiet" data-signout>Sign out</button>` : ""}
       </div>
     </div>
+    <div class="section-title">IDE &amp; MCP Server</div>
+    <div class="panel" style="padding:14px 16px;margin-bottom:16px">
+      <strong>Connect external coding agents (MCP stdio)</strong>
+      <p class="meta">Generates client config for <code>python -m stead mcp</code> and runs an in-memory JSON-RPC round-trip self-test. Read-only unless you opt into inbox/task writes.</p>
+      <div class="inline fields" style="margin:0">
+        ${field("Client", `<select id="mcp-client">${["claude-code", "cursor", "codex", "windsurf", "antigravity"].map(c => `<option value="${c}" ${(state.mcpClient || "claude-code") === c ? "selected" : ""}>${c}</option>`).join("")}</select>`)}
+        <label class="meta" style="display:inline-flex;gap:6px;align-items:center"><input type="checkbox" id="mcp-public-only"${state.mcpPublicOnly ? " checked" : ""}> Public-only</label>
+        <label class="meta" style="display:inline-flex;gap:6px;align-items:center"><input type="checkbox" id="mcp-allow-writes"${state.mcpAllowWrites ? " checked" : ""}> Allow inbox/task writes</label>
+        <button type="button" class="primary" data-mcp-config>Generate Config</button>
+        <button type="button" class="quiet" data-mcp-copy${state.mcpConfig && state.mcpConfig.snippet ? "" : " disabled"}>Copy</button>
+        <button type="button" class="quiet" data-mcp-check>Run MCP Self-Test</button>
+      </div>
+      <div class="meta" id="mcp-check-result" style="margin-top:8px">${state.mcpCheckResult ? esc(`${state.mcpCheckResult.ok ? "OK" : "FAILED"} · protocol ${state.mcpCheckResult.protocol_version} · ${state.mcpCheckResult.tool_count} tools · ${state.mcpCheckResult.resource_count} resources · ${state.mcpCheckResult.doctor_checked} checked`) : ""}</div>
+      <pre id="mcp-config-out" style="overflow:auto;margin-top:8px"${state.mcpConfig && state.mcpConfig.snippet ? "" : " hidden"}><code>${esc((state.mcpConfig && state.mcpConfig.snippet) || "")}</code></pre>
+    </div>
     <div class="section-title">People &amp; actors</div>
     <div class="panel" style="padding:14px 16px;margin-bottom:16px">
       <p class="meta" style="margin-top:0">Step 1: Add the people or agents who write in this workspace. Step 2: Pick who you write as locally (or add shared-server sign-ins).</p>
@@ -633,11 +665,12 @@ function renderSettings() {
     <div class="panel" style="padding:14px 16px;margin-bottom:16px">
       <strong>SQLite index &amp; doctor</strong>
       <p class="meta">state.db is a rebuildable index over your markdown files. Rebuilding re-reads context/ and keeps runs and prompt promotions.</p>
-      <div style="display:flex;gap:8px;flex-wrap:wrap">
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
         <button type="button" class="quiet" data-init>Rebuild index</button>
         <button type="button" class="quiet" data-doctor>Run doctor</button>
         <button type="button" class="quiet" data-doctor-preview>Preview fixes</button>
         <button type="button" class="quiet" data-doctor-fix>Fix safe issues</button>
+        <label class="meta" style="display:inline-flex;gap:6px;align-items:center"><input type="checkbox" id="doctor-drift" data-doctor-drift> Check context drift</label>
       </div>
       <div class="meta" id="doctor-result" style="margin-top:8px"></div>
     </div>
@@ -651,6 +684,31 @@ function renderSettings() {
         <button type="button" class="quiet" data-sync-context="1">Sync &amp; push</button>
       </div>
       <div class="meta" id="context-sync-result" style="margin-top:8px"></div>
+    </div>
+    <div class="section-title">External <code>.stead/</code> Mounts</div>
+    <div class="panel" style="padding:14px 16px;margin-bottom:16px" id="mounts-card">
+      ${(() => {
+        const mounts = Array.isArray(state.mounts) ? state.mounts : (state.snap.mounts || []);
+        const ro = isViewer() ? ' disabled title="Viewer role is read-only"' : "";
+        const rows = mounts.length
+          ? `<div class="list" style="margin:10px 0">${mounts.map(m => `<div class="row">
+              <span><strong>${esc(m.repo)}</strong> ${chip(m.auto ? "auto" : "mounted")}${m.exists === false ? ` ${chip("missing", "blocked")}` : ""}<br><small><code>${esc(m.path)}</code></small></span>
+              ${m.auto ? "" : `<button type="button" class="danger" data-mount-remove="${esc(m.repo)}"${ro}>Unmount</button>`}
+            </div>`).join("")}</div>`
+          : `<div class="meta" style="margin:8px 0">No mounted or auto-discovered peer <code>.stead/</code> directories yet.</div>`;
+        return `
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+            <strong>External .stead/ Mounts</strong>
+            <button type="button" class="quiet" data-mounts-refresh>Refresh</button>
+          </div>
+          <p class="meta">Mount read-only peer <code>.stead/</code> directories in <code>context/mounts.json</code> for <code>--global</code> federated search and timeline.</p>
+          ${rows}
+          <form class="inline fields" id="add-mount" style="margin:0">
+            ${field("Peer repo ID", `<input type="text" name="repo" placeholder="e.g. repo-peer-app" required pattern="[a-z0-9][a-z0-9_-]{1,80}">`)}
+            ${field("Path to checkout or .stead/", `<input type="text" name="path" placeholder="/path/to/repo" required style="min-width:220px">`)}
+            <button type="submit" class="primary"${ro}>Mount .stead/</button>
+          </form>`;
+      })()}
     </div>
     <div class="section-title">Run-log retention (GC)</div>
     <div class="panel" style="padding:14px 16px;margin-bottom:16px">
@@ -698,6 +756,57 @@ function renderSettings() {
         <button type="button" class="quiet" data-upgrade-apply>Apply factory updates</button>
       </div>
       <div class="meta" id="upgrade-result" style="margin-top:8px"></div>
+    </div>
+    <div class="section-title">Anti-slop rules</div>
+    <div class="panel" style="padding:14px 16px;margin-bottom:16px" id="slop-rules-card">
+      ${(() => {
+        const customRules = (state.slopRules && Array.isArray(state.slopRules.custom))
+          ? state.slopRules.custom
+          : (state.snap.slop_rules || []);
+        const builtinCount = (state.slopRules && Array.isArray(state.slopRules.builtin))
+          ? state.slopRules.builtin.length
+          : 0;
+        const ro = isViewer() ? ' disabled title="Viewer role is read-only"' : "";
+        const ruleRows = customRules.length
+          ? `<div class="list" style="margin:10px 0">${customRules.map(r => `<div class="row">
+              <span><strong>${esc(r.id)}</strong> ${chip(r.hard ? "hard" : "advisory", r.hard ? "blocked" : "review")} ${chip((r.extensions || ["*"]).join(", "))}<br><small><code>${esc(r.pattern)}</code> — ${esc(r.message)}</small></span>
+              <button type="button" class="danger" data-slop-remove="${esc(r.id)}"${ro}>Remove</button>
+            </div>`).join("")}</div>`
+          : `<div class="meta" style="margin:8px 0">No custom rules yet in <code>context/slop-rules.json</code>.</div>`;
+        const chk = state.slopCheckResult;
+        const chkOut = chk ? ((chk.findings || []).length
+          ? `<div class="list" style="margin-top:8px">${chk.findings.map(f => `<div class="row"><span><strong>${esc(f.rule)}</strong> ${chip(f.hard ? "hard" : "advisory", f.hard ? "blocked" : "review")}<br><small>${esc(f.path)} (${f.count}x): ${esc(f.message)}</small></span></div>`).join("")}</div>`
+          : `<div class="meta" style="margin-top:8px">Clean — 0 findings (${esc(chk.mode || "snippet")}).</div>`) : "";
+        return `
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+            <strong>Custom &amp; diff-hunk anti-slop rules</strong>
+            <button type="button" class="quiet" data-slop-load>${builtinCount ? `Built-in: ${builtinCount} · Refresh` : "Load rules"}</button>
+          </div>
+          <p class="meta">Built-in and custom rules run on new files and added diff hunks during builds. Rules in <code>context/slop-rules.json</code> are ReDoS-checked before saving.</p>
+          ${ruleRows}
+          <form class="stack" id="add-slop-rule" style="margin-top:10px">
+            <div class="settings-grid">
+              ${field("Rule ID", `<input type="text" name="id" placeholder="e.g. no-eval" required pattern="[a-z0-9][a-z0-9_-]{1,63}">`)}
+              ${field("Extensions", `<input type="text" name="extensions" value="*" placeholder=".py, .js or *">`)}
+              ${field("Regex pattern", `<input type="text" name="pattern" placeholder="e.g. \\\\beval\\\\s*\\\\(" required maxlength="240">`)}
+              ${field("Message", `<input type="text" name="message" placeholder="Why this pattern is blocked" required maxlength="300">`)}
+            </div>
+            <div class="inline" style="margin:0;align-items:center">
+              <label class="meta" style="display:inline-flex;gap:6px;align-items:center"><input type="checkbox" name="advisory" value="1"> Advisory only</label>
+              <button type="submit" class="primary"${ro}>Add custom rule</button>
+            </div>
+          </form>
+          <div style="margin-top:14px;padding-top:12px;border-top:1px solid var(--border)">
+            <strong>Quick check (snippet or contribution diff)</strong>
+            <div class="inline fields" style="margin-top:8px">
+              ${field("Contribution", `<select id="slop-check-contribution"><option value="">Test snippet below</option>${(state.snap.contributions || []).map(c => `<option value="${esc(c.id)}">${esc(c.title || c.id)}</option>`).join("")}</select>`)}
+              ${field("Filename", `<input type="text" id="slop-check-filename" value="snippet.py" placeholder="snippet.py">`)}
+            </div>
+            <textarea id="slop-check-text" rows="3" placeholder="Paste code snippet to test against active rules..." aria-label="Code snippet to check" style="width:100%;margin-top:6px"></textarea>
+            <div style="margin-top:8px"><button type="button" class="quiet" data-slop-check>Check snippet / contribution</button></div>
+            <div id="slop-check-result">${chkOut}</div>
+          </div>`;
+      })()}
     </div>
     <div class="panel danger-zone" style="padding:14px 16px;margin-bottom:16px">
       <strong>Danger zone</strong>
@@ -914,12 +1023,14 @@ async function closeReader(force) {
 }
 function renderDoctorReport(report, fixedInfo = null) {
   const errors = (report && report.errors) || [];
-  const warnings = (report && report.warnings) || [];
+  const rawWarnings = (report && report.warnings) || [];
+  const driftItems = (report && Array.isArray(report.drift)) ? report.drift : [];
+  const warnings = driftItems.length ? rawWarnings.filter(w => !w.kind) : rawWarnings;
   const dirToType = {
     projects: "project", tasks: "task", documents: "document",
     meetings: "meeting", repos: "repo", contributions: "contribution", actors: "actor",
   };
-  const issueRow = (item, severity) => {
+  const issueRow = (item, severity, label = severity) => {
     let otype = item.type || "";
     let oid = item.id || "";
     if ((!otype || !oid) && item.path) {
@@ -935,7 +1046,7 @@ function renderDoctorReport(report, fixedInfo = null) {
       : `<code>${esc(item.path || "(store)")}</code>`;
     return `<div class="row" style="align-items:baseline">
       <span>${link}<br><small>${esc(item.message || "")}</small></span>
-      ${chip(severity, tone)}
+      ${chip(label, tone)}
     </div>`;
   };
   let fixBanner = "";
@@ -947,11 +1058,14 @@ function renderDoctorReport(report, fixedInfo = null) {
       : "No safe fixes needed.";
     fixBanner = `<p class="meta" style="margin:6px 0">${esc(text)}${fixedInfo.reindexed ? " Index rebuilt." : ""}</p>`;
   }
-  const allRows = errors.map(e => issueRow(e, "error")).concat(warnings.map(w => issueRow(w, "warning")));
+  const allRows = errors.map(e => issueRow(e, "error"))
+    .concat(warnings.map(w => issueRow(w, "warning")))
+    .concat(driftItems.map(d => issueRow(d, "drift", d.kind ? "drift · " + d.kind : "drift")));
   if (!allRows.length) {
     return `${fixBanner}<div class="result-note ok" role="status">No problems found (${esc((report && report.checked) || 0)} checked).</div>`;
   }
-  return `${fixBanner}<div class="meta" style="margin:6px 0">${errors.length} error(s) · ${warnings.length} warning(s) across ${esc((report && report.checked) || 0)} file(s)</div>
+  const driftSummary = driftItems.length ? ` · ${driftItems.length} drift` : "";
+  return `${fixBanner}<div class="meta" style="margin:6px 0">${errors.length} error(s) · ${warnings.length} warning(s)${driftSummary} across ${esc((report && report.checked) || 0)} file(s)</div>
     <div class="list" data-doctor-list>${allRows.join("")}</div>`;
 }
 async function openRun(id) {
@@ -970,6 +1084,7 @@ async function openRun(id) {
           <input type="text" data-run-note="${esc(r.id)}" placeholder="Review note (optional)" aria-label="Review note for run ${esc(r.id)}" style="flex:1;min-width:180px">
           <button type="button" class="primary" data-verdict="approved" data-run="${esc(r.id)}">Approve</button>
           <button type="button" class="danger" data-verdict="rejected" data-run="${esc(r.id)}">Reject</button>
+          <label class="meta" style="display:inline-flex;gap:4px;align-items:center"><input type="checkbox" data-run-remember="${esc(r.id)}"> Remember as dead-end</label>
         </div>
       </div>` : (r.verdict === "approved" && ["weekly-contribution-digest", "weekly-project-status"].includes(r.factory)
         ? `<div style="margin:10px 0"><button type="button" class="primary" data-file-run="${esc(r.id)}">File as document</button></div>`

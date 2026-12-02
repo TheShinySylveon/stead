@@ -582,16 +582,25 @@ def _is_metadata_ip(addr_str: str) -> bool:
     return _is_blocked_shared_ip(addr_str, allow_private=True)
 
 
-def _check_url(url: str) -> str:
+def _check_url(url: str, *, allow_private: bool | None = None) -> str:
     parsed = urlparse(url)
     if parsed.scheme not in ("http", "https") or not parsed.netloc:
         raise ModelError("model base URL must be http or https")
-    if _is_shared_server_process():
+    enforce_ssrf = _is_shared_server_process() if allow_private is None else (not allow_private)
+    if enforce_ssrf:
         host = (parsed.hostname or "").strip("[]").rstrip(".").lower()
-        allow_priv = os.environ.get("STEAD_ALLOW_PRIVATE_MODEL_URL", "").strip() == "1"
-        if host in _METADATA_HOSTS or host.startswith("169.254.") or _is_blocked_shared_ip(host, allow_private=allow_priv):
+        allow_priv = (
+            os.environ.get("STEAD_ALLOW_PRIVATE_MODEL_URL", "").strip() == "1"
+            if allow_private is None else bool(allow_private)
+        )
+        if (
+            host in _METADATA_HOSTS
+            or host.startswith("169.254.")
+            or (not allow_priv and host in _LOOPBACK)
+            or _is_blocked_shared_ip(host, allow_private=allow_priv)
+        ):
             raise ModelError(
-                f"refusing model base URL targeting restricted host {host!r} on a shared server"
+                f"refusing URL targeting restricted host {host!r}"
             )
         # Resolve DNS to guard against domains pointing at metadata/RFC1918/loopback IPs.
         import socket
@@ -603,7 +612,7 @@ def _check_url(url: str) -> str:
             ip_str = str(sockaddr[0])
             if _is_blocked_shared_ip(ip_str, allow_private=allow_priv):
                 raise ModelError(
-                    f"refusing model base URL {host!r} resolving to restricted address {ip_str!r} on a shared server"
+                    f"refusing URL {host!r} resolving to restricted address {ip_str!r}"
                 )
     return url.rstrip("/")
 

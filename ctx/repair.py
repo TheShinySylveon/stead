@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
+import tempfile
 from pathlib import Path
 
 from ctx import factory, objects, safety
@@ -77,8 +79,80 @@ def fetch_failed_ci_logs(code: Path, branch: str, *, runner=None,
     }
 
 
+def _probe_flaky_checks(code: Path, branch: str, checks_cmd: str, repo_meta: dict, *,
+                        flaky_retries: int, progress=None, runner=None,
+                        check_probe=None) -> bool:
+    """Run repo checks locally up to ``1 + flaky_retries`` times when attempt 1 fails.
+
+    Returns ``True`` only when attempt 1 fails and a subsequent retry passes
+    without any code change (confirming the failure is flaky/non-reproducible).
+    """
+    retries = max(0, int(flaky_retries))
+    if retries <= 0:
+        return False
+
+    def _run_with_retries(probe_fn) -> bool:
+        if progress:
+            progress(f"probing local checks on {branch} to rule out flaky CI")
+        if probe_fn():
+            return False
+        for idx in range(retries):
+            if progress:
+                progress(f"local check failed on attempt 1; retry {idx + 1}/{retries} for flaky guard")
+            if probe_fn():
+                return True
+        return False
+
+    if check_probe is not None:
+        def _custom_probe() -> bool:
+            res = check_probe(code, branch, checks_cmd, repo_meta)
+            return bool(res[0]) if isinstance(res, tuple) else bool(res)
+        return _run_with_retries(_custom_probe)
+
+    from ctx import agent_git, isolation
+    base_run = runner or agent_git._git_run
+    hooks_dir = Path(tempfile.mkdtemp(prefix="stead-repair-hooks-"))
+    wt = Path(tempfile.mkdtemp(prefix="stead-repair-wt-"))
+
+    def _git_run_safe(argv, cwd):
+        return base_run(safety.disable_hooks(argv, hooks_dir), cwd)
+
+    try:
+        try:
+            with agent_git._repo_git_mutex(code):
+                sha = agent_git._git(_git_run_safe, code, ["rev-parse", "--verify", branch]).strip()
+                agent_git._git(_git_run_safe, code, ["worktree", "add", "--detach", str(wt), sha])
+        except Exception:
+            return False
+
+        adapter = isolation.adapter_for_repo(repo_meta)
+        env = safety.environment(repo_meta)
+        extra_env = safety._env_pairs(repo_meta.get("checks_env"))
+        timeout = int(repo_meta.get("checks_timeout") or safety.DOCKER_TIMEOUT)
+
+        def _isolated_probe() -> bool:
+            ok, _output, _mode = adapter.run(
+                wt, checks_cmd, repo_meta, timeout=timeout, env=env, extra_env=extra_env,
+            )
+            return bool(ok)
+
+        try:
+            return _run_with_retries(_isolated_probe)
+        except isolation.IsolationError:
+            return False
+    finally:
+        try:
+            with agent_git._repo_git_mutex(code):
+                agent_git._git(_git_run_safe, code, ["worktree", "remove", "--force", str(wt)])
+        except Exception:
+            pass  # teardown must not mask probe verdict
+        shutil.rmtree(wt, ignore_errors=True)
+        shutil.rmtree(hooks_dir, ignore_errors=True)
+
+
 def repair_ci(root: Path, contribution_ref: str, *, push: bool = True,
-              progress=None, runner=None) -> dict:
+              flaky_retries: int = 1, progress=None, runner=None,
+              check_probe=None) -> dict:
     """Fetch failing CI logs for ``contribution_ref`` and run a resumable repair build."""
     found = objects.find(root, "contribution", contribution_ref)
     if found is None:
@@ -107,6 +181,36 @@ def repair_ci(root: Path, contribution_ref: str, *, push: bool = True,
             "failed_checks": [],
             "message": "no failing CI checks found",
         }
+
+    checks_cmd = str(repo_meta.get("checks") or "").strip()
+    retries = max(0, int(flaky_retries))
+    if retries > 0 and checks_cmd:
+        if _probe_flaky_checks(
+            code, branch, checks_cmd, repo_meta,
+            flaky_retries=retries, progress=progress, runner=runner,
+            check_probe=check_probe,
+        ):
+            from ctx import events as events_mod
+            try:
+                events_mod.record_event(
+                    root, "repair_flaky_quarantined", target=str(spec["id"]),
+                    repo=str(spec.get("repo") or ""),
+                    summary=f"flaky CI quarantined ({', '.join(ci_info['failed_checks'][:3])})",
+                )
+            except OSError:
+                pass  # best-effort event log
+            return {
+                "ok": True,
+                "repaired": False,
+                "flaky_quarantined": True,
+                "contribution": spec["id"],
+                "branch": branch,
+                "failed_checks": ci_info["failed_checks"],
+                "message": (
+                    "local check failed once then passed on retry; "
+                    "quarantined as flaky without spending model repair tokens"
+                ),
+            }
 
     # Write the fetched CI log to a local run artifact so the resumable build
     # can pick it up deterministically without mutating the spec's approved body.

@@ -19,6 +19,7 @@ CONTRIB_STATES = ("open", "closed", "merged")
 CONTRIB_CI = ("pending", "pass", "fail", "none")
 CONTRIB_REVIEW = ("requested", "approved", "changes", "none")
 CONTRIB_METHODS = factory.CONTRIB_METHODS  # builtin | spec-kit (single source of truth)
+SPEC_PROFILES = factory.SPEC_PROFILES  # standard | micro (single source of truth)
 
 
 def _slugify(text: str) -> str:
@@ -170,14 +171,17 @@ def cmd_repo_add(root: Path, title: str, url: str | None = None, kind: str = "os
 def cmd_contribution_add(root: Path, title: str, repo: str, kind: str, number: int,
                          url: str | None = None, role: str = "author",
                          state: str = "open", ci: str = "none",
-                         review: str = "none", method: str = "spec-kit") -> int:
+                         review: str = "none", method: str = "spec-kit",
+                         profile: str = "standard") -> int:
     db.require_db(root)
+    profile_norm = (profile or "standard").strip().lower()
     for label, value, allowed in (("kind", kind, CONTRIB_KINDS),
                                   ("role", role, CONTRIB_ROLES),
                                   ("state", state, CONTRIB_STATES),
                                   ("ci", ci, CONTRIB_CI),
                                   ("review", review, CONTRIB_REVIEW),
-                                  ("method", method, CONTRIB_METHODS)):
+                                  ("method", method, CONTRIB_METHODS),
+                                  ("profile", profile_norm, SPEC_PROFILES)):
         if value not in allowed:
             raise SystemExit(f"invalid {label} {value!r}; choose from {allowed}")
     found = objects.find(root, "repo", repo)
@@ -206,6 +210,8 @@ def cmd_contribution_add(root: Path, title: str, repo: str, kind: str, number: i
             "created": today, "updated": today, "repo": repo_id, "kind": kind,
             "number": number, "role": role, "state": state, "ci": ci,
             "review": review, "method": method, "visibility": "public"}
+    if profile_norm != "standard":
+        meta["profile"] = profile_norm
     if url:
         meta["url"] = url
     from ctx.actors import stamp
@@ -226,32 +232,55 @@ def cmd_contribution_add(root: Path, title: str, repo: str, kind: str, number: i
 def cmd_contribution_set(root: Path, contrib_id: str, state: str | None = None,
                          ci: str | None = None, review: str | None = None,
                          role: str | None = None, method: str | None = None,
-                         acceptance: str | None = None) -> int:
+                         acceptance: str | None = None,
+                         depends_on: str | list[str] | None = None,
+                         profile: str | None = None) -> int:
+    from ctx import plan_paths
+
     db.require_db(root)
-    updates = {}
+    updates: dict = {}
+    profile_norm = profile.strip().lower() if profile is not None else None
     for label, value, allowed in (("state", state, CONTRIB_STATES),
                                   ("ci", ci, CONTRIB_CI),
                                   ("review", review, CONTRIB_REVIEW),
                                   ("role", role, CONTRIB_ROLES),
-                                  ("method", method, CONTRIB_METHODS)):
+                                  ("method", method, CONTRIB_METHODS),
+                                  ("profile", profile_norm, SPEC_PROFILES)):
         if value is not None:
             if value not in allowed:
                 raise SystemExit(f"invalid {label} {value!r}; choose from {allowed}")
             updates[label] = value
-    if acceptance is not None:
-        updates["acceptance"] = acceptance.strip()
-    if not updates:
+    acceptance_val = acceptance.strip() if acceptance is not None else None
+    if depends_on is not None:
+        updates["depends_on"] = plan_paths.normalize_depends_on(depends_on)
+    if not updates and acceptance_val is None:
         raise SystemExit("nothing to set — pass at least one of "
-                         "--state/--ci/--review/--role/--method/--acceptance")
+                         "--state/--ci/--review/--role/--method/--profile/--acceptance/--depends-on")
     found = objects.find(root, "contribution", contrib_id)
     if found is None:
         raise SystemExit(f"contribution not found: {contrib_id!r}")
     path, meta, body = found
+    if "depends_on" in updates:
+        cid = str(meta.get("id") or path.stem)
+        edges: dict[str, list[str]] = {}
+        for _op, ometa, _obody in objects.iter_objects(root, "contribution"):
+            oid = str(ometa.get("id") or "")
+            if oid:
+                edges[oid] = plan_paths.normalize_depends_on(ometa.get("depends_on"))
+        edges[cid] = list(updates["depends_on"])
+        cycle = plan_paths.detect_dependency_cycle(edges)
+        if cycle is not None:
+            raise SystemExit(f"dependency cycle in depends_on: {' -> '.join(cycle)}")
     for k, v in updates.items():
-        if k == "acceptance" and v == "":
-            meta.pop("acceptance", None)
+        if k == "depends_on" and not v:
+            meta.pop("depends_on", None)
         else:
             meta[k] = v
+    if acceptance_val is not None:
+        if acceptance_val == "":
+            meta.pop("acceptance", None)
+        else:
+            meta["acceptance"] = acceptance_val
     meta["updated"] = date.today().isoformat()
     from ctx.actors import stamp
     stamp(root, meta)
@@ -263,7 +292,15 @@ def cmd_contribution_set(root: Path, contrib_id: str, state: str | None = None,
         conn.commit()
     finally:
         conn.close()
-    changed = ", ".join(f"{k}={v}" for k, v in updates.items())
+    parts: list[str] = []
+    for k, v in updates.items():
+        if isinstance(v, list):
+            parts.append(f"{k}={','.join(v)}")
+        else:
+            parts.append(f"{k}={v}")
+    if acceptance_val is not None:
+        parts.append("acceptance=<set>" if acceptance_val else "acceptance=<cleared>")
+    changed = ", ".join(parts)
     print(f"{meta['id']} -> {changed} (file + index updated)")
     return 0
 
@@ -271,7 +308,7 @@ def cmd_contribution_set(root: Path, contrib_id: str, state: str | None = None,
 def cmd_sync_github(root: Path, author: str = "@me", limit: int = 30,
                     offline: bool = False, *, digest: bool = False,
                     repos: list[str] | None = None, all_repos: bool = False,
-                    remember: bool = False) -> int:
+                    remember: bool = False, inbound_prs: bool = False) -> int:
     from ctx import config
     try:
         chosen = config.check_repos(repos or [])
@@ -284,8 +321,9 @@ def cmd_sync_github(root: Path, author: str = "@me", limit: int = 30,
     except config.ConfigError as exc:
         raise SystemExit(str(exc)) from exc
     scope = chosen if chosen else ([] if all_repos else None)
+    sync_kwargs = {"inbound_prs": True} if inbound_prs else {}
     result = sync.sync_github(root, author=author, limit=limit, offline=offline,
-                              repos=scope)
+                              repos=scope, **sync_kwargs)
     if result.get("repos_scope"):
         print("scope: " + ", ".join(result["repos_scope"]))
     if result["offline"]:
@@ -294,6 +332,8 @@ def cmd_sync_github(root: Path, author: str = "@me", limit: int = 30,
     else:
         print(f"sync github: fetched {result['fetched']} items via gh (read-only); "
               f"{result['new']} new, {result['updated']} updated contribution files")
+        if inbound_prs:
+            print(f"inbound PRs synced: {int(result.get('inbound_prs') or 0)}")
         print(f"index now: {result['repos']} repos, {result['contributions']} contributions")
     changed = (int(result.get("new") or 0) + int(result.get("updated") or 0)
                + int(result.get("reconciled_prs") or 0))

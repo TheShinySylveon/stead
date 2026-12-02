@@ -1177,3 +1177,811 @@ test("63. handleUiClick loads cross-repo graph on data-load-graph", async () => 
   assert.equal(urls[0], "/api/context/graph?id=doc-1&depth=2");
   assert.equal(ctx.state.readerGraph.cross_repo, true);
 });
+
+test("64. repoSafetyFields renders worktree_setup and checks_cache_volumes", () => {
+  const ctx = loadCockpit();
+  const html = ctx.repoSafetyFields({
+    id: "r-1",
+    worktree_setup: "uv sync --frozen",
+    checks_cache_volumes: ["stead-uv:/root/.cache/uv", "stead-npm:/root/.npm"],
+  });
+  assert.match(html, /data-field="worktree_setup"/);
+  assert.match(html, /value="uv sync --frozen"/);
+  assert.match(html, /data-field="checks_cache_volumes"/);
+  assert.match(html, /value="stead-uv:\/root\/\.cache\/uv, stead-npm:\/root\/\.npm"/);
+});
+
+test("65. repair CI controls expose flaky_retries and forward it to /api/repair", async () => {
+  const ctx = loadCockpit();
+  ctx.state.snap = makeBaseSnap({
+    pipeline: [{
+      act_id: "c-fail", id: "c-fail", title: "Fix CI", kind: "pr", number: 9,
+      repo: "repo-org-stead", ci: "fail", review: "none", stage: "published",
+      updated: "2026-12-01", actions: [],
+    }],
+  });
+  const reposHtml = ctx.renderRepos();
+  assert.match(reposHtml, /data-repair-ci="c-fail"/);
+  assert.match(reposHtml, /data-flaky-retries/);
+
+  const detailHtml = ctx.contributionDetail({
+    id: "c-fail", body: "# Fix CI", meta: { kind: "pr", repo: "repo-org-stead" },
+    flow: { stage: "published", act_id: "c-fail", actions: [] },
+  }, "Fix CI", "c-fail");
+  assert.match(detailHtml, /name="flaky_retries"/);
+
+  const calls = [];
+  const toasts = [];
+  ctx.confirmDialog = async () => true;
+  ctx.toast = (m) => toasts.push(m);
+  ctx.load = async () => {};
+  ctx.awaitTask = async (url, payload) => {
+    calls.push([url, payload]);
+    return { ok: true, repaired: false, flaky_quarantined: true };
+  };
+  const detail = makeMockEl({
+    children: {
+      "[data-no-push]": makeMockEl({ checked: true }),
+      "[data-flaky-retries], [name='flaky_retries']": makeMockEl({ value: "2" }),
+    },
+  });
+  const repBtn = makeMockEl({
+    dataset: { repairCi: "c-fail" },
+    closest: (sel) => (sel === "[data-repair-ci]" ? repBtn : sel === ".contrib-detail" ? detail : null),
+  });
+  assert.equal(await ctx.handlePipelineClick({ target: repBtn }), true);
+  assert.deepEqual(plain(calls[0]), ["/api/repair", { contribution: "c-fail", no_push: true, flaky_retries: 2 }]);
+  assert.ok(toasts.some(t => /quarantined as flaky/i.test(t)));
+});
+
+test("66. loadMetrics renders flaky quarantined count when present", async () => {
+  const ctx = loadCockpit();
+  const out = makeMockEl();
+  const origGet = ctx.document.getElementById;
+  ctx.document.getElementById = (id) => (id === "metrics-result" ? out : origGet(id));
+  ctx.api = async () => ({
+    builds: 3, outcomes: { merged: 2 }, correct: 2, incorrect: 0,
+    failure_rate: 0, flaky_quarantined: 2, recent: [],
+  });
+  await ctx.loadMetrics();
+  assert.match(out.innerHTML, /2 flaky quarantined/);
+});
+
+test("67. renderSettings server tab renders IDE & MCP Server controls", () => {
+  const ctx = loadCockpit();
+  ctx.state.snap = makeBaseSnap();
+  ctx.state.settingsTab = "server";
+  const html = ctx.renderSettings();
+  assert.match(html, /IDE &amp; MCP Server/);
+  assert.match(html, /id="mcp-client"/);
+  assert.match(html, /id="mcp-public-only"/);
+  assert.match(html, /id="mcp-allow-writes"/);
+  assert.match(html, /data-mcp-config/);
+  assert.match(html, /data-mcp-copy/);
+  assert.match(html, /data-mcp-check/);
+});
+
+test("68. handleUiClick generates MCP config, copies snippet, and runs self-test", async () => {
+  const ctx = loadCockpit();
+  const apiCalls = [];
+  const copied = [];
+  const toasts = [];
+  const clientEl = makeMockEl({ value: "codex" });
+  const pubEl = makeMockEl({ checked: true });
+  const wrEl = makeMockEl({ checked: true });
+  const configOut = makeMockEl({ hidden: true });
+  const checkOut = makeMockEl({});
+  const origGet = ctx.document.getElementById;
+  ctx.document.getElementById = (id) => {
+    if (id === "mcp-client") return clientEl;
+    if (id === "mcp-public-only") return pubEl;
+    if (id === "mcp-allow-writes") return wrEl;
+    if (id === "mcp-config-out") return configOut;
+    if (id === "mcp-check-result") return checkOut;
+    return origGet(id);
+  };
+  ctx.render = () => {};
+  ctx.toast = (m) => toasts.push(m);
+  ctx.copyText = async (text, label) => { copied.push([text, label]); };
+  ctx.api = async (url, opts) => {
+    apiCalls.push([url, opts ? JSON.parse(opts.body) : null]);
+    if (url.startsWith("/api/mcp/config")) {
+      return { ok: true, client: "codex", format: "toml", snippet: "[mcp_servers.stead]\ncommand = \"python\"\n" };
+    }
+    if (url === "/api/mcp/check") {
+      return { ok: true, protocol_version: "2024-11-05", tool_count: 10, resource_count: 3, doctor_checked: 4 };
+    }
+    return {};
+  };
+
+  assert.equal(await ctx.handleUiClick({
+    target: { closest: (s) => (s === "[data-mcp-config]" ? makeMockEl({}) : null) },
+  }), true);
+  assert.equal(apiCalls[0][0], "/api/mcp/config?client=codex&public_only=1&allow_writes=1");
+  assert.equal(configOut.hidden, false);
+  assert.match(configOut.textContent, /\[mcp_servers\.stead\]/);
+
+  assert.equal(await ctx.handleUiClick({
+    target: { closest: (s) => (s === "[data-mcp-copy]" ? makeMockEl({}) : null) },
+  }), true);
+  assert.equal(copied.length, 1);
+  assert.match(copied[0][0], /\[mcp_servers\.stead\]/);
+
+  assert.equal(await ctx.handleUiClick({
+    target: { closest: (s) => (s === "[data-mcp-check]" ? makeMockEl({}) : null) },
+  }), true);
+  assert.deepEqual(plain(apiCalls[1]), ["/api/mcp/check", { public_only: true, allow_writes: true }]);
+  assert.match(checkOut.textContent, /10 tools/);
+  assert.match(checkOut.textContent, /3 resources/);
+  assert.ok(toasts.some(t => /passed/i.test(t)));
+});
+
+test("69. Settings doctor-drift checkbox forwards ?drift=1 and renderDoctorReport renders drift items", async () => {
+  const ctx = loadCockpit();
+  ctx.state.snap = makeBaseSnap();
+  ctx.state.settingsTab = "maintenance";
+  const settingsHtml = ctx.renderSettings();
+  assert.match(settingsHtml, /data-doctor-drift/);
+
+  const driftChk = makeMockEl({ id: "doctor-drift", checked: true });
+  const out = makeMockEl({ id: "doctor-result" });
+  const origGet = ctx.document.getElementById;
+  ctx.document.getElementById = (id) => (id === "doctor-drift" ? driftChk : id === "doctor-result" ? out : origGet(id));
+
+  const urls = [];
+  ctx.api = async (url) => {
+    urls.push(url);
+    return {
+      checked: 4,
+      errors: [],
+      warnings: [{ path: "context/documents/a.md", message: "[dead-path] cited path `ctx/missing.py`", kind: "dead-path" }],
+      drift: [{ path: "context/documents/a.md", message: "cited path `ctx/missing.py` does not exist", kind: "dead-path" }],
+    };
+  };
+  const btn = makeMockEl({ matchSelectors: ["[data-doctor]"] });
+  assert.equal(await ctx.handleUiClick({ target: btn }), true);
+  assert.equal(urls[0], "/api/doctor?drift=1");
+  assert.match(out.innerHTML, /1 drift/);
+  assert.match(out.innerHTML, /drift · dead-path/);
+  assert.match(out.innerHTML, /ctx\/missing\.py/);
+});
+
+test("70. contributionDetail exposes data-spec-reject and handlePipelineClick posts to /api/spec/reject", async () => {
+  const ctx = loadCockpit();
+  ctx.state.snap = makeBaseSnap();
+  const detailHtml = ctx.contributionDetail({
+    id: "c-spec-1",
+    body: "# Feature\n\nBody text",
+    meta: { kind: "issue", repo: "repo-org-stead" },
+    flow: { stage: "drafted", act_id: "c-spec-1", actions: [{ key: "approve", label: "Approve", tone: "primary" }] },
+  }, "Feature", "c-spec-1");
+  assert.match(detailHtml, /data-spec-reject="c-spec-1"/);
+  assert.match(detailHtml, /Reject &amp; remember dead-end/);
+
+  const calls = [];
+  ctx.promptDialog = async () => "Too brittle across platforms";
+  ctx.api = async (url, opts) => {
+    calls.push([url, JSON.parse(opts.body)]);
+    return { ok: true, contribution: "c-spec-1", document_id: "document-rejected-feature", path: "context/documents/rejected-feature.md" };
+  };
+  ctx.load = async () => {};
+  const rejectBtn = makeMockEl({
+    dataset: { specReject: "c-spec-1", title: "Feature" },
+    closest: (s) => (s === "[data-spec-reject]" ? rejectBtn : null),
+  });
+  assert.equal(await ctx.handlePipelineClick({ target: rejectBtn }), true);
+  assert.deepEqual(plain(calls[0]), ["/api/spec/reject", { contribution: "c-spec-1", reason: "Too brittle across platforms" }]);
+});
+
+test("71. openRun renders remember checkbox and handleUiClick forwards remember:true on reject", async () => {
+  const ctx = loadCockpit();
+  const reader = makeMockEl({ id: "reader", open: true });
+  const origGet = ctx.document.getElementById;
+  ctx.document.getElementById = (id) => (id === "reader" ? reader : origGet(id));
+  ctx.api = async () => ({
+    id: 7, factory: "feature-builder", task_ref: "c-1", prompt_version: "v2",
+    mode: "shadow", verdict: "pending", created: "2026-12-01", draft: "Draft output",
+  });
+  await ctx.openRun(7);
+  assert.match(reader.innerHTML, /data-run-remember="7"/);
+  assert.match(reader.innerHTML, /Remember as dead-end/);
+
+  const calls = [];
+  ctx.api = async (url, opts) => {
+    calls.push([url, JSON.parse(opts.body)]);
+    return { ok: true, id: 7, verdict: "rejected", document_id: "document-rejected-run" };
+  };
+  ctx.load = async () => {};
+  ctx.state.readerObj = null;
+  const noteEl = makeMockEl({ value: "Hallucinated nonexistent API" });
+  const remEl = makeMockEl({ checked: true });
+  const parent = makeMockEl({
+    children: {
+      "[data-run-note]": noteEl,
+      "[data-run-remember]": remEl,
+    },
+  });
+  const rejBtn = makeMockEl({
+    dataset: { verdict: "rejected", run: "7" },
+    parentElement: parent,
+    closest: (s) => (s === "[data-verdict]" ? rejBtn : null),
+  });
+  assert.equal(await ctx.handleUiClick({ target: rejBtn }), true);
+  assert.deepEqual(plain(calls[0]), ["/api/run/verdict", { id: 7, verdict: "rejected", output: "Hallucinated nonexistent API", remember: true }]);
+});
+
+test("72. renderDiffPanel groups files, adds line note triggers, renders local_notes, and exposes address-local", () => {
+  const ctx = loadCockpit();
+  ctx.state.snap = makeBaseSnap();
+  const host = makeMockEl();
+  ctx.renderDiffPanel(host, {
+    branch: "stead/feat-2",
+    base: "main",
+    stat: "a.py | 2 +-\nb.py | 1 +",
+    diff: [
+      "diff --git a/a.py b/a.py",
+      "@@ -1,2 +1,2 @@",
+      " def hi():",
+      "-    return 'old'",
+      "+    return 'new'",
+      "diff --git a/b.py b/b.py",
+      "@@ -1 +1,2 @@",
+      " x = 1",
+      "+y = 2",
+      "",
+    ].join("\n"),
+    local_notes: [
+      { id: "n111aaaa", path: "a.py", line: 2, body: "Use constant", resolved: false, resolved_commit: "", actor: "actor-alex" },
+      { id: "n222bbbb", path: "docs/unmatched.md", line: 5, body: "Already fixed", resolved: true, resolved_commit: "deadbeef1234", actor: "actor-alex" },
+    ],
+  }, "c-local-1");
+
+  assert.match(host.innerHTML, /<details class="diff-file-group" open data-diff-file="a\.py">/);
+  assert.match(host.innerHTML, /<details class="diff-file-group" open data-diff-file="b\.py">/);
+  assert.match(host.innerHTML, /data-diff-jump="a\.py"/);
+  assert.match(host.innerHTML, /data-add-diff-note="c-local-1" data-path="a\.py" data-line="2"/);
+  assert.match(host.innerHTML, /data-add-diff-note="c-local-1" data-path="b\.py" data-line="2"/);
+  assert.match(host.innerHTML, /Use constant/);
+  assert.match(host.innerHTML, /Already fixed/);
+  assert.match(host.innerHTML, /data-delete-diff-note="c-local-1" data-note-id="n111aaaa"/);
+  assert.match(host.innerHTML, /data-address-local="c-local-1"/);
+  assert.match(host.innerHTML, /Address 1 local note/);
+
+  // Viewer cannot annotate or address local notes
+  ctx.state.snap = makeBaseSnap({ session_role: "viewer" });
+  const viewerHost = makeMockEl();
+  ctx.renderDiffPanel(viewerHost, {
+    branch: "stead/feat-2", base: "main", stat: "a.py | 1 +",
+    diff: "diff --git a/a.py b/a.py\n@@ -1 +1 @@\n+x\n",
+    local_notes: [{ id: "n111aaaa", path: "a.py", line: 1, body: "Note", resolved: false }],
+  }, "c-local-1");
+  assert.doesNotMatch(viewerHost.innerHTML, /data-add-diff-note/);
+  assert.doesNotMatch(viewerHost.innerHTML, /data-delete-diff-note/);
+  assert.doesNotMatch(viewerHost.innerHTML, /data-address-local/);
+});
+
+test("73. handlePipelineClick wires data-add-diff-note, data-delete-diff-note, and data-address-local", async () => {
+  const ctx = loadCockpit();
+  ctx.state.snap = makeBaseSnap();
+  const panel = makeMockEl({ dataset: {} });
+  const apiCalls = [];
+  const taskCalls = [];
+  ctx.promptDialog = async () => "Fix line 2";
+  ctx.api = async (url, opts) => {
+    apiCalls.push([url, opts && opts.body ? JSON.parse(opts.body) : null]);
+    if (url.startsWith("/api/build/diff")) {
+      return { branch: "b", base: "main", stat: "a.py | 1 +", diff: "+ok\n", local_notes: [] };
+    }
+    return { ok: true };
+  };
+  ctx.awaitTask = async (url, payload) => {
+    taskCalls.push([url, payload]);
+    return { ok: true, branch: "stead/c-10", commit: "abcdef123456", pushed: false, files: ["a.py"], local: true };
+  };
+  ctx.load = async () => {};
+
+  const addBtn = makeMockEl({
+    dataset: { addDiffNote: "c-10", path: "a.py", line: "2" },
+    closest: (s) => (s === "[data-add-diff-note]" ? addBtn : s === "[data-diff-panel]" ? panel : null),
+  });
+  assert.equal(await ctx.handlePipelineClick({ target: addBtn, preventDefault() {}, stopPropagation() {} }), true);
+  assert.deepEqual(plain(apiCalls[0]), ["/api/review-note/add", { contribution: "c-10", path: "a.py", line: 2, body: "Fix line 2" }]);
+  assert.equal(apiCalls[1][0], "/api/build/diff?contribution=c-10");
+
+  const delBtn = makeMockEl({
+    dataset: { deleteDiffNote: "c-10", noteId: "n-1" },
+    closest: (s) => (s === "[data-delete-diff-note]" ? delBtn : s === "[data-diff-panel]" ? panel : null),
+  });
+  assert.equal(await ctx.handlePipelineClick({ target: delBtn, preventDefault() {}, stopPropagation() {} }), true);
+  assert.deepEqual(plain(apiCalls[2]), ["/api/review-note/clear", { contribution: "c-10", id: "n-1" }]);
+
+  const addrBtn = makeMockEl({
+    dataset: { addressLocal: "c-10" },
+    closest: (s) => (s === "[data-address-local]" ? addrBtn : s === "[data-diff-panel]" ? panel : null),
+  });
+  assert.equal(await ctx.handlePipelineClick({ target: addrBtn, preventDefault() {}, stopPropagation() {} }), true);
+  assert.deepEqual(plain(taskCalls[0]), ["/api/address", { contribution: "c-10", local: true, no_push: true }]);
+});
+
+test("74. renderReviewResult renders walkthrough and proof, and contributionDetail forwards data-include-proof on publish", async () => {
+  const ctx = loadCockpit();
+  ctx.state.snap = makeBaseSnap();
+
+  const reviewHtml = ctx.renderReviewResult({
+    verdict: "approve",
+    reason: "Clean change.",
+    criteria: [{ criterion: "Works", status: "met", evidence: "app.py:1" }],
+    proof: { ok: true, command_sha: "abcdef1234567890", duration_ms: 120 },
+    walkthrough: [
+      { layer: "core", risk: "low", title: "Core update", summary: "Updated handler", files: ["ctx/app.py"] },
+      { layer: "tests", risk: "low", title: "Unit tests", summary: "Added test", files: ["tests/test_app.py"] },
+    ],
+  });
+  assert.match(reviewHtml, /data-review-result/);
+  assert.match(reviewHtml, /data-review-walkthrough/);
+  assert.match(reviewHtml, /\[core \| low\] Core update/);
+  assert.match(reviewHtml, /ctx\/app\.py/);
+  assert.match(reviewHtml, /Proof verified/);
+
+  const detailHtml = ctx.contributionDetail({
+    id: "contribution-org-stead-issue-1",
+    body: "# Add feature",
+    meta: { kind: "issue", repo: "repo-org-stead" },
+    proof: { ok: true, command_sha: "abcdef1234567890", duration_ms: 50 },
+    flow: {
+      stage: "built",
+      stage_label: "Built",
+      act_id: "contribution-org-stead-issue-1",
+      actions: [{ key: "publish", label: "Publish PR", tone: "primary" }],
+    },
+  }, "Add feature", "contribution-org-stead-issue-1");
+  assert.match(detailHtml, /Proof verified/);
+  assert.match(detailHtml, /data-include-proof/);
+
+  const calls = [];
+  ctx.confirmDialog = async () => true;
+  ctx.load = async () => {};
+  ctx.closeReader = async () => true;
+  ctx.api = async (url, opts) => {
+    calls.push([url, JSON.parse(opts.body)]);
+    return { ok: true, url: "https://github.com/org/stead/pull/9" };
+  };
+  const detailEl = makeMockEl({
+    children: { "[data-include-proof]": makeMockEl({ checked: true }) },
+  });
+  const pubBtn = makeMockEl({
+    dataset: { action: "publish", id: "contribution-org-stead-issue-1", title: "Add feature" },
+    closest: (sel) => (sel === "[data-action]" ? pubBtn : sel === ".contrib-detail" ? detailEl : null),
+  });
+  assert.equal(await ctx.handlePipelineClick({ target: pubBtn }), true);
+  assert.deepEqual(plain(calls[0]), [
+    "/api/factory/publish",
+    { contribution: "contribution-org-stead-issue-1", confirm: true, include_proof: true },
+  ]);
+});
+
+test("75. repoSafetyFields exposes allow_smoke_only_tests, renderReviewResult shows static_findings, and test-quality button calls /api/test-quality", async () => {
+  const ctx = loadCockpit();
+  ctx.state.snap = makeBaseSnap();
+
+  const safetyHtml = ctx.repoSafetyFields({ id: "r-1", allow_smoke_only_tests: true });
+  assert.match(safetyHtml, /data-field="allow_smoke_only_tests"/);
+  assert.match(safetyHtml, /Allow smoke-only tests/);
+
+  const reviewHtml = ctx.renderReviewResult({
+    verdict: "reject",
+    reason: "static review check rejected the diff",
+    static_findings: [
+      { severity: "hard", rule: "hollow-test", path: "tests/test_new.py", detail: "test_smoke: no meaningful assertions" },
+    ],
+  });
+  assert.match(reviewHtml, /data-review-static-findings/);
+  assert.match(reviewHtml, /hollow-test/);
+  assert.match(reviewHtml, /tests\/test_new\.py/);
+
+  const detailHtml = ctx.contributionDetail({
+    id: "contribution-org-stead-issue-1",
+    body: "# Feature",
+    meta: { kind: "issue", repo: "repo-org-stead" },
+    flow: { stage: "built", stage_label: "Built", act_id: "contribution-org-stead-issue-1", actions: [] },
+  }, "Feature", "contribution-org-stead-issue-1");
+  assert.match(detailHtml, /data-test-quality="contribution-org-stead-issue-1"/);
+
+  const calls = [];
+  const slot = makeMockEl();
+  ctx.api = async (url, opts) => {
+    calls.push([url, JSON.parse(opts.body)]);
+    return {
+      ok: false,
+      findings: [{ rule: "tautological-assert", path: "tests/test_new.py", function: "test_smoke" }],
+    };
+  };
+  const detailEl = makeMockEl({
+    children: { "[data-review-slot]": slot },
+  });
+  const btn = makeMockEl({
+    dataset: { testQuality: "contribution-org-stead-issue-1" },
+    closest: (sel) => (sel === "[data-test-quality]" ? btn : sel === ".contrib-detail" ? detailEl : null),
+  });
+  assert.equal(await ctx.handlePipelineClick({ target: btn }), true);
+  assert.deepEqual(plain(calls[0]), ["/api/test-quality", { contribution: "contribution-org-stead-issue-1" }]);
+  assert.match(slot.innerHTML, /data-test-quality-result/);
+  assert.match(slot.innerHTML, /tautological-assert/);
+});
+
+test("76. renderSettings maintenance renders Anti-Slop Rules card, #add-slop-rule submit, remove, and quick check", async () => {
+  const ctx = loadCockpit();
+  ctx.state.settingsTab = "maintenance";
+  ctx.state.snap = makeBaseSnap({
+    slop_rules: [
+      { id: "no-eval", extensions: [".py", ".js"], pattern: "\\beval\\s*\\(", message: "avoid eval()", hard: true },
+    ],
+  });
+  const html = ctx.renderSettings();
+  assert.match(html, /id="slop-rules-card"/);
+  assert.match(html, /id="add-slop-rule"/);
+  assert.match(html, /data-slop-remove="no-eval"/);
+  assert.match(html, /data-slop-check/);
+
+  // Improvements tab renders slop-rule type nicely
+  ctx.state.snap.improvements = [
+    { name: "propose-improvement-no-eval.md", improvement_type: "slop-rule", title: "Disallow eval", rationale: "unsafe", change: "{}" },
+  ];
+  assert.match(ctx.renderImprovements(), /Anti-slop rule/);
+
+  // Submit #add-slop-rule
+  const calls = [];
+  ctx.load = async () => {};
+  ctx.api = async (url, opts) => {
+    const body = opts && opts.body ? JSON.parse(opts.body) : null;
+    calls.push([url, body]);
+    if (url === "/api/slop/rules") {
+      return { ok: true, builtin: [{ id: "bare-except" }], custom: [{ id: "no-exec", extensions: [".py"], pattern: "\\bexec\\s*\\(", message: "avoid exec()", hard: true }] };
+    }
+    if (url === "/api/slop/check") {
+      return { ok: false, mode: "snippet", hard_count: 1, advisory_count: 0, findings: [{ path: "snippet.py", rule: "no-exec", count: 1, hard: true, message: "avoid exec()" }] };
+    }
+    return { ok: true };
+  };
+
+  const advisoryBox = makeMockEl({ checked: false });
+  const formEl = makeMockEl({
+    id: "add-slop-rule",
+    tagName: "FORM",
+    dataset: {},
+    matches: () => false,
+    querySelector: (sel) => (sel === '[name="advisory"]' ? advisoryBox : null),
+  });
+  formEl[Symbol.iterator] = undefined;
+  const origFormData = ctx.FormData;
+  ctx.FormData = class {
+    entries() {
+      return [
+        ["id", "no-exec"],
+        ["extensions", ".py"],
+        ["pattern", "\\bexec\\s*\\("],
+        ["message", "avoid exec()"],
+      ][Symbol.iterator]();
+    }
+  };
+  await ctx.handleSubmit({ target: formEl, preventDefault() {}, submitter: makeMockEl() });
+  ctx.FormData = origFormData;
+  assert.deepEqual(plain(calls[0]), [
+    "/api/slop/rules/add",
+    { id: "no-exec", extensions: ".py", pattern: "\\bexec\\s*\\(", message: "avoid exec()", hard: true },
+  ]);
+  assert.equal(calls[1][0], "/api/slop/rules");
+
+  // Click data-slop-remove
+  const remBtn = makeMockEl({
+    dataset: { slopRemove: "no-exec" },
+    closest: (s) => (s === "[data-slop-remove]" ? remBtn : null),
+  });
+  assert.equal(await ctx.handleUiClick({ target: remBtn }), true);
+  assert.deepEqual(plain(calls[2]), ["/api/slop/rules/remove", { id: "no-exec" }]);
+
+  // Click data-slop-check with snippet
+  ctx.document.getElementById = (id) => {
+    if (id === "slop-check-contribution") return { value: "" };
+    if (id === "slop-check-filename") return { value: "snippet.py" };
+    if (id === "slop-check-text") return { value: "exec('1')\n" };
+    return makeMockEl({ id });
+  };
+  const chkBtn = makeMockEl({
+    closest: (s) => (s === "[data-slop-check]" ? chkBtn : null),
+  });
+  assert.equal(await ctx.handleUiClick({ target: chkBtn }), true);
+  assert.deepEqual(plain(calls[4]), ["/api/slop/check", { text: "exec('1')\n", rel_path: "snippet.py" }]);
+  assert.equal(ctx.state.slopCheckResult.hard_count, 1);
+  assert.match(ctx.renderSettings(), /no-exec/);
+});
+
+test("77. Phase 21B: pipeline Blocked by chip, max_diff_lines in repoSafetyFields, depends_on field, and data-spec-split", async () => {
+  const ctx = loadCockpit();
+  ctx.state.snap = makeBaseSnap({
+    repos: [{ id: "repo-org-stead", title: "Stead", kind: "own", status: "active", factory_reach: "shadow", max_diff_lines: "250" }],
+    pipeline: [
+      {
+        id: "c-slice-2",
+        act_id: "c-slice-2",
+        title: "Slice 2",
+        kind: "issue",
+        number: 0,
+        repo: "repo-org-stead",
+        stage: "drafted",
+        updated: "2026-12-01",
+        depends_on: ["c-slice-1"],
+        unmet_dependencies: ["c-slice-1"],
+        ready: false,
+        actions: [{ key: "approve", label: "Approve spec", tone: "primary" }],
+      },
+    ],
+  });
+
+  // 1. Blocked by chip on pipeline card
+  const pipelineHtml = ctx.renderRepos();
+  assert.match(pipelineHtml, /Blocked by c-slice-1/);
+
+  // 2. max_diff_lines in repoSafetyFields
+  const safetyHtml = ctx.repoSafetyFields(ctx.state.snap.repos[0]);
+  assert.match(safetyHtml, /data-field="max_diff_lines"/);
+  assert.match(safetyHtml, /value="250"/);
+
+  // 3. contributionDetail renders Depends on input and Split into slices button
+  const detailHtml = ctx.contributionDetail({
+    id: "c-big",
+    body: "# Big\n\nBody text",
+    meta: { kind: "issue", repo: "repo-org-stead", depends_on: ["c-slice-1"] },
+    flow: { stage: "drafted", act_id: "c-big", unmet_dependencies: ["c-slice-1"], actions: [{ key: "approve", label: "Approve", tone: "primary" }] },
+    spec_summary: { criteria_count: 10, gate_warnings: ["large-spec"], approved: false, stale_approval: false },
+  }, "Big", "c-big");
+  assert.match(detailHtml, /data-field="depends_on"/);
+  assert.match(detailHtml, /value="c-slice-1"/);
+  assert.match(detailHtml, /data-spec-split="c-big"/);
+  assert.match(detailHtml, /Split into slices/);
+
+  // 4. Clicking data-spec-split posts to /api/spec/split
+  const calls = [];
+  ctx.promptDialog = async () => "3";
+  ctx.api = async (url, opts) => {
+    calls.push([url, JSON.parse(opts.body)]);
+    return { ok: true, parent: "c-big", slices: [{ id: "c-big-slice-1" }, { id: "c-big-slice-2" }, { id: "c-big-slice-3" }] };
+  };
+  ctx.load = async () => {};
+  const splitBtn = makeMockEl({
+    dataset: { specSplit: "c-big", title: "Big" },
+    closest: (s) => (s === "[data-spec-split]" ? splitBtn : null),
+  });
+  assert.equal(await ctx.handlePipelineClick({ target: splitBtn }), true);
+  assert.deepEqual(plain(calls[0]), ["/api/spec/split", { contribution: "c-big", max_slices: 3 }]);
+});
+
+test("78. Phase 21A: profile selector, micro chip, and data-steer-build posts to /api/build/steer", async () => {
+  const ctx = loadCockpit();
+  ctx.state.snap = makeBaseSnap({
+    repos: [{ id: "repo-org-stead", title: "stead", kind: "own", status: "active", factory_reach: "build" }],
+    pipeline: [
+      {
+        id: "c-micro-1",
+        act_id: "c-micro-1",
+        title: "Tighten parser",
+        repo: "repo-org-stead",
+        kind: "issue",
+        number: 77,
+        profile: "micro",
+        stage: "approved",
+        stage_label: "Approved",
+        actions: [{ key: "build", label: "Build", tone: "primary" }],
+      },
+    ],
+  });
+  ctx.state.snap.choices.spec_profile = ["standard", "micro"];
+  ctx.state.activity = { contribution: "c-micro-1", taskId: "tsk-77", line: "step 1/300" };
+
+  const reposHtml = ctx.renderRepos();
+  assert.match(reposHtml, /<select name="profile">/);
+  assert.match(reposHtml, />micro</);
+  assert.match(reposHtml, /data-steer-build="c-micro-1"/);
+
+  const detailHtml = ctx.contributionDetail({
+    id: "c-micro-1",
+    body: "# Tighten parser",
+    meta: { kind: "issue", repo: "repo-org-stead", profile: "micro" },
+    spec_summary: { profile: "micro", criteria_count: 1, gate_warnings: [], approved: true },
+    flow: { stage: "approved", stage_label: "Approved", act_id: "c-micro-1", actions: [] },
+  }, "Tighten parser", "c-micro-1");
+  assert.match(detailHtml, /data-set-contrib data-id="c-micro-1" data-field="profile"/);
+  assert.match(detailHtml, /name="steer"/);
+  assert.match(detailHtml, /data-steer-build="c-micro-1"/);
+
+  const calls = [];
+  ctx.promptDialog = async () => "Keep legacy alias intact";
+  ctx.api = async (url, opts) => {
+    calls.push([url, opts && opts.body ? JSON.parse(opts.body) : null]);
+    return { ok: true, pending_count: 1 };
+  };
+  const steerBtn = makeMockEl({
+    dataset: { steerBuild: "c-micro-1" },
+    closest: (sel) => (sel === "[data-steer-build]" ? steerBtn : null),
+  });
+  assert.equal(await ctx.handlePipelineClick({ target: steerBtn }), true);
+  assert.deepEqual(plain(calls[0]), [
+    "/api/build/steer",
+    { contribution: "c-micro-1", note: "Keep legacy alias intact" },
+  ]);
+});
+
+test("79. Phase 22A: #new-factory template & repo input, #sync-inbound-prs, and data-pr-triage", async () => {
+  const ctx = loadCockpit({
+    elements: {
+      "sync-scope": makeMockEl({ value: "acme/widget" }),
+      "sync-digest": makeMockEl({ checked: false }),
+      "sync-inbound-prs": makeMockEl({ checked: true }),
+    },
+  });
+  ctx.state.snap = makeBaseSnap({
+    repos: [{ id: "repo-acme-widget", title: "acme/widget", kind: "oss", status: "active", factory_reach: "shadow" }],
+    factories: [
+      {
+        name: "inbound-pr-triage",
+        needs: "repo",
+        template: "inbound-pr-triage",
+        blurb: "Inbound OSS PR triage",
+        shipped: false,
+        prompts: [{ version: "v1", status: "production" }],
+        evals: 1,
+        recent_runs: [],
+      },
+    ],
+  });
+
+  // 1. renderFactories exposes template dropdown, repo input option, and repo-scoped assemble form
+  const factoriesHtml = ctx.renderFactories();
+  assert.match(factoriesHtml, /<select name="template"/);
+  assert.match(factoriesHtml, /value="inbound-pr-triage"/);
+  assert.match(factoriesHtml, /<select name="input"/);
+  assert.match(factoriesHtml, /<option value="repo">repo<\/option>/);
+  assert.match(factoriesHtml, /data-factory="inbound-pr-triage" data-needs="repo"/);
+
+  // 2. renderRepos exposes #sync-inbound-prs and data-pr-triage button on Repos tab
+  const pipeHtml = ctx.renderRepos();
+  assert.match(pipeHtml, /id="sync-inbound-prs"/);
+  ctx.state.reposTab = "repos";
+  const reposTabHtml = ctx.renderRepos();
+  assert.match(reposTabHtml, /data-pr-triage="repo-acme-widget"/);
+
+  // 3. #new-factory submit forwards template and input, and repo-scoped factory forwards repo
+  const calls = [];
+  ctx.load = async () => {};
+  ctx.api = async (url, opts) => {
+    calls.push([url, opts && opts.body ? JSON.parse(opts.body) : null]);
+    if (url.startsWith("/api/pr-triage")) {
+      return {
+        ok: true,
+        repo: "repo-acme-widget",
+        repo_title: "acme/widget",
+        total: 2,
+        counts: { quick_win: 1, contested: 0, slop_or_gate_risk: 1, needs_arch_review: 0 },
+        buckets: {
+          quick_win: [{ id: "c-pr-1", number: 1, title: "Clean fix", pr_author: "alice", additions: 10, deletions: 2, ci: "pass", changed_files: ["tests/test_a.py"], closing_issues: [], risk_flags: [], contested_reasons: [] }],
+          contested: [],
+          slop_or_gate_risk: [{ id: "c-pr-2", number: 2, title: "Workflow tweak", pr_author: "bob", additions: 5, deletions: 1, ci: "pass", changed_files: [".github/workflows/ci.yml"], closing_issues: [], risk_flags: ["ci-workflow:.github/workflows/ci.yml"], contested_reasons: [] }],
+          needs_arch_review: [],
+        },
+      };
+    }
+    return { ok: true, name: "inbound-pr-triage", run_id: 1, run_dir: "factories/inbound-pr-triage/runs/r1" };
+  };
+
+  const newFactoryForm = makeMockEl({
+    id: "new-factory",
+    dataset: {},
+    _entries: { name: "", title: "", input: "repo", template: "inbound-pr-triage" },
+  });
+  await ctx.handleSubmit({ target: newFactoryForm, preventDefault() {} });
+  assert.deepEqual(plain(calls[0]), [
+    "/api/factory/new",
+    { name: "", title: "", input: "repo", template: "inbound-pr-triage" },
+  ]);
+
+  const repoRunForm = makeMockEl({
+    id: "",
+    dataset: { factory: "inbound-pr-triage", needs: "repo" },
+    _entries: { repo: "repo-acme-widget" },
+  });
+  await ctx.handleSubmit({ target: repoRunForm, preventDefault() {} });
+  assert.deepEqual(plain(calls[1]), [
+    "/api/factory/run",
+    { factory: "inbound-pr-triage", repo: "repo-acme-widget" },
+  ]);
+
+  // 4. data-sync forwards inbound_prs:true when #sync-inbound-prs is checked
+  const syncBtn = makeMockEl({
+    dataset: { sync: "0" },
+    closest: (sel) => (sel === "[data-sync]" ? syncBtn : null),
+  });
+  assert.equal(await ctx.handlePipelineClick({ target: syncBtn }), true);
+  assert.deepEqual(plain(calls[2]), [
+    "/api/sync",
+    { offline: false, inbound_prs: true, repos: ["acme/widget"], remember: true },
+  ]);
+
+  // 5. data-pr-triage fetches GET /api/pr-triage?repo=... and renders bucketed results into #reader
+  const triageBtn = makeMockEl({
+    dataset: { prTriage: "repo-acme-widget" },
+    closest: (sel) => (sel === "[data-pr-triage]" ? triageBtn : null),
+  });
+  assert.equal(await ctx.handlePipelineClick({ target: triageBtn }), true);
+  assert.equal(calls[3][0], "/api/pr-triage?repo=repo-acme-widget");
+  const readerHtml = ctx.document.getElementById("reader").innerHTML;
+  assert.match(readerHtml, /Inbound PR triage/);
+  assert.match(readerHtml, /Clean fix/);
+  assert.match(readerHtml, /ci-workflow:\.github\/workflows\/ci\.yml/);
+});
+
+test("80. Phase 22B: data-sync-tracker, tracker safety fields, and External .stead/ Mounts controls", async () => {
+  const ctx = loadCockpit();
+  ctx.state.snap = makeBaseSnap({
+    repos: [
+      {
+        id: "repo-org-stead",
+        title: "Stead",
+        kind: "own",
+        status: "active",
+        factory_reach: "build",
+        tracker: "linear",
+        tracker_url: "",
+        tracker_project: "ENG",
+      },
+    ],
+    mounts: [
+      { repo: "repo-peer-app", repo_id: "repo-peer-app", path: "/tmp/peer/.stead", auto: false, exists: true },
+    ],
+  });
+
+  // 1. Pipeline & Repos renders Sync Tracker button and tracker safety fields
+  const pipelineHtml = ctx.renderRepos();
+  assert.match(pipelineHtml, /data-sync-tracker/);
+  const safetyHtml = ctx.repoSafetyFields(ctx.state.snap.repos[0]);
+  assert.match(safetyHtml, /data-field="tracker"/);
+  assert.match(safetyHtml, /data-field="tracker_url"/);
+  assert.match(safetyHtml, /data-field="tracker_project"/);
+
+  // 2. Clicking data-sync-tracker posts to /api/sync/tracker
+  const calls = [];
+  ctx.api = async (url, opts) => {
+    calls.push([url, opts && opts.body ? JSON.parse(opts.body) : null]);
+    return { ok: true, fetched: 2, new: 1, updated: 1 };
+  };
+  ctx.load = async () => {};
+  const syncTrackerBtn = makeMockEl({
+    closest: (sel) => (sel === "[data-sync-tracker]" ? syncTrackerBtn : null),
+  });
+  assert.equal(await ctx.handlePipelineClick({ target: syncTrackerBtn }), true);
+  assert.deepEqual(plain(calls[0]), ["/api/sync/tracker", {}]);
+
+  // 3. Settings -> Maintenance renders External .stead/ Mounts card & unmount posts to /api/context/unmount
+  ctx.state.settingsTab = "maintenance";
+  const settingsHtml = ctx.renderSettings();
+  assert.match(settingsHtml, /External .*\.stead\/.* Mounts/);
+  assert.match(settingsHtml, /repo-peer-app/);
+  assert.match(settingsHtml, /data-mount-remove="repo-peer-app"/);
+  assert.match(settingsHtml, /id="add-mount"/);
+
+  const uiCalls = [];
+  ctx.api = async (url, opts) => {
+    uiCalls.push([url, opts && opts.body ? JSON.parse(opts.body) : null]);
+    if (url === "/api/context/mounts") return { ok: true, mounts: [] };
+    return { ok: true, removed: true };
+  };
+  const unmountBtn = makeMockEl({
+    dataset: { mountRemove: "repo-peer-app" },
+    closest: (sel) => (sel === "[data-mount-remove]" ? unmountBtn : null),
+  });
+  assert.equal(await ctx.handleUiClick({ target: unmountBtn }), true);
+  assert.deepEqual(plain(uiCalls[0]), ["/api/context/unmount", { repo: "repo-peer-app" }]);
+
+  // 4. Home timeline & Wiki search render Global (.stead/ mounts) checkbox
+  const homeHtml = ctx.renderHome();
+  assert.match(homeHtml, /id="timeline-global"/);
+});

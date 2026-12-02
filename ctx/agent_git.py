@@ -269,9 +269,10 @@ def _retired_branch(run, anchor: Path, branch: str) -> str:
     return candidate
 
 
-def _marker_path(root: Path, body: str, acceptance: str = "") -> Path:
+def _marker_path(root: Path, body: str, acceptance: str = "",
+                 profile: str = "standard") -> Path:
     from ctx import spec as spec_approval
-    digest = spec_approval.content_hash(body, acceptance) if acceptance else spec_approval.body_hash(body)
+    digest = spec_approval.body_hash(body, acceptance, profile=profile)
     folder = root / "factories" / "feature-builder" / "runs"
     return folder / f".build-started-{digest[:16]}.json"
 
@@ -282,7 +283,8 @@ def _write_started(root: Path, spec: dict, body: str, *, worktree: str = "") -> 
     behind; the next run reclaims it as an infrastructure failure record and
     removes the worktree it records."""
     try:
-        path = _marker_path(root, body, str(spec.get("acceptance") or ""))
+        profile = str(spec.get("profile") or "standard").strip().lower()
+        path = _marker_path(root, body, str(spec.get("acceptance") or ""), profile=profile)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps({
             "pid": os.getpid(),
@@ -295,12 +297,14 @@ def _write_started(root: Path, spec: dict, body: str, *, worktree: str = "") -> 
         pass  # a missing marker only means a hard kill cannot be detected
 
 
-def _clear_started(root: Path, body: str, acceptance: str = "") -> None:
+def _clear_started(root: Path, body: str, acceptance: str = "",
+                   profile: str = "standard") -> None:
     for acc in ({acceptance, ""} if acceptance else {""}):
-        try:
-            _marker_path(root, body, acc).unlink()
-        except OSError:
-            pass  # marker already removed or missing
+        for prof in ({profile, "standard"} if profile != "standard" else {"standard"}):
+            try:
+                _marker_path(root, body, acc, profile=prof).unlink()
+            except OSError:
+                pass  # marker already removed or missing
 
 
 def _reclaim_stale_started(run, anchor: Path, root: Path, spec: dict,
@@ -315,8 +319,9 @@ def _reclaim_stale_started(run, anchor: Path, root: Path, spec: dict,
     running, so an alive PID is a reused one)."""
     BuildError = _agent().BuildError
     acceptance = str(spec.get("acceptance") or "")
-    path = _marker_path(root, body, acceptance)
-    if not path.is_file() and acceptance:
+    profile = str(spec.get("profile") or "standard").strip().lower()
+    path = _marker_path(root, body, acceptance, profile=profile)
+    if not path.is_file() and (acceptance or profile != "standard"):
         path = _marker_path(root, body)
     if not path.is_file():
         return
@@ -381,21 +386,30 @@ def _porcelain_paths(run, code: Path) -> list[str]:
     return [path for path, _status in _porcelain(run, code)]
 
 
-def _dirty_paths(run, code: Path) -> list[str]:
-    """Changed paths that matter for a clean-checkout check. Build caches and
-    the Stead lock are ignored, as they are at the commit step."""
+def _tracked_status(run, code: Path) -> str:
+    """Return porcelain status for tracked files only (ignores untracked paths)."""
+    return _git(run, code, ["status", "--porcelain", "--untracked-files=no"]).strip()
+
+
+def _dirty_paths(run, code: Path, *,
+                 ignored_untracked: set[str] | None = None) -> list[str]:
+    """Changed paths that matter for a clean-checkout check. Build caches,
+    setup-created untracked paths, and the Stead lock are ignored."""
     ignore_dirs = _agent().IGNORE_DIRS
     dirty: list[str] = []
-    for path in _porcelain_paths(run, code):
+    for path, status in _porcelain(run, code):
         parts = Path(path).parts
         if any(p.casefold() in ignore_dirs or p.casefold() == LOCK_NAME for p in parts):
+            continue
+        if status == "??" and ignored_untracked and path in ignored_untracked:
             continue
         dirty.append(path)
     return dirty
 
 
 def _side_effects(run, code: Path, expected: set[str],
-                  repo_meta: dict) -> tuple[list[str], list[str]]:
+                  repo_meta: dict, *,
+                  ignored_untracked: set[str] | None = None) -> tuple[list[str], list[str]]:
     """Changes beyond the model's own writes. Returns (fatal, untracked
     leftovers). A tracked change, or any change to a protected/secret path, is
     fatal. An untracked leftover (a coverage file, say) is not work: the
@@ -409,6 +423,9 @@ def _side_effects(run, code: Path, expected: set[str],
         parts = Path(path).parts
         if any(p.casefold() in ignore_dirs or p.casefold() == LOCK_NAME for p in parts):
             continue
+        if status == "??" and ignored_untracked and path in ignored_untracked:
+            if not (safety.protected_by(path, repo_meta) or safety.secret_by(path)):
+                continue
         if status == "??" and not (safety.protected_by(path, repo_meta)
                                    or safety.secret_by(path)):
             leftovers.append(path)
@@ -543,20 +560,30 @@ def branch_for(spec: dict) -> str:
 
 
 def build_diff(root: Path, contribution_ref: str, *,
+               file_path: str | None = None,
                max_bytes: int = DIFF_MAX_BYTES, runner=None) -> dict:
     """Return the committed local git diff for a contribution's build branch.
 
     Read-only: runs ``git diff --no-color --stat`` and ``git diff --no-color``
     using merge-base triple-dot syntax (``<default>...<branch>``) with checkout
     hooks disabled. Streams the patch with a bounded read up to ``max_bytes``
-    (UTF-8 bytes) and sets ``truncated`` when capped.
+    (UTF-8 bytes) and sets ``truncated`` when capped. Optionally filters to
+    ``file_path`` and includes ``local_notes`` from ``ctx.local_review``.
     """
+    from ctx import local_review
     BuildError = _agent().BuildError
     found = objects.find(root, "contribution", contribution_ref)
     if found is None:
         raise BuildError(f"contribution not found: {contribution_ref}",
                          reason="precondition")
-    _path, spec, _body = found
+    path, spec, _body = found
+    cid = str(spec.get("id") or path.stem)
+    clean_file = ""
+    if file_path is not None and str(file_path).strip():
+        try:
+            clean_file = local_review._validate_rel_path(file_path)
+        except local_review.LocalReviewError as exc:
+            raise BuildError(str(exc), reason="precondition") from exc
     repo = objects.find(root, "repo", spec.get("repo") or "")
     if repo is None:
         raise BuildError(f"repo not found: {spec.get('repo')!r}",
@@ -575,9 +602,13 @@ def build_diff(root: Path, contribution_ref: str, *,
             f"build branch {branch} does not exist locally. Run `stead build` first.",
             reason="precondition")
     diff_range = f"{default}...{branch}"
-    stat = _git(run, anchor, ["diff", "--no-color", "--stat", diff_range]).rstrip()
-    limit = max(0, int(max_bytes))
+    stat_args = ["diff", "--no-color", "--stat", diff_range]
     patch_args = ["diff", "--no-color", diff_range]
+    if clean_file:
+        stat_args.extend(["--", clean_file])
+        patch_args.extend(["--", clean_file])
+    stat = _git(run, anchor, stat_args).rstrip()
+    limit = max(0, int(max_bytes))
     if runner is not None:
         raw_diff = _git(run, anchor, patch_args)
         encoded = raw_diff.encode("utf-8")
@@ -591,13 +622,18 @@ def build_diff(root: Path, contribution_ref: str, *,
             diff = diff.rsplit("\n", 1)[0] + "\n"
     else:
         diff = raw_bytes.decode("utf-8", errors="replace")
+    notes = local_review.list_notes(root, cid)
+    if clean_file:
+        notes = [n for n in notes if n.get("path") == clean_file]
     return {
         "ok": True,
         "branch": branch,
         "base": default,
+        "file": clean_file,
         "stat": stat,
         "diff": diff,
         "truncated": truncated,
+        "local_notes": notes,
     }
 
 

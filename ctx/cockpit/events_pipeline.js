@@ -20,9 +20,13 @@ function buildPayloadFrom(el, id, overrides = {}) {
     const rr = opt("repair_rounds"); if (rr !== undefined) payload.repair_rounds = rr;
     const reachEl = detail.querySelector('[data-build-options] [name="reach"]');
     if (reachEl && reachEl.value) payload.reach = reachEl.value;
+    const steerEl = detail.querySelector('[data-build-options] [name="steer"]');
+    if (steerEl && steerEl.value && steerEl.value.trim()) payload.steer = steerEl.value.trim();
     if (chk("resume")) payload.resume = true;
     if (chk("retry")) payload.retry = true;
     if (chk("wait")) payload.wait = true;
+    const incProof = detail.querySelector("[data-include-proof]");
+    if (incProof && incProof.checked) payload.include_proof = true;
   }
   return Object.assign(payload, overrides);
 }
@@ -89,6 +93,155 @@ async function handlePipelineClick(event) {
       } catch {}
     } finally {
       recoveryBuild.disabled = false;
+    }
+    return true;
+  }
+  const diffJump = event.target.closest("[data-diff-jump]");
+  if (diffJump) {
+    event.preventDefault();
+    event.stopPropagation();
+    const file = diffJump.dataset.diffJump || "";
+    const panel = diffJump.closest("[data-diff-panel]");
+    if (panel && file) {
+      const groups = panel.querySelectorAll("[data-diff-file]");
+      for (const g of groups) {
+        if (g.dataset && g.dataset.diffFile === file) {
+          g.open = true;
+          if (typeof g.scrollIntoView === "function") {
+            g.scrollIntoView({ behavior: "smooth", block: "nearest" });
+          }
+          break;
+        }
+      }
+    }
+    return true;
+  }
+  const addDiffNote = event.target.closest("[data-add-diff-note]");
+  if (addDiffNote) {
+    event.preventDefault();
+    event.stopPropagation();
+    const cid = addDiffNote.dataset.addDiffNote;
+    const panel = addDiffNote.closest("[data-diff-panel]");
+    let path = (addDiffNote.dataset.path || "").trim();
+    let line = Number(addDiffNote.dataset.line || 0);
+    let body = "";
+    if (path && line >= 1) {
+      const entered = await promptDialog({
+        title: "Add local review note",
+        message: `${path}:${line}`,
+        placeholder: "Describe what should change on this line",
+        multiline: true,
+        confirmLabel: "Add note",
+      });
+      if (entered === null) return true;
+      body = String(entered || "").trim();
+    } else {
+      const pathEl = panel && panel.querySelector("[data-diff-note-path]");
+      const lineEl = panel && panel.querySelector("[data-diff-note-line]");
+      const bodyEl = panel && panel.querySelector("[data-diff-note-body]");
+      path = (pathEl && pathEl.value || "").trim();
+      line = Number((lineEl && lineEl.value) || 1);
+      body = (bodyEl && bodyEl.value || "").trim();
+      if (!body && path) {
+        const entered = await promptDialog({
+          title: "Add local review note",
+          message: `${path}:${line >= 1 ? line : 1}`,
+          placeholder: "Describe what should change on this line",
+          multiline: true,
+          confirmLabel: "Add note",
+        });
+        if (entered === null) return true;
+        body = String(entered || "").trim();
+      }
+    }
+    if (!path) {
+      toast("File path is required");
+      return true;
+    }
+    if (!Number.isInteger(line) || line < 1) {
+      toast("Line number must be >= 1");
+      return true;
+    }
+    if (!body) {
+      toast("Review note body is required");
+      return true;
+    }
+    try {
+      addDiffNote.disabled = true;
+      await api("/api/review-note/add", {
+        method: "POST",
+        body: JSON.stringify({ contribution: cid, path, line, body }),
+      });
+      if (panel) {
+        const info = await api("/api/build/diff?contribution=" + encodeURIComponent(cid));
+        renderDiffPanel(panel, info, cid);
+        panel.dataset.loaded = "1";
+      }
+      toast("Local review note added");
+    } catch (err) {
+      toast(err.message);
+    } finally {
+      addDiffNote.disabled = false;
+    }
+    return true;
+  }
+  const delDiffNote = event.target.closest("[data-delete-diff-note]");
+  if (delDiffNote) {
+    event.preventDefault();
+    event.stopPropagation();
+    const cid = delDiffNote.dataset.deleteDiffNote;
+    const noteId = delDiffNote.dataset.noteId || "";
+    const panel = delDiffNote.closest("[data-diff-panel]");
+    try {
+      delDiffNote.disabled = true;
+      await api("/api/review-note/clear", {
+        method: "POST",
+        body: JSON.stringify({ contribution: cid, id: noteId }),
+      });
+      if (panel) {
+        const info = await api("/api/build/diff?contribution=" + encodeURIComponent(cid));
+        renderDiffPanel(panel, info, cid);
+        panel.dataset.loaded = "1";
+      }
+      toast("Local review note removed");
+    } catch (err) {
+      toast(err.message);
+    } finally {
+      delDiffNote.disabled = false;
+    }
+    return true;
+  }
+  const addrLocal = event.target.closest("[data-address-local]");
+  if (addrLocal) {
+    event.preventDefault();
+    event.stopPropagation();
+    const cid = addrLocal.dataset.addressLocal;
+    const panel = addrLocal.closest("[data-diff-panel]");
+    try {
+      addrLocal.disabled = true;
+      const result = await awaitTask(
+        "/api/address",
+        { contribution: cid, local: true, no_push: true },
+        "Address local review notes",
+        logFor(addrLocal),
+      );
+      const where = result && result.branch ? "Committed on " + result.branch : "Local notes addressed";
+      state.results[cid] = {
+        ok: true,
+        text: where + " (local)." + (result && result.files && result.files.length ? " Files: " + result.files.join(", ") : ""),
+        addressSummary: result || null,
+      };
+      if (panel) {
+        const info = await api("/api/build/diff?contribution=" + encodeURIComponent(cid));
+        renderDiffPanel(panel, info, cid);
+        panel.dataset.loaded = "1";
+      }
+      toast(where);
+      await load();
+    } catch (err) {
+      toast(err.message);
+    } finally {
+      addrLocal.disabled = false;
     }
     return true;
   }
@@ -192,8 +345,10 @@ async function handlePipelineClick(event) {
       const scope = ((document.getElementById("sync-scope") || {}).value || "")
         .split(",").map(s => s.trim()).filter(Boolean);
       const digest = Boolean(document.getElementById("sync-digest") && document.getElementById("sync-digest").checked);
+      const inboundPrs = Boolean(document.getElementById("sync-inbound-prs") && document.getElementById("sync-inbound-prs").checked);
       const body = {offline: sync.dataset.sync === "1"};
       if (digest) body.digest = true;
+      if (inboundPrs) body.inbound_prs = true;
       if (scope.length) { body.repos = scope; body.remember = true; }
       await api("/api/sync", {method: "POST", body: JSON.stringify(body)});
       toast(sync.dataset.sync === "1" ? "Re-indexed local cache" : "GitHub cache refreshed");
@@ -202,6 +357,40 @@ async function handlePipelineClick(event) {
       toast(err.message);
     } finally {
       sync.disabled = false;
+    }
+    return true;
+  }
+  const prTriageBtn = event.target.closest("[data-pr-triage]");
+  if (prTriageBtn) {
+    const repoId = prTriageBtn.dataset.prTriage;
+    const panel = showReaderPanel("Inbound PR triage");
+    state.readerObj = { type: "pr-triage", id: repoId };
+    panel.innerHTML = `<div class="drawer-head"><h1 id="reader-title">Loading PR triage…</h1><button type="button" class="quiet" id="close-reader">Close</button></div>`;
+    try {
+      prTriageBtn.disabled = true;
+      const report = await api("/api/pr-triage?repo=" + encodeURIComponent(repoId));
+      panel.innerHTML = renderPrTriageDrawer(report);
+      panel.setAttribute("aria-labelledby", "reader-title");
+    } catch (err) {
+      panel.innerHTML = `<div class="drawer-head"><h1 id="reader-title">PR Triage Error</h1><button type="button" class="quiet" id="close-reader">Close</button></div><p>${esc(err.message)}</p>`;
+      toast(err.message);
+    } finally {
+      prTriageBtn.disabled = false;
+    }
+    return true;
+  }
+  const syncTrackerBtn = event.target.closest("[data-sync-tracker]");
+  if (syncTrackerBtn) {
+    try {
+      syncTrackerBtn.disabled = true;
+      const body = state.pipelineRepo ? {repo: state.pipelineRepo} : {};
+      const res = await api("/api/sync/tracker", {method: "POST", body: JSON.stringify(body)});
+      toast(`Tracker sync: ${res.fetched || 0} fetched (${res.new || 0} new, ${res.updated || 0} updated)`);
+      await load();
+    } catch (err) {
+      toast(err.message);
+    } finally {
+      syncTrackerBtn.disabled = false;
     }
     return true;
   }
@@ -222,6 +411,86 @@ async function handlePipelineClick(event) {
       await load();
       if (inDrawer) await openReader("contribution", targetId);
     } catch (err) { toast(err.message); }
+    return true;
+  }
+  const rejectSpecBtn = event.target.closest("[data-spec-reject]");
+  if (rejectSpecBtn) {
+    const cid = rejectSpecBtn.dataset.specReject;
+    const title = rejectSpecBtn.dataset.title || cid;
+    const reason = await promptDialog({
+      title: "Reject spec & remember dead-end",
+      message: `Why is "${title}" rejected? Clears approval and records a private dead-end memory.`,
+      placeholder: "Reason for rejection (required)",
+      multiline: true,
+      confirmLabel: "Reject & remember",
+    });
+    if (reason === null) return true;
+    const trimmed = String(reason || "").trim();
+    if (!trimmed) {
+      toast("Rejection reason is required");
+      return true;
+    }
+    try {
+      rejectSpecBtn.disabled = true;
+      const res = await api("/api/spec/reject", {
+        method: "POST",
+        body: JSON.stringify({contribution: cid, reason: trimmed}),
+      });
+      state.results[cid] = {
+        ok: true,
+        text: "Rejected and remembered dead-end: " + (res.path || res.document_id || ""),
+      };
+      toast("Saved dead-end memory: " + (res.document_id || ""));
+      await load();
+      const reader = document.getElementById("reader");
+      if (reader && reader.open && state.readerObj && state.readerObj.type === "contribution") {
+        await openReader("contribution", cid);
+      }
+    } catch (err) {
+      toast(err.message);
+    } finally {
+      rejectSpecBtn.disabled = false;
+    }
+    return true;
+  }
+  const splitSpecBtn = event.target.closest("[data-spec-split]");
+  if (splitSpecBtn) {
+    const cid = splitSpecBtn.dataset.specSplit;
+    const title = splitSpecBtn.dataset.title || cid;
+    const rawMax = await promptDialog({
+      title: "Split spec into slices",
+      message: `Split "${title}" into sequential dependency-linked slices (2-6).`,
+      value: "4",
+      confirmLabel: "Split into slices",
+    });
+    if (rawMax === null) return true;
+    const maxSlices = Number(String(rawMax || "4").trim());
+    if (!Number.isInteger(maxSlices) || maxSlices < 2 || maxSlices > 6) {
+      toast("Max slices must be an integer from 2 to 6");
+      return true;
+    }
+    try {
+      splitSpecBtn.disabled = true;
+      const res = await api("/api/spec/split", {
+        method: "POST",
+        body: JSON.stringify({contribution: cid, max_slices: maxSlices}),
+      });
+      const count = Array.isArray(res.slices) ? res.slices.length : 0;
+      state.results[cid] = {
+        ok: true,
+        text: `Split into ${count} slice(s): ` + (res.slices || []).map(s => s.id).join(", "),
+      };
+      toast(`Split into ${count} slices`);
+      await load();
+      const reader = document.getElementById("reader");
+      if (reader && reader.open && state.readerObj && state.readerObj.type === "contribution") {
+        await openReader("contribution", cid);
+      }
+    } catch (err) {
+      toast(err.message);
+    } finally {
+      splitSpecBtn.disabled = false;
+    }
     return true;
   }
   const approveBuild = event.target.closest("[data-approve-and-build]");
@@ -290,12 +559,16 @@ async function handlePipelineClick(event) {
           toast(where);
         }
       } else if (act === "publish") {
+        const detail = actionBtn.closest(".contrib-detail");
+        const includeProof = Boolean(detail && detail.querySelector("[data-include-proof]") && detail.querySelector("[data-include-proof]").checked);
         if (!(await confirmDialog({
           title: "Publish pull request?",
           message: "This pushes an isolated branch and opens a PR on GitHub. It never merges.",
           confirmLabel: "Publish PR",
         }))) return true;
-        const published = await api("/api/factory/publish", {method: "POST", body: JSON.stringify({contribution: id, confirm: true})});
+        const pubPayload = {contribution: id, confirm: true};
+        if (includeProof) pubPayload.include_proof = true;
+        const published = await api("/api/factory/publish", {method: "POST", body: JSON.stringify(pubPayload)});
         state.results[id] = { ok: true, text: "Pull request opened" + (published && published.url ? ": " + published.url : ".") };
         toast("Published");
       } else if (act === "comment") {
@@ -430,6 +703,11 @@ async function handlePipelineClick(event) {
     const cid = repairBtn.dataset.repairCi;
     const detail = repairBtn.closest(".contrib-detail") || (slotFor(cid) && slotFor(cid).querySelector(".contrib-detail"));
     const noPush = Boolean(detail && detail.querySelector("[data-no-push]") && detail.querySelector("[data-no-push]").checked);
+    const cardFlaky = repairBtn.parentElement && repairBtn.parentElement.querySelector("[data-flaky-retries], [name='flaky_retries']");
+    const detailFlaky = detail && detail.querySelector("[data-flaky-retries], [name='flaky_retries']");
+    const rawFlaky = (cardFlaky && cardFlaky.value !== undefined && cardFlaky.value !== "")
+      ? cardFlaky.value
+      : (detailFlaky && detailFlaky.value !== undefined && detailFlaky.value !== "" ? detailFlaky.value : "");
     if (!(await confirmDialog({
       title: "Repair failing CI?",
       message: noPush
@@ -440,8 +718,9 @@ async function handlePipelineClick(event) {
     try {
       repairBtn.disabled = true;
       const payload = noPush ? {contribution: cid, no_push: true} : {contribution: cid, push: true, confirm: true};
-      await awaitTask("/api/repair", payload, "CI repair");
-      toast("CI repair finished");
+      if (rawFlaky !== "") payload.flaky_retries = Math.max(0, Number(rawFlaky));
+      const repRes = await awaitTask("/api/repair", payload, "CI repair");
+      toast(repRes && repRes.flaky_quarantined ? "CI failure quarantined as flaky (no model repair needed)" : "CI repair finished");
       await load();
     } catch (err) { toast(err.message); }
     finally { repairBtn.disabled = false; }
@@ -454,9 +733,10 @@ async function handlePipelineClick(event) {
       detectChecks.disabled = true;
       const res = await api("/api/repo/detect-checks", {method: "POST", body: JSON.stringify({repo: repoId})});
       if (!res.detected) { toast("No standard test runner detected: " + (res.reason || "")); return true; }
+      const setupHint = res.suggested_worktree_setup ? `\nSuggested worktree_setup: ${res.suggested_worktree_setup}` : "";
       if (await confirmDialog({
         title: "Apply detected check command?",
-        message: `Detected ${res.stack} (${res.reason}): ${res.command}`,
+        message: `Detected ${res.stack} (${res.reason}): ${res.command}${setupHint}`,
         confirmLabel: "Save checks",
       })) {
         await api("/api/repo", {method: "POST", body: JSON.stringify({id: repoId, checks: res.command})});
@@ -582,15 +862,46 @@ async function handlePipelineClick(event) {
     finally { runAcc.disabled = false; }
     return true;
   }
+  const testQualityBtn = event.target.closest("[data-test-quality]");
+  if (testQualityBtn) {
+    try {
+      testQualityBtn.disabled = true;
+      const cid = testQualityBtn.dataset.testQuality;
+      const res = await api("/api/test-quality", {method: "POST", body: JSON.stringify({contribution: cid})});
+      const count = Array.isArray(res && res.findings) ? res.findings.length : 0;
+      const detail = testQualityBtn.closest(".contrib-detail");
+      const msg = res && res.ok
+        ? "Test quality: ok (meaningful assertions)"
+        : `Test quality: ${count} finding(s) — ` + (res.findings || []).map(f => `[${f.rule}] ${f.path}${f.function ? "::" + f.function : ""}`).join(", ");
+      state.results[cid] = {ok: Boolean(res && res.ok), text: msg};
+      if (detail) {
+        const slot = detail.querySelector("[data-review-slot]");
+        if (slot) {
+          slot.innerHTML = `<div class="result-note ${res && res.ok ? "ok" : "bad"}" data-test-quality-result role="status">${esc(msg)}</div>`;
+        }
+      }
+      toast(msg);
+    } catch (err) { toast(err.message); }
+    finally { testQualityBtn.disabled = false; }
+    return true;
+  }
   const reviewBtn = event.target.closest("[data-review]");
   if (reviewBtn) {
     try {
       reviewBtn.disabled = true;
+      const cid = reviewBtn.dataset.review;
       const detail = reviewBtn.closest(".contrib-detail");
       const reqIndep = Boolean(detail && detail.querySelector("[data-review-independent]") && detail.querySelector("[data-review-independent]").checked);
-      const payload = {contribution: reviewBtn.dataset.review};
+      const payload = {contribution: cid};
       if (reqIndep) payload.require_independent = true;
       const result = await awaitTask("/api/review", payload, "Review", logFor(reviewBtn));
+      state.results[cid] = {
+        ok: Boolean(result && result.verdict === "approve"),
+        text: (result && result.reason) || "Review finished",
+        reviewResult: result || null,
+      };
+      const reviewSlot = detail && detail.querySelector("[data-review-slot]");
+      if (reviewSlot && result) reviewSlot.innerHTML = renderReviewResult(result);
       const crit = Array.isArray(result && result.criteria) ? result.criteria : [];
       const metCount = crit.filter(c => c && c.status === "met").length;
       const critSuffix = crit.length ? ` (${metCount}/${crit.length} criteria met)` : "";
@@ -600,6 +911,47 @@ async function handlePipelineClick(event) {
             ((result && result.reason) || "Review finished"));
     } catch (err) { toast(err.message); }
     finally { reviewBtn.disabled = false; }
+    return true;
+  }
+  const steerBtn = event.target.closest("[data-steer-build]");
+  if (steerBtn) {
+    const cid = steerBtn.dataset.steerBuild;
+    const detail = steerBtn.closest(".contrib-detail");
+    const inlineSteerEl = detail && detail.querySelector('[data-build-options] [name="steer"]');
+    let note = inlineSteerEl && inlineSteerEl.value ? inlineSteerEl.value.trim() : "";
+    if (!note) {
+      const entered = await promptDialog({
+        title: "Steer running build",
+        message: "Send a trusted human amendment to inject at the next build step:",
+        placeholder: "e.g. Keep backward compatibility with v1 callers",
+        multiline: true,
+        confirmLabel: "Send steer",
+      });
+      if (entered === null) return true;
+      note = String(entered || "").trim();
+    }
+    if (!note) {
+      toast("Steer note is required");
+      return true;
+    }
+    try {
+      steerBtn.disabled = true;
+      const res = await api("/api/build/steer", {
+        method: "POST",
+        body: JSON.stringify({ contribution: cid, note }),
+      });
+      if (inlineSteerEl) inlineSteerEl.value = "";
+      toast(`Steer queued (pending=${res && res.pending_count != null ? res.pending_count : 1})`);
+      const logEl = logFor(steerBtn);
+      if (logEl) {
+        logEl.hidden = false;
+        logEl.textContent += (logEl.textContent ? "\n" : "") + `[steer] queued: ${note}`;
+      }
+    } catch (err) {
+      toast(err.message);
+    } finally {
+      steerBtn.disabled = false;
+    }
     return true;
   }
   const assembleBtn = event.target.closest("[data-assemble]");

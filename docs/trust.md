@@ -76,10 +76,17 @@ can still read any file your user can read, such as `~/.ssh` or
 **`checks:` must work from a clean clone.** Every build runs in a fresh worktree,
 so untracked local state (`.venv`, `node_modules`, `.env`, build output) is
 absent. A check that depends on that state fails as "the base suite is red".
-**The fail-before gate has a known limit:** a new test that merely imports a
-new module fails on the base with an `ImportError` and passes on the branch
-whatever it asserts — the gate sees that as a real fail-before. The hand check
-in the rubric covers what the gate cannot.
+**Hollow-test assertion gate (`test_quality`):** Before running the fail-before
+check (and again in `stead review` static diff checks), Stead parses new test
+files (Python via `ast`, plus JS/TS, Go, and Rust structural checks) to reject
+files with no `test_*` functions, functions with zero meaningful assertions
+(closing the `ImportError` / unasserted smoke-import loophole), and tautological
+constant assertions like `assert True` or `assert 1 == 1` (unless the repo
+opts out with `allow_smoke_only_tests: true` via `stead repo set` or Cockpit
+Repo Settings, or runs `stead test-quality`). A test can still assert a
+weak or wrong post-condition, so the independent reviewer and per-spec
+acceptance verification (`stead spec acceptance` / hand check in the rubric)
+still cover semantic correctness.
 
 ## Protected paths
 

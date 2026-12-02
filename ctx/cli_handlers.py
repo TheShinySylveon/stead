@@ -39,7 +39,9 @@ def _handle_repo(args, root: Path) -> int:
                 if not key or not _sep:
                     raise AutonomyError(f"--set needs KEY=VALUE, got {item!r}")
                 raw = value.strip()
-                if raw.lower() in {"true", "false"}:
+                if key == "worktree_setup":
+                    extra[key] = raw
+                elif raw.lower() in {"true", "false"}:
                     extra[key] = raw.lower() == "true"
                 elif "," in raw:
                     extra[key] = [part.strip() for part in raw.split(",") if part.strip()]
@@ -56,6 +58,8 @@ def _handle_repo(args, root: Path) -> int:
                     raise AutonomyError(f"could not auto-detect checks: {det['reason']}")
                 extra["checks"] = det["command"]
                 print(f"detected {det['stack']} checks ({det['reason']}): {det['command']}")
+                if det.get("suggested_worktree_setup"):
+                    print(f"suggested worktree_setup: {det['suggested_worktree_setup']}")
             policy = set_repo(root, args.id, trigger=args.trigger, reach=args.reach,
                               code_path=args.path, extra=extra)
         except AutonomyError as exc:
@@ -85,14 +89,18 @@ def _handle_contribution(args, root: Path) -> int:
         return cmd_contribution_add(root, args.title, args.repo, args.kind,
                                     args.number, args.url, args.role,
                                     args.state, args.ci, args.review,
-                                    args.method)
+                                    args.method,
+                                    profile=getattr(args, "profile", "standard"))
     if args.sub == "list":
         return _cli().cmd_contribution_list(root, args.repo, args.kind, args.role, args.state,
-                                            json=bool(args.json), count=bool(args.count))
+                                            json=bool(args.json), count=bool(args.count),
+                                            ready=bool(getattr(args, "ready", False)))
     if args.sub == "set":
         return cmd_contribution_set(root, args.id, args.state, args.ci,
                                     args.review, args.role, args.method,
-                                    acceptance=args.acceptance)
+                                    acceptance=args.acceptance,
+                                    depends_on=getattr(args, "depends_on", None),
+                                    profile=getattr(args, "profile", None))
     if args.sub == "file":
         from ctx.issue_file import IssueFileError, file_issue
         try:
@@ -241,9 +249,13 @@ def _handle_context(args, root: Path) -> int:
     if args.sub == "search":
         from ctx import graph, search
         repos_arg = getattr(args, "repos", "") or ""
+        global_mounts = bool(getattr(args, "global_mounts", False))
         try:
-            if repos_arg:
-                results = graph.federated_search(root, args.query, repos=repos_arg)
+            if repos_arg or global_mounts:
+                target_repos = repos_arg or (args.repo or "")
+                results = graph.federated_search(
+                    root, args.query, repos=target_repos or None, include_mounts=global_mounts,
+                )
             else:
                 results = search.search(root, args.query, repo=args.repo)
         except ValueError as exc:
@@ -269,9 +281,12 @@ def _handle_context(args, root: Path) -> int:
         from ctx import graph
         from ctx.stead_publish import timeline as build_timeline
         repos_arg = getattr(args, "repos", "") or ""
-        if repos_arg:
+        global_mounts = bool(getattr(args, "global_mounts", False))
+        if repos_arg or global_mounts:
+            target_repos = repos_arg or (args.repo or "")
             entries = graph.federated_timeline(
-                root, since=args.since, repos=repos_arg, kind=args.kind, limit=args.limit,
+                root, since=args.since, repos=target_repos or None, kind=args.kind,
+                limit=args.limit, include_mounts=global_mounts,
             )
         else:
             entries = build_timeline(root, since=args.since, repo=args.repo,
@@ -284,6 +299,43 @@ def _handle_context(args, root: Path) -> int:
                 print(f"{item['when'][:10]:10s}  {item['type']:12s}  {item['title']}{status}  ({item['id']})")
             if not entries:
                 print("(no timeline entries)")
+        return 0
+    if args.sub == "mount":
+        from ctx.federation import FederationError, mount_stead
+        try:
+            res = mount_stead(root, args.repo, args.path)
+        except FederationError as exc:
+            raise SystemExit(str(exc)) from exc
+        if args.json:
+            print(json.dumps(res, indent=2))
+        else:
+            print(f"mounted {res['repo']} -> {res['path']}")
+        return 0
+    if args.sub == "unmount":
+        from ctx.federation import FederationError, unmount_stead
+        try:
+            removed = unmount_stead(root, args.repo)
+        except FederationError as exc:
+            raise SystemExit(str(exc)) from exc
+        if args.json:
+            print(json.dumps({"ok": True, "removed": removed, "repo": args.repo}, indent=2))
+        elif removed:
+            print(f"unmounted {args.repo}")
+        else:
+            print(f"mount not found: {args.repo}")
+        return 0
+    if args.sub == "mounts":
+        from ctx.federation import list_mounts
+        mounts = list_mounts(root)
+        if args.json:
+            print(json.dumps(mounts, indent=2))
+        else:
+            for m in mounts:
+                kind_lbl = "auto" if m.get("auto") else "mounted"
+                state_lbl = "" if m.get("exists") else " (missing)"
+                print(f"{m['repo']:24s}  {kind_lbl:7s}  {m['path']}{state_lbl}")
+            if not mounts:
+                print("(no .stead/ mounts)")
         return 0
     if args.sub == "graph":
         from ctx import graph
@@ -347,10 +399,15 @@ def _handle_run(args, root: Path) -> int:
     if args.sub == "verdict":
         from ctx.ui import UiError, set_run_verdict
         try:
-            updated = set_run_verdict(root, args.run, args.verdict, args.note)
+            updated = set_run_verdict(
+                root, args.run, args.verdict, args.note,
+                remember=bool(getattr(args, "remember", False)),
+            )
         except UiError as exc:
             raise SystemExit(str(exc)) from exc
         print(f"run #{updated['id']}: {updated['verdict']}")
+        if updated.get("document_id"):
+            print(f"remembered dead-end -> {updated['path']} ({updated['document_id']})")
         return 0
     if args.sub == "show":
         from ctx.ui import UiError, run_detail
@@ -450,6 +507,73 @@ def _handle_improve(args, root: Path) -> int:
         raise SystemExit(str(exc)) from exc
 
 
+def _handle_slop(args, root: Path) -> int:
+    from ctx import slop
+
+    try:
+        if args.sub == "rules":
+            res = slop.rules_view(root, repo=getattr(args, "repo", "") or "")
+            if getattr(args, "json", False):
+                print(json.dumps(res, indent=2))
+                return 0
+            print(f"built-in rules ({len(res['builtin'])}):")
+            for r in res["builtin"]:
+                kind = "hard" if r["hard"] else "advisory"
+                exts = ",".join(r["extensions"]) or "*"
+                print(f"  {r['id']}  [{kind}]  ({exts})  {r['message']}")
+            print(f"\ncustom rules ({len(res['custom'])}) [{res['rules_path']}]:")
+            if not res["custom"]:
+                print("  (none)")
+            for r in res["custom"]:
+                kind = "hard" if r["hard"] else "advisory"
+                exts = ",".join(r["extensions"]) or "*"
+                print(f"  {r['id']}  [{kind}]  ({exts})  {r['pattern']}  — {r['message']}")
+            return 0
+        if args.sub == "add":
+            res = slop.add_rule_from_payload(root, {
+                "id": args.id,
+                "pattern": args.pattern,
+                "message": args.message,
+                "extensions": args.ext,
+                "advisory": bool(args.advisory),
+            })
+            if getattr(args, "json", False):
+                print(json.dumps(res, indent=2))
+                return 0
+            r = res["rule"]
+            kind = "hard" if r["hard"] else "advisory"
+            print(f"saved {r['id']} [{kind}] -> {res['rules_path']}")
+            return 0
+        if args.sub == "remove":
+            res = slop.remove_rule_by_id(root, args.id)
+            if getattr(args, "json", False):
+                print(json.dumps(res, indent=2))
+                return 0
+            print(f"removed {res['id']} from {res['rules_path']}")
+            return 0
+        if args.sub == "check":
+            res = slop.check_target(
+                root,
+                contribution=getattr(args, "contribution", "") or "",
+                path=getattr(args, "path", "") or "",
+                allow_arbitrary_path=True,
+            )
+            if getattr(args, "json", False):
+                print(json.dumps(res, indent=2))
+                return 0 if res["ok"] else 1
+            findings = res["findings"]
+            if not findings:
+                print(f"clean ({res['mode']})")
+                return 0
+            for f in findings:
+                kind = "hard" if f["hard"] else "advisory"
+                print(f"  [{kind}] {f['path']} {f['rule']} ({f['count']}x): {f['message']}")
+            return 0 if res["ok"] else 1
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from exc
+    raise SystemExit(f"unhandled slop subcommand: {args.sub}")
+
+
 def _handle_spec(args, root: Path) -> int:
     if args.sub == "acceptance":
         from ctx.spec import SpecError, run_acceptance
@@ -458,10 +582,48 @@ def _handle_spec(args, root: Path) -> int:
                                  code_path=Path(args.path) if args.path else None)
         except SpecError as exc:
             raise SystemExit(str(exc)) from exc
+        if getattr(args, "json", False):
+            print(json.dumps(res, indent=2))
+            return 0 if res["ok"] else 1
         print(f"acceptance ({res['mode']}): {'pass' if res['ok'] else 'fail'} — {res['command']}")
+        if res.get("proof"):
+            p = res["proof"]
+            print(f"proof: {'verified' if p.get('ok') else 'failed'} "
+                  f"(sha={p.get('command_sha')}, {p.get('duration_ms')}ms)")
         if res["output"]:
             print(res["output"].rstrip())
         return 0 if res["ok"] else 1
+    if args.sub == "reject":
+        from ctx.spec import SpecError, reject
+        try:
+            rejected = reject(root, args.contribution, args.reason)
+        except SpecError as exc:
+            raise SystemExit(str(exc)) from exc
+        if getattr(args, "json", False):
+            print(json.dumps(rejected, indent=2))
+            return 0
+        print(f"rejected {rejected['contribution']}")
+        print(f"dead-end memory -> {rejected['path']} ({rejected['document_id']})")
+        return 0
+    if args.sub == "split":
+        from ctx.spec_split import split_spec_into_slices
+        try:
+            res = split_spec_into_slices(
+                root,
+                args.contribution,
+                max_slices=args.max_slices,
+                deterministic=bool(args.deterministic),
+            )
+        except ValueError as exc:
+            raise SystemExit(str(exc)) from exc
+        if getattr(args, "json", False):
+            print(json.dumps(res, indent=2))
+            return 0
+        print(f"split {res['parent']} into {len(res['slices'])} slice(s):")
+        for item in res["slices"]:
+            deps = f" (depends_on: {', '.join(item['depends_on'])})" if item.get("depends_on") else ""
+            print(f"  - {item['id']}: {item['title']}{deps}")
+        return 0
     if args.sub == "approve":
         from ctx.spec import SpecError, approve, source_changed_note
         found = objects.find(root, "contribution", args.contribution)
@@ -494,6 +656,7 @@ def _handle_spec(args, root: Path) -> int:
                 max_minutes=int(getattr(args, "max_minutes", 240) or 240),
                 max_tokens=getattr(args, "max_tokens", None),
                 max_cost=getattr(args, "max_cost", None),
+                include_proof=bool(getattr(args, "include_proof", False)),
             )
             return _handle_build(build_args, root)
         return 0
@@ -513,7 +676,8 @@ def _handle_spec(args, root: Path) -> int:
         if not args.contribution:
             raise SystemExit("spec draft needs --contribution ID or --all")
         try:
-            drafted = draft_spec(root, args.contribution, redraft=args.redraft)
+            drafted = draft_spec(root, args.contribution, redraft=args.redraft,
+                                 profile=getattr(args, "profile", None))
         except (SpecError, ModelError) as exc:
             raise SystemExit(str(exc)) from exc
         except TimeoutError as exc:
@@ -533,9 +697,13 @@ def _handle_review(args, root: Path) -> int:
     from ctx.review import ReviewError, review as run_review
     try:
         result = run_review(root, args.contribution,
-                            require_independent=bool(args.require_independent))
+                            require_independent=bool(args.require_independent),
+                            walkthrough=bool(getattr(args, "walkthrough", True)))
     except (ReviewError, ModelError) as exc:
         raise SystemExit(str(exc)) from exc
+    if getattr(args, "json", False):
+        print(json.dumps(result, indent=2))
+        return 0 if result["verdict"] == "approve" else 1
     print(f"verdict: {result['verdict']}")
     print(f"reason: {result['reason'] or '(none given)'}")
     if result.get("static_findings"):
@@ -549,6 +717,17 @@ def _handle_review(args, root: Path) -> int:
             mark = "x" if c.get("status") == "met" else " "
             ev = f" ({c['evidence']})" if c.get("evidence") else ""
             print(f"  - [{mark}] {c.get('criterion')}{ev}")
+    if result.get("walkthrough"):
+        print("walkthrough:")
+        for step in result["walkthrough"]:
+            files_s = ", ".join(step.get("files") or [])
+            print(f"  - [{step.get('layer')} | {step.get('risk')}] {step.get('title')} — {files_s}")
+            if step.get("summary"):
+                print(f"    {step['summary']}")
+    if result.get("proof"):
+        p = result["proof"]
+        print(f"proof: {'verified' if p.get('ok') else 'failed'} "
+              f"(sha={p.get('command_sha')}, {p.get('duration_ms')}ms)")
     if result.get("same_model"):
         print("note: reviewer ran on the same model as builder (`stead model set --review` for an independent model)")
     if result.get("record"):
@@ -556,13 +735,38 @@ def _handle_review(args, root: Path) -> int:
     return 0 if result["verdict"] == "approve" else 1
 
 
+def _handle_test_quality(args, root: Path) -> int:
+    from ctx.test_quality import TestQualityError, format_findings, inspect_target
+    try:
+        result = inspect_target(
+            root,
+            path=getattr(args, "path", "") or "",
+            contribution=getattr(args, "contribution", "") or "",
+        )
+    except TestQualityError as exc:
+        raise SystemExit(str(exc)) from exc
+    if getattr(args, "json", False):
+        print(json.dumps(result, indent=2))
+        return 0 if result["ok"] else 1
+    target = result.get("path") or result.get("contribution") or ""
+    if result["ok"]:
+        print(f"test-quality: ok ({target})")
+        return 0
+    print(f"test-quality: {len(result['findings'])} finding(s) in {target}:")
+    print(format_findings(result["findings"]))
+    return 1
+
+
 def _handle_repair(args, root: Path) -> int:
     from ctx.agent import BuildError
     from ctx.models import ModelError
     from ctx.repair import RepairError, repair_ci
+    raw_retries = getattr(args, "flaky_retries", 1)
+    flaky_retries = max(0, int(1 if raw_retries is None else raw_retries))
     try:
         result = repair_ci(
             root, args.contribution, push=not args.no_push,
+            flaky_retries=flaky_retries,
             progress=lambda line: print(line, file=sys.stderr, flush=True),
         )
     except (RepairError, BuildError, ModelError) as exc:
@@ -571,18 +775,73 @@ def _handle_repair(args, root: Path) -> int:
         print(json.dumps(result, indent=2))
         return 0
     if not result.get("repaired"):
-        print(result.get("message") or "no failing CI checks found")
+        if result.get("flaky_quarantined"):
+            print(f"flaky CI quarantined for {result['contribution']} on {result['branch']}: "
+                  f"{result.get('message') or 'passed on retry without model repair'}")
+        else:
+            print(result.get("message") or "no failing CI checks found")
         return 0
     print(f"repaired {result['contribution']} on {result['branch']} "
           f"(failed checks: {', '.join(result.get('failed_checks') or [])})")
     return 0
 
 
+def _handle_review_note(args, root: Path) -> int:
+    from ctx.local_review import LocalReviewError, add_note, clear_notes, list_notes
+    try:
+        if args.sub == "add":
+            note = add_note(
+                root,
+                args.contribution,
+                path=args.path,
+                line=args.line,
+                body=args.body,
+            )
+            if getattr(args, "json", False):
+                print(json.dumps(note, indent=2))
+            else:
+                print(f"added note {note['id']} on {note['path']}:{note['line']}")
+            return 0
+        if args.sub == "list":
+            notes = list_notes(
+                root,
+                args.contribution,
+                unresolved_only=bool(getattr(args, "unresolved", False)),
+            )
+            if getattr(args, "json", False):
+                print(json.dumps(notes, indent=2))
+                return 0
+            if not notes:
+                print("no local review notes")
+                return 0
+            for n in notes:
+                status = "resolved" if n.get("resolved") else "open"
+                commit_sfx = f" in {str(n['resolved_commit'])[:12]}" if n.get("resolved_commit") else ""
+                print(f"{n['id']}  [{status}{commit_sfx}]  {n['path']}:{n['line']}  {n['body']}")
+            return 0
+        if args.sub == "clear":
+            removed = clear_notes(
+                root,
+                args.contribution,
+                note_id=getattr(args, "note_id", None),
+            )
+            if getattr(args, "json", False):
+                print(json.dumps({"ok": True, "removed": removed}, indent=2))
+            else:
+                print(f"cleared {removed} local review note(s)")
+            return 0
+    except LocalReviewError as exc:
+        raise SystemExit(str(exc)) from exc
+    raise SystemExit(f"unhandled review-note subcommand: {args.sub}")
+
+
 def _handle_address(args, root: Path) -> int:
     from ctx.agent import BuildError, address_review
     from ctx.models import ModelError
+    local = bool(getattr(args, "local", False))
+    push = False if local else (not args.no_push)
     try:
-        result = address_review(root, args.contribution, push=not args.no_push,
+        result = address_review(root, args.contribution, push=push, local=local,
                                 progress=lambda line: print(line, file=sys.stderr, flush=True))
     except (BuildError, ModelError) as exc:
         raise SystemExit(str(exc)) from exc
@@ -593,10 +852,14 @@ def _handle_address(args, root: Path) -> int:
     resolved = int(result.get("resolved") or 0)
     print(f"committed {result['commit'][:12]} on {result['branch']}"
           + (" and pushed" if result["pushed"] else " (not pushed)"))
+    unit = "note" if local else "thread"
     print(f"addressed: {len(addressed)} comment{'s' if len(addressed) != 1 else ''}, "
-          f"resolved: {resolved} thread{'s' if resolved != 1 else ''}")
+          f"resolved: {resolved} {unit}{'s' if resolved != 1 else ''}")
     print(f"files: {', '.join(result['files']) or '(none)'}")
-    print(f"pr: {result['pr_url']}")
+    if result.get("pr_url"):
+        print(f"pr: {result['pr_url']}")
+    elif local:
+        print("mode: local pre-PR review notes")
     for item in addressed:
         loc = item.get("path") or "(general)"
         if item.get("line"):
@@ -626,6 +889,8 @@ def _handle_build(args, root: Path) -> int:
                            max_steps=max(1, args.steps),
                            max_minutes=max(1, args.max_minutes),
                            max_tokens=args.max_tokens, max_cost=args.max_cost,
+                           include_proof=bool(getattr(args, "include_proof", False)),
+                           steer_note=str(getattr(args, "steer", "") or ""),
                            progress=lambda line: print(line, file=sys.stderr, flush=True))
     except BuildError as exc:
         reason = getattr(exc, "reason", "build") or "build"
@@ -673,16 +938,64 @@ def _handle_build(args, root: Path) -> int:
     return 0
 
 
+def _handle_steer(args, root: Path) -> int:
+    from ctx.agent import (
+        BUILD_TIMEOUT_FALLBACK,
+        BuildError,
+        BuildModelTimeout,
+        build as run_build,
+        failure_hint,
+    )
+    from ctx.models import ModelError
+    from ctx.steer import SteerError, queue_steer
+    try:
+        res = queue_steer(root, args.contribution, args.note)
+    except SteerError as exc:
+        raise SystemExit(str(exc)) from exc
+    if getattr(args, "resume", False):
+        try:
+            build_res = run_build(
+                root, res["contribution"], resume=True,
+                progress=lambda line: print(line, file=sys.stderr, flush=True),
+            )
+        except BuildError as exc:
+            reason = getattr(exc, "reason", "build") or "build"
+            msg = str(exc)
+            if not isinstance(exc, BuildModelTimeout) and reason != "precondition":
+                hint = failure_hint(reason, res["contribution"])
+                if hint and hint not in msg:
+                    msg = f"{msg}\nHint: {hint}"
+            raise SystemExit(msg) from exc
+        except ModelError as exc:
+            raise SystemExit(str(exc)) from exc
+        except TimeoutError:
+            raise SystemExit(BUILD_TIMEOUT_FALLBACK) from None
+        res["resumed"] = True
+        res["build"] = build_res
+    if getattr(args, "json", False):
+        print(json.dumps(res, indent=2))
+        return 0
+    print(f"queued steer {res['steer_id']} for {res['contribution']} "
+          f"(sha256 {res['note_sha'][:12]}, pending={res['pending_count']})")
+    if res.get("build"):
+        b = res["build"]
+        print(f"resumed build on {b.get('branch')} ({str(b.get('commit') or '')[:12]})")
+    return 0
+
+
 def _handle_diff(args, root: Path) -> int:
     from ctx.agent import BuildError, build_diff
+    file_path = getattr(args, "file_path", "") or None
     try:
-        res = build_diff(root, args.contribution)
+        res = build_diff(root, args.contribution, file_path=file_path)
     except BuildError as exc:
         raise SystemExit(str(exc)) from exc
     if args.json:
         print(json.dumps(res, indent=2))
         return 0
     print(f"branch: {res['branch']} (base: {res['base']})")
+    if res.get("file"):
+        print(f"file: {res['file']}")
     if res["stat"]:
         print(res["stat"])
     else:
@@ -692,6 +1005,15 @@ def _handle_diff(args, root: Path) -> int:
         print(res["diff"].rstrip("\n"))
         if res["truncated"]:
             print("\n(diff truncated)")
+    if getattr(args, "notes", False):
+        notes = res.get("local_notes") or []
+        print(f"\nlocal review notes ({len(notes)}):")
+        if not notes:
+            print("  (none)")
+        for n in notes:
+            status = "resolved" if n.get("resolved") else "open"
+            commit_sfx = f" in {str(n['resolved_commit'])[:12]}" if n.get("resolved_commit") else ""
+            print(f"  - [{n.get('id')}] {n.get('path')}:{n.get('line')} ({status}{commit_sfx}) — {n.get('body')}")
     return 0
 
 
@@ -827,11 +1149,17 @@ def _handle_factory(args, root: Path) -> int:
     if args.sub == "run":
         return _cli().cmd_factory_run(root, args.factory, args.project, live=args.live,
                                       contribution=args.contribution, generate=args.generate,
-                                      reach=args.reach)
+                                      reach=args.reach, repo=getattr(args, "repo", None))
     if args.sub == "new":
         from ctx.scaffold import ScaffoldError, scaffold
         try:
-            folder = scaffold(root, args.name, args.title)
+            folder = scaffold(
+                root,
+                args.name,
+                args.title,
+                input_kind=getattr(args, "input", "project"),
+                template=getattr(args, "template", ""),
+            )
         except ScaffoldError as exc:
             raise SystemExit(str(exc)) from exc
         db.index_new_factory(root, folder.name)
@@ -849,7 +1177,8 @@ def _handle_factory(args, root: Path) -> int:
     if args.sub == "publish":
         from ctx.publish import PublishError, publish
         try:
-            opened = publish(root, args.contribution)
+            opened = publish(root, args.contribution,
+                             include_proof=bool(getattr(args, "include_proof", False)))
         except PublishError as exc:
             raise SystemExit(str(exc)) from exc
         from ctx import writeback
@@ -1194,6 +1523,26 @@ def _handle_sync_context(args, root: Path) -> int:
     return 0
 
 
+def _handle_sync_tracker(args, root: Path) -> int:
+    from ctx.tracker import TrackerError, sync_tracker
+    try:
+        res = sync_tracker(
+            root,
+            repo_ref=(getattr(args, "repo", "") or "").strip() or None,
+            limit=int(getattr(args, "limit", 50) or 50),
+        )
+    except TrackerError as exc:
+        raise SystemExit(str(exc)) from exc
+    if getattr(args, "json", False):
+        print(json.dumps(res, indent=2))
+    else:
+        print(
+            f"tracker sync: {res['fetched']} fetched "
+            f"({res['new']} new, {res['updated']} updated) across {len(res['repos'])} repo(s)"
+        )
+    return 0
+
+
 def _handle_onboard(args, root: Path) -> int:
     from ctx.onboard import OnboardError, onboard
     try:
@@ -1433,3 +1782,57 @@ def _handle_wiki(args, root: Path) -> int:
     except UiError as exc:
         raise SystemExit(str(exc)) from exc
     raise SystemExit(f"unhandled wiki subcommand: {args.sub}")
+
+
+def _handle_mcp(args, root: Path) -> int:
+    from ctx.mcp_server import generate_client_config, run_self_test, serve_stdio
+
+    sub = getattr(args, "mcp_sub", None)
+    public_only = bool(getattr(args, "public_only", False))
+    allow_writes = bool(getattr(args, "allow_writes", False))
+
+    if sub in (None, "serve"):
+        return serve_stdio(root, public_only=public_only, allow_writes=allow_writes)
+    if sub == "config":
+        try:
+            res = generate_client_config(
+                root,
+                client=str(getattr(args, "client", "claude-code") or "claude-code"),
+                public_only=public_only,
+                allow_writes=allow_writes,
+            )
+        except ValueError as exc:
+            raise SystemExit(str(exc)) from exc
+        if getattr(args, "json", False):
+            print(json.dumps(res, indent=2))
+        else:
+            print(res["snippet"], end="" if res["snippet"].endswith("\n") else "\n")
+        return 0
+    if sub == "check":
+        res = run_self_test(root, public_only=public_only, allow_writes=allow_writes)
+        if getattr(args, "json", False):
+            print(json.dumps(res, indent=2))
+        else:
+            status = "ok" if res["ok"] else "failed"
+            print(
+                f"MCP self-test {status}: protocol={res['protocol_version']} "
+                f"tools={res['tool_count']} resources={res['resource_count']} "
+                f"doctor_checked={res['doctor_checked']} "
+                f"public_only={res['public_only']} allow_writes={res['allow_writes']}"
+            )
+        return 0 if res["ok"] else 1
+    raise SystemExit(f"unhandled mcp subcommand: {sub}")
+
+
+def _handle_pr_triage(args, root: Path) -> int:
+    from ctx.pr_triage import PrTriageError, format_triage_markdown, triage_repo_prs
+    db.require_db(root)
+    try:
+        report = triage_repo_prs(root, args.repo)
+    except PrTriageError as exc:
+        raise SystemExit(str(exc)) from exc
+    if getattr(args, "json", False):
+        print(json.dumps(report, indent=2))
+    else:
+        print(format_triage_markdown(report))
+    return 0

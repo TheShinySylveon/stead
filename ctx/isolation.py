@@ -13,6 +13,7 @@ executors can contact explicitly allowlisted LLM API hosts without broad egress.
 from __future__ import annotations
 
 import os
+import re
 import select
 import shutil
 import socket
@@ -26,9 +27,89 @@ from typing import Protocol
 
 ISOLATION_MODES = ("host", "docker", "vm", "podman")
 
+_CACHE_VOLUME_RE = re.compile(r"^([A-Za-z0-9][A-Za-z0-9_.-]{0,63}):(/[A-Za-z0-9_./-]+)$")
+_DANGEROUS_EXACT_TARGETS = frozenset({"/", "/var"})
+_DANGEROUS_PREFIX_TARGETS = ("/src", "/etc", "/proc", "/sys", "/dev", "/var/run", "/run")
+
 
 class IsolationError(Exception):
     """Raised when an isolation adapter fails preflight, validation, or execution."""
+
+
+def validate_cache_volumes(raw) -> list[tuple[str, str]]:
+    """Validate named container cache volumes from ``checks_cache_volumes``.
+
+    Accepts a list/tuple of strings or a comma-separated string of
+    ``<volume_name>:</container/path>`` entries. Refuses host bind mounts,
+    path traversal, dangerous container targets, and ``.git`` / ``.ssh`` paths.
+    """
+    if raw is None or raw == "" or raw == [] or raw == ():
+        return []
+    if isinstance(raw, str):
+        items = [part.strip() for part in raw.split(",") if part.strip()]
+    elif isinstance(raw, list | tuple):
+        items = []
+        for item in raw:
+            if not isinstance(item, str):
+                raise IsolationError(
+                    f"checks_cache_volumes entries must be strings, got {type(item).__name__}"
+                )
+            stripped = item.strip()
+            if stripped:
+                items.append(stripped)
+    else:
+        raise IsolationError(
+            "checks_cache_volumes must be a list of strings or a comma-separated string"
+        )
+    validated: list[tuple[str, str]] = []
+    for entry in items:
+        match = _CACHE_VOLUME_RE.match(entry)
+        if not match:
+            raise IsolationError(
+                f"invalid cache volume {entry!r}: expected named container volume "
+                "'<name>:</container/path>' (host paths are not allowed)"
+            )
+        vol_name, dest = match.group(1), match.group(2)
+        if ".." in vol_name or ".." in dest:
+            raise IsolationError(
+                f"invalid cache volume {entry!r}: '..' is not allowed"
+            )
+        parts = [part for part in dest.split("/") if part and part != "."]
+        if not parts:
+            raise IsolationError(
+                f"refusing dangerous cache volume mount target {dest!r} in {entry!r}"
+            )
+        norm_dest = "/" + "/".join(parts)
+        if norm_dest in _DANGEROUS_EXACT_TARGETS or any(
+            norm_dest == prefix or norm_dest.startswith(prefix + "/")
+            for prefix in _DANGEROUS_PREFIX_TARGETS
+        ):
+            raise IsolationError(
+                f"refusing dangerous cache volume mount target {dest!r} in {entry!r}"
+            )
+        dest_lower = norm_dest.lower()
+        if ".git" in dest_lower or ".ssh" in dest_lower:
+            raise IsolationError(
+                f"refusing cache volume mount target containing .git or .ssh: {entry!r}"
+            )
+        validated.append((vol_name, norm_dest))
+    return validated
+
+
+def worker_slot_env(slot: int | None) -> dict[str, str]:
+    """Return worker-slot and deterministic port-base env vars for parallel workers."""
+    if slot is None or isinstance(slot, bool):
+        return {}
+    try:
+        idx = int(slot)
+    except (TypeError, ValueError):
+        return {}
+    if idx < 0:
+        return {}
+    return {
+        "STEAD_WORKER_SLOT": str(idx),
+        "STEAD_PORT_BASE": str(19000 + idx * 100),
+    }
 
 
 _CONTAINER_CLI_ENV = (
@@ -72,12 +153,22 @@ class HostIsolationAdapter:
     kind = "host"
 
     def preflight(self, repo_meta: dict) -> list[str]:
-        return []
+        issues: list[str] = []
+        if repo_meta.get("checks_cache_volumes"):
+            try:
+                validate_cache_volumes(repo_meta.get("checks_cache_volumes"))
+            except IsolationError as exc:
+                issues.append(str(exc))
+        return issues
 
     def run(self, code: Path, command: str, repo_meta: dict, *,
             timeout: int, env: dict[str, str],
             extra_env: dict[str, str] | None = None) -> tuple[bool, str, str]:
         effective_timeout = max(30, int(timeout))
+        run_env = dict(env)
+        if extra_env:
+            for key, value in extra_env.items():
+                run_env[str(key)] = str(value)
         popen_kwargs: dict = {
             "cwd": code,
             "shell": True,
@@ -86,7 +177,7 @@ class HostIsolationAdapter:
             "text": True,
             "encoding": "utf-8",
             "errors": "replace",
-            "env": env,
+            "env": run_env,
         }
         if os.name == "nt":
             popen_kwargs["creationflags"] = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
@@ -176,6 +267,10 @@ class ContainerIsolationAdapter:
 
     def preflight(self, repo_meta: dict) -> list[str]:
         issues: list[str] = []
+        try:
+            validate_cache_volumes(repo_meta.get("checks_cache_volumes"))
+        except IsolationError as exc:
+            issues.append(str(exc))
         if not shutil.which(self.binary):
             issues.append(f"checks_isolation is {self.kind!r}, but `{self.binary}` was not found on PATH")
             return issues
@@ -201,6 +296,7 @@ class ContainerIsolationAdapter:
                       name: str, *, runtime: str = "", is_posix: bool | None = None,
                       extra_env: dict[str, str] | None = None) -> tuple[list[str], list[Path]]:
         posix = (os.name != "nt") if is_posix is None else bool(is_posix)
+        cache_volumes = validate_cache_volumes(repo_meta.get("checks_cache_volumes"))
         argv = [
             self.binary, "run", "--rm", "--name", name, "--network", "none",
             "--read-only", "--tmpfs", "/tmp:rw,noexec,nosuid,size=256m",
@@ -216,6 +312,8 @@ class ContainerIsolationAdapter:
         argv += ["-v", f"{code}:/src"]
         git_mounts, temp_dirs = _worktree_git_mounts(code, posix)
         argv += git_mounts
+        for vol_name, container_dest in cache_volumes:
+            argv += ["-v", f"{vol_name}:{container_dest}"]
         argv += ["-w", "/src", image, "sh", "-lc", command]
         return argv, temp_dirs
 
@@ -259,11 +357,26 @@ class ContainerIsolationAdapter:
         return done.returncode == 0, output, self.kind
 
 
+class DockerIsolationAdapter(ContainerIsolationAdapter):
+    def __init__(self) -> None:
+        super().__init__("docker", "docker")
+
+
+class VmIsolationAdapter(ContainerIsolationAdapter):
+    def __init__(self) -> None:
+        super().__init__("vm", "docker")
+
+
+class PodmanIsolationAdapter(ContainerIsolationAdapter):
+    def __init__(self) -> None:
+        super().__init__("podman", "podman")
+
+
 _ADAPTERS: dict[str, IsolationAdapter] = {
     "host": HostIsolationAdapter(),
-    "docker": ContainerIsolationAdapter("docker", "docker"),
-    "vm": ContainerIsolationAdapter("vm", "docker"),
-    "podman": ContainerIsolationAdapter("podman", "podman"),
+    "docker": DockerIsolationAdapter(),
+    "vm": VmIsolationAdapter(),
+    "podman": PodmanIsolationAdapter(),
 }
 
 
@@ -273,6 +386,12 @@ def adapter_for_isolation(mode: str) -> IsolationAdapter:
     if adapter is None:
         raise IsolationError(f"invalid checks_isolation {norm!r}")
     return adapter
+
+
+def adapter_for_repo(repo_meta: dict) -> IsolationAdapter:
+    """Resolve the ``IsolationAdapter`` configured on ``repo_meta``."""
+    mode = str((repo_meta or {}).get("checks_isolation") or "host").strip().lower()
+    return adapter_for_isolation(mode)
 
 
 class LocalEgressProxy:

@@ -152,6 +152,7 @@ function renderHome() {
             ${(s.repos || []).map(r => `<option value="${esc(r.id)}"${state.timelineRepo === r.id ? " selected" : ""}>${esc(r.title)}</option>`).join("")}
           </select>
           <input type="date" id="timeline-since" aria-label="Timeline since date" value="${esc(state.timelineSince || "")}" style="width:auto">
+          <label class="meta" style="display:inline-flex;gap:4px;align-items:center"><input type="checkbox" id="timeline-global"${state.timelineGlobal ? " checked" : ""}> Global (.stead/ mounts)</label>
           <button type="button" class="quiet" data-export-timeline>Export JSON</button>
         </div>
         ${(() => {
@@ -163,6 +164,12 @@ function renderHome() {
             return match(item);
           }).slice(0, 20);
           return tItems.length ? `<div class="list">${tItems.map(item => {
+            if (item.mounted) {
+              return `<div class="row" style="cursor:default">
+                <span><strong>${esc(item.title)}</strong><br><small>${esc(TYPE_LABEL[item.type] || item.type)} · ${esc(String(item.when || "").slice(0, 10))}${item.repo ? " · " + esc(item.repo) : ""}</small></span>
+                <span class="chips">${chip("mounted")}${item.status ? chip(item.status) : ""}</span>
+              </div>`;
+            }
             if (item.type === "event") {
               const tgt = String(item.target || "");
               const tgtType = tgt.startsWith("contribution-") ? "contribution"

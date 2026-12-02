@@ -109,18 +109,25 @@ function repoSafetyFields(repo) {
   const toggle = (key, label) => select(key, label, ["off", "on"], repo[key] ? "on" : "off");
   return `<div class="settings-grid">
     ${input("checks", "Checks command")}
+    ${input("worktree_setup", "Worktree setup command", repo.worktree_setup || "", "e.g. uv sync --frozen")}
     ${select("checks_isolation", "Checks isolation", ["host", "docker", "vm", "podman"], repo.checks_isolation || "host")}
     ${input("checks_runtime", "VM runtime", repo.checks_runtime || "", "runsc (for vm)")}
     ${input("checks_image", "Checks Docker image")}
+    ${input("checks_cache_volumes", "Container cache volumes (comma-separated)", Array.isArray(repo.checks_cache_volumes) ? repo.checks_cache_volumes.join(", ") : (repo.checks_cache_volumes || ""), "e.g. stead-uv:/root/.cache/uv")}
     ${input("protected_paths", "Protected paths (comma-separated)", Array.isArray(repo.protected_paths) ? repo.protected_paths.join(", ") : repo.protected_paths)}
     ${select("trust_checks", "Trust host checks for merge", ["off", "host"], repo.trust_checks || "off")}
     ${select("executor", "Build executor", ["builtin", "cli"], repo.executor || "builtin")}
     ${input("executor_command", "Executor CLI command (e.g. codex exec --prompt-file {prompt_file})")}
+    ${select("tracker", "Issue tracker", ["none", "linear", "jira"], repo.tracker || "none")}
+    ${input("tracker_url", "Tracker URL (Jira base)", repo.tracker_url || "", "https://acme.atlassian.net")}
+    ${input("tracker_project", "Tracker project/team key", repo.tracker_project || "", "ENG")}
+    ${field("Max diff lines (0 = off)", `<input type="number" min="0" step="1" data-set-repo-text data-id="${id}" data-field="max_diff_lines" value="${esc(repo.max_diff_lines ?? "")}" placeholder="0">`)}
     ${toggle("allow_comment", "Allow issue comments")}
     ${toggle("allow_issue_file", "Allow filing issues upstream")}
     ${toggle("allow_test_edits", "Allow test edits")}
     ${toggle("allow_ci_edits", "Allow CI edits")}
     ${toggle("allow_protected", "Allow protected-path edits")}
+    ${toggle("allow_smoke_only_tests", "Allow smoke-only tests")}
     ${toggle("merge_without_required_checks", "Allow merge without required checks")}
     ${toggle("merge_without_review", "Allow merge without independent review")}
     ${toggle("require_independent_reviewer", "Require reviewer model distinct from builder")}
@@ -147,6 +154,88 @@ function renderAddressSummary(s) {
   </div>`;
 }
 
+function renderReviewResult(result) {
+  if (!result || !result.verdict) return "";
+  const ok = result.verdict === "approve" || result.verdict === "pass";
+  const crit = Array.isArray(result.criteria) ? result.criteria : [];
+  const metCount = crit.filter(c => c && c.status === "met").length;
+  const critMeta = crit.length ? ` · ${metCount}/${crit.length} criteria met` : "";
+  const proofChip = result.proof
+    ? chip(result.proof.ok ? "Proof verified" : "Proof failed", result.proof.ok ? "done" : "fail")
+    : "";
+  const staticFindings = Array.isArray(result.static_findings) ? result.static_findings : [];
+  const staticHtml = staticFindings.length
+    ? `<ul class="address-list" data-review-static-findings>${staticFindings.map(f =>
+        `<li><strong>[${esc(f.severity || "hard")}] ${esc(f.rule || "")}</strong>${f.path ? ` <code>${esc(f.path)}</code>` : ""}${f.detail ? ` — ${esc(f.detail)}` : ""}</li>`
+      ).join("")}</ul>`
+    : "";
+  const steps = Array.isArray(result.walkthrough) ? result.walkthrough : [];
+  const stepsHtml = steps.length
+    ? `<ol class="address-list" data-review-walkthrough>${steps.map(step => {
+        const files = Array.isArray(step.files) ? step.files : [];
+        const filesHtml = files.length ? ` — ${files.map(f => `<code>${esc(f)}</code>`).join(", ")}` : "";
+        const summaryHtml = step.summary ? `<div class="meta">${esc(step.summary)}</div>` : "";
+        return `<li><strong>[${esc(step.layer || "core")} | ${esc(step.risk || "low")}] ${esc(step.title || "")}</strong>${filesHtml}${summaryHtml}</li>`;
+      }).join("")}</ol>`
+    : "";
+  return `<div class="result-note ${ok ? "ok" : "bad"}" data-review-result role="status">
+    <div style="display:flex;justify-content:space-between;gap:8px;align-items:center;flex-wrap:wrap">
+      <span>${chip("review " + result.verdict, ok ? "done" : "fail")}${critMeta}${result.reason ? " · " + esc(result.reason) : ""}</span>
+      ${proofChip ? `<span class="chips">${proofChip}</span>` : ""}
+    </div>
+    ${staticHtml}
+    ${stepsHtml}
+  </div>`;
+}
+
+function renderPrTriageDrawer(report) {
+  const counts = (report && report.counts) || {};
+  const buckets = (report && report.buckets) || {};
+  const META = [
+    ["quick_win", "Quick wins", "done"],
+    ["contested", "Contested / duplicate PRs", "review"],
+    ["slop_or_gate_risk", "Slop or gate risks", "fail"],
+    ["needs_arch_review", "Needs architecture review", "doing"],
+  ];
+  const sections = META.map(([key, label, tone]) => {
+    const items = buckets[key] || [];
+    const rows = items.length ? items.map(pr => {
+      const files = Array.isArray(pr.changed_files) ? pr.changed_files : [];
+      const flags = Array.isArray(pr.risk_flags) ? pr.risk_flags : [];
+      const contested = Array.isArray(pr.contested_reasons) ? pr.contested_reasons : [];
+      const issues = Array.isArray(pr.closing_issues) ? pr.closing_issues : [];
+      return `<div class="row" style="align-items:flex-start">
+        <div style="min-width:0">
+          <button type="button" class="linkish" data-open data-type="contribution" data-id="${esc(pr.id)}">#${esc(pr.number)} ${esc(pr.title)}</button>
+          <div class="meta">${pr.pr_author ? "@" + esc(pr.pr_author) + " · " : ""}+${esc(pr.additions || 0)}/-${esc(pr.deletions || 0)} · ci ${esc(pr.ci || "none")}${issues.length ? " · closes " + esc(issues.join(", ")) : ""}</div>
+          ${contested.length ? `<div class="meta">Contested: ${esc(contested.join("; "))}</div>` : ""}
+          ${flags.length ? `<div class="meta">Risks: ${esc(flags.join(", "))}</div>` : ""}
+          ${files.length ? `<div class="meta clip">Files (${files.length}): ${esc(files.slice(0, 6).join(", "))}${files.length > 6 ? "…" : ""}</div>` : ""}
+        </div>
+        ${chip(key, tone)}
+      </div>`;
+    }).join("") : `<div class="meta">None.</div>`;
+    return `<div class="section-title">${esc(label)} <span class="meta">${items.length}</span></div><div class="list">${rows}</div>`;
+  }).join("");
+  return `
+    <div class="drawer-head">
+      <div style="min-width:0">
+        <h1 id="reader-title">Inbound PR triage · ${esc((report && (report.repo_title || report.repo)) || "")}</h1>
+        <div class="meta">Deterministic read-only triage across ${(report && report.total) || 0} open PR(s). Nothing is posted to GitHub.</div>
+      </div>
+      <div class="drawer-actions">
+        <button type="button" class="quiet" id="close-reader">Close</button>
+      </div>
+    </div>
+    <div class="chips" style="margin:0 0 12px">
+      ${chip(`quick_win ${counts.quick_win || 0}`, "done")}
+      ${chip(`contested ${counts.contested || 0}`, "review")}
+      ${chip(`slop_or_gate_risk ${counts.slop_or_gate_risk || 0}`, "fail")}
+      ${chip(`needs_arch_review ${counts.needs_arch_review || 0}`, "doing")}
+    </div>
+    ${sections}`;
+}
+
 function renderRepos() {
   const repos = state.snap.repos.filter(match);
   const allContribs = (state.snap.pipeline || []).filter(match);
@@ -168,6 +257,7 @@ function renderRepos() {
           ${r.url ? `<div class="meta clip" style="margin-top:4px">${esc(r.url)}</div>` : ""}
           <div class="meta" style="margin-top:4px">Trigger: ${esc(r.factory_trigger || "on-demand")}${r.code_path ? " · local checkout set" : ""}</div>
           <div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap">
+            <button type="button" class="quiet" data-pr-triage="${esc(r.id)}">Triage PRs</button>
             <button type="button" class="quiet" data-repo-settings="${esc(r.id)}">Configure</button>
             <button type="button" class="quiet" data-open data-type="repo" data-id="${esc(r.id)}">Notes</button>
           </div>
@@ -190,7 +280,7 @@ function renderRepos() {
       ? `<button type="button" class="quiet" data-approve-and-build="${esc(c.act_id)}" data-title="${esc(c.title)}">Approve &amp; Build</button>`
       : "";
     const repairCiBtn = c.ci === "fail" && !state.snap.shared_server
-      ? `<button type="button" class="quiet" data-repair-ci="${esc(c.act_id)}" data-title="${esc(c.title)}">Repair CI</button>`
+      ? `<span class="inline" style="gap:4px;margin:0"><button type="button" class="quiet" data-repair-ci="${esc(c.act_id)}" data-title="${esc(c.title)}">Repair CI</button><label class="meta" style="display:inline-flex;gap:4px;align-items:center">Flaky retries <input type="number" name="flaky_retries" data-flaky-retries min="0" max="5" placeholder="1" aria-label="Flaky retries" style="width:4.5em"></label></span>`
       : "";
     const r = c.readiness;
     let readinessHtml = "";
@@ -206,6 +296,11 @@ function renderRepos() {
       readinessHtml = `<div class="readiness-line" data-readiness-hint>${chip("Not ready", "doing")}<span class="meta">${esc(r.hint)}</span>${fixBtn}</div>`;
     }
     const ciTone = c.ci === "pass" ? "pass" : c.ci === "fail" ? "fail" : "";
+    const unmetDeps = Array.isArray(c.unmet_dependencies) ? c.unmet_dependencies : [];
+    const blockedChip = unmetDeps.length
+      ? chip("Blocked by " + unmetDeps.join(", "), "fail")
+      : "";
+    const profileBadge = c.profile === "micro" ? chip("micro", "doing") : "";
     const unresolved = Number(c.unresolved_comments || 0);
     const unresolvedBadge = unresolved > 0
       ? `<span class="chip fail" data-unresolved-comments="${esc(unresolved)}">${esc(unresolved)} ${unresolved === 1 ? "comment" : "comments"}</span>`
@@ -215,6 +310,9 @@ function renderRepos() {
     const runningTaskId = (state.activity && state.activity.contribution === c.act_id && state.activity.taskId)
       || (runningTask && runningTask.id) || "";
     const actText = running ? "● " + ((state.activity && state.activity.contribution === c.act_id && state.activity.line) || (runningTask && (runningTask.kind + " running…")) || "running…") : "";
+    const steerBuildBtn = running && !state.snap.shared_server && !isViewer()
+      ? `<button type="button" class="quiet" data-steer-build="${esc(c.act_id)}" style="min-height:26px;padding:2px 8px;font-size:var(--text-xs)">Steer</button>`
+      : "";
     const cancelTaskBtn = runningTaskId && !isViewer()
       ? `<button type="button" class="danger" data-cancel-task="${esc(runningTaskId)}" style="min-height:26px;padding:2px 8px;font-size:var(--text-xs)">Cancel</button>`
       : "";
@@ -227,7 +325,7 @@ function renderRepos() {
           <strong>${esc(c.title)}</strong>
           <span class="meta" style="display:block">${esc(c.kind)} #${esc(c.number)} · ${esc(repoName(c.repo))} · ${esc(ago(c.updated))}</span>
         </span>
-        <span class="chips">${c.ci && c.ci !== "none" ? chip("ci " + c.ci, ciTone) : ""}${c.review && c.review !== "none" ? chip(c.review, "review") : ""}${unresolvedBadge}</span>
+        <span class="chips">${blockedChip}${profileBadge}${c.ci && c.ci !== "none" ? chip("ci " + c.ci, ciTone) : ""}${c.review && c.review !== "none" ? chip(c.review, "review") : ""}${unresolvedBadge}</span>
         <span class="chev" aria-hidden="true"></span>
       </button>
       ${flowTrack(c)}
@@ -239,6 +337,7 @@ function renderRepos() {
         <button type="button" class="quiet" data-preview-bundle="${esc(c.act_id)}">Bundle</button>
         ${repairCiBtn}
         <span class="activity" data-activity="${esc(c.act_id)}">${esc(actText)}</span>
+        ${steerBuildBtn}
         ${cancelTaskBtn}
         ${String(c.url || "").startsWith("https://") ? `<a href="${esc(c.url)}" target="_blank" rel="noopener">GitHub</a>` : ""}
       </div>
@@ -282,7 +381,10 @@ function renderRepos() {
     <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px">
       <button type="button" class="quiet" data-sync="0"${isViewer() ? ' disabled title="Viewer role is read-only"' : ""}>Sync GitHub</button>
       <button type="button" class="quiet" data-sync="1"${isViewer() ? ' disabled title="Viewer role is read-only"' : ""}>Re-index offline</button>
+      <button type="button" class="quiet" data-sync-tracker${isViewer() ? ' disabled title="Viewer role is read-only"' : ""}>Sync Tracker</button>
       <label class="meta" style="display:inline-flex;gap:4px;align-items:center"><input type="checkbox" id="sync-digest"> Digest</label>
+      <label class="meta" style="display:inline-flex;gap:4px;align-items:center"><input type="checkbox" id="sync-inbound-prs"> Inbound PRs</label>
+      ${activeRepo ? `<button type="button" class="quiet" data-pr-triage="${esc(activeRepo)}">Triage PRs</button>` : ""}
       <button type="button" class="quiet" data-draft-all ${state.draftAllBusy || isViewer() ? "disabled" : ""}>Draft all specs</button>
       <input type="text" id="sync-scope" placeholder="Scope: owner/name (optional)" aria-label="Sync scope" style="min-width:220px;max-width:300px;flex:1">
     </div>
@@ -300,6 +402,7 @@ function renderRepos() {
             ${field("Number", `<input type="number" name="number" min="0" placeholder="0 = local" style="width:120px">`)}
             ${field("Kind", `<select name="kind">${options(choices.contrib_kind, "issue")}</select>`)}
             ${field("Method", `<select name="method">${options(choices.method, "spec-kit")}</select>`)}
+            ${field("Profile", `<select name="profile">${options(choices.spec_profile || ["standard", "micro"], "standard")}</select>`)}
           </div>
           ${field("Description", `<textarea name="description" placeholder="What and why. No private strategy."></textarea>`)}
           ${field("Acceptance criteria", `<textarea name="criteria" placeholder="One acceptance criterion per line"></textarea>`)}
@@ -350,19 +453,48 @@ function contributionDetail(data, title, id) {
   const metaFields = data.meta || {};
   const targetId = data.id || id;
   const sourceId = metaFields.drafted_from || targetId;
+  if (ss) {
+    const profileTag = (ss.profile === "micro" || metaFields.profile === "micro") ? chip("micro", "doing") : "";
+    if (profileTag) {
+      approvalHeader = approvalHeader.replace('<div class="chips">', `<div class="chips">${profileTag}`);
+    }
+  }
   const review = ["built", "published"].includes(stage)
     ? `<button type="button" class="quiet" data-review="${esc(actId)}">Review</button><label class="meta" style="display:inline-flex;gap:4px;align-items:center"><input type="checkbox" data-review-independent> Independent</label>` : "";
   const viewDiff = ["built", "published"].includes(stage) && !state.snap.shared_server
     ? `<button type="button" class="quiet" data-build-diff="${esc(actId)}">View diff</button>` : "";
+  const testQuality = ["built", "published"].includes(stage) && !state.snap.shared_server
+    ? `<button type="button" class="quiet" data-test-quality="${esc(actId)}">Test quality</button>` : "";
   const redraft = metaFields.kind === "issue" && stage && !done
     ? `<button type="button" class="quiet" data-action="redraft" data-id="${esc(sourceId)}" data-title="${esc(title)}">Redraft</button>` : "";
+  const hasLargeSpec = Boolean(ss && Array.isArray(ss.gate_warnings) && ss.gate_warnings.includes("large-spec"));
+  const splitSpecBtn = metaFields.kind === "issue" && !done && !isViewer()
+    ? `<button type="button" class="${hasLargeSpec ? "primary" : "quiet"}" data-spec-split="${esc(actId)}" data-title="${esc(title)}">Split into slices</button>` : "";
+  const rejectSpec = metaFields.kind === "issue" && !done && !isViewer()
+    ? `<button type="button" class="danger" data-spec-reject="${esc(targetId)}" data-title="${esc(title)}">Reject &amp; remember dead-end</button>` : "";
   const fileUpstream = metaFields.kind === "issue" && !metaFields.url
     ? `<span class="inline" style="gap:4px;margin:0"><input type="text" data-file-issue-labels aria-label="GitHub labels (comma-separated)" placeholder="labels (optional)" style="width:130px"><button type="button" class="quiet" data-file-issue="${esc(targetId)}" data-title="${esc(title)}">File upstream</button></span>` : "";
   const pipe = (state.snap.pipeline || []).find(x => x.act_id === actId) || {};
   const repoId = pipe.repo || metaFields.repo || flow.repo || "";
+  const repoObj = (state.snap.repos || []).find(r => r.id === repoId);
+  const isOwnRepo = Boolean(repoObj && repoObj.kind === "own");
+  const hasPublish = (flow.actions || []).some(a => a.key === "publish");
+  const includeProofCtl = isOwnRepo && hasPublish && !state.snap.shared_server
+    ? `<label class="meta" style="display:inline-flex;gap:4px;align-items:center"><input type="checkbox" data-include-proof> Include proof in PR</label>`
+    : "";
+  const proofChip = data.proof
+    ? chip(data.proof.ok ? "Proof verified" : "Proof failed", data.proof.ok ? "done" : "fail")
+    : "";
   const ceiling = repoCeiling(repoId);
   const failureHtml = failureRecoveryBanner(flow.last_failure || data.last_failure, actId, repoId, title);
   const choices = state.snap.choices || {};
+  const dependsVal = Array.isArray(metaFields.depends_on)
+    ? metaFields.depends_on.join(", ")
+    : (metaFields.depends_on || "");
+  const flowBlocked = Array.isArray(flow.unmet_dependencies) ? flow.unmet_dependencies : [];
+  const blockedDetailChip = flowBlocked.length
+    ? chip("Blocked by " + flowBlocked.join(", "), "fail")
+    : "";
   const contribFields = `
     <details style="margin-top:10px">
       <summary class="meta">Fields</summary>
@@ -372,6 +504,10 @@ function contributionDetail(data, title, id) {
         <label class="meta">Review <select data-set-contrib data-id="${esc(targetId)}" data-field="review">${options(choices.contrib_review || ["none", "requested", "approved", "changes"], metaFields.review || "none")}</select></label>
         <label class="meta">Role <select data-set-contrib data-id="${esc(targetId)}" data-field="role">${options(choices.contrib_role || ["author", "assignee", "reviewer"], metaFields.role || "author")}</select></label>
         <label class="meta">Method <select data-set-contrib data-id="${esc(targetId)}" data-field="method">${options(choices.method || ["spec-kit", "builtin"], metaFields.method || "spec-kit")}</select></label>
+        <label class="meta">Profile <select data-set-contrib data-id="${esc(targetId)}" data-field="profile">${options(choices.spec_profile || ["standard", "micro"], metaFields.profile || "standard")}</select></label>
+      </div>
+      <div class="inline fields" style="margin-top:8px;margin-bottom:0">
+        ${field("Depends on <span class=\"meta\">comma-separated IDs</span>", `<input type="text" data-set-contrib data-id="${esc(targetId)}" data-field="depends_on" value="${esc(dependsVal)}" placeholder="contribution-..." style="min-width:260px">`)}
       </div>
       ${state.snap.shared_server ? "" : `<div class="inline fields" style="margin-top:8px;margin-bottom:0">
         ${field("Acceptance command <span class=\"meta\">optional</span>", `<input type="text" data-set-contrib data-id="${esc(targetId)}" data-field="acceptance" value="${esc(metaFields.acceptance || "")}" placeholder="e.g. python -m unittest tests.test_feature" style="min-width:260px">`)}
@@ -381,9 +517,10 @@ function contributionDetail(data, title, id) {
     </details>`;
   const result = state.results[actId];
   const addrSummary = (result && result.addressSummary) || flow.last_address || null;
+  const reviewSummary = result && result.reviewResult ? renderReviewResult(result.reviewResult) : "";
   const resultNote = addrSummary
     ? renderAddressSummary(addrSummary)
-    : (result ? `<div class="result-note ${result.ok ? "ok" : "bad"}" role="status">${esc(result.text)}</div>` : "");
+    : (reviewSummary ? "" : (result ? `<div class="result-note ${result.ok ? "ok" : "bad"}" role="status">${esc(result.text)}</div>` : ""));
   const buildOptions = ["approved", "built", "published"].includes(stage) ? `
     <details data-build-options style="margin-top:10px">
       <summary class="meta">Build options</summary>
@@ -394,7 +531,9 @@ function contributionDetail(data, title, id) {
         ${field("Max USD", `<input type="number" name="max_cost" min="0" step="0.01" placeholder="0" style="width:6em">`)}
         ${field("Wait min", `<input type="number" name="wait_minutes" min="1" max="180" placeholder="30" style="width:5.5em">`)}
         ${field("Repair rounds", `<input type="number" name="repair_rounds" min="0" max="5" placeholder="2" style="width:5.5em">`)}
+        ${field("Flaky retries", `<input type="number" name="flaky_retries" data-flaky-retries min="0" max="5" placeholder="1" style="width:5.5em">`)}
         ${field("Autonomy", `<select name="reach" aria-label="Autonomy (repo limit: ${esc(reachChip(ceiling))})">${reachOptions(state.snap.choices.factory_reach, ceiling)}</select>`)}
+        ${field("Steer note <span class=\"meta\">optional</span>", `<input type="text" name="steer" placeholder="Mid-build operator amendment" style="min-width:220px">`)}
       </div>
       <div class="inline" style="margin-top:4px;margin-bottom:0">
         <label class="meta" style="display:inline-flex;gap:4px;align-items:center"><input type="checkbox" name="resume"> Resume</label>
@@ -402,6 +541,7 @@ function contributionDetail(data, title, id) {
         <label class="meta" style="display:inline-flex;gap:4px;align-items:center"><input type="checkbox" name="wait"> Wait CI</label>
         <label class="meta" style="display:inline-flex;gap:4px;align-items:center"><input type="checkbox" name="no_push" data-no-push> Local only (no push)</label>
         <button type="button" class="quiet" data-assemble="${esc(actId)}">Preview bundle</button>
+        ${!state.snap.shared_server && !isViewer() ? `<button type="button" class="quiet" data-steer-build="${esc(actId)}">Steer</button>` : ""}
       </div>
       <div data-build-lock="${esc(actId)}" style="margin-top:8px"></div>
     </details>` : "";
@@ -415,15 +555,22 @@ function contributionDetail(data, title, id) {
       <div class="panel" style="padding:12px 14px;margin-top:12px">
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
           ${chip(flow.stage_label || "Ready to draft", done ? "done" : "doing")}
+          ${blockedDetailChip}
+          ${proofChip}
           ${primary}
+          ${includeProofCtl}
           ${approveAndBuild}
           ${viewDiff}
+          ${testQuality}
           ${review}
           ${redraft}
+          ${splitSpecBtn}
+          ${rejectSpec}
           ${fileUpstream}
         </div>
         ${failureHtml}
         ${resultNote}
+        <div data-review-slot>${reviewSummary}</div>
         <div class="diff-viewer" data-diff-panel hidden></div>
         ${buildOptions}
         ${contribFields}
@@ -503,29 +650,165 @@ function renderBuildLock(el, cid, info) {
     <span class="meta" style="color:var(--color-bad)">Build lock held${esc(who)} — ${live ? "a build may be running" : "looks stale"}.</span>
     <button type="button" class="danger" data-lock-remove="${esc(cid)}" data-live="${live ? "1" : "0"}">Remove lock</button>`;
 }
-function renderDiffPanel(el, data, cid = "") {
-  const raw = String(data.diff || "");
-  const lines = raw ? raw.replace(/\r?\n$/, "").split(/\r?\n/) : [];
-  const diffHtml = lines.map((line, idx) => {
+function parseDiffSections(raw) {
+  const text = String(raw || "").replace(/\r?\n$/, "");
+  if (!text) return [];
+  const lines = text.split(/\r?\n/);
+  const hasGitHeader = lines.some(l => l.startsWith("diff --git "));
+  if (!hasGitHeader) {
+    return [{
+      filePath: "",
+      lines,
+      adds: lines.filter(l => l.startsWith("+") && !l.startsWith("+++ ")).length,
+      dels: lines.filter(l => l.startsWith("-") && !l.startsWith("--- ")).length,
+    }];
+  }
+  const sections = [];
+  let current = null;
+  for (const line of lines) {
+    const gitMatch = line.match(/^diff --git a\/(.+?) b\/(.+)$/);
+    if (gitMatch) {
+      current = { filePath: gitMatch[2], lines: [line], adds: 0, dels: 0 };
+      sections.push(current);
+      continue;
+    }
+    if (!current) {
+      current = { filePath: "", lines: [], adds: 0, dels: 0 };
+      sections.push(current);
+    }
+    current.lines.push(line);
+    if (line.startsWith("+++ b/")) {
+      current.filePath = line.slice(6);
+    } else if (line.startsWith("+") && !line.startsWith("+++ ")) {
+      current.adds += 1;
+    } else if (line.startsWith("-") && !line.startsWith("--- ")) {
+      current.dels += 1;
+    }
+  }
+  return sections;
+}
+function renderDiffNoteItem(note, cid, canAnnotate) {
+  const n = note || {};
+  const resolved = Boolean(n.resolved);
+  const badge = chip(
+    resolved
+      ? ("Resolved" + (n.resolved_commit ? " · " + String(n.resolved_commit).slice(0, 7) : ""))
+      : "Open",
+    resolved ? "done" : "doing"
+  );
+  const delBtn = (canAnnotate && n.id)
+    ? `<button type="button" class="quiet" data-delete-diff-note="${esc(cid)}" data-note-id="${esc(n.id)}" style="min-height:22px;padding:1px 6px;font-size:var(--text-xs)">Delete</button>`
+    : "";
+  const who = n.actor ? ` · ${esc(n.actor)}` : "";
+  return `<div class="diff-note-item ${resolved ? "is-resolved" : ""}" data-diff-note-id="${esc(n.id || "")}">
+    <div class="diff-note-meta">
+      <span><code>${esc(n.path || "")}:${esc(n.line || "")}</code>${who}</span>
+      <span class="chips" style="display:inline-flex;align-items:center;gap:6px">${badge}${delBtn}</span>
+    </div>
+    <div class="diff-note-body">${esc(n.body || "")}</div>
+  </div>`;
+}
+function renderDiffLines(lines, filePath, cid, canAnnotate) {
+  let newLine = null;
+  return lines.map((line, idx) => {
     let cls = "diff-ctx";
     if (line.startsWith("diff --git ") || line.startsWith("index ") || line.startsWith("--- ") || line.startsWith("+++ ")) {
       cls = "diff-file";
     } else if (line.startsWith("@@")) {
       cls = "diff-hunk";
+      const m = line.match(/^@@\s+-\d+(?:,\d+)?\s+\+(\d+)(?:,\d+)?\s+@@/);
+      if (m) newLine = Number(m[1]);
     } else if (line.startsWith("+")) {
       cls = "diff-add";
     } else if (line.startsWith("-")) {
       cls = "diff-del";
     }
-    return `<span class="diff-line ${cls}"><span class="diff-ln" aria-hidden="true">${idx + 1}</span>${esc(line)}</span>`;
+    let targetLine = null;
+    let lnLabel = String(idx + 1);
+    if (cls === "diff-add" || cls === "diff-ctx") {
+      if (newLine != null && newLine > 0) {
+        targetLine = newLine;
+        lnLabel = String(targetLine);
+        newLine += 1;
+      }
+    } else if (cls === "diff-del" && newLine != null) {
+      lnLabel = "−";
+    }
+    const triggerBtn = (canAnnotate && filePath && targetLine != null && (cls === "diff-add" || cls === "diff-ctx"))
+      ? `<button type="button" class="diff-note-trigger" data-add-diff-note="${esc(cid)}" data-path="${esc(filePath)}" data-line="${esc(targetLine)}" title="Add local review note at ${esc(filePath)}:${esc(targetLine)}" aria-label="Add review note at ${esc(filePath)} line ${esc(targetLine)}">+</button>`
+      : "";
+    return `<span class="diff-line ${cls}">${triggerBtn}<span class="diff-ln" aria-hidden="true">${esc(lnLabel)}</span>${esc(line)}</span>`;
+  }).join("");
+}
+function renderDiffPanel(el, data, cid = "") {
+  const raw = String(data.diff || "");
+  const allLines = raw ? raw.replace(/\r?\n$/, "").split(/\r?\n/) : [];
+  const sections = parseDiffSections(raw);
+  const canAnnotate = Boolean(cid) && !isViewer() && !(state.snap && state.snap.shared_server);
+  const localNotes = Array.isArray(data.local_notes) ? data.local_notes : [];
+  const unresolvedNotes = localNotes.filter(n => !n.resolved);
+  const sectionPaths = new Set(sections.map(s => s.filePath).filter(Boolean));
+  const notesByFile = new Map();
+  const topNotes = [];
+  for (const n of localNotes) {
+    if (n && n.path && sectionPaths.has(n.path)) {
+      if (!notesByFile.has(n.path)) notesByFile.set(n.path, []);
+      notesByFile.get(n.path).push(n);
+    } else if (n) {
+      topNotes.push(n);
+    }
+  }
+  const jumpFiles = sections.filter(s => s.filePath);
+  const jumpBar = jumpFiles.length
+    ? `<div class="diff-file-jump" role="navigation" aria-label="Changed files">${jumpFiles.map(sec => {
+        const fNotes = notesByFile.get(sec.filePath) || [];
+        const fOpen = fNotes.filter(n => !n.resolved).length;
+        const noteTag = fOpen ? ` · ${fOpen} note${fOpen === 1 ? "" : "s"}` : "";
+        return `<button type="button" class="quiet diff-jump-btn" data-diff-jump="${esc(sec.filePath)}"><code>${esc(sec.filePath)}</code> <span class="meta">+${sec.adds}/-${sec.dels}${noteTag}</span></button>`;
+      }).join("")}</div>`
+    : "";
+  const addressLocalBtn = (canAnnotate && unresolvedNotes.length > 0)
+    ? `<button type="button" class="primary" data-address-local="${esc(cid)}" style="min-height:26px;padding:2px 10px;font-size:var(--text-xs)">Address ${unresolvedNotes.length} local ${unresolvedNotes.length === 1 ? "note" : "notes"}</button>`
+    : "";
+  const defaultPath = jumpFiles.length ? jumpFiles[0].filePath : (data.file || "");
+  const quickBar = canAnnotate
+    ? `<div class="diff-note-bar">
+        <input type="text" data-diff-note-path placeholder="file path (e.g. ctx/app.py)" value="${esc(defaultPath)}" aria-label="Note file path">
+        <input type="number" data-diff-note-line min="1" value="1" aria-label="Note line number" style="width:5.5em">
+        <input type="text" data-diff-note-body placeholder="Add local review note…" aria-label="Note comment">
+        <button type="button" class="quiet" data-add-diff-note="${esc(cid)}">Add note</button>
+        ${addressLocalBtn}
+      </div>`
+    : "";
+  const topNotesHtml = topNotes.length
+    ? `<div class="diff-notes-list diff-notes-top" data-diff-notes-top>${topNotes.map(n => renderDiffNoteItem(n, cid, canAnnotate)).join("")}</div>`
+    : "";
+  const filesHtml = sections.map(sec => {
+    const linesHtml = renderDiffLines(sec.lines, sec.filePath, cid, canAnnotate);
+    if (!sec.filePath) {
+      return `<pre class="diff-code"><code>${linesHtml}</code></pre>`;
+    }
+    const fNotes = notesByFile.get(sec.filePath) || [];
+    const fOpen = fNotes.filter(n => !n.resolved).length;
+    const badge = fNotes.length
+      ? chip(fOpen ? `${fOpen} open` : `${fNotes.length} resolved`, fOpen ? "doing" : "done")
+      : "";
+    const notesHtml = fNotes.length
+      ? `<div class="diff-notes-list">${fNotes.map(n => renderDiffNoteItem(n, cid, canAnnotate)).join("")}</div>`
+      : "";
+    return `<details class="diff-file-group" open data-diff-file="${esc(sec.filePath)}">
+      <summary class="diff-file-head">
+        <span><code>${esc(sec.filePath)}</code></span>
+        <span class="chips" style="display:inline-flex;align-items:center;gap:6px"><span class="meta">+${sec.adds}/-${sec.dels}</span>${badge}</span>
+      </summary>
+      <pre class="diff-code"><code>${linesHtml}</code></pre>
+      ${notesHtml}
+    </details>`;
   }).join("");
   const trunc = data.truncated ? chip("Truncated", "doing") : "";
   const statHtml = data.stat
     ? `<pre class="diff-stat"><code>${esc(data.stat)}</code></pre>`
     : `<div class="diff-stat"><span class="meta">No committed changes ahead of ${esc(data.base || "main")}.</span></div>`;
-  const codeHtml = diffHtml
-    ? `<pre class="diff-code"><code>${diffHtml}</code></pre>`
-    : "";
   const refreshBtn = cid
     ? `<button type="button" class="quiet" data-diff-refresh="${esc(cid)}" style="min-height:24px;padding:1px 8px;font-size:var(--text-xs)">Refresh</button>`
     : "";
@@ -535,10 +818,13 @@ function renderDiffPanel(el, data, cid = "") {
   el.innerHTML = `
     <details class="diff-details" open>
       <summary class="diff-head">
-        <span><code>${esc(data.branch || "")}</code> &larr; <code>${esc(data.base || "")}</code>${lines.length ? ` · ${lines.length} lines` : ""}</span>
+        <span><code>${esc(data.branch || "")}</code> &larr; <code>${esc(data.base || "")}</code>${allLines.length ? ` · ${allLines.length} lines` : ""}${localNotes.length ? ` · ${unresolvedNotes.length}/${localNotes.length} local notes` : ""}</span>
         <span class="chips" style="display:inline-flex;align-items:center;gap:6px">${trunc}${refreshBtn}${copyBtn}</span>
       </summary>
       ${statHtml}
-      ${codeHtml}
+      ${jumpBar}
+      ${quickBar}
+      ${topNotesHtml}
+      ${filesHtml}
     </details>`;
 }

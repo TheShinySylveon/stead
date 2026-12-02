@@ -309,6 +309,90 @@ def assemble(root: Path, factory: str, project_ref: str, mode: str = "shadow") -
         conn.close()
 
 
+def assemble_repo(root: Path, factory: str, repo_ref: str, mode: str = "shadow") -> dict:
+    """Build the context bundle + assembled prompt for one repo-scoped factory."""
+    from ctx import pr_triage, scaffold
+
+    db.require_db(root)
+    try:
+        repo_path, repo_meta, repo_body = pr_triage._resolve_repo(root, repo_ref)
+    except pr_triage.PrTriageError as exc:
+        raise SystemExit(f"repo not found: {repo_ref!r} (see context/repos/)") from exc
+    repo_id = str(repo_meta.get("id") or repo_path.stem)
+    project_id = str(repo_meta.get("project") or "").strip() or None
+
+    fdir = _check_factory_dir(root, factory)
+    fmeta = scaffold.factory_meta(root, factory)
+    is_triage = (
+        str(fmeta.get("template") or "").strip() == "inbound-pr-triage"
+        or factory == "inbound-pr-triage"
+    )
+
+    conn = db.connect(root)
+    try:
+        version, prompt_text = _production_prompt(conn, root, factory)
+        stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+        run_dir = _run_dir(fdir, stamp, repo_path.stem)
+        created = db.utcnow()
+        header = (
+            f"<!-- factory: {factory} | prompt: {version} "
+            f"| mode: {mode} | created: {created} -->"
+        )
+
+        if is_triage:
+            triage_report = pr_triage.triage_repo_prs(root, repo_id)
+            triage_md = pr_triage.assemble_triage_bundle(root, repo_id)
+            bundle = f"{header}\n\n{triage_md}"
+            counts = {"open_prs": triage_report["total"], **triage_report["counts"]}
+        else:
+            contribs = [
+                (p, m, b)
+                for p, m, b in objects.iter_objects(root, "contribution")
+                if str(m.get("repo") or "").strip() == repo_id
+            ]
+            contribs.sort(
+                key=lambda t: (t[1].get("kind", ""), int(t[1].get("number", 0) or 0))
+            )
+            bundle = "\n".join([
+                f"# Context bundle — {repo_meta.get('title', repo_id)}",
+                header,
+                "",
+                _section("Repo", [(repo_path, repo_meta, repo_body)], root),
+                _section("Contributions", contribs, root),
+            ])
+            counts = {"contributions": len(contribs)}
+
+        assembled_prompt = prompt_text.rstrip() + "\n\n---\n\n" + bundle
+        (run_dir / "bundle.md").write_text(bundle, encoding="utf-8")
+        (run_dir / "prompt.md").write_text(assembled_prompt, encoding="utf-8")
+        info = {
+            "factory": factory,
+            "repo": repo_id,
+            "project": project_id,
+            "prompt_version": version,
+            "mode": mode,
+            "created": created,
+            "counts": counts,
+            "verdict": "pending",
+            "note": "Deterministic assembly; no LLM call. Supply output via `stead run log`.",
+        }
+        (run_dir / "run.json").write_text(json.dumps(info, indent=2) + "\n", encoding="utf-8")
+
+        cur = conn.execute(
+            "INSERT INTO runs (factory, task_ref, project, prompt_version, mode, bundle_path, verdict, created) "
+            "VALUES (?, ?, ?, ?, ?, ?, 'pending', ?)",
+            (factory, repo_id, project_id, version, mode,
+             run_dir.relative_to(root).as_posix(), created),
+        )
+        conn.commit()
+        info["run_id"] = cur.lastrowid
+        info["run_dir"] = run_dir.relative_to(root).as_posix()
+        info["assembled_prompt"] = assembled_prompt
+        return info
+    finally:
+        conn.close()
+
+
 DIGEST_FACTORY = "weekly-contribution-digest"
 MAINTENANCE_FACTORY = "context-maintenance"
 from ctx.bundle import STALE_DAYS
@@ -457,6 +541,13 @@ _HEADING_LINE = re.compile(r"^#+\s.*$", re.MULTILINE)
 _MIN_DESCRIPTION_WORDS = 25
 _MAX_DESCRIPTION_WORDS = 400
 _MAX_CRITERIA = 8
+SPEC_PROFILES = ("standard", "micro")
+DEFAULT_SPEC_PROFILE = "standard"
+MICRO_MIN_DESCRIPTION_WORDS = 10
+MICRO_MAX_DESCRIPTION_WORDS = 160
+MICRO_MAX_CRITERIA = 3
+MICRO_MAX_FILES = 3
+MICRO_MAX_DIFF_LINES = 80
 
 # A plan executed by a weak model must name a concrete file to edit (a repo path
 # token like `ctx/doctor.py`, `src/app.ts`, or a file with a known extension).
@@ -551,17 +642,38 @@ def spec_plan(body: str) -> str:
     return section.strip()
 
 
+def plan_file_paths(plan: str) -> list[str]:
+    """Return sorted distinct repo-relative file paths named in a spec's ## Plan."""
+    cleaned = re.sub(r"https?://\S+", "", plan or "")
+    seen: dict[str, str] = {}
+    for match in _PLAN_NAMES_FILE.finditer(cleaned):
+        token = match.group(0).strip().rstrip(".,;:")
+        # Ignore prose slash-pairs like "and/or" or "read/search" with no file extension.
+        if "/" in token and "." not in token.rsplit("/", 1)[-1]:
+            continue
+        norm = token[2:] if token.startswith("./") else token
+        if norm:
+            seen.setdefault(norm.casefold(), norm)
+    return sorted(seen.values())
+
+
 def spec_flags(description: str, criteria: list[tuple[bool, str]],
-               plan: str = "") -> list[str]:
+               plan: str = "", *, profile: str = "standard") -> list[str]:
     """Deterministic quality flags; any flag means the spec needs decomposition
     or clarification BEFORE an agent is allowed to build it."""
+    prof = (profile or DEFAULT_SPEC_PROFILE).strip().lower()
+    if prof not in SPEC_PROFILES:
+        raise ValueError(f"invalid spec profile {profile!r}; choose from {SPEC_PROFILES}")
+    min_words = MICRO_MIN_DESCRIPTION_WORDS if prof == "micro" else _MIN_DESCRIPTION_WORDS
+    max_words = MICRO_MAX_DESCRIPTION_WORDS if prof == "micro" else _MAX_DESCRIPTION_WORDS
+    max_criteria = MICRO_MAX_CRITERIA if prof == "micro" else _MAX_CRITERIA
     flags: list[str] = []
     if not criteria:
         flags.append("missing-acceptance-criteria")
     words = len(_HEADING_LINE.sub("", description).split())
-    if words < _MIN_DESCRIPTION_WORDS:
+    if words < min_words:
         flags.append("vague-spec")
-    if len(criteria) > _MAX_CRITERIA or words > _MAX_DESCRIPTION_WORDS:
+    if len(criteria) > max_criteria or words > max_words:
         flags.append("large-spec")
     for _done, text in criteria:
         if _FABRICATED_VALUE.search(text):
@@ -573,6 +685,8 @@ def spec_flags(description: str, criteria: list[tuple[bool, str]],
         flags.append("vague-criterion")
     if plan and not _PLAN_NAMES_FILE.search(plan):
         flags.append("vague-plan")
+    if prof == "micro" and plan and len(plan_file_paths(plan)) > MICRO_MAX_FILES:
+        flags.append("micro-too-many-files")
     return flags
 
 
@@ -631,7 +745,7 @@ def feature_build_context(root: Path, spec_meta: dict, spec_body: str,
             b = bundle_mod.assemble_bundle(root, cid, budget=min(budget, remaining + 4000))
             extra_items = [
                 it for it in b.get("items", [])
-                if it.get("tier") == "relevant" or it.get("why") == "repository glossary"
+                if it.get("tier") in ("relevant", "dead-end") or it.get("why") == "repository glossary"
             ]
             if extra_items:
                 parts += ["", "### Retrieved context (FTS5 & glossary)"]
@@ -747,9 +861,13 @@ def assemble_feature_build(root: Path, contribution_ref: str,
     if method not in CONTRIB_METHODS:
         raise SystemExit(f"invalid method {method!r} on {spec_meta.get('id')}; "
                          f"choose from {CONTRIB_METHODS}")
+    profile = str(spec_meta.get("profile") or DEFAULT_SPEC_PROFILE).strip().lower()
+    if profile not in SPEC_PROFILES:
+        raise SystemExit(f"invalid profile {profile!r} on {spec_meta.get('id')}; "
+                         f"choose from {SPEC_PROFILES}")
 
     description, criteria = split_spec(spec_body)
-    flags = spec_flags(description, criteria, plan=spec_plan(spec_body))
+    flags = spec_flags(description, criteria, plan=spec_plan(spec_body), profile=profile)
 
     related_refs = spec_meta.get("related") or []
     if isinstance(related_refs, str):
@@ -869,6 +987,7 @@ def assemble_feature_build(root: Path, contribution_ref: str,
             "prompt_version": version,
             "mode": mode,
             "method": method,
+            "profile": profile,
             "created": created,
             "counts": {
                 "acceptance_criteria": len(criteria),
@@ -942,6 +1061,12 @@ def assemble_maintenance(root: Path, factory: str = MAINTENANCE_FACTORY,
         f"- {otype} {title!r}: {', '.join(ids)}"
         for (otype, title), ids in sorted(seen.items()) if len(ids) > 1
     ]
+    from ctx import drift
+    drift_items = drift.check_drift(root)
+    drift_lines = [
+        f"- [{item['kind']}] {item['path']}: {item['message']}"
+        for item in drift_items
+    ]
     counts = {"inbox": len(inbox), "broken": len(broken), "stale": len(stale),
               "duplicates": len(duplicates)}
     conn = db.connect(root)
@@ -959,6 +1084,7 @@ def assemble_maintenance(root: Path, factory: str = MAINTENANCE_FACTORY,
             f"- broken relations: {counts['broken']}",
             f"- stale objects: {counts['stale']}",
             f"- duplicate titles: {counts['duplicates']}",
+            f"- context drift: {len(drift_items)}",
             "",
             "Assembly did not edit these files. It did not post, push, or merge.",
             "",
@@ -971,6 +1097,8 @@ def assemble_maintenance(root: Path, factory: str = MAINTENANCE_FACTORY,
         parts.extend(stale or ["_None._"])
         parts.extend(["", "## Duplicates"])
         parts.extend(duplicates or ["_None._"])
+        parts.extend(["", "## Context drift"])
+        parts.extend(drift_lines or ["_None._"])
         bundle = "\n".join(parts) + "\n"
         assembled_prompt = prompt_text.rstrip() + "\n\n---\n\n" + bundle
         (run_dir / "bundle.md").write_text(bundle, encoding="utf-8")
@@ -983,6 +1111,7 @@ def assemble_maintenance(root: Path, factory: str = MAINTENANCE_FACTORY,
             "mode": mode,
             "created": created,
             "counts": counts,
+            "drift": drift_items,
             "verdict": "pending",
             "note": "Deterministic assembly. No file edits, no network, no remote writes.",
         }
@@ -1069,8 +1198,9 @@ def watch_specs(root: Path, *, build: bool = False, publish: bool = False,
     (at most one build per repo at a time) under a shared daily build counter.
     """
     import concurrent.futures
+    import queue
     import threading
-    from ctx import safety
+    from ctx import plan_paths, safety
     from ctx.autonomy import effective, factory_defaults
     if safety.stopped(root):
         return {"ran": [], "skipped": [], "stopped": True,
@@ -1081,8 +1211,9 @@ def watch_specs(root: Path, *, build: bool = False, publish: bool = False,
     built = _builds_today(root) if build and budget else 0
     ran: list[dict] = []
     skipped: list[dict] = []
-    # Collect eligible build jobs grouped by repo when running with >1 worker.
-    build_queues: dict[str, list[tuple[dict, dict]]] = {}
+    # Collect eligible build jobs grouped by repo + planned-file overlap when workers > 1.
+    eligible_items: list[tuple[dict, dict, set[str]]] = []
+    overlap_serialized = 0
     for _path, meta, body in objects.iter_objects(root, "contribution"):
         if safety.stopped(root):
             break
@@ -1101,10 +1232,18 @@ def watch_specs(root: Path, *, build: bool = False, publish: bool = False,
         policy = effective(root, repo[1])
         if policy["trigger"] != "watch":
             continue
+        plan_text = spec_plan(body)
         description, criteria = split_spec(body)
-        flags = spec_flags(description, criteria, plan=spec_plan(body))
+        flags = spec_flags(description, criteria, plan=plan_text)
         if flags:
             skipped.append({"id": meta.get("id"), "reason": ", ".join(flags)})
+            continue
+        unmet = plan_paths.unmet_dependencies(root, meta)
+        if unmet:
+            skipped.append({
+                "id": meta.get("id"),
+                "reason": "blocked by dependency: " + ", ".join(unmet),
+            })
             continue
         if build:
             from ctx import spec as spec_approval
@@ -1137,8 +1276,8 @@ def watch_specs(root: Path, *, build: bool = False, publish: bool = False,
                     skipped.append({"id": meta.get("id"), "reason": reason})
                     continue
             if worker_count > 1:
-                # Per-worktree locking allows independent specs in the same repo to build concurrently.
-                build_queues.setdefault(str(meta.get("id") or ""), []).append((meta, policy))
+                planned = plan_paths.extract_planned_paths(plan_text, body)
+                eligible_items.append((meta, policy, planned))
                 continue
             from ctx.agent import BuildError, build as build_spec
             from ctx.models import ModelError
@@ -1146,7 +1285,8 @@ def watch_specs(root: Path, *, build: bool = False, publish: bool = False,
                 result = build_spec(root, meta["id"], publish=publish, merge=merge,
                                     max_minutes=int(defaults.get("build_minutes") or 240),
                                     max_tokens=int(defaults.get("max_tokens_per_build") or 0),
-                                    max_cost=float(defaults.get("max_cost_per_build_usd") or 0))
+                                    max_cost=float(defaults.get("max_cost_per_build_usd") or 0),
+                                    worker_slot=0)
             except (BuildError, ModelError, TimeoutError) as exc:
                 reason = getattr(exc, "reason", "build")
                 if reason not in ("precondition", "infrastructure"):
@@ -1179,11 +1319,15 @@ def watch_specs(root: Path, *, build: bool = False, publish: bool = False,
             "ceiling": info.get("ceiling"),
             "remote": info.get("remote"),
         })
-    if build and worker_count > 1 and build_queues:
+    if build and worker_count > 1 and eligible_items:
+        queues_list, overlap_serialized = plan_paths.group_non_overlapping_queues(eligible_items)
         from ctx.agent import BuildError, build as build_spec
         from ctx.models import ModelError
         lock = threading.Lock()
         shared_built = [built]
+        slot_pool: queue.Queue[int] = queue.Queue()
+        for slot_idx in range(worker_count):
+            slot_pool.put(slot_idx)
 
         def _run_repo_queue(items: list[tuple[dict, dict]]) -> None:
             for meta, policy in items:
@@ -1196,6 +1340,7 @@ def watch_specs(root: Path, *, build: bool = False, publish: bool = False,
                         continue
                     # Reserve a slot up front so concurrent workers cannot exceed budget.
                     shared_built[0] += 1
+                slot = slot_pool.get()
                 try:
                     result = build_spec(
                         root, meta["id"], publish=publish, merge=merge,
@@ -1203,6 +1348,7 @@ def watch_specs(root: Path, *, build: bool = False, publish: bool = False,
                         max_tokens=int(defaults.get("max_tokens_per_build") or 0),
                         max_cost=float(defaults.get("max_cost_per_build_usd") or 0),
                         parallel_worktree=True,
+                        worker_slot=slot,
                     )
                 except (BuildError, ModelError, TimeoutError) as exc:
                     reason = getattr(exc, "reason", "build")
@@ -1211,6 +1357,8 @@ def watch_specs(root: Path, *, build: bool = False, publish: bool = False,
                             shared_built[0] = max(0, shared_built[0] - 1)
                         skipped.append({"id": meta.get("id"), "reason": str(exc)})
                     continue
+                finally:
+                    slot_pool.put(slot)
                 with lock:
                     ran.append({
                         "id": meta.get("id"),
@@ -1225,7 +1373,12 @@ def watch_specs(root: Path, *, build: bool = False, publish: bool = False,
                     })
 
         with concurrent.futures.ThreadPoolExecutor(max_workers=worker_count) as pool:
-            futs = [pool.submit(_run_repo_queue, items) for items in build_queues.values()]
+            futs = [pool.submit(_run_repo_queue, items) for items in queues_list]
             for fut in concurrent.futures.as_completed(futs):
                 fut.result()
-    return {"ran": ran, "skipped": skipped, "workers": worker_count}
+    return {
+        "ran": ran,
+        "skipped": skipped,
+        "workers": worker_count,
+        "overlap_serialized": overlap_serialized,
+    }
