@@ -320,35 +320,141 @@ function renderLibrary() {
     + disclose("Add a document or meeting",
       add("add-document", "Document", "New document") + add("add-meeting", "Meeting", "New meeting"));
 }
-function renderWelcomeNextSteps(projectTitle) {
+function renderWizardStepper(step) {
+  const steps = [
+    [1, "1. Create workspace"],
+    [2, "2. Link repo & checks"],
+    [3, "3. Model (optional)"],
+  ];
+  return `<ol class="wizard-steps" aria-label="3-step setup">${steps.map(([n, label]) => {
+    const cls = n < step ? "done" : (n === step ? "active" : "");
+    return `<li class="wizard-step ${cls}">${n < step ? "✓ " : ""}${esc(label)}</li>`;
+  }).join("")}</ol>`;
+}
+function renderWelcomeEnvPills() {
+  if (state.snap && state.snap.shared_server) return "";
+  if (state.welcomeProbeLoading && !state.welcomeProbe) {
+    return `<div class="env-pills"><span class="meta">Detecting local tools &amp; models…</span></div>`;
+  }
+  const p = state.welcomeProbe;
+  if (!p) return "";
+  const tools = p.tools || {};
+  const pills = [];
+  for (const name of ["git", "gh", "glab", "docker"]) {
+    if (tools[name]) pills.push(chip(`${name} ready`, "done"));
+  }
+  for (const srv of (p.local_models || [])) {
+    const count = (srv.models || []).length;
+    pills.push(chip(`${srv.label || srv.provider}${count ? ` (${count})` : ""}`, "doing"));
+  }
+  if (!pills.length) return "";
+  return `<div class="env-pills" aria-label="Detected local environment">${pills.join("")}</div>`;
+}
+function renderWelcomeStep2() {
+  const title = state.welcomeProject || "Your project";
   return `<div class="welcome" id="welcome-next-steps">
-    <h2>Workspace ready</h2>
-    <p><strong>${esc(projectTitle || "Your project")}</strong> is saved as plain Markdown. Everything works offline with no model required.</p>
-    <ol class="stack" style="padding-left:20px;margin:12px 0">
-      <li><strong>Step 1 — Workspace created ✓</strong> <span class="meta">Markdown files and local SQLite index initialized.</span></li>
-      <li><strong>Step 2 — Link a local repo &amp; checks</strong> <span class="meta">Optional: open Repos to set <code>code_path</code> and run Detect checks.</span></li>
-      <li><strong>Step 3 — Configure a model profile</strong> <span class="meta">Optional: open Settings → Model only when you want AI drafting or builds.</span></li>
-    </ol>
-    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">
-      <button type="button" class="primary" id="welcome-continue">Open cockpit</button>
-      <button type="button" class="quiet" id="welcome-go-repos">Link repo &amp; checks</button>
-      <button type="button" class="quiet" id="welcome-go-settings">Configure model</button>
+    <h2>Link a local repo</h2>
+    ${renderWizardStepper(2)}
+    <p><strong>${esc(title)}</strong> is saved as plain Markdown. Optionally point Stead at your local git checkout to auto-detect test commands.</p>
+    <form class="stack" id="welcome-link-repo">
+      <input type="hidden" name="repo_id" value="${esc(state.welcomeRepoId || "")}">
+      ${field("Local checkout path <span class=\"meta\">optional</span>", `<input type="text" name="code_path" placeholder="/path/to/your/repo" autofocus>`)}
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:4px">
+        <button type="submit" class="primary">Link &amp; detect checks</button>
+        <button type="button" class="quiet" id="welcome-step-3">Next: Model setup →</button>
+        <button type="button" class="quiet" id="welcome-continue">Open cockpit now</button>
+      </div>
+    </form>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">
+      <button type="button" class="linkish" id="welcome-go-repos">Open Repos view</button>
+      <span class="meta">·</span>
+      <button type="button" class="linkish" id="welcome-go-settings">Open Model settings</button>
     </div>
+    ${state.welcomeRepoStatus ? `<div class="banner" style="margin-top:12px">${esc(state.welcomeRepoStatus)}</div>` : ""}
   </div>`;
 }
+function renderWelcomeStep3() {
+  const localServers = (state.welcomeProbe && state.welcomeProbe.local_models) || [];
+  const localPresets = localServers.flatMap(srv => (srv.models || []).slice(0, 4).map(m =>
+    `<button type="button" class="quiet" data-welcome-local-model="${esc(m)}" data-provider="${esc(srv.provider)}" data-base-url="${esc(srv.base_url || "")}">${esc(srv.label || srv.provider)}: ${esc(m)}</button>`
+  ));
+  return `<div class="welcome" id="welcome-model-step">
+    <h2>Configure a model <span class="meta">optional</span></h2>
+    ${renderWizardStepper(3)}
+    <p>Stead works offline without a model. Connect a local Ollama/LM Studio server or an API provider now only if you want AI drafting or builds.</p>
+    ${localPresets.length ? `<div style="margin-bottom:12px"><div class="meta" style="margin-bottom:6px">Detected local models (1-click setup, no API key):</div><div style="display:flex;gap:6px;flex-wrap:wrap">${localPresets.join("")}</div></div>` : ""}
+    <form class="stack" id="welcome-model">
+      <div class="inline fields" style="margin:0">
+        ${field("Provider", `<select name="provider"><option value="ollama">ollama (local)</option><option value="openai">openai</option><option value="anthropic">anthropic</option><option value="grok">grok</option><option value="openrouter">openrouter</option><option value="custom">custom</option></select>`)}
+        ${field("Model name", `<input type="text" name="name" placeholder="e.g. llama3.2 or gpt-4.1-mini" required>`)}
+      </div>
+      ${field("Base URL <span class=\"meta\">optional for custom/local</span>", `<input type="text" name="base_url" placeholder="e.g. 127.0.0.1:11434/v1 (blank = provider default)">`)}
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:4px">
+        <button type="submit" class="primary">Save &amp; test model</button>
+        <button type="button" class="quiet" id="welcome-continue">Skip — open cockpit</button>
+      </div>
+    </form>
+    ${state.welcomeModelStatus ? `<div class="banner" style="margin-top:12px">${esc(state.welcomeModelStatus)}</div>` : ""}
+  </div>`;
+}
+function renderWelcomeNextSteps(projectTitle) {
+  state.welcomeProject = projectTitle || state.welcomeProject;
+  state.welcomeStep = 2;
+  return renderWelcomeStep2();
+}
 function renderWelcome() {
+  if (state.welcomeStep === 2) return renderWelcomeStep2();
+  if (state.welcomeStep === 3) return renderWelcomeStep3();
+  const shared = !!(state.snap && state.snap.shared_server);
   return `<div class="welcome">
     <h2>Welcome to Stead</h2>
-    <p>Create your first project to set up this workspace. Everything is saved as plain Markdown files you own.</p>
-    <p class="meta"><strong>3-step setup:</strong> 1. Create workspace → 2. Link repo &amp; checks (optional) → 3. Configure model (optional)</p>
+    <p><strong>Rent the model. Own the context.</strong> Create your first project or explore a ready-made demo workspace — plain Markdown files on your machine, no account required.</p>
+    ${renderWizardStepper(1)}
+    ${renderWelcomeEnvPills()}
     <form class="stack" id="welcome">
       ${field("Project title", `<input type="text" name="title" placeholder="e.g. My App" required autofocus>`)}
-      ${field("GitHub URL <span class=\"meta\">optional</span>", `<input type="text" name="url" placeholder="https://github.com/owner/name">`)}
+      ${field("GitHub or GitLab URL <span class=\"meta\">optional</span>", `<input type="text" name="url" placeholder="https://github.com/owner/name">`)}
       <label style="display:flex;gap:8px;align-items:baseline"><input type="radio" name="deployment" value="single" checked> <span><strong>Just me on this computer</strong> — private, local-only, no sign-in needed.</span></label>
       <label style="display:flex;gap:8px;align-items:baseline"><input type="radio" name="deployment" value="multi"> <span><strong>Shared team server</strong> — Docker deployment with sign-ins and an access token.</span></label>
-      <div style="margin-top:8px"><button class="primary" type="submit">Create workspace</button></div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
+        <button class="primary" type="submit">Create workspace</button>
+        ${shared ? "" : `<button type="button" class="quiet" id="welcome-demo">Explore demo workspace</button>`}
+      </div>
     </form>
   </div>`;
+}
+function renderDemoBanner() {
+  if (!state.snap || !state.snap.demo_mode || state.snap.shared_server) return "";
+  return `<div class="demo-banner" role="status" id="demo-banner">
+    <span><strong>Demo workspace active</strong> — explore Pipeline, Wiki, Tasks, and <code>Ctrl+K</code> search freely. Your own projects are never touched when clearing demo data.</span>
+    <button type="button" class="quiet" data-demo-clear>Clear demo data</button>
+  </div>`;
+}
+function renderOnboardingChecklist() {
+  if (!state.snap || state.snap.first_run || state.snap.onboarding_dismissed) return "";
+  const items = state.snap.onboarding_checklist || [];
+  if (!items.length) return "";
+  const doneCount = items.filter(i => i.done).length;
+  const rows = items.map(item => {
+    const btnLabel = item.done ? "Open" : "Go →";
+    return `<div class="onboarding-item${item.done ? " done" : ""}">
+      <div style="display:flex;gap:8px;align-items:flex-start;min-width:0">
+        <span class="onboarding-check" aria-hidden="true">${item.done ? "✓" : ""}</span>
+        <div style="min-width:0">
+          <div><strong>${esc(item.title)}</strong>${item.optional ? ` <span class="meta">(optional)</span>` : ""}</div>
+          <div class="meta">${esc(item.detail)}</div>
+        </div>
+      </div>
+      <button type="button" class="quiet" data-onboarding-go="${esc(item.action)}">${btnLabel}</button>
+    </div>`;
+  }).join("");
+  return `<section class="onboarding-card" id="onboarding-checklist" aria-label="Getting started checklist">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+      <div><strong>Getting started with Stead</strong> <span class="meta">${doneCount} of ${items.length} complete</span></div>
+      <button type="button" class="quiet" data-onboarding-dismiss>Dismiss</button>
+    </div>
+    <div class="onboarding-grid">${rows}</div>
+  </section>`;
 }
 function inline(s) {
   // Code spans and link tags are set aside first so emphasis cannot touch them.

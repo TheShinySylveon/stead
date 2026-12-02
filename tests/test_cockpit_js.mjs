@@ -2040,3 +2040,91 @@ test("81. Maintenance GC card renders #gc-orphans checkbox and forwards prune_or
   ]);
   assert.match(elements["gc-result"].textContent, /\[2 orphaned sidecar\(s\)\]/);
 });
+
+test("82. Phase 23 Welcome wizard renders 3 steps, demo button, and detected local model presets", async () => {
+  const ctx = loadCockpit();
+  ctx.state.snap = makeBaseSnap({ first_run: true, shared_server: false });
+  ctx.state.welcomeProbe = {
+    tools: { git: true, gh: true, docker: false },
+    local_models: [{ provider: "ollama", label: "Ollama (local)", base_url: "http://127.0.0.1:11434/v1", models: ["llama3.2"] }],
+  };
+
+  // Step 1 renders Explore demo workspace & detected environment pills
+  const step1 = ctx.renderWelcome();
+  assert.match(step1, /id="welcome-demo"/);
+  assert.match(step1, /git ready/);
+  assert.match(step1, /Ollama \(local\) \(1\)/);
+
+  // Step 2 renders inline repo linking form
+  ctx.state.welcomeStep = 2;
+  ctx.state.welcomeProject = "My App";
+  ctx.state.welcomeRepoId = "repo-my-app";
+  const step2 = ctx.renderWelcome();
+  assert.match(step2, /id="welcome-link-repo"/);
+  assert.match(step2, /Link &amp; detect checks/);
+
+  // Step 3 renders 1-click detected local model preset + skip button
+  ctx.state.welcomeStep = 3;
+  const step3 = ctx.renderWelcome();
+  assert.match(step3, /data-welcome-local-model="llama3\.2"/);
+  assert.match(step3, /Skip — open cockpit/);
+
+  // Clicking #welcome-demo calls /api/demo/seed and navigates to Pipeline
+  const calls = [];
+  let landed = null;
+  ctx.api = async (url, opts) => {
+    calls.push([url, opts && opts.body ? JSON.parse(opts.body) : null]);
+    return { ok: true, demo_mode: true };
+  };
+  ctx.load = async () => {};
+  ctx.go = (v, opts) => { landed = [v, opts]; };
+  const demoBtn = makeMockEl({ id: "welcome-demo" });
+  assert.equal(await ctx.handleUiClick({ target: demoBtn }), true);
+  assert.deepEqual(plain(calls[0]), ["/api/demo/seed", {}]);
+  assert.deepEqual(plain(landed), ["repos", { reposTab: "pipeline" }]);
+});
+
+test("83. Phase 23 Demo banner, Getting Started checklist, and Settings workspace default controls", async () => {
+  const ctx = loadCockpit();
+  ctx.state.snap = makeBaseSnap({
+    first_run: false,
+    shared_server: false,
+    demo_mode: true,
+    onboarding_dismissed: false,
+    onboarding_checklist: [
+      { id: "workspace", title: "Create workspace", detail: "Ready", done: true, action: "home", optional: false },
+      { id: "mcp", title: "Connect your IDE via MCP", detail: "Copy config", done: false, action: "mcp", optional: true },
+    ],
+    workspace: { root: "/tmp/my-ws", default_root: "", is_default: false },
+  });
+
+  const banner = ctx.renderDemoBanner();
+  assert.match(banner, /Demo workspace active/);
+  assert.match(banner, /data-demo-clear/);
+
+  const card = ctx.renderOnboardingChecklist();
+  assert.match(card, /Getting started with Stead/);
+  assert.match(card, /1 of 2 complete/);
+  assert.match(card, /data-onboarding-dismiss/);
+
+  ctx.state.view = "settings";
+  ctx.state.settingsTab = "server";
+  const settingsHtml = ctx.renderSettings();
+  assert.match(settingsHtml, /id="workspace-settings-card"/);
+  assert.match(settingsHtml, /data-workspace-default="set"/);
+
+  const calls = [];
+  ctx.api = async (url, opts) => {
+    calls.push([url, opts && opts.body ? JSON.parse(opts.body) : null]);
+    return { ok: true };
+  };
+  ctx.load = async () => {};
+
+  const dismissBtn = makeMockEl({ matchSelectors: ["[data-onboarding-dismiss]"] });
+  assert.equal(await ctx.handleUiClick({ target: dismissBtn }), true);
+  assert.deepEqual(plain(calls[0]), ["/api/settings/onboarding", { dismissed: true }]);
+
+  const wsBtn = makeMockEl({ dataset: { workspaceDefault: "set" }, matchSelectors: ["[data-workspace-default]"] });
+  assert.equal(await ctx.handleUiClick({ target: wsBtn }), true);
+  assert.deepEqual(plain(calls[1]), ["/api/workspace/default", { action: "set" }]);
+});

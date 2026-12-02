@@ -850,9 +850,114 @@ async function handleUiClick(event) {
     } catch (err) { toast(err.message); }
     return true;
   }
-  if (event.target.id === "welcome-continue") { await load(); return true; }
-  if (event.target.id === "welcome-go-repos") { await load(); go("repos", { reposTab: "repos" }); return true; }
-  if (event.target.id === "welcome-go-settings") { state.settingsTab = "models"; await load(); go("settings"); return true; }
+  if (event.target.id === "welcome-continue") {
+    state.welcomeInWizard = false;
+    state.welcomeStep = 1;
+    await load();
+    return true;
+  }
+  if (event.target.id === "welcome-step-3") {
+    state.welcomeStep = 3;
+    render();
+    return true;
+  }
+  if (event.target.id === "welcome-demo" || event.target.closest("[data-demo-seed]")) {
+    try {
+      await api("/api/demo/seed", {method: "POST", body: JSON.stringify({})});
+      state.welcomeInWizard = false;
+      state.welcomeStep = 1;
+      toast("Demo workspace ready — explore Pipeline, Wiki, and Ctrl+K");
+      await load();
+      go("repos", { reposTab: "pipeline" });
+    } catch (err) { toast(err.message); }
+    return true;
+  }
+  if (event.target.closest("[data-demo-clear]")) {
+    if (!(await confirmAction("Clear demo data?", "Removes only the sample demo files. Your own projects, tasks, and notes are kept.", "Clear demo data"))) return true;
+    try {
+      const res = await api("/api/demo/clear", {method: "POST", body: JSON.stringify({})});
+      toast(`Cleared ${res.removed_count || 0} demo file(s)`);
+      await load();
+    } catch (err) { toast(err.message); }
+    return true;
+  }
+  const localModelBtn = event.target.closest("[data-welcome-local-model]");
+  if (localModelBtn) {
+    try {
+      const provider = localModelBtn.dataset.provider || "ollama";
+      const name = localModelBtn.dataset.welcomeLocalModel;
+      const base_url = localModelBtn.dataset.baseUrl || "";
+      await api("/api/model", {method: "POST", body: JSON.stringify({provider, name, base_url})});
+      let msg = `Connected ${provider}/${name}.`;
+      try {
+        const res = await api("/api/model/test", {method: "POST", body: JSON.stringify({})});
+        msg += ` Test OK (${res.latency_ms || 0} ms).`;
+      } catch (testErr) {
+        msg += ` Saved, test error: ${testErr.message}`;
+      }
+      state.welcomeModelStatus = msg;
+      toast("Local model connected");
+      render();
+    } catch (err) { toast(err.message); }
+    return true;
+  }
+  if (event.target.closest("[data-onboarding-dismiss]")) {
+    try {
+      await api("/api/settings/onboarding", {method: "POST", body: JSON.stringify({dismissed: true})});
+      toast("Getting Started checklist dismissed (re-enable anytime in Settings)");
+      await load();
+    } catch (err) { toast(err.message); }
+    return true;
+  }
+  const onboardingToggle = event.target.closest("[data-onboarding-toggle]");
+  if (onboardingToggle) {
+    try {
+      const dismissed = onboardingToggle.dataset.onboardingToggle === "dismiss";
+      await api("/api/settings/onboarding", {method: "POST", body: JSON.stringify({dismissed})});
+      toast(dismissed ? "Getting Started checklist hidden" : "Getting Started checklist shown");
+      await load();
+    } catch (err) { toast(err.message); }
+    return true;
+  }
+  const onboardingGo = event.target.closest("[data-onboarding-go]");
+  if (onboardingGo) {
+    const dest = onboardingGo.dataset.onboardingGo;
+    if (dest === "repos") go("repos", { reposTab: "repos" });
+    else if (dest === "pipeline") go("repos", { reposTab: "pipeline" });
+    else if (dest === "wiki") go("wiki");
+    else if (dest === "mcp") { state.settingsTab = "server"; go("settings"); }
+    else if (dest === "models") { state.settingsTab = "models"; go("settings"); }
+    else go("home");
+    return true;
+  }
+  const wsDefaultBtn = event.target.closest("[data-workspace-default]");
+  if (wsDefaultBtn) {
+    try {
+      const action = wsDefaultBtn.dataset.workspaceDefault;
+      await api("/api/workspace/default", {method: "POST", body: JSON.stringify({action})});
+      toast(action === "clear" ? "Cleared default workspace" : "Saved as default workspace");
+      await load();
+    } catch (err) { toast(err.message); }
+    return true;
+  }
+  if (event.target.closest("[data-notify-test]")) {
+    try {
+      const res = await api("/api/notify/test", {method: "POST", body: JSON.stringify({})});
+      const del = (res.delivered || []).join(", ");
+      toast(del ? `Test notification sent (${del})` : "No notification channels enabled yet");
+    } catch (err) { toast(err.message); }
+    return true;
+  }
+  if (event.target.closest("[data-notify-clear-webhook]")) {
+    try {
+      await api("/api/notify/config", {method: "POST", body: JSON.stringify({clear_webhook: true})});
+      toast("Webhook cleared");
+      await load();
+    } catch (err) { toast(err.message); }
+    return true;
+  }
+  if (event.target.id === "welcome-go-repos") { state.welcomeInWizard = false; await load(); go("repos", { reposTab: "repos" }); return true; }
+  if (event.target.id === "welcome-go-settings") { state.welcomeInWizard = false; state.settingsTab = "models"; await load(); go("settings"); return true; }
   if (event.target.id === "close-reader") { closeReader(); return true; }
   const toggle = event.target.closest("[data-toggle-contrib]");
   if (toggle) { toggleContrib(toggle.dataset.toggleContrib); return true; }

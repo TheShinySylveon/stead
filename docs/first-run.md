@@ -10,18 +10,19 @@ root rather than creating a new one.
 
 ## In the browser
 
-On this computer the server binds to `127.0.0.1` only. The first page asks
-for three things:
+On this computer the server binds to `127.0.0.1` only. The Welcome wizard walks
+through three optional steps:
 
-1. A project title.
-2. An optional GitHub URL (`https://github.com/owner/name`).
-3. Who this copy is for:
-   - **Just me on this computer** — loopback, no login.
-   - **Shared team server** — several people, via Docker. You get an access token
-     once. It only opens the door until the first person has an account.
-     This window does not open the port.
+1. **Create workspace (or Explore demo workspace):**
+   - Enter a project title, optional GitHub/GitLab URL, and choose **Just me on this computer** (loopback, no login) or **Shared team server** (Docker deployment with an access token printed once).
+   - Or click **Explore demo workspace** to seed a self-contained offline sample (project, repo, ADR, glossary, tasks, feature spec, and inbox note) you can clear anytime without touching your own notes.
+   - Local mode also detects available tools (`git`, `gh`, `glab`, `docker`) and loopback model servers (Ollama / LM Studio) with zero external network requests.
+2. **Link a local repo & detect checks (optional):** paste a local checkout path inline to link `code_path` and auto-detect your test command, or skip straight into the cockpit.
+3. **Configure a model (optional):** pick a detected local Ollama/LM Studio model in one click, configure an API provider with a live test, or skip and use Stead completely offline.
 
-**Create workspace** writes these files under your `--root` directory:
+Inside the cockpit, a dismissible **Getting started** checklist tracks workspace progress and links directly to Pipeline, Wiki, IDE MCP setup, and Model settings. You can also save the current workspace as your default in **Settings → Server & People → Workspace & onboarding** (or via `stead workspace use`), so future CLI commands auto-discover it without repeating `--root`.
+
+**Create workspace** writes these files under your workspace directory:
 
 - `context/projects/<slug>.md` — the project.
 - `context/repos/<slug>.md` — a repo record linked to that project.

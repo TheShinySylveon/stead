@@ -34,7 +34,10 @@ const state = { snap: null, view: "home", q: "", onboardResult: null,
   uiTheme: "", readerGraph: null,
   mcpClient: "claude-code", mcpPublicOnly: false, mcpAllowWrites: false,
   mcpConfig: null, mcpCheckResult: null,
-  slopRules: null, slopCheckResult: null, mounts: null };
+  slopRules: null, slopCheckResult: null, mounts: null,
+  welcomeStep: 1, welcomeProject: "", welcomeRepoId: "",
+  welcomeProbe: null, welcomeProbeLoading: false,
+  welcomeRepoStatus: "", welcomeModelStatus: "", welcomeInWizard: false };
 
 function currentTheme() {
   if (state.uiTheme) return state.uiTheme;

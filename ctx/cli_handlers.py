@@ -1430,7 +1430,8 @@ def _handle_lock(args, root: Path) -> int:
 
 def _handle_settings(args, root: Path) -> int:
     from ctx.config import (
-        ConfigError, choose, rotate_token, save_ui_mode, save_ui_theme, ui_mode, ui_theme,
+        ConfigError, choose, onboarding_dismissed, rotate_token,
+        save_onboarding_dismissed, save_ui_mode, save_ui_theme, ui_mode, ui_theme,
     )
     try:
         if args.sub == "deployment":
@@ -1444,6 +1445,14 @@ def _handle_settings(args, root: Path) -> int:
         elif args.sub == "theme":
             theme = save_ui_theme(root, args.mode) if getattr(args, "mode", None) else ui_theme(root)
             print(f"ui theme: {theme}")
+        elif args.sub == "onboarding":
+            if getattr(args, "dismiss", False):
+                val = save_onboarding_dismissed(root, True)
+            elif getattr(args, "show", False):
+                val = save_onboarding_dismissed(root, False)
+            else:
+                val = onboarding_dismissed(root)
+            print(f"onboarding checklist: {'dismissed' if val else 'shown'}")
         else:
             token = rotate_token(root)
             print(f"access token, shown once: {token}")

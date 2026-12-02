@@ -568,6 +568,34 @@ function renderSettings() {
         ${(state.snap.hook || {}).set ? `<button type="button" class="danger" data-hook-revoke>Revoke webhook</button>` : ""}
       </div>
       ${state.hookToken ? `<div class="banner" style="margin-top:8px"><span>Webhook token, shown once: <code>${esc(state.hookToken)}</code></span><button type="button" class="quiet" data-copy="${esc(state.hookToken)}" data-copy-label="Webhook token">Copy</button></div>` : ""}
+    </div>
+    <div class="section-title">Notifications</div>
+    <div class="panel" style="padding:14px 16px;margin-bottom:16px" id="notify-settings-card">
+      ${(() => {
+        const n = (state.snap && state.snap.notify) || {};
+        const evs = new Set(n.events || []);
+        const allEvs = n.available_events || ["spec_drafted", "build_completed", "build_failed", "ci_repair_needed", "spend_cap_warning"];
+        return `<strong>Outbound alerts (OS desktop &amp; Slack / Discord / Webhook)</strong>
+        <p class="meta">Get alerted when a background build completes, fails, or needs approval. Webhook URLs stay in gitignored <code>stead.json</code>.${n.webhook_set ? ` Current webhook: <code>${esc(n.webhook_redacted || "configured")}</code>.` : ""}</p>
+        <form class="stack" id="notify-config-form">
+          <div style="display:flex;gap:14px;flex-wrap:wrap">
+            <label class="meta" style="display:inline-flex;gap:6px;align-items:center"><input type="checkbox" name="desktop"${n.desktop ? " checked" : ""}> Native OS desktop notifications</label>
+            <label class="meta" style="display:inline-flex;gap:6px;align-items:center"><input type="checkbox" name="bell"${n.bell ? " checked" : ""}> Terminal bell</label>
+          </div>
+          <div class="inline fields" style="margin:0">
+            ${field("Webhook format", `<select name="webhook_kind">${["generic", "slack", "discord"].map(k => `<option value="${k}" ${(n.webhook_kind || "generic") === k ? "selected" : ""}>${k}</option>`).join("")}</select>`)}
+            ${field("HTTPS webhook URL <span class=\"meta\">leave blank to keep</span>", `<input type="text" name="webhook_url" placeholder="https://hooks.slack.com/services/...">`)}
+          </div>
+          <div style="display:flex;gap:10px;flex-wrap:wrap">
+            ${allEvs.map(ev => `<label class="meta" style="display:inline-flex;gap:4px;align-items:center"><input type="checkbox" name="events" value="${esc(ev)}"${evs.has(ev) ? " checked" : ""}> ${esc(ev)}</label>`).join("")}
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <button type="submit" class="primary">Save notifications</button>
+            <button type="button" class="quiet" data-notify-test>Send test notification</button>
+            ${n.webhook_set ? `<button type="button" class="danger" data-notify-clear-webhook>Clear webhook</button>` : ""}
+          </div>
+        </form>`;
+      })()}
     </div>`;
   } else if (tab === "metrics") {
     body = `
@@ -594,6 +622,23 @@ function renderSettings() {
         <button type="button" class="quiet" data-rotate-token ${d.deployment === "multi" ? "" : "disabled"}>Rotate token</button>
         ${d.deployment === "multi" && state.snap.signed_in ? `<button type="button" class="quiet" data-signout>Sign out</button>` : ""}
       </div>
+    </div>
+    <div class="section-title">Workspace &amp; onboarding</div>
+    <div class="panel" style="padding:14px 16px;margin-bottom:16px" id="workspace-settings-card">
+      ${(() => {
+        const ws = (state.snap && state.snap.workspace) || {};
+        const dismissed = !!(state.snap && state.snap.onboarding_dismissed);
+        const demoOn = !!(state.snap && state.snap.demo_mode);
+        const ro = state.snap.shared_server ? ' disabled title="Local mode only"' : "";
+        return `<strong>Default workspace &amp; first-run tools</strong>
+        <p class="meta">${ws.root ? `Active workspace: <code>${esc(ws.root)}</code>` : "Shared server workspace."}${ws.is_default ? " · <strong>Saved as default</strong> (CLI commands auto-discover this folder without <code>--root</code>)." : (ws.default_root ? ` · Current default: <code>${esc(ws.default_root)}</code>` : " · Not saved as default yet.")}</p>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button type="button" class="${ws.is_default ? "quiet" : "primary"}" data-workspace-default="set"${ro}>Set as default workspace</button>
+          ${ws.default_root ? `<button type="button" class="quiet" data-workspace-default="clear"${ro}>Clear default</button>` : ""}
+          <button type="button" class="quiet" data-onboarding-toggle="${dismissed ? "show" : "dismiss"}">${dismissed ? "Show Getting Started checklist" : "Hide Getting Started checklist"}</button>
+          ${demoOn ? `<button type="button" class="danger" data-demo-clear${ro}>Clear demo data</button>` : `<button type="button" class="quiet" data-demo-seed${ro}>Seed demo workspace</button>`}
+        </div>`;
+      })()}
     </div>
     <div class="section-title">IDE &amp; MCP Server</div>
     <div class="panel" style="padding:14px 16px;margin-bottom:16px">
@@ -1117,16 +1162,36 @@ const RENDER = {
   improvements: renderImprovements,
   factories: renderFactories, settings: renderSettings,
 };
+async function loadWelcomeProbe() {
+  if (state.welcomeProbeLoading || state.welcomeProbe || (state.snap && state.snap.shared_server)) return;
+  state.welcomeProbeLoading = true;
+  try {
+    state.welcomeProbe = await api("/api/onboard/probe");
+  } catch {
+    state.welcomeProbe = { tools: {}, local_models: [] };
+  } finally {
+    state.welcomeProbeLoading = false;
+  }
+  if ((state.snap && state.snap.first_run) || state.welcomeInWizard) render();
+}
 function render() {
-  const first = !!(state.snap && state.snap.first_run);
+  const first = !!((state.snap && state.snap.first_run) || state.welcomeInWizard);
   document.body.classList.toggle("first-run", first);
   if (first) {
     document.getElementById("nav").innerHTML = "";
     document.getElementById("main").innerHTML = renderWelcome();
+    if (!state.welcomeProbe && !state.welcomeProbeLoading && !(state.snap && state.snap.shared_server)) {
+      loadWelcomeProbe();
+    }
     return;
   }
   renderNav();
-  document.getElementById("main").innerHTML = RENDER[state.view]();
+  if (typeof document !== "undefined" && state.snap && state.snap.counts) {
+    const attn = Number(state.snap.counts.attention || 0);
+    document.title = attn > 0 ? `(${attn}) Stead` : "Stead";
+  }
+  const topBanner = renderDemoBanner() + ((state.view === "home" || state.view === "repos") ? renderOnboardingChecklist() : "");
+  document.getElementById("main").innerHTML = topBanner + RENDER[state.view]();
   if (state.view === "settings" && state.settingsTab === "metrics") {
     loadMetrics();
   }

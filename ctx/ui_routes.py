@@ -376,6 +376,15 @@ def _get_pr_triage(ctx: RequestContext) -> tuple[int, bytes, str]:
     return _json_resp(ui, {**report, "markdown": pr_triage.format_triage_markdown(report)})
 
 
+def _get_onboard_probe(ctx: RequestContext) -> tuple[int, bytes, str]:
+    ui = _ui()
+    if ui.shared_server(ctx.root):
+        raise ui.UiError("environment probing is only available in local mode", 403)
+    from ctx.onboard import probe_environment
+    skip_models = (ctx.query.get("models") or "").strip().lower() in ("0", "false", "no")
+    return _json_resp(ui, probe_environment(probe_local_models=not skip_models))
+
+
 GET_ROUTES: dict[str, Callable[[RequestContext], tuple[int, bytes, str]]] = {
     "/": _get_index,
     "/favicon.ico": _get_favicon,
@@ -405,6 +414,7 @@ GET_ROUTES: dict[str, Callable[[RequestContext], tuple[int, bytes, str]]] = {
     "/api/mcp/config": _get_mcp_config,
     "/api/slop/rules": _get_slop_rules,
     "/api/pr-triage": _get_pr_triage,
+    "/api/onboard/probe": _get_onboard_probe,
 }
 
 
@@ -1615,6 +1625,81 @@ def _post_slop_check(ctx: RequestContext) -> dict:
         raise ui.UiError(str(exc)) from exc
 
 
+def _post_demo_seed(ctx: RequestContext) -> dict:
+    ui = _ui()
+    if ui.shared_server(ctx.root):
+        raise ui.UiError("demo workspace seeding is only available in local mode", 403)
+    from ctx.demo import DemoError, seed_demo
+    try:
+        return seed_demo(ctx.root)
+    except DemoError as exc:
+        raise ui.UiError(str(exc)) from exc
+
+
+def _post_demo_clear(ctx: RequestContext) -> dict:
+    ui = _ui()
+    if ui.shared_server(ctx.root):
+        raise ui.UiError("demo workspace clearing is only available in local mode", 403)
+    from ctx.demo import DemoError, clear_demo
+    try:
+        return clear_demo(ctx.root)
+    except DemoError as exc:
+        raise ui.UiError(str(exc)) from exc
+
+
+def _post_workspace_default(ctx: RequestContext) -> dict:
+    ui = _ui()
+    if ui.shared_server(ctx.root):
+        raise ui.UiError("default workspace setting is only available in local mode", 403)
+    from ctx.config import (
+        ConfigError,
+        clear_default_workspace,
+        save_default_workspace,
+    )
+    action = str(ctx.payload.get("action") or "set").strip().lower()
+    if action == "clear":
+        cleared = clear_default_workspace()
+        return {"ok": True, "default_root": "", "is_default": False, "cleared": cleared}
+    if action != "set":
+        raise ui.UiError("action must be 'set' or 'clear'")
+    try:
+        saved = save_default_workspace(ctx.root)
+    except ConfigError as exc:
+        raise ui.UiError(str(exc)) from exc
+    return {"ok": True, "default_root": str(saved), "is_default": True}
+
+
+def _post_settings_onboarding(ctx: RequestContext) -> dict:
+    from ctx.config import save_onboarding_dismissed
+    dismissed = bool(ctx.payload.get("dismissed", True))
+    saved = save_onboarding_dismissed(ctx.root, dismissed)
+    return {"ok": True, "onboarding_dismissed": saved}
+
+
+def _post_notify_config(ctx: RequestContext) -> dict:
+    ui = _ui()
+    from ctx.notify import NotifyError, save_notify_config
+    p = ctx.payload
+    try:
+        saved = save_notify_config(
+            ctx.root,
+            desktop=bool(p["desktop"]) if "desktop" in p else None,
+            bell=bool(p["bell"]) if "bell" in p else None,
+            webhook_url=str(p["webhook_url"]) if "webhook_url" in p else None,
+            webhook_kind=str(p["webhook_kind"]) if "webhook_kind" in p else None,
+            events=list(p["events"]) if isinstance(p.get("events"), list) else None,
+            clear_webhook=bool(p.get("clear_webhook")),
+        )
+    except NotifyError as exc:
+        raise ui.UiError(str(exc)) from exc
+    return {"ok": True, "notify": saved}
+
+
+def _post_notify_test(ctx: RequestContext) -> dict:
+    from ctx.notify import test_notification
+    return test_notification(ctx.root)
+
+
 POST_ROUTES: dict[str, Callable[[RequestContext], dict]] = {
     "/api/task": _post_task,
     "/api/task/status": _post_task_status,
@@ -1637,6 +1722,9 @@ POST_ROUTES: dict[str, Callable[[RequestContext], dict]] = {
     "/api/improve/edit": _post_improve_edit,
     "/api/wiki/action": _post_wiki_action,
     "/api/welcome": _post_welcome,
+    "/api/demo/seed": _post_demo_seed,
+    "/api/demo/clear": _post_demo_clear,
+    "/api/workspace/default": _post_workspace_default,
     "/api/onboard": _post_onboard,
     "/api/sync": _post_sync,
     "/api/sync/context": _post_sync_context,
@@ -1691,6 +1779,9 @@ POST_ROUTES: dict[str, Callable[[RequestContext], dict]] = {
     "/api/settings": _post_settings,
     "/api/settings/ui": _post_settings_ui,
     "/api/settings/theme": _post_settings_theme,
+    "/api/settings/onboarding": _post_settings_onboarding,
+    "/api/notify/config": _post_notify_config,
+    "/api/notify/test": _post_notify_test,
     "/api/actor": _post_actor,
     "/api/actor/use": _post_actor_use,
     "/api/account": _post_account,

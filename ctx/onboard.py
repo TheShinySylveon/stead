@@ -279,3 +279,66 @@ def onboard(root: Path, title: str, *, kind: str = "own", url: str | None = None
         "specify_command": specify_result.get("command") or "",
         "specify_detail": specify_result.get("detail") or "",
     }
+
+
+def _probe_loopback_json(url: str, timeout: float = 0.4) -> dict | None:
+    """Fetch JSON from a strict loopback URL (127.0.0.1) with a short timeout."""
+    import json
+    import urllib.error
+    import urllib.request
+    if not url.startswith("http://127.0.0.1:"):
+        return None
+    req = urllib.request.Request(url, headers={"Accept": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            if getattr(resp, "status", 200) != 200:
+                return None
+            raw = resp.read(256 * 1024).decode("utf-8", errors="replace")
+            data = json.loads(raw)
+            return data if isinstance(data, dict) else None
+    except (OSError, urllib.error.URLError, ValueError, TimeoutError):
+        return None
+
+
+def probe_environment(*, probe_local_models: bool = True, timeout: float = 0.4) -> dict:
+    """Detect local developer tools and loopback model servers (zero external network).
+
+    Checks PATH for git/gh/glab/tea/docker/specify and optionally probes
+    Ollama (127.0.0.1:11434) and LM Studio (127.0.0.1:1234) on loopback.
+    """
+    tools = {
+        name: bool(shutil.which(name))
+        for name in ("git", "gh", "glab", "tea", "docker", "specify")
+    }
+    local_models: list[dict] = []
+    if probe_local_models:
+        ollama = _probe_loopback_json("http://127.0.0.1:11434/api/tags", timeout=timeout)
+        if ollama and isinstance(ollama.get("models"), list):
+            names = [
+                str(m.get("name") or "").strip()
+                for m in ollama["models"]
+                if isinstance(m, dict) and str(m.get("name") or "").strip()
+            ][:8]
+            local_models.append({
+                "provider": "ollama",
+                "label": "Ollama (local)",
+                "base_url": "http://127.0.0.1:11434/v1",
+                "models": names,
+            })
+        lmstudio = _probe_loopback_json("http://127.0.0.1:1234/v1/models", timeout=timeout)
+        if lmstudio and isinstance(lmstudio.get("data"), list):
+            names = [
+                str(m.get("id") or "").strip()
+                for m in lmstudio["data"]
+                if isinstance(m, dict) and str(m.get("id") or "").strip()
+            ][:8]
+            local_models.append({
+                "provider": "custom",
+                "label": "LM Studio (local)",
+                "base_url": "http://127.0.0.1:1234/v1",
+                "models": names,
+            })
+    return {
+        "tools": tools,
+        "local_models": local_models,
+    }
