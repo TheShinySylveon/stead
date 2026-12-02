@@ -67,6 +67,11 @@ reach: observe                       # optional ceiling: observe | spec | build 
 auto_publish: false                  # optional: true lets a successful build open a PR
                                      # when reach permits it (spec is docs-only). Default false.
 checks: python -m pytest -q          # optional command `stead build` runs before it commits
+checks_isolation: docker             # optional: host (default) | docker | vm
+checks_image: python:3.12-slim       # required when checks_isolation is docker or vm
+worktree_setup: uv sync --frozen     # optional dependency bootstrap for build worktrees
+forge: github                        # optional: github | gitlab | forgejo | local
+tracker: none                        # optional: none | linear | jira (+ tracker_project, tracker_url)
 ---
 ```
 
@@ -88,6 +93,9 @@ state: open                          # open | closed | merged
 ci: pass                             # pending | pass | fail | none
 review: requested                    # requested | approved | changes | none
 method: spec-kit                     # spec-kit (default) | builtin — tooling only
+profile: standard                    # optional: standard (default) | micro (<=3 files / <=80 lines)
+acceptance: ""                       # optional per-spec acceptance command (bound to spec approval hash)
+depends_on: []                       # optional dependency contribution IDs (DAG readiness)
 visibility: public                   # GitHub-derived data is always public
 ---
 ```
@@ -260,12 +268,13 @@ factual and concise; agents read these verbatim into context bundles.
 
 `state.db` is a **rebuildable index**, never the source of truth:
 
-- `tasks` — mirror of `context/tasks/` frontmatter (rebuilt by `stead init`)
-- `repos` — mirror of `context/repos/` frontmatter (rebuilt by `stead init`)
-- `contributions` — mirror of `context/contributions/` frontmatter (rebuilt by
-  `stead init`; upserted by `stead sync github`)
+- `tasks`, `repos`, `contributions` — mirror of `context/` frontmatter (rebuilt by `stead init`; contributions upserted by `stead sync github|gitlab|tracker`)
+- `fts_objects` — SQLite FTS5 full-text search index (incrementally updated on writes; rebuilt by `stead init`)
+- `relations` — cross-repo relation graph table (`stead context graph`; rebuilt by `stead init`)
 - `prompt_versions` — testing / production / retired per factory
 - `runs` — one row per factory run or manually logged run
 - `evals` — loaded from `factories/*/evals/*.json`
+- `background_tasks` — persisted long-running build/draft/review/bench task progress & metrics
+- `sessions` — shared-server persisted session digests (SHA-256 only, `--deploy` mode)
 
-Knowledge lives in files; if `state.db` is lost, `stead init` restores it.
+Knowledge lives in files; if `state.db` is lost, `stead init` restores the markdown index.

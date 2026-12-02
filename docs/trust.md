@@ -266,14 +266,16 @@ outbound calls are the ones a command makes:
 
 | Command | What is sent | Where |
 |---|---|---|
-| `stead sync github` | Read-only `gh` queries for your PRs, reviews, and issues; read-only PR state to reconcile build records (merged/closed, human edits) | GitHub, through `gh` |
+| `stead sync github` | Read-only `gh` queries for your PRs, reviews, issues, and optional `--inbound-prs`; read-only PR state to reconcile build records (merged/closed, human edits) | GitHub, through `gh` |
+| `stead sync gitlab` | Read-only `glab` queries for your GitLab MRs and issues | GitLab, through `glab` |
+| `stead sync tracker` | Read-only GraphQL/REST queries for open issues on repos with `tracker: linear` or `tracker: jira` (using `STEAD_LINEAR_API_KEY` / `STEAD_JIRA_TOKEN` from the environment) | Configured Linear or Jira API endpoint |
 | `stead factory run --generate` | The assembled prompt: digest = cached public contributions; project status = one project's tasks, documents, meetings; feature-builder = spec, criteria, repo notes, related documents | Your configured model endpoint |
 | `stead spec draft` | Issue description, comments, repo tree, and read-only source excerpts inspected during research | Your configured `draft` (or default) model endpoint |
-| `stead build` / `stead repair` | The system prompt, approved spec body, repo conventions and related context (marked untrusted), repo tree, read files, check output, and (for `repair`) failing CI logs | Your configured `build` model endpoint (and `gh`/`glab` for CI logs) |
-| `stead review` / `stead address` | Approved spec, branch diff, and (for `address`) PR review comments and read files | Your configured `review` / `address` model endpoint (and `gh` for review threads/push) |
+| `stead build` / `stead repair` | The system prompt, approved spec body, repo conventions and related context (marked untrusted), repo tree, read files, check output, and (for `repair`) failing CI logs | Your configured `build` model endpoint (and `gh`/`glab`/`tea` for CI logs) |
+| `stead review` / `stead address` | Approved spec, branch diff, and (for `address`) PR review comments and read files | Your configured `review` / `address` model endpoint (and `gh`/`glab`/`tea` for review threads/push) |
 | `stead eval judge` / `stead eval replay --live` / `stead model bench` | Draft/fixture prompts and pass criteria | Your configured `judge` / target role model endpoint |
-| `stead factory publish` / `merge` / `comment` / `contribution file` / `sync context --push` | Isolated branch push, PR/MR metadata, fixed comment/issue text, or context-store git push (all explicit and confirmation-gated) | GitHub (`gh`), GitLab (`glab`), or configured git remote |
-| `stead ui` | Nothing. The page has no external assets. | Loopback, or your own container |
+| `stead factory publish` / `merge` / `comment` / `contribution file` / `sync context --push` | Isolated branch push, PR/MR metadata, fixed comment/issue text, or context-store git push (all explicit and confirmation-gated) | GitHub (`gh`), GitLab (`glab`), Forgejo (`tea`), or configured git remote |
+| `stead ui` / `stead mcp` | Nothing. The cockpit has no external assets; `stead mcp` speaks local stdio JSON-RPC only (read-only by default; `--public-only` hides private files; see [MCP Server](mcp.md)). | Loopback / stdio, or your own container |
 
 `stead model set --provider ollama` keeps every prompt on the machine. The
 feature-builder bundle can contain private documents on purpose: they are what
@@ -330,8 +332,8 @@ residual risks of the design, not the project status.
   with `--runtime runsc` / `checks_runtime`) is per repo and opt-in, not
   enforced globally. Host checks (and host-trusted CLI executors) can still
   read any file your user can read.
-- Forge operations (`publish`, `merge`) route through `ctx/forge.py`
-  (`GitHubCliAdapter`, `GitLabCliAdapter`, `LocalGitAdapter`) with explicit
+- Forge operations (`publish`, `merge`, `repair`, `address`) route through `ctx/forge.py`
+  (`GitHubCliAdapter`, `GitLabCliAdapter`, `ForgejoCliAdapter`, `LocalGitAdapter`) with explicit
   host/forge selection (`forge:` on the repo object) and the docs-only `spec`
   rung enforced before push.
 - A model can still write a test-shaped file outside the protected globs if the

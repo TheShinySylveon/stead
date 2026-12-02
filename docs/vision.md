@@ -238,21 +238,21 @@ portable. The files are the source; the index is a cache.
 ### Near term (shipped)
 
 1. ~~Add the `spec` rung; make `autonomy` one ladder while keeping `trigger`.~~ **Shipped** (PR #258).
-2. ~~Add `.stead/` opt-in with an allowlist and `stead context publish`.~~ **Shipped** (PR #225).
+2. ~~Add `.stead/` opt-in with an allowlist and `stead context publish`.~~ **Shipped** (PR #225; full export/hydration shipped in Phase 14).
 3. ~~Add `stead context search` and `timeline` over the local index (plus FTS5 index).~~ **Shipped** (PRs #225, #259).
-4. ~~Add an append-only event log (`history/events.jsonl`).~~ **Shipped** (PR #259; full lifecycle coverage in progress).
+4. ~~Add an append-only event log (`history/events.jsonl`).~~ **Shipped** (PRs #259, #266, full lifecycle coverage).
 
-### Middle (partially shipped)
+### Middle (shipped)
 
-5. `stead context bundle` with an explicit budget and source links — **CLI/UI shipped** (PR #259); feature-builder assembly also incorporates retrieved context within its bundle budget.
-6. A server global index across repos, read-only at first — **planned**.
-7. Compaction: quarterly history from events (`stead context compact`) — **shipped** (PR #259).
+5. ~~`stead context bundle` with an explicit budget and source links~~ — **Shipped** (PRs #259, #266; feature-builder assembly incorporates retrieved context within its budget).
+6. ~~Multi-repo federated search & timeline across opted-in `.stead/` directories~~ — **Shipped** (`--repos`, `--global`, `stead context mount|unmount|mounts`).
+7. ~~Compaction: quarterly history from events (`stead context compact`)~~ — **Shipped** (PR #259 + optional `--generate` summary).
 
 ### Later
 
-8. Cross-repo context graph queries and related-work suggestions.
-9. Multi-writer server storage (Postgres) with the same file truth.
-10. Policy: per-repo and per-person read scopes on a shared server.
+8. ~~Cross-repo context graph queries~~ — **Shipped** (`stead context graph`, MCP `context_graph`, Cockpit reader **Related graph**).
+9. Multi-writer server storage (Postgres) with the same file truth — deferred (single-process SQLite shared server remains the supported deployment).
+10. ~~Policy: per-repo and per-person read scopes on a shared server~~ — **Shipped** (Phase 15 RBAC `viewer`/`editor`/`admin` + per-repo `allowed_repos` ACLs via `stead account repos`).
 11. Stronger code isolation for checks — `checks_isolation: vm` (`--runtime runsc` / `checks_runtime`) **seam shipped** (PR #262); optional remote microVM sandbox backend remains deferred.
 
 ## Open decisions
@@ -318,10 +318,12 @@ issue comments are reachable behind a human confirmation, and long model steps
   point before inviting people into the optional factory preview.
 - Decide whether local-first or the shared server is the headline. The cited
   Notion thesis treats a centrally run factory as the product and a laptop agent
-  as the halfway step; the shared server is the least developed part.
+  as the halfway step; both local-first and the hardened Team Shared-Server v2
+  (`stead ui --deploy`) are shipped, while local-first remains the primary entry point.
 - Simplified mode shows five workflow views; Advanced shows all ten. Keep
-  testing which views matter most to new users. Adapters to an existing issue
-  tracker/wiki may serve a team better than a second task store.
+  testing which views matter most to new users. Read-only adapters for Linear
+  and Jira (`stead sync tracker`) let teams pull issues without replacing their
+  primary tracker.
 - The [issue-to-merge walkthrough](walkthrough.md) is published. The
   adjacent-tools table above is a starting point for a fuller comparison.
 

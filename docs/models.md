@@ -36,7 +36,15 @@ Settings never print it. It is not written into `context/`, a bundle, or
 Ollama on this computer does not need a key. A loopback base URL does not
 either.
 
-The same form is in the cockpit, under Settings (including optional `--input-price`, `--output-price`, `--call-timeout`, `--context`, and `--key-env`).
+The same form is in the cockpit, under Settings (including optional `--input-price`, `--output-price`, `--call-timeout`, `--context`, `--max-tokens`, `--prompt-caching` / `--no-prompt-caching`, and `--key-env`).
+
+Anthropic profiles send system instructions in the top-level `system` field and
+support ephemeral prompt caching (`--prompt-caching`). Transient HTTP 5xx and
+HTTP 429 responses retry automatically with exponential backoff (respecting
+`Retry-After`), while exhausted-quota HTTP 429/402 errors raise
+`QuotaExceededError`. In `--deploy` shared-server mode, outbound model requests
+pass through a DNS-resolving SSRF guard blocking cloud-metadata hosts,
+private/link-local IPs, and unsafe redirects.
 
 ## Multiple profiles & role bindings
 
@@ -106,24 +114,28 @@ with private code or unattended delivery.
 
 `model test` makes one live call and reports latency and the reply. It never
 prints the key. `model list` asks the endpoint which model ids it offers.
-`model bench` runs three deterministic readiness checks (JSON action protocol,
-exact line edit, and unified diff patch), persists results to gitignored
-`private/bench-history.jsonl`, and supports side-by-side profile comparison:
+`model bench` runs deterministic readiness checks (`--suite core` tests JSON
+action protocol, exact line edit, and unified diff patch; `--suite role` adds
+role-specific contract checks; `--suite all` runs both), persists results to
+gitignored `private/bench-history.jsonl`, and supports side-by-side profile
+comparison:
 
 ```bash
 python -m stead model test
 python -m stead model list
-python -m stead model bench --role build
+python -m stead model bench --role build --suite all
 python -m stead model bench --compare
 python -m stead model bench --history --json
 ```
 
-Settings → **Models** has **Test connection**, **List models**, **Bench model**,
-and **Compare history** buttons that do the same.
+Settings → **Models** has **Test connection**, **List models**, **Bench model**
+(streaming live progress as a background task), and **Compare history** buttons
+that do the same.
 
 All model calls across every role (`build`, `draft`, `review`, `address`,
-`judge`, and `bench`) are recorded in gitignored `private/spend.jsonl` with
-role attribution and checked against configured daily/monthly USD spend caps
+`judge`, and `bench`, as well as `executor: cli` runs) are recorded in
+gitignored `private/spend.jsonl` with role attribution and checked against
+configured daily/monthly USD spend caps
 (`stead factory defaults --max-spend-per-day / --max-spend-per-month`).
 For each paid profile, set `--input-price` and `--output-price` unless the
 provider returns the dollar cost. Without either source of prices, calls are
@@ -188,9 +200,11 @@ python -m stead eval replay --live --role build
 
 `eval replay` replays code-pipeline fixtures offline (checks, diff size budget,
 human acceptance); `--live` runs the configured model for `--role` against each
-fixture in a disposable git checkout while preventing the model from overwriting
-protected/test files. The same **Replay pipeline evals** button (with **Live
-model** checkbox and role selector) is in **Factories**.
+fixture in a disposable git checkout (`--mode auto` runs the full `agent.build`
+loop when a fixture spec is present; `--mode single-shot` forces single-turn
+evaluation) while preventing the model from overwriting protected/test files.
+The same **Replay pipeline evals** button (with **Live model** checkbox and
+role selector, running asynchronously with live SSE progress) is in **Factories**.
 
 Judging a draft uses the configured judge model. Use `--runs N` (1–10,
 default 1), or set **Runs** beside the case in **Factories → Check evals**.
