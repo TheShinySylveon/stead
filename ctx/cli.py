@@ -789,11 +789,23 @@ def build_parser() -> argparse.ArgumentParser:
     imp_edit.add_argument("name")
     imp_edit.add_argument("--change", required=True, help="replacement text for ## Change")
 
-    slop_p = sub.add_parser("slop", help="inspect and manage deterministic anti-slop rules").add_subparsers(dest="sub", required=True)
-    slop_chk = slop_p.add_parser("check", help="check a contribution diff or file against built-in + custom rules")
+    slop_root = sub.add_parser("slop", help="inspect and manage deterministic anti-slop rules")
+    slop_root.add_argument("--contribution", default="", help="contribution id whose branch diff hunks to check")
+    slop_root.add_argument("--path", default="", help="local file path to check")
+    slop_root.add_argument("--diff", dest="git_diff", default="", help="git diff range to check (e.g. HEAD~1..HEAD)")
+    slop_root.add_argument("--staged", action="store_true", help="check staged git diff (--cached)")
+    slop_root.add_argument("--github-annotations", action="store_true", dest="github_annotations",
+                           help="emit GitHub Actions ::error / ::warning annotations")
+    slop_root.add_argument("--json", action="store_true", help="emit JSON")
+    slop_p = slop_root.add_subparsers(dest="sub")
+    slop_chk = slop_p.add_parser("check", help="check a contribution diff, git diff, or file against built-in + custom rules")
     slop_chk_tgt = slop_chk.add_mutually_exclusive_group(required=True)
     slop_chk_tgt.add_argument("--contribution", help="contribution id whose branch diff hunks to check")
     slop_chk_tgt.add_argument("--path", help="local file path to check")
+    slop_chk_tgt.add_argument("--diff", dest="git_diff", help="git diff range to check (e.g. HEAD~1..HEAD)")
+    slop_chk_tgt.add_argument("--staged", action="store_true", help="check staged git diff (--cached)")
+    slop_chk.add_argument("--github-annotations", action="store_true", dest="github_annotations",
+                          help="emit GitHub Actions ::error / ::warning annotations")
     slop_chk.add_argument("--json", action="store_true", help="emit JSON")
     slop_rules = slop_p.add_parser("rules", help="list built-in and custom anti-slop rules")
     slop_rules.add_argument("--repo", default="", help="optional repo id to include .stead/slop-rules.json")
@@ -826,7 +838,12 @@ def build_parser() -> argparse.ArgumentParser:
     sonb_g = sonb.add_mutually_exclusive_group()
     sonb_g.add_argument("--dismiss", action="store_true", help="hide the Getting Started checklist")
     sonb_g.add_argument("--show", action="store_true", help="show the Getting Started checklist")
-    sched = sub.add_parser("schedule", help="the weekly local jobs").add_subparsers(dest="sub", required=True)
+    sched_root = sub.add_parser("schedule", help="the weekly and monitor local jobs")
+    sched_root.add_argument("--uninstall", action="store_true", help="remove installed scheduled jobs")
+    sched_root.add_argument("--job", default="all", choices=("all", "weekly", "monitor"),
+                            help="with --uninstall, which job to remove (default: all)")
+    sched_root.add_argument("--json", action="store_true", help="emit JSON")
+    sched = sched_root.add_subparsers(dest="sub")
     sshow = sched.add_parser("show", help="print the Friday command. Does not install it.")
     sshow.add_argument("--project", help="also assemble this project's status")
     sshow.add_argument("--watch", action="store_true", help="also build and publish watched specs")
@@ -834,13 +851,17 @@ def build_parser() -> argparse.ArgumentParser:
     sshow.add_argument("--interval", choices=("hourly", "daily"),
                        help="print the shorter monitor cadence (sync + watch) "
                             "instead of the weekly digest job")
-    sinst = sched.add_parser("install", help="Windows only. Current user, Friday 16:00. No remote writes.")
+    sinst = sched.add_parser("install", help="install weekly or monitor local job (Windows/macOS/Linux). No remote writes.")
     sinst.add_argument("--project", help="also assemble this project's status")
     sinst.add_argument("--watch", action="store_true", help="also build and publish watched specs")
     sinst.add_argument("--merge", action="store_true", help="with --watch, merge when reach: merge")
     sinst.add_argument("--interval", choices=("hourly", "daily"),
                        help="install the shorter monitor cadence (sync + watch) "
                             "instead of the weekly digest job")
+    suninst = sched.add_parser("uninstall", help="remove installed weekly/monitor scheduled jobs")
+    suninst.add_argument("--job", default="all", choices=("all", "weekly", "monitor"),
+                         help="which job to remove (default: all)")
+    suninst.add_argument("--json", action="store_true", help="emit JSON")
     sstat = sched.add_parser("status", help="show last-run health and recent errors for scheduled jobs")
     sstat.add_argument("--json", action="store_true", help="emit JSON")
     sstat.add_argument("--limit", type=int, default=20, help="recent runs to include (default 20)")

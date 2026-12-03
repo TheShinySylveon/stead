@@ -490,6 +490,11 @@ function renderSettings() {
     </div>`;
   } else if (tab === "factory") {
     const fReach = (state.snap.factory || {}).reach || "shadow";
+    const schedPlatform = String((state.snap.schedule || {}).platform || "").toLowerCase();
+    const schedSupported = schedPlatform === "windows" || schedPlatform === "win32" || schedPlatform === "darwin" || schedPlatform.startsWith("linux");
+    const schedPlatformLabel = (schedPlatform === "windows" || schedPlatform === "win32")
+      ? "Windows"
+      : (schedPlatform === "darwin" ? "macOS" : (schedPlatform.startsWith("linux") ? "Linux" : (schedPlatform || "this OS")));
     body = `
     <div class="section-title" style="margin-top:0">Factory defaults &amp; kill switch</div>
     <div class="panel" style="padding:14px 16px;margin-bottom:16px">
@@ -526,7 +531,8 @@ function renderSettings() {
         <label class="meta" style="display:inline-flex;gap:4px;align-items:center"><input type="checkbox" id="schedule-watch"> Watch</label>
         <label class="meta" style="display:inline-flex;gap:4px;align-items:center"><input type="checkbox" id="schedule-merge"> Merge</label>
         <button type="button" class="quiet" data-schedule="show">Show command</button>
-        <button type="button" class="quiet" data-schedule="install" ${(state.snap.schedule || {}).platform === "windows" ? "" : "disabled"}>Install on Windows</button>
+        <button type="button" class="quiet" data-schedule="install" ${schedSupported ? "" : "disabled"}>Install on ${esc(schedPlatformLabel)}</button>
+        <button type="button" class="quiet" data-schedule="uninstall" ${schedSupported ? "" : "disabled"}>Uninstall schedule</button>
       </div>
       ${state.scheduleText ? `<pre style="overflow:auto;margin-top:8px"><code>${esc(state.scheduleText)}</code></pre>` : ""}
     </div>
@@ -541,7 +547,8 @@ function renderSettings() {
         </select>`)}
         <label class="meta" style="display:inline-flex;gap:4px;align-items:center"><input type="checkbox" id="monitor-merge"> Allow merge</label>
         <button type="button" class="quiet" data-monitor="show">Show command</button>
-        <button type="button" class="quiet" data-monitor="install" ${(state.snap.schedule || {}).platform === "windows" ? "" : "disabled"}>Install on Windows</button>
+        <button type="button" class="quiet" data-monitor="install" ${schedSupported ? "" : "disabled"}>Install on ${esc(schedPlatformLabel)}</button>
+        <button type="button" class="quiet" data-monitor="uninstall" ${schedSupported ? "" : "disabled"}>Uninstall schedule</button>
       </div>
     </div>
     <div class="panel" style="padding:14px 16px;margin-bottom:16px">

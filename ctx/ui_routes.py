@@ -1590,10 +1590,22 @@ def _post_hook(ctx: RequestContext) -> dict:
 def _post_schedule(ctx: RequestContext) -> dict:
     ui = _ui()
     p = ctx.payload
+    action = str(p.get("action") or "").strip().lower()
+    if action == "uninstall" or p.get("uninstall"):
+        if ui.shared_server(ctx.root):
+            raise ui.UiError(
+                "on a shared server, uninstalling scheduled host jobs is "
+                "read-only. Manage schedules on the machine that runs builds.")
+        from ctx.schedule import ScheduleError, uninstall
+        job = str(p.get("job") or ("monitor" if p.get("interval") else "all")).strip().lower() or "all"
+        try:
+            return uninstall(ctx.root, job=job)
+        except ScheduleError as exc:
+            raise ui.UiError(str(exc)) from exc
     interval = p.get("interval") or None
     watch = bool(p.get("watch")) or bool(interval)
     merge = bool(p.get("merge"))
-    if p.get("install"):
+    if p.get("install") or action == "install":
         if ui.shared_server(ctx.root):
             raise ui.UiError(
                 "on a shared server, installing scheduled host jobs is "

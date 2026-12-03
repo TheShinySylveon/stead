@@ -551,17 +551,36 @@ def _handle_slop(args, root: Path) -> int:
                 return 0
             print(f"removed {res['id']} from {res['rules_path']}")
             return 0
-        if args.sub == "check":
+        if args.sub in ("check", None):
+            contribution = getattr(args, "contribution", "") or ""
+            path = getattr(args, "path", "") or ""
+            git_diff = getattr(args, "git_diff", "") or ""
+            staged = bool(getattr(args, "staged", False))
+            selected = sum(bool(x) for x in (contribution, path, git_diff, staged))
+            if args.sub is None and selected == 0:
+                raise ValueError(
+                    "specify a subcommand (check, rules, add, remove) or "
+                    "--diff / --staged / --path / --contribution"
+                )
+            if selected > 1:
+                raise ValueError("specify only one of --contribution, --path, --diff, or --staged")
             res = slop.check_target(
                 root,
-                contribution=getattr(args, "contribution", "") or "",
-                path=getattr(args, "path", "") or "",
+                contribution=contribution,
+                path=path,
+                git_diff=git_diff,
+                staged=staged,
                 allow_arbitrary_path=True,
             )
             if getattr(args, "json", False):
                 print(json.dumps(res, indent=2))
                 return 0 if res["ok"] else 1
             findings = res["findings"]
+            if getattr(args, "github_annotations", False):
+                ann = slop.format_github_annotations(findings)
+                if ann:
+                    print(ann)
+                return 0 if res["ok"] else 1
             if not findings:
                 print(f"clean ({res['mode']})")
                 return 0
@@ -1026,7 +1045,24 @@ def _handle_schedule(args, root: Path) -> int:
         monitor_show,
         record_job_run,
         show,
+        uninstall,
     )
+    if args.sub == "uninstall" or (args.sub is None and getattr(args, "uninstall", False)):
+        job = getattr(args, "job", "all") or "all"
+        try:
+            res = uninstall(root, job=job)
+        except ScheduleError as exc:
+            raise SystemExit(str(exc)) from exc
+        if getattr(args, "json", False):
+            print(json.dumps(res, indent=2))
+            return 0
+        if res["removed"]:
+            print(f"uninstalled {', '.join(res['removed'])} ({res['platform']})")
+        else:
+            print(f"no installed {job} schedules found ({res['platform']})")
+        return 0
+    if args.sub is None:
+        raise SystemExit("specify a subcommand (show, install, uninstall, status, record) or --uninstall")
     if args.sub == "record":
         ok = bool(getattr(args, "ok", False)) and not bool(getattr(args, "failed", False))
         try:
