@@ -162,15 +162,27 @@ def check_spend_caps(root: Path, *, extra_usd: float = 0.0,
     month_cap = float(defaults.get("max_spend_per_month_usd") or 0.0)
     summary = summarize_spend(root, now=now)
     if day_cap > 0 and (summary["day_usd"] + extra_usd) >= day_cap:
-        raise SpendCapError(
+        msg = (
             f"daily spend cap reached: ${summary['day_usd'] + extra_usd:.4f} / ${day_cap:.2f} USD "
             f"on {summary['day']}. Raise max_spend_per_day_usd in Settings or with "
             "`stead factory defaults --max-spend-per-day`."
         )
+        try:
+            from ctx.notify import send_notification
+            send_notification(root, "spend_cap_warning", "Daily spend cap reached", msg)
+        except Exception:  # noqa: BLE001 — notification is best-effort
+            pass
+        raise SpendCapError(msg)
     if month_cap > 0 and (summary["month_usd"] + extra_usd) >= month_cap:
-        raise SpendCapError(
+        msg = (
             f"monthly spend cap reached: ${summary['month_usd'] + extra_usd:.4f} / ${month_cap:.2f} USD "
             f"in {summary['month']}. Raise max_spend_per_month_usd in Settings or with "
             "`stead factory defaults --max-spend-per-month`."
         )
+        try:
+            from ctx.notify import send_notification
+            send_notification(root, "spend_cap_warning", "Monthly spend cap reached", msg)
+        except Exception:  # noqa: BLE001 — notification is best-effort
+            pass
+        raise SpendCapError(msg)
     return summary

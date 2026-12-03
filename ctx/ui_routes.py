@@ -376,6 +376,33 @@ def _get_pr_triage(ctx: RequestContext) -> tuple[int, bytes, str]:
     return _json_resp(ui, {**report, "markdown": pr_triage.format_triage_markdown(report)})
 
 
+def _get_onboard_probe(ctx: RequestContext) -> tuple[int, bytes, str]:
+    ui = _ui()
+    if ui.shared_server(ctx.root):
+        raise ui.UiError("environment probing is only available in local mode", 403)
+    from ctx.onboard import probe_environment
+    skip_models = (ctx.query.get("models") or "").strip().lower() in ("0", "false", "no")
+    return _json_resp(ui, probe_environment(probe_local_models=not skip_models))
+
+
+def _get_mcp_export(ctx: RequestContext) -> tuple[int, bytes, str]:
+    ui = _ui()
+    from ctx.agent_exports import render_agents_md, render_skill_md
+    kind = (ctx.query.get("kind") or "agents").strip().lower()
+    repo_id = (ctx.query.get("repo") or "").strip()
+    if repo_id and ctx.allowed_repos is not None and repo_id not in ctx.allowed_repos:
+        raise ui.UiError("access denied for this repository", 403)
+    if kind == "agents":
+        content = render_agents_md(ctx.root, repo_id)
+        filename = "AGENTS.md"
+    elif kind == "skill":
+        content = render_skill_md(ctx.root, repo_id)
+        filename = "SKILL.md"
+    else:
+        raise ui.UiError("kind must be 'agents' or 'skill'")
+    return _json_resp(ui, {"kind": kind, "filename": filename, "repo": repo_id, "content": content})
+
+
 GET_ROUTES: dict[str, Callable[[RequestContext], tuple[int, bytes, str]]] = {
     "/": _get_index,
     "/favicon.ico": _get_favicon,
@@ -405,6 +432,8 @@ GET_ROUTES: dict[str, Callable[[RequestContext], tuple[int, bytes, str]]] = {
     "/api/mcp/config": _get_mcp_config,
     "/api/slop/rules": _get_slop_rules,
     "/api/pr-triage": _get_pr_triage,
+    "/api/onboard/probe": _get_onboard_probe,
+    "/api/mcp/export": _get_mcp_export,
 }
 
 
@@ -1615,6 +1644,147 @@ def _post_slop_check(ctx: RequestContext) -> dict:
         raise ui.UiError(str(exc)) from exc
 
 
+def _post_demo_seed(ctx: RequestContext) -> dict:
+    ui = _ui()
+    if ui.shared_server(ctx.root):
+        raise ui.UiError("demo workspace seeding is only available in local mode", 403)
+    from ctx.demo import DemoError, seed_demo
+    try:
+        return seed_demo(ctx.root)
+    except DemoError as exc:
+        raise ui.UiError(str(exc)) from exc
+
+
+def _post_demo_clear(ctx: RequestContext) -> dict:
+    ui = _ui()
+    if ui.shared_server(ctx.root):
+        raise ui.UiError("demo workspace clearing is only available in local mode", 403)
+    from ctx.demo import DemoError, clear_demo
+    try:
+        return clear_demo(ctx.root)
+    except DemoError as exc:
+        raise ui.UiError(str(exc)) from exc
+
+
+def _post_workspace_default(ctx: RequestContext) -> dict:
+    ui = _ui()
+    if ui.shared_server(ctx.root):
+        raise ui.UiError("default workspace setting is only available in local mode", 403)
+    from ctx.config import (
+        ConfigError,
+        clear_default_workspace,
+        save_default_workspace,
+    )
+    action = str(ctx.payload.get("action") or "set").strip().lower()
+    if action == "clear":
+        cleared = clear_default_workspace()
+        return {"ok": True, "default_root": "", "is_default": False, "cleared": cleared}
+    if action != "set":
+        raise ui.UiError("action must be 'set' or 'clear'")
+    try:
+        saved = save_default_workspace(ctx.root)
+    except ConfigError as exc:
+        raise ui.UiError(str(exc)) from exc
+    return {"ok": True, "default_root": str(saved), "is_default": True}
+
+
+def _post_settings_onboarding(ctx: RequestContext) -> dict:
+    from ctx.config import save_onboarding_dismissed
+    dismissed = bool(ctx.payload.get("dismissed", True))
+    saved = save_onboarding_dismissed(ctx.root, dismissed)
+    return {"ok": True, "onboarding_dismissed": saved}
+
+
+def _post_notify_config(ctx: RequestContext) -> dict:
+    ui = _ui()
+    from ctx.notify import NotifyError, save_notify_config
+    p = ctx.payload
+    try:
+        saved = save_notify_config(
+            ctx.root,
+            desktop=bool(p["desktop"]) if "desktop" in p else None,
+            bell=bool(p["bell"]) if "bell" in p else None,
+            webhook_url=str(p["webhook_url"]) if "webhook_url" in p else None,
+            webhook_kind=str(p["webhook_kind"]) if "webhook_kind" in p else None,
+            events=list(p["events"]) if isinstance(p.get("events"), list) else None,
+            clear_webhook=bool(p.get("clear_webhook")),
+        )
+    except NotifyError as exc:
+        raise ui.UiError(str(exc)) from exc
+    return {"ok": True, "notify": saved}
+
+
+def _post_notify_test(ctx: RequestContext) -> dict:
+    from ctx.notify import test_notification
+    return test_notification(ctx.root)
+
+
+def _post_mcp_http(ctx: RequestContext) -> dict:
+    """Streamable HTTP JSON-RPC 2.0 MCP endpoint (/mcp)."""
+    from ctx import mcp_server
+    shared = _ui().shared_server(ctx.root)
+    public_only = (
+        (ctx.query.get("public_only") or "").strip().lower() in ("1", "true", "yes")
+        or (shared and ctx.allowed_repos is not None)
+    )
+    want_writes = (ctx.query.get("allow_writes") or "").strip().lower() in ("1", "true", "yes")
+    allow_writes = bool(want_writes and not public_only and (not shared or ctx.session_role == "admin"))
+    resp = mcp_server.handle_rpc(
+        ctx.root,
+        ctx.payload,
+        public_only=public_only,
+        allow_writes=allow_writes,
+    )
+    return resp if resp is not None else {"jsonrpc": "2.0", "result": {"ok": True}}
+
+
+def _post_embeddings_config(ctx: RequestContext) -> dict:
+    ui = _ui()
+    from ctx.semantic import SemanticError, save_embeddings_config
+    p = ctx.payload
+    try:
+        saved = save_embeddings_config(
+            ctx.root,
+            enabled=bool(p["enabled"]) if "enabled" in p else None,
+            provider=str(p["provider"]) if p.get("provider") else None,
+            model=str(p["model"]) if p.get("model") else None,
+            base_url=str(p["base_url"]) if "base_url" in p else None,
+            key_env=str(p["key_env"]) if p.get("key_env") else None,
+        )
+    except SemanticError as exc:
+        raise ui.UiError(str(exc)) from exc
+    return {"ok": True, "embeddings": saved}
+
+
+def _post_embeddings_index(ctx: RequestContext) -> dict:
+    ui = _ui()
+    if ui.shared_server(ctx.root):
+        raise ui.UiError("embedding indexing is only available in local mode", 403)
+    from ctx.semantic import SemanticError, index_embeddings
+    try:
+        return index_embeddings(ctx.root, force=bool(ctx.payload.get("force")))
+    except SemanticError as exc:
+        raise ui.UiError(str(exc)) from exc
+
+
+def _post_tracker_comment(ctx: RequestContext) -> dict:
+    ui = _ui()
+    if ui.shared_server(ctx.root):
+        raise ui.UiError("posting tracker comments is refused on a shared server", 403)
+    from ctx.tracker import TrackerError, comment_tracker_issue
+    p = ctx.payload
+    try:
+        return comment_tracker_issue(
+            ctx.root,
+            str(p.get("repo") or ""),
+            str(p.get("issue_key") or ""),
+            str(p.get("body") or ""),
+            dry_run=bool(p.get("dry_run")),
+        )
+    except TrackerError as exc:
+        raise ui.UiError(str(exc)) from exc
+
+
 POST_ROUTES: dict[str, Callable[[RequestContext], dict]] = {
     "/api/task": _post_task,
     "/api/task/status": _post_task_status,
@@ -1637,6 +1807,9 @@ POST_ROUTES: dict[str, Callable[[RequestContext], dict]] = {
     "/api/improve/edit": _post_improve_edit,
     "/api/wiki/action": _post_wiki_action,
     "/api/welcome": _post_welcome,
+    "/api/demo/seed": _post_demo_seed,
+    "/api/demo/clear": _post_demo_clear,
+    "/api/workspace/default": _post_workspace_default,
     "/api/onboard": _post_onboard,
     "/api/sync": _post_sync,
     "/api/sync/context": _post_sync_context,
@@ -1691,6 +1864,12 @@ POST_ROUTES: dict[str, Callable[[RequestContext], dict]] = {
     "/api/settings": _post_settings,
     "/api/settings/ui": _post_settings_ui,
     "/api/settings/theme": _post_settings_theme,
+    "/api/settings/onboarding": _post_settings_onboarding,
+    "/api/notify/config": _post_notify_config,
+    "/api/notify/test": _post_notify_test,
+    "/api/embeddings/config": _post_embeddings_config,
+    "/api/embeddings/index": _post_embeddings_index,
+    "/api/tracker/comment": _post_tracker_comment,
     "/api/actor": _post_actor,
     "/api/actor/use": _post_actor_use,
     "/api/account": _post_account,
@@ -1709,6 +1888,7 @@ POST_ROUTES: dict[str, Callable[[RequestContext], dict]] = {
     "/api/hook": _post_hook,
     "/api/schedule": _post_schedule,
     "/api/mcp/check": _post_mcp_check,
+    "/mcp": _post_mcp_http,
     "/api/slop/rules/add": _post_slop_rules_add,
     "/api/slop/rules/remove": _post_slop_rules_remove,
     "/api/slop/check": _post_slop_check,

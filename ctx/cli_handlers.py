@@ -1430,7 +1430,8 @@ def _handle_lock(args, root: Path) -> int:
 
 def _handle_settings(args, root: Path) -> int:
     from ctx.config import (
-        ConfigError, choose, rotate_token, save_ui_mode, save_ui_theme, ui_mode, ui_theme,
+        ConfigError, choose, onboarding_dismissed, rotate_token,
+        save_onboarding_dismissed, save_ui_mode, save_ui_theme, ui_mode, ui_theme,
     )
     try:
         if args.sub == "deployment":
@@ -1444,6 +1445,14 @@ def _handle_settings(args, root: Path) -> int:
         elif args.sub == "theme":
             theme = save_ui_theme(root, args.mode) if getattr(args, "mode", None) else ui_theme(root)
             print(f"ui theme: {theme}")
+        elif args.sub == "onboarding":
+            if getattr(args, "dismiss", False):
+                val = save_onboarding_dismissed(root, True)
+            elif getattr(args, "show", False):
+                val = save_onboarding_dismissed(root, False)
+            else:
+                val = onboarding_dismissed(root)
+            print(f"onboarding checklist: {'dismissed' if val else 'shown'}")
         else:
             token = rotate_token(root)
             print(f"access token, shown once: {token}")
@@ -1814,6 +1823,20 @@ def _handle_mcp(args, root: Path) -> int:
             print(json.dumps(res, indent=2))
         else:
             print(res["snippet"], end="" if res["snippet"].endswith("\n") else "\n")
+        return 0
+    if sub == "export":
+        from ctx.agent_exports import render_agents_md, render_skill_md
+        kind = str(getattr(args, "kind", "agents") or "agents").strip().lower()
+        repo_id = str(getattr(args, "repo", "") or "").strip()
+        content = render_skill_md(root, repo_id) if kind == "skill" else render_agents_md(root, repo_id)
+        out_raw = str(getattr(args, "out", "") or "").strip()
+        if out_raw:
+            out_path = Path(out_raw).expanduser().resolve()
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            out_path.write_text(content, encoding="utf-8")
+            print(f"wrote {out_path}")
+        else:
+            print(content, end="" if content.endswith("\n") else "\n")
         return 0
     if sub == "check":
         res = run_self_test(root, public_only=public_only, allow_writes=allow_writes)

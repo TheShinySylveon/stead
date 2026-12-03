@@ -850,9 +850,181 @@ async function handleUiClick(event) {
     } catch (err) { toast(err.message); }
     return true;
   }
-  if (event.target.id === "welcome-continue") { await load(); return true; }
-  if (event.target.id === "welcome-go-repos") { await load(); go("repos", { reposTab: "repos" }); return true; }
-  if (event.target.id === "welcome-go-settings") { state.settingsTab = "models"; await load(); go("settings"); return true; }
+  if (event.target.id === "welcome-continue") {
+    state.welcomeInWizard = false;
+    state.welcomeStep = 1;
+    await load();
+    return true;
+  }
+  if (event.target.id === "welcome-step-3") {
+    state.welcomeStep = 3;
+    render();
+    return true;
+  }
+  if (event.target.id === "welcome-demo" || event.target.closest("[data-demo-seed]")) {
+    try {
+      await api("/api/demo/seed", {method: "POST", body: JSON.stringify({})});
+      state.welcomeInWizard = false;
+      state.welcomeStep = 1;
+      toast("Demo workspace ready — explore Pipeline, Wiki, and Ctrl+K");
+      await load();
+      go("repos", { reposTab: "pipeline" });
+    } catch (err) { toast(err.message); }
+    return true;
+  }
+  if (event.target.closest("[data-demo-clear]")) {
+    if (!(await confirmAction("Clear demo data?", "Removes only the sample demo files. Your own projects, tasks, and notes are kept.", "Clear demo data"))) return true;
+    try {
+      const res = await api("/api/demo/clear", {method: "POST", body: JSON.stringify({})});
+      toast(`Cleared ${res.removed_count || 0} demo file(s)`);
+      await load();
+    } catch (err) { toast(err.message); }
+    return true;
+  }
+  const localModelBtn = event.target.closest("[data-welcome-local-model]");
+  if (localModelBtn) {
+    try {
+      const provider = localModelBtn.dataset.provider || "ollama";
+      const name = localModelBtn.dataset.welcomeLocalModel;
+      const base_url = localModelBtn.dataset.baseUrl || "";
+      await api("/api/model", {method: "POST", body: JSON.stringify({provider, name, base_url})});
+      let msg = `Connected ${provider}/${name}.`;
+      try {
+        const res = await api("/api/model/test", {method: "POST", body: JSON.stringify({})});
+        msg += ` Test OK (${res.latency_ms || 0} ms).`;
+      } catch (testErr) {
+        msg += ` Saved, test error: ${testErr.message}`;
+      }
+      state.welcomeModelStatus = msg;
+      toast("Local model connected");
+      render();
+    } catch (err) { toast(err.message); }
+    return true;
+  }
+  if (event.target.closest("[data-onboarding-dismiss]")) {
+    try {
+      await api("/api/settings/onboarding", {method: "POST", body: JSON.stringify({dismissed: true})});
+      toast("Getting Started checklist dismissed (re-enable anytime in Settings)");
+      await load();
+    } catch (err) { toast(err.message); }
+    return true;
+  }
+  const onboardingToggle = event.target.closest("[data-onboarding-toggle]");
+  if (onboardingToggle) {
+    try {
+      const dismissed = onboardingToggle.dataset.onboardingToggle === "dismiss";
+      await api("/api/settings/onboarding", {method: "POST", body: JSON.stringify({dismissed})});
+      toast(dismissed ? "Getting Started checklist hidden" : "Getting Started checklist shown");
+      await load();
+    } catch (err) { toast(err.message); }
+    return true;
+  }
+  const onboardingGo = event.target.closest("[data-onboarding-go]");
+  if (onboardingGo) {
+    const dest = onboardingGo.dataset.onboardingGo;
+    if (dest === "repos") go("repos", { reposTab: "repos" });
+    else if (dest === "pipeline") go("repos", { reposTab: "pipeline" });
+    else if (dest === "wiki") go("wiki");
+    else if (dest === "mcp") { state.settingsTab = "server"; go("settings"); }
+    else if (dest === "models") { state.settingsTab = "models"; go("settings"); }
+    else go("home");
+    return true;
+  }
+  const wsDefaultBtn = event.target.closest("[data-workspace-default]");
+  if (wsDefaultBtn) {
+    try {
+      const action = wsDefaultBtn.dataset.workspaceDefault;
+      await api("/api/workspace/default", {method: "POST", body: JSON.stringify({action})});
+      toast(action === "clear" ? "Cleared default workspace" : "Saved as default workspace");
+      await load();
+    } catch (err) { toast(err.message); }
+    return true;
+  }
+  const wikilinkBtn = event.target.closest("[data-wikilink]");
+  if (wikilinkBtn) {
+    const target = (wikilinkBtn.dataset.wikilink || "").trim().toLowerCase();
+    const snap = state.snap || {};
+    const pools = [
+      ["document", snap.documents || []],
+      ["contribution", snap.contributions || []],
+      ["task", snap.tasks || []],
+      ["project", snap.projects || []],
+      ["repo", snap.repos || []],
+      ["meeting", snap.meetings || []],
+    ];
+    for (const [otype, list] of pools) {
+      const hit = list.find(item =>
+        String(item.id || "").toLowerCase() === target
+        || String(item.title || "").toLowerCase() === target
+        || String(item.id || "").toLowerCase().endsWith("-" + target)
+      );
+      if (hit) {
+        await openReader(otype, hit.id);
+        return true;
+      }
+    }
+    const qEl = document.getElementById("q");
+    if (qEl) { qEl.value = wikilinkBtn.dataset.wikilink || ""; qEl.focus(); }
+    toast(`No exact object for [[${wikilinkBtn.dataset.wikilink || ""}]] — press Enter to search`);
+    return true;
+  }
+  const diffLayoutBtn = event.target.closest("[data-diff-layout]");
+  if (diffLayoutBtn) {
+    event.preventDefault();
+    event.stopPropagation();
+    state.diffLayout = diffLayoutBtn.dataset.diffLayout === "split" ? "split" : "unified";
+    const cid = diffLayoutBtn.dataset.diffCid || "";
+    const panel = diffLayoutBtn.closest("[data-diff-panel]");
+    if (panel && cid && state.diffCache[cid]) renderDiffPanel(panel, state.diffCache[cid], cid);
+    return true;
+  }
+  const diffViewedBox = event.target.closest("[data-diff-viewed]");
+  if (diffViewedBox) {
+    event.stopPropagation();
+    const fp = diffViewedBox.dataset.diffViewed;
+    if (diffViewedBox.checked) state.diffViewed.add(fp);
+    else state.diffViewed.delete(fp);
+    const cid = diffViewedBox.dataset.diffCid || "";
+    const panel = diffViewedBox.closest("[data-diff-panel]");
+    if (panel && cid && state.diffCache[cid]) renderDiffPanel(panel, state.diffCache[cid], cid);
+    return true;
+  }
+  const mcpExportBtn = event.target.closest("[data-mcp-export]");
+  if (mcpExportBtn) {
+    try {
+      const kind = mcpExportBtn.dataset.mcpExport || "agents";
+      state.mcpExport = await api(`/api/mcp/export?kind=${encodeURIComponent(kind)}`);
+      toast(`Generated ${state.mcpExport.filename || kind}`);
+      render();
+    } catch (err) { toast(err.message); }
+    return true;
+  }
+  if (event.target.closest("[data-embeddings-index]")) {
+    try {
+      const res = await api("/api/embeddings/index", {method: "POST", body: JSON.stringify({})});
+      toast(`Indexed ${res.indexed || 0} object(s) (${res.skipped || 0} unchanged)`);
+      await load();
+    } catch (err) { toast(err.message); }
+    return true;
+  }
+  if (event.target.closest("[data-notify-test]")) {
+    try {
+      const res = await api("/api/notify/test", {method: "POST", body: JSON.stringify({})});
+      const del = (res.delivered || []).join(", ");
+      toast(del ? `Test notification sent (${del})` : "No notification channels enabled yet");
+    } catch (err) { toast(err.message); }
+    return true;
+  }
+  if (event.target.closest("[data-notify-clear-webhook]")) {
+    try {
+      await api("/api/notify/config", {method: "POST", body: JSON.stringify({clear_webhook: true})});
+      toast("Webhook cleared");
+      await load();
+    } catch (err) { toast(err.message); }
+    return true;
+  }
+  if (event.target.id === "welcome-go-repos") { state.welcomeInWizard = false; await load(); go("repos", { reposTab: "repos" }); return true; }
+  if (event.target.id === "welcome-go-settings") { state.welcomeInWizard = false; state.settingsTab = "models"; await load(); go("settings"); return true; }
   if (event.target.id === "close-reader") { closeReader(); return true; }
   const toggle = event.target.closest("[data-toggle-contrib]");
   if (toggle) { toggleContrib(toggle.dataset.toggleContrib); return true; }

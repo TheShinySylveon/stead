@@ -476,3 +476,121 @@ def sync_tracker(
         "indexed_repos": counts["repos"],
         "indexed_contributions": counts["contributions"],
     }
+
+
+_ISSUE_KEY_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
+
+
+def comment_tracker_issue(
+    root: Path,
+    repo_id: str,
+    issue_key: str,
+    body: str,
+    *,
+    dry_run: bool = False,
+    transport: TransportFn | None = None,
+) -> dict:
+    """Opt-in, confirmation-gated comment back to a Linear or Jira issue.
+
+    Requires ``allow_tracker_comment: true`` on the repo frontmatter.
+    """
+    found = objects.find(root, "repo", repo_id)
+    if found is None:
+        raise TrackerError(f"repo not found: {repo_id}")
+    _path, meta, _body = found
+    if not meta.get("allow_tracker_comment"):
+        raise TrackerError(
+            f"repo {repo_id} does not allow tracker comments. Set `allow_tracker_comment: true` "
+            "(in Repos → Configure or `stead repo set ID --set allow_tracker_comment=true`) to opt in."
+        )
+    kind = str(meta.get("tracker") or "").strip().lower()
+    if kind not in ("linear", "jira"):
+        raise TrackerError(f"repo {repo_id} has no configured linear or jira tracker")
+    key = str(issue_key or "").strip()
+    if not key or not _ISSUE_KEY_RE.match(key):
+        raise TrackerError(f"invalid tracker issue key: {issue_key!r}")
+    comment_body = str(body or "").strip()
+    if not comment_body:
+        raise TrackerError("comment body cannot be empty")
+    if len(comment_body) > 10000:
+        raise TrackerError("comment body exceeds 10,000 characters")
+
+    if dry_run:
+        return {
+            "ok": True,
+            "dry_run": True,
+            "tracker": kind,
+            "repo": repo_id,
+            "issue_key": key,
+            "body_preview": comment_body[:240],
+        }
+
+    send = transport or _default_transport
+    if kind == "linear":
+        token = (os.environ.get("STEAD_LINEAR_API_KEY") or os.environ.get("LINEAR_API_KEY") or "").strip()
+        if not token:
+            raise TrackerError("Linear comment requires STEAD_LINEAR_API_KEY or LINEAR_API_KEY")
+        url = validate_tracker_url(str(meta.get("tracker_url") or LINEAR_DEFAULT_URL))
+        payload = {
+            "query": (
+                "mutation($issueId: String!, $body: String!) { "
+                "commentCreate(input: { issueId: $issueId, body: $body }) { "
+                "success comment { id url } } }"
+            ),
+            "variables": {"issueId": key, "body": comment_body},
+        }
+        resp = send(
+            "POST",
+            url,
+            {"Authorization": token, "Content-Type": "application/json"},
+            json.dumps(payload).encode("utf-8"),
+        )
+        if resp.get("errors"):
+            raise TrackerError(f"Linear comment failed: {resp['errors']}")
+        created = ((resp.get("data") or {}).get("commentCreate") or {})
+        if not created.get("success"):
+            raise TrackerError("Linear commentCreate returned success=false")
+        comment = created.get("comment") or {}
+        return {
+            "ok": True,
+            "tracker": "linear",
+            "repo": repo_id,
+            "issue_key": key,
+            "comment_id": str(comment.get("id") or ""),
+            "url": str(comment.get("url") or ""),
+        }
+
+    # Jira REST v3 comment
+    token = (os.environ.get("STEAD_JIRA_TOKEN") or os.environ.get("JIRA_API_TOKEN") or "").strip()
+    if not token:
+        raise TrackerError("Jira comment requires STEAD_JIRA_TOKEN or JIRA_API_TOKEN")
+    base = validate_tracker_url(str(meta.get("tracker_url") or ""))
+    email = (os.environ.get("STEAD_JIRA_EMAIL") or os.environ.get("JIRA_EMAIL") or "").strip()
+    if email:
+        auth = "Basic " + base64.b64encode(f"{email}:{token}".encode()).decode("ascii")
+    else:
+        auth = f"Bearer {token}"
+    url = f"{base}/rest/api/3/issue/{key}/comment"
+    adf = {
+        "body": {
+            "type": "doc",
+            "version": 1,
+            "content": [
+                {"type": "paragraph", "content": [{"type": "text", "text": comment_body}]}
+            ],
+        }
+    }
+    resp = send(
+        "POST",
+        url,
+        {"Authorization": auth, "Content-Type": "application/json", "Accept": "application/json"},
+        json.dumps(adf).encode("utf-8"),
+    )
+    return {
+        "ok": True,
+        "tracker": "jira",
+        "repo": repo_id,
+        "issue_key": key,
+        "comment_id": str(resp.get("id") or ""),
+        "url": str(resp.get("self") or ""),
+    }

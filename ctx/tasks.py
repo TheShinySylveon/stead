@@ -215,6 +215,35 @@ def _load_persisted(root: Path | None, task_id: str | None = None,
     return out
 
 
+def _emit_task_notification(root: Path | None, kind: str, target: str, *, ok: bool, error: str = "") -> None:
+    """Best-effort outbound notification when a background task finishes or fails."""
+    if root is None:
+        return
+    k = (kind or "").strip().lower()
+    if ok:
+        if "draft" in k:
+            event = "spec_drafted"
+            title = f"Spec drafted: {target}"
+            msg = f"Background {kind} finished for {target}. Ready for review."
+        else:
+            event = "build_completed"
+            title = f"Task completed: {target}"
+            msg = f"Background {kind} finished cleanly for {target}."
+    else:
+        if "repair" in k:
+            event = "ci_repair_needed"
+            title = f"CI repair failed: {target}"
+        else:
+            event = "build_failed"
+            title = f"Task failed: {target}"
+        msg = f"Background {kind} failed for {target}: {error or 'unknown error'}"
+    try:
+        from ctx.notify import send_notification
+        send_notification(root, event, title, msg, details={"kind": kind, "target": target})
+    except Exception:  # noqa: BLE001 — notifications must never disrupt task completion
+        pass
+
+
 class TaskRunner:
     """Registry of in-flight and recent tasks with Condition-based SSE notifications."""
 
@@ -308,6 +337,7 @@ class TaskRunner:
                         task.status = "done"
                         task.version += 1
                         self._cond.notify_all()
+                _emit_task_notification(self._root, kind, target, ok=True)
             except TaskCancelledError:
                 with self._cond:
                     if task.status == "running":
@@ -334,6 +364,7 @@ class TaskRunner:
                         task.status = "failed"
                         task.version += 1
                         self._cond.notify_all()
+                _emit_task_notification(self._root, kind, target, ok=False, error=msg)
             finally:
                 with self._cond:
                     task.thread_alive = False

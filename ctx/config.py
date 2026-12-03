@@ -22,6 +22,9 @@ ENV_BIND = "STEAD_BIND"
 ENV_PORT = "STEAD_PORT"
 ENV_TOKEN = "STEAD_ACCESS_TOKEN"
 ENV_HOOK = "STEAD_HOOK_TOKEN"
+ENV_ROOT = "STEAD_ROOT"
+ENV_CONFIG_DIR = "STEAD_CONFIG_DIR"
+USER_WORKSPACE_FILE = "workspace.json"
 
 
 class ConfigError(Exception):
@@ -86,7 +89,7 @@ def save(root: Path, data: dict) -> None:
             "port": int(data.get("port") or 8765),
             "access_token": token,
         }
-        for key in ("model", "reviewer", "models", "roles", "factory", "sync", "ui"):
+        for key in ("model", "reviewer", "models", "roles", "factory", "sync", "ui", "notify", "embeddings"):
             value = data[key] if key in data else current.get(key)
             if isinstance(value, dict) and value:
                 payload[key] = value
@@ -199,6 +202,151 @@ def save_ui_theme(root: Path, theme: str) -> str:
         current.setdefault("access_token", "")
         _write_config(root, current)
     return chosen
+
+
+def onboarding_dismissed(root: Path) -> bool:
+    """Whether the user dismissed the Cockpit Getting Started checklist."""
+    block = read_raw(root).get("ui")
+    return bool(block.get("onboarding_dismissed")) if isinstance(block, dict) else False
+
+
+def save_onboarding_dismissed(root: Path, dismissed: bool) -> bool:
+    """Persist whether the Cockpit Getting Started checklist is dismissed."""
+    val = bool(dismissed)
+    with _cfg_lock(root):
+        current = read_raw(root)
+        ui_block = dict(current.get("ui") or {}) if isinstance(current.get("ui"), dict) else {}
+        ui_block["onboarding_dismissed"] = val
+        current["ui"] = ui_block
+        current.setdefault("deployment", "single")
+        current.setdefault("bind", "127.0.0.1")
+        current.setdefault("port", 8765)
+        current.setdefault("access_token", "")
+        _write_config(root, current)
+    return val
+
+
+def demo_state(root: Path) -> dict:
+    """Return {'enabled': bool, 'files': list[str]} for demo-seeded workspaces."""
+    block = read_raw(root).get("ui")
+    if not isinstance(block, dict):
+        return {"enabled": False, "files": []}
+    enabled = bool(block.get("demo_mode"))
+    raw_files = block.get("demo_files")
+    files = [str(f) for f in raw_files if isinstance(f, str) and f.strip()] if isinstance(raw_files, list) else []
+    return {"enabled": enabled, "files": files}
+
+
+def save_demo_state(root: Path, enabled: bool, files: list[str] | None = None) -> dict:
+    """Persist demo mode flag and tracked demo file list atomically."""
+    clean_files = [str(f) for f in (files or []) if isinstance(f, str) and f.strip()]
+    with _cfg_lock(root):
+        current = read_raw(root)
+        ui_block = dict(current.get("ui") or {}) if isinstance(current.get("ui"), dict) else {}
+        if enabled:
+            ui_block["demo_mode"] = True
+            ui_block["demo_files"] = clean_files
+        else:
+            ui_block.pop("demo_mode", None)
+            ui_block.pop("demo_files", None)
+        current["ui"] = ui_block
+        current.setdefault("deployment", "single")
+        current.setdefault("bind", "127.0.0.1")
+        current.setdefault("port", 8765)
+        current.setdefault("access_token", "")
+        _write_config(root, current)
+    return {"enabled": bool(enabled), "files": clean_files if enabled else []}
+
+
+def user_config_dir() -> Path:
+    """Per-user config directory for cross-workspace defaults (e.g. default root)."""
+    override = os.environ.get(ENV_CONFIG_DIR, "").strip()
+    if override:
+        return Path(override).expanduser()
+    if os.name == "nt":
+        appdata = os.environ.get("APPDATA", "").strip()
+        base = Path(appdata) if appdata else (Path.home() / "AppData" / "Roaming")
+        return base / "stead"
+    xdg = os.environ.get("XDG_CONFIG_HOME", "").strip()
+    base = Path(xdg).expanduser() if xdg else (Path.home() / ".config")
+    return base / "stead"
+
+
+def default_workspace_path() -> Path | None:
+    """Read the saved default workspace directory, or None if unset/missing."""
+    path = user_config_dir() / USER_WORKSPACE_FILE
+    if not path.is_file():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    raw = str(data.get("default_root") or "").strip()
+    if not raw:
+        return None
+    candidate = Path(raw).expanduser()
+    return candidate.resolve() if candidate.is_dir() else None
+
+
+def save_default_workspace(workspace: Path) -> Path:
+    """Persist a default workspace root in the user's config directory."""
+    resolved = Path(workspace).expanduser().resolve()
+    if not resolved.is_dir():
+        raise ConfigError(f"workspace path is not a directory: {resolved}")
+    cfg_dir = user_config_dir()
+    cfg_dir.mkdir(parents=True, exist_ok=True)
+    from ctx.util import atomic_write_json
+    atomic_write_json(
+        cfg_dir / USER_WORKSPACE_FILE,
+        {"default_root": str(resolved)},
+        mode=0o600,
+        prefix=".stead-ws-",
+    )
+    return resolved
+
+
+def clear_default_workspace() -> bool:
+    """Remove the saved default workspace root, returning True if one existed."""
+    path = user_config_dir() / USER_WORKSPACE_FILE
+    if not path.is_file():
+        return False
+    try:
+        path.unlink()
+        return True
+    except OSError:
+        return False
+
+
+def _looks_like_workspace(directory: Path) -> bool:
+    """True if directory appears to be an initialized Stead workspace."""
+    return (directory / CONFIG_NAME).is_file() or (directory / "state.db").is_file()
+
+
+def resolve_root(explicit: str | None = None, *, cwd: Path | None = None) -> tuple[Path, str]:
+    """Resolve the active Stead workspace root and its provenance.
+
+    Precedence:
+      1. Explicit `--root` flag (source: 'flag')
+      2. `STEAD_ROOT` environment variable (source: 'env')
+      3. Upward walk from cwd for `stead.json` or `state.db` (source: 'walk')
+      4. Saved user default workspace in user_config_dir() (source: 'default')
+      5. Current working directory (source: 'cwd')
+    """
+    if explicit is not None and str(explicit).strip():
+        return Path(explicit).expanduser().resolve(), "flag"
+    env_raw = os.environ.get(ENV_ROOT, "").strip()
+    if env_raw:
+        return Path(env_raw).expanduser().resolve(), "env"
+    start = (cwd or Path.cwd()).expanduser().resolve()
+    for candidate in (start, *start.parents):
+        if _looks_like_workspace(candidate):
+            return candidate, "walk"
+    saved = default_workspace_path()
+    if saved is not None:
+        return saved, "default"
+    return start, "cwd"
 
 
 def save_factory(root: Path, factory: dict) -> None:

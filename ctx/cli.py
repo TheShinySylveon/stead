@@ -418,7 +418,8 @@ def cmd_factory_run(root: Path, factory_name: str, project: str | None,
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="stead", description="Stead — local context you own. Command: stead. Stdlib only.")
-    p.add_argument("--root", default=".", help="repo root (default: current directory)")
+    p.add_argument("--root", default=None,
+                   help="workspace root (defaults to STEAD_ROOT, nearest workspace, saved default, or cwd)")
     sub = p.add_subparsers(dest="command", required=True)
 
     sub.add_parser("version", help="print the Stead version")
@@ -427,6 +428,57 @@ def build_parser() -> argparse.ArgumentParser:
                         help="drop and recreate all tables including runs and prompt promotions")
     init_p.add_argument("--update-factories", action="store_true", dest="update_factories",
                         help="also pull newly shipped factory prompts and evals into factories/")
+    init_p.add_argument("--demo", action="store_true",
+                        help="also seed the self-contained demo workspace for first-run evaluation")
+    demo_p = sub.add_parser("demo", help="seed or clear the self-contained offline demo workspace")
+    demo_p.add_argument("--clear", action="store_true",
+                        help="remove only the files seeded by demo mode")
+    demo_p.add_argument("--json", action="store_true", help="emit JSON")
+    probe_p = sub.add_parser("probe", help="detect local tools (git/gh/docker) and loopback model servers")
+    probe_p.add_argument("--no-models", action="store_true", dest="no_models",
+                         help="skip loopback Ollama/LM Studio probes")
+    probe_p.add_argument("--json", action="store_true", help="emit JSON")
+    ws_p = sub.add_parser("workspace", help="show or set the default workspace root (avoiding --root)").add_subparsers(dest="sub", required=True)
+    ws_show = ws_p.add_parser("show", help="print the active resolved workspace root and saved default")
+    ws_show.add_argument("--json", action="store_true", help="emit JSON")
+    ws_use = ws_p.add_parser("use", help="save a directory as the default workspace root")
+    ws_use.add_argument("path", nargs="?", default="",
+                        help="workspace directory (default: current resolved root)")
+    ws_p.add_parser("clear", help="clear the saved default workspace root")
+    not_p = sub.add_parser("notify", help="configure or test OS desktop and Slack/Discord/webhook notifications").add_subparsers(dest="sub", required=True)
+    not_show = not_p.add_parser("show", help="show current notification settings (webhook URL redacted)")
+    not_show.add_argument("--json", action="store_true", help="emit JSON")
+    not_set = not_p.add_parser("set", help="update notification settings in stead.json")
+    not_set.add_argument("--desktop", choices=("on", "off"), help="enable or disable native OS desktop notifications")
+    not_set.add_argument("--bell", choices=("on", "off"), help="enable or disable terminal bell")
+    not_set.add_argument("--webhook-url", dest="webhook_url", help="HTTPS Slack, Discord, or generic webhook URL")
+    not_set.add_argument("--clear-webhook", action="store_true", dest="clear_webhook", help="remove saved webhook URL")
+    not_set.add_argument("--webhook-kind", dest="webhook_kind", choices=("generic", "slack", "discord"))
+    not_set.add_argument("--events", help="comma-separated events (spec_drafted,build_completed,build_failed,ci_repair_needed,spend_cap_warning)")
+    not_test = not_p.add_parser("test", help="send a test notification across enabled channels")
+    not_test.add_argument("--json", action="store_true", help="emit JSON")
+    comp_p = sub.add_parser("completion", help="print shell completion script for stead")
+    comp_p.add_argument("shell", choices=("bash", "zsh", "fish", "powershell"))
+    emb_p = sub.add_parser("embeddings", help="configure or index optional zero-dep hybrid semantic search").add_subparsers(dest="sub", required=True)
+    emb_show = emb_p.add_parser("show", help="show embeddings configuration and indexed count")
+    emb_show.add_argument("--json", action="store_true", help="emit JSON")
+    emb_set = emb_p.add_parser("set", help="configure optional embeddings provider")
+    emb_set.add_argument("--enable", action="store_true", help="enable hybrid semantic search")
+    emb_set.add_argument("--disable", action="store_true", help="disable hybrid semantic search")
+    emb_set.add_argument("--provider", choices=("ollama", "openai", "custom"))
+    emb_set.add_argument("--model", help="embedding model id (e.g. nomic-embed-text)")
+    emb_set.add_argument("--base-url", dest="base_url", help="provider base URL")
+    emb_set.add_argument("--key-env", dest="key_env", help="env var holding API key (non-ollama)")
+    emb_idx = emb_p.add_parser("index", help="build or refresh cached object embeddings in state.db")
+    emb_idx.add_argument("--force", action="store_true", help="re-embed all objects even if unchanged")
+    emb_idx.add_argument("--json", action="store_true", help="emit JSON")
+    trk_p = sub.add_parser("tracker", help="opt-in Linear/Jira tracker actions").add_subparsers(dest="sub", required=True)
+    trk_c = trk_p.add_parser("comment", help="post an opt-in comment back to a Linear or Jira issue")
+    trk_c.add_argument("--repo", required=True, help="repo id with allow_tracker_comment: true")
+    trk_c.add_argument("--issue", required=True, help="external issue key (e.g. ENG-42)")
+    trk_c.add_argument("--body", required=True, help="comment text to post")
+    trk_c.add_argument("--dry-run", action="store_true", dest="dry_run", help="preview without posting")
+    trk_c.add_argument("--json", action="store_true", help="emit JSON")
     upg_p = sub.add_parser("upgrade", help="safely pull newly shipped factory prompts & evals into this workspace")
     upg_p.add_argument("--dry-run", action="store_true", dest="dry_run",
                        help="preview added/updated factory files without writing")
@@ -758,6 +810,10 @@ def build_parser() -> argparse.ArgumentParser:
     sth = sett.add_parser("theme", help="get or set the cockpit color theme (system, dark, or light)")
     sth.add_argument("--mode", choices=("system", "dark", "light"),
                      help="system (follows prefers-color-scheme), dark, or light")
+    sonb = sett.add_parser("onboarding", help="get or set the Cockpit Getting Started checklist visibility")
+    sonb_g = sonb.add_mutually_exclusive_group()
+    sonb_g.add_argument("--dismiss", action="store_true", help="hide the Getting Started checklist")
+    sonb_g.add_argument("--show", action="store_true", help="show the Getting Started checklist")
     sched = sub.add_parser("schedule", help="the weekly local jobs").add_subparsers(dest="sub", required=True)
     sshow = sched.add_parser("show", help="print the Friday command. Does not install it.")
     sshow.add_argument("--project", help="also assemble this project's status")
@@ -1210,6 +1266,8 @@ def build_parser() -> argparse.ArgumentParser:
                          help="shared server. Requires an access token. Prefer Docker.")
     cockpit.add_argument("--no-browser", action="store_true",
                          help="serve without opening a browser")
+    cockpit.add_argument("--demo", action="store_true",
+                         help="seed the offline demo workspace before opening the cockpit")
     cockpit.add_argument("--tls-cert", default=None,
                          help="optional PEM certificate file for native HTTPS (pair with --tls-key)")
     cockpit.add_argument("--tls-key", default=None,
@@ -1241,6 +1299,11 @@ def build_parser() -> argparse.ArgumentParser:
     mcp_chk.add_argument("--allow-writes", action="store_true", dest="allow_writes", default=argparse.SUPPRESS,
                          help="test with --allow-writes enabled")
     mcp_chk.add_argument("--json", action="store_true", help="emit JSON self-test report")
+    mcp_exp = mcp_sub.add_parser("export", help="generate a concise AGENTS.md or SKILL.md pointing agents to Stead MCP")
+    mcp_exp.add_argument("--kind", default="agents", choices=("agents", "skill"),
+                         help="export format: agents (AGENTS.md) or skill (SKILL.md)")
+    mcp_exp.add_argument("--repo", default="", help="optional repo id to scope conventions and ADRs")
+    mcp_exp.add_argument("--out", default="", help="optional output file path to write")
 
     return p
 
@@ -1255,13 +1318,178 @@ def main(argv: list[str] | None = None) -> int:
         print("  python -m stead --help")
         return 0
     args = build_parser().parse_args(argv)
-    root = Path(args.root).resolve()
+    from ctx.config import resolve_root
+    root, root_source = resolve_root(args.root)
     if args.command == "version":
         from ctx import __version__
         print(__version__)
         return 0
     if args.command == "init":
-        return cmd_init(root, reset=args.reset, update_factories=bool(args.update_factories))
+        rc = cmd_init(root, reset=args.reset, update_factories=bool(args.update_factories))
+        if rc == 0 and getattr(args, "demo", False):
+            from ctx.demo import seed_demo
+            res = seed_demo(root)
+            print(f"demo workspace seeded ({res['created_count']} file(s) created)")
+        return rc
+    if args.command == "demo":
+        import json as _json
+        from ctx.demo import clear_demo, seed_demo
+        res = clear_demo(root) if getattr(args, "clear", False) else seed_demo(root)
+        if getattr(args, "json", False):
+            print(_json.dumps(res, indent=2))
+        elif getattr(args, "clear", False):
+            print(f"demo workspace cleared ({res['removed_count']} file(s) removed)")
+        else:
+            print(f"demo workspace ready ({res['created_count']} file(s) created; project={res['project']})")
+        return 0
+    if args.command == "probe":
+        import json as _json
+        from ctx.onboard import probe_environment
+        res = probe_environment(probe_local_models=not bool(getattr(args, "no_models", False)))
+        if getattr(args, "json", False):
+            print(_json.dumps(res, indent=2))
+        else:
+            tools_str = ", ".join(k for k, v in res["tools"].items() if v) or "(none)"
+            print(f"tools: {tools_str}")
+            if res["local_models"]:
+                for srv in res["local_models"]:
+                    print(f"local model server: {srv['label']} @ {srv['base_url']} "
+                          f"({len(srv['models'])} model(s))")
+            else:
+                print("local model servers: (none detected on loopback)")
+        return 0
+    if args.command == "workspace":
+        import json as _json
+        from ctx.config import (
+            ConfigError, clear_default_workspace, default_workspace_path, save_default_workspace,
+        )
+        if args.sub == "show":
+            saved = default_workspace_path()
+            info = {
+                "root": str(root),
+                "source": root_source,
+                "default_root": str(saved) if saved else "",
+                "is_default": bool(saved and saved == root),
+            }
+            if getattr(args, "json", False):
+                print(_json.dumps(info, indent=2))
+            else:
+                print(f"active workspace: {info['root']} (via {info['source']})")
+                print(f"saved default:    {info['default_root'] or '(not set)'}")
+            return 0
+        if args.sub == "use":
+            target = Path(args.path).expanduser().resolve() if args.path else root
+            try:
+                saved = save_default_workspace(target)
+            except ConfigError as exc:
+                raise SystemExit(str(exc)) from exc
+            print(f"default workspace saved: {saved}")
+            return 0
+        cleared = clear_default_workspace()
+        print("default workspace cleared" if cleared else "no default workspace was set")
+        return 0
+    if args.command == "notify":
+        import json as _json
+        from ctx.notify import NotifyError, public_notify_config, save_notify_config, test_notification
+        try:
+            if args.sub == "show":
+                info = public_notify_config(root)
+                if getattr(args, "json", False):
+                    print(_json.dumps(info, indent=2))
+                else:
+                    print(f"desktop: {'on' if info['desktop'] else 'off'}")
+                    print(f"bell:    {'on' if info['bell'] else 'off'}")
+                    print(f"webhook: {info['webhook_redacted'] or '(not set)'} ({info['webhook_kind']})")
+                    print(f"events:  {', '.join(info['events']) or '(none)'}")
+                return 0
+            if args.sub == "set":
+                ev = [e.strip() for e in args.events.split(",") if e.strip()] if getattr(args, "events", None) else None
+                saved = save_notify_config(
+                    root,
+                    desktop=(args.desktop == "on") if getattr(args, "desktop", None) else None,
+                    bell=(args.bell == "on") if getattr(args, "bell", None) else None,
+                    webhook_url=getattr(args, "webhook_url", None),
+                    webhook_kind=getattr(args, "webhook_kind", None),
+                    events=ev,
+                    clear_webhook=bool(getattr(args, "clear_webhook", False)),
+                )
+                print(f"notifications saved (desktop={'on' if saved['desktop'] else 'off'}, "
+                      f"webhook={'set' if saved['webhook_set'] else 'off'})")
+                return 0
+            res = test_notification(root)
+            if getattr(args, "json", False):
+                print(_json.dumps(res, indent=2))
+            else:
+                print(f"delivered: {', '.join(res['delivered']) or '(no channels enabled)'}")
+                for err in res.get("errors") or []:
+                    print(f"error: {err}")
+            return 0 if res.get("ok") else 1
+        except NotifyError as exc:
+            raise SystemExit(str(exc)) from exc
+    if args.command == "completion":
+        cmds = "version init demo probe workspace notify completion upgrade doctor metrics task sync digest status prompt ui model repo contribution actor eval context run inbox improve slop spec review test-quality review-note address repair build steer diff schedule gc backup restore factory account audit lock settings delete hook welcome onboard project document meeting show rename wiki pr-triage mcp"
+        if args.shell == "bash":
+            print(f'_stead_completions() {{ COMPREPLY=($(compgen -W "{cmds}" -- "${{COMP_WORDS[COMP_CWORD]}}")); }}\ncomplete -F _stead_completions stead')
+        elif args.shell == "zsh":
+            print(f'#compdef stead\n_stead() {{ local -a cmds=({cmds}); _describe "command" cmds; }}\ncompdef _stead stead')
+        elif args.shell == "fish":
+            for c in cmds.split():
+                print(f"complete -c stead -n '__fish_use_subcommand' -a '{c}'")
+        else:
+            words = ", ".join(f"'{c}'" for c in cmds.split())
+            print(f"Register-ArgumentCompleter -Native -CommandName stead -ScriptBlock {{ param($w) @({words}) | Where-Object {{ $_ -like \"$w*\" }} | ForEach-Object {{ [System.Management.Automation.CompletionResult]::new($_, $_, 'ParameterValue', $_) }} }}")
+        return 0
+    if args.command == "embeddings":
+        import json as _json
+        from ctx.semantic import (
+            SemanticError, index_embeddings, public_embeddings_config, save_embeddings_config,
+        )
+        try:
+            if args.sub == "show":
+                info = public_embeddings_config(root)
+                if getattr(args, "json", False):
+                    print(_json.dumps(info, indent=2))
+                else:
+                    print(f"enabled: {'on' if info['enabled'] else 'off'}")
+                    print(f"provider: {info['provider']} ({info['model']})")
+                    print(f"base_url: {info['base_url']}")
+                    print(f"indexed:  {info['indexed_count']} object(s)")
+                return 0
+            if args.sub == "set":
+                en = True if getattr(args, "enable", False) else (False if getattr(args, "disable", False) else None)
+                saved = save_embeddings_config(
+                    root,
+                    enabled=en,
+                    provider=getattr(args, "provider", None),
+                    model=getattr(args, "model", None),
+                    base_url=getattr(args, "base_url", None),
+                    key_env=getattr(args, "key_env", None),
+                )
+                print(f"embeddings saved (enabled={'on' if saved['enabled'] else 'off'}, {saved['provider']}/{saved['model']})")
+                return 0
+            res = index_embeddings(root, force=bool(getattr(args, "force", False)))
+            if getattr(args, "json", False):
+                print(_json.dumps(res, indent=2))
+            else:
+                print(f"embeddings indexed: {res['indexed']} new/updated, {res['skipped']} unchanged (total {res['total']})")
+            return 0
+        except SemanticError as exc:
+            raise SystemExit(str(exc)) from exc
+    if args.command == "tracker" and args.sub == "comment":
+        import json as _json
+        from ctx.tracker import TrackerError, comment_tracker_issue
+        try:
+            res = comment_tracker_issue(
+                root, args.repo, args.issue, args.body, dry_run=bool(getattr(args, "dry_run", False)),
+            )
+        except TrackerError as exc:
+            raise SystemExit(str(exc)) from exc
+        if getattr(args, "json", False):
+            print(_json.dumps(res, indent=2))
+        else:
+            mode = "dry-run" if res.get("dry_run") else "posted"
+            print(f"tracker comment ({mode}): {res['tracker']} {res['issue_key']}")
+        return 0
     if args.command == "upgrade":
         res = factory.upgrade_factories(root, apply=not bool(args.dry_run))
         if args.json:
@@ -1352,6 +1580,9 @@ def main(argv: list[str] | None = None) -> int:
         if args.sub == "promote":
             return cmd_prompt_promote(root, args.factory, args.version)
     if args.command == "ui":
+        if getattr(args, "demo", False):
+            from ctx.demo import seed_demo
+            seed_demo(root)
         from ctx import ui as cockpit
         return cockpit.serve(root, args.host, args.port,
                              open_browser=not args.no_browser, deploy=args.deploy,

@@ -923,6 +923,15 @@ def snapshot(root: Path, port: int | None = None, session_actor: str = "", *,
         "schedule_health": _schedule_health(root),
         "ui_mode": _ui_mode(root),
         "ui_theme": _ui_theme(root),
+        "demo_mode": _demo_mode(root),
+        "onboarding_dismissed": _onboarding_dismissed(root),
+        "onboarding_checklist": _onboarding_checklist(
+            root, projects=projects, repos=repos, pipeline=pipeline,
+            documents=documents, model_view=_model_view(root),
+        ),
+        "workspace": _workspace_info(root, shared=shared),
+        "notify": __import__("ctx.notify", fromlist=["public_notify_config"]).public_notify_config(root),
+        "embeddings": __import__("ctx.semantic", fromlist=["public_embeddings_config"]).public_embeddings_config(root),
         "choices": {
             "task_status": list(commands.TASK_STATUSES),
             "contrib_state": list(commands.CONTRIB_STATES),
@@ -953,6 +962,96 @@ def _ui_mode(root: Path) -> str:
 def _ui_theme(root: Path) -> str:
     from ctx.config import ui_theme
     return ui_theme(root)
+
+
+def _demo_mode(root: Path) -> bool:
+    from ctx.config import demo_state
+    return bool(demo_state(root).get("enabled"))
+
+
+def _onboarding_dismissed(root: Path) -> bool:
+    from ctx.config import onboarding_dismissed
+    return onboarding_dismissed(root)
+
+
+def _workspace_info(root: Path, *, shared: bool = False) -> dict:
+    if shared:
+        return {"root": "", "default_root": "", "is_default": False}
+    from ctx.config import default_workspace_path
+    resolved = root.resolve()
+    saved = default_workspace_path()
+    return {
+        "root": str(resolved),
+        "default_root": str(saved) if saved else "",
+        "is_default": bool(saved and saved == resolved),
+    }
+
+
+def _onboarding_checklist(
+    root: Path,
+    *,
+    projects: list[dict],
+    repos: list[dict],
+    pipeline: list[dict],
+    documents: list[dict],
+    model_view: dict,
+) -> list[dict]:
+    """Live onboarding progress items derived from actual workspace state."""
+    has_project = bool(projects)
+    has_repo_linked = any(str(r.get("code_path") or "").strip() for r in repos)
+    has_spec = bool(pipeline)
+    has_wiki_content = bool(repos) and (bool(documents) or bool(pipeline))
+    has_model = bool(model_view.get("configured"))
+    return [
+        {
+            "id": "workspace",
+            "title": "Create workspace",
+            "detail": "Markdown store and local SQLite index ready.",
+            "done": has_project,
+            "action": "home",
+            "optional": False,
+        },
+        {
+            "id": "repo",
+            "title": "Link a local repo & detect checks",
+            "detail": "Point a repo at its local checkout so Stead can run your tests.",
+            "done": has_repo_linked,
+            "action": "repos",
+            "optional": False,
+        },
+        {
+            "id": "spec",
+            "title": "Open or author a feature spec",
+            "detail": "Specs keep planning before code — inspect or create one in Pipeline.",
+            "done": has_spec,
+            "action": "pipeline",
+            "optional": False,
+        },
+        {
+            "id": "wiki",
+            "title": "Browse your repo Wiki",
+            "detail": "Specs, ADRs, and glossary rendered automatically from Markdown.",
+            "done": has_wiki_content,
+            "action": "wiki",
+            "optional": False,
+        },
+        {
+            "id": "mcp",
+            "title": "Connect your IDE via MCP",
+            "detail": "Copy a 1-click config for Claude Code, Cursor, Codex, or Antigravity.",
+            "done": False,
+            "action": "mcp",
+            "optional": True,
+        },
+        {
+            "id": "model",
+            "title": "Configure a model profile",
+            "detail": "Optional: connect Ollama, LM Studio, or an API key for AI drafting/builds.",
+            "done": has_model,
+            "action": "models",
+            "optional": True,
+        },
+    ]
 
 
 def _schedule_health(root: Path) -> dict:

@@ -174,6 +174,8 @@ async function handleSubmit(event) {
     || form.id === "add-document" || form.id === "add-meeting" || form.id === "add-repo"
     || form.id === "save-object" || form.id === "save-spec"
     || form.id === "add-spec" || form.id === "onboard" || form.id === "welcome"
+    || form.id === "welcome-link-repo" || form.id === "welcome-model"
+    || form.id === "notify-config-form" || form.id === "embeddings-config-form"
     || form.id === "add-actor" || form.id === "use-actor" || form.id === "add-account" || form.id === "change-password" || form.id === "set-model" || form.id === "set-factory"
     || form.id === "add-model" || form.id === "add-slop-rule"
     || form.id === "new-factory" || form.id === "log-run" || form.id === "import-inbox" || form.dataset.promote
@@ -194,6 +196,7 @@ async function handleSubmit(event) {
         title: data.title, url: data.url, deployment: data.deployment || "single",
       })});
       if (result.access_token) {
+        state.welcomeInWizard = false;
         document.getElementById("main").innerHTML = `<div class="welcome">
           <h2>Shared server</h2>
           <p>${esc(result.next || "")}</p>
@@ -204,7 +207,71 @@ async function handleSubmit(event) {
         return;
       }
       toast("Project created");
-      document.getElementById("main").innerHTML = renderWelcomeNextSteps(data.title);
+      state.welcomeInWizard = true;
+      state.welcomeProject = data.title || "";
+      state.welcomeRepoId = result.repo || "";
+      state.welcomeRepoStatus = "";
+      state.welcomeStep = 2;
+      render();
+      return;
+    } else if (form.id === "welcome-link-repo") {
+      const repoId = (data.repo_id || state.welcomeRepoId || "").trim();
+      const codePath = (data.code_path || "").trim();
+      if (!codePath) {
+        toast("Enter a local repo path, or click Next to skip");
+        return;
+      }
+      await api("/api/repo", {method: "POST", body: JSON.stringify({id: repoId, code_path: codePath})});
+      let msg = `Linked ${codePath}.`;
+      try {
+        const det = await api("/api/repo/detect-checks", {method: "POST", body: JSON.stringify({repo: repoId, apply: true})});
+        msg += det.command ? ` Detected checks: ${det.command}` : " No standard test command detected — you can set checks later in Repos.";
+      } catch (detErr) {
+        msg += ` (${detErr.message})`;
+      }
+      state.welcomeRepoStatus = msg;
+      toast("Repo linked");
+      render();
+      return;
+    } else if (form.id === "welcome-model") {
+      const body = {provider: data.provider, name: data.name, base_url: data.base_url || ""};
+      await api("/api/model", {method: "POST", body: JSON.stringify(body)});
+      let msg = `Saved ${data.provider}/${data.name}.`;
+      try {
+        const res = await api("/api/model/test", {method: "POST", body: JSON.stringify({})});
+        msg += ` Connection OK (${res.latency_ms || 0} ms).`;
+      } catch (testErr) {
+        msg += ` Saved, but live test failed: ${testErr.message}`;
+      }
+      state.welcomeModelStatus = msg;
+      toast("Model configured");
+      render();
+      return;
+    } else if (form.id === "notify-config-form") {
+      const fd = new FormData(form);
+      const body = {
+        desktop: !!form.querySelector('input[name="desktop"]')?.checked,
+        bell: !!form.querySelector('input[name="bell"]')?.checked,
+        webhook_kind: String(fd.get("webhook_kind") || "generic"),
+        events: fd.getAll("events").map(String),
+      };
+      const urlVal = String(fd.get("webhook_url") || "").trim();
+      if (urlVal) body.webhook_url = urlVal;
+      await api("/api/notify/config", {method: "POST", body: JSON.stringify(body)});
+      toast("Notification settings saved");
+      await load();
+      return;
+    } else if (form.id === "embeddings-config-form") {
+      const fd = new FormData(form);
+      const body = {
+        enabled: !!form.querySelector('input[name="enabled"]')?.checked,
+        provider: String(fd.get("provider") || "ollama"),
+        model: String(fd.get("model") || "").trim(),
+        base_url: String(fd.get("base_url") || "").trim(),
+      };
+      await api("/api/embeddings/config", {method: "POST", body: JSON.stringify(body)});
+      toast("Embeddings settings saved");
+      await load();
       return;
     } else if (form.id === "set-factory") {
       const body = {trigger: data.trigger, reach: data.reach};
@@ -622,6 +689,23 @@ function initCockpitEvents() {
       event.preventDefault();
       const qBox = document.getElementById("q");
       if (qBox) qBox.focus();
+      return;
+    }
+    if (!inField && !modalOpen && !event.ctrlKey && !event.metaKey && !event.altKey) {
+      const k = String(event.key || "").toLowerCase();
+      const now = Date.now();
+      if (state._kbdPrefix === "g" && (now - state._kbdPrefixAt) < 900) {
+        state._kbdPrefix = "";
+        const map = { h: "home", p: "repos", w: "wiki", i: "inbox", t: "tasks", f: "factories", s: "settings" };
+        if (map[k]) {
+          event.preventDefault();
+          go(map[k]);
+          return;
+        }
+      } else if (k === "g") {
+        state._kbdPrefix = "g";
+        state._kbdPrefixAt = now;
+      }
     }
   });
   if (typeof window !== "undefined" && typeof window.addEventListener === "function") {

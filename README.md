@@ -39,9 +39,11 @@ Install from a GitHub Release wheel or PyPI (`pipx` / `uv tool` / `pip` — ship
 - **Two readers, FTS5 retrieval & built-in MCP server.** Agents get
   character-budgeted, provenance-tagged bundles (`stead context bundle`),
   BM25-ranked FTS5 search (`stead context search`), `.stead/` export/hydration
-  (`stead context publish` / `hydrate`), and a zero-dependency stdlib MCP stdio
-  server (`stead mcp [serve|config|check]`, read-only by default with resources
-  and opt-in `--allow-writes`); people get a Confluence-style wiki with
+  (`stead context publish` / `hydrate`), `AGENTS.md` / `SKILL.md` generation
+  (`stead mcp export`), and a zero-dependency stdlib MCP server over stdio
+  (`stead mcp [serve|config|check|export]`, read-only by default with tools,
+  resources, workflow prompts, and opt-in `--allow-writes`) plus Streamable
+  HTTP (`POST /mcp`); people get a Confluence-style wiki with
   `#wiki/<repo>/<page>` URLs. No second store to drift.
 - **One autonomy dial per repo, any forge or tracker.** Choose `observe / spec / build / deliver`
   per repo. Legacy values still work; `ghost` and `draft-pr` retain their distinct
@@ -66,15 +68,24 @@ Install from a GitHub Release wheel or PyPI (`pipx` / `uv tool` / `pip` — ship
   (`stead backup` / `restore`) and run-log + orphaned sidecar garbage collection
   (`stead gc`) keep workspaces clean.
 - **A browser cockpit or the CLI.** Strict CLI ↔ GUI parity — an offline local
-  cockpit with **System / Dark / Light** themes (`stead settings theme` +
-  `prefers-color-scheme`), **Simplified** (5 core views) and **Advanced**
-  (all 10 views) modes, a `Ctrl+K` command palette with ranked/fuzzy and FTS5
-  body search, resilient SSE live progress with persisted Background Jobs and
-  inline per-task cancel, interactive diff explorer & local review notes,
-  drag-and-drop task board with undo, Wiki focus mode, slide-over drawers with
-  optimistic concurrency (`409 Conflict`), and an optional hardened shared Docker
-  server ([deploy](docs/deploy.md)) with persistent SQLite sessions, RBAC,
-  per-repo ACLs, CSP nonces, audit log, `/healthz`, and native TLS.
+  cockpit with an interactive **3-step Welcome wizard** (with 1-click **Explore
+  demo workspace**, local tool & Ollama/LM Studio detection, and a dismissible
+  **Getting Started** checklist), `STEAD_ROOT` & saved default workspace
+  auto-discovery (`stead workspace use`), **System / Dark / Light** themes
+  (`stead settings theme` + `prefers-color-scheme`), **Simplified** (5 core
+  views) and **Advanced** (all 10 views) modes, a `Ctrl+K` command palette with
+  ranked/fuzzy and FTS5 body search, Linear-style `g` keyboard chords (`?`
+  cheat sheet), resilient SSE live progress with persisted Background Jobs,
+  inline per-task cancel, and outbound OS desktop + Slack/Discord/webhook
+  alerts (`stead notify`), an interactive unified/side-by-side diff explorer
+  with offline syntax highlighting, per-file Viewed checkboxes, local review
+  notes, and `VS Code`/`Cursor` deep-links, inline SVG `depends_on` DAGs, a
+  Trust & Spend telemetry strip, drag-and-drop task board with undo, Wiki focus
+  mode, slide-over drawers with optimistic concurrency (`409 Conflict`), named
+  `executor: cli` presets (`claude-code`, `codex`, `gemini-cli`, `opencode`,
+  `aider`), and an optional hardened shared Docker server
+  ([deploy](docs/deploy.md)) with persistent SQLite sessions, RBAC, per-repo
+  ACLs, CSP nonces, audit log, `/healthz`, and native TLS.
 - **Per-role model profiles, readiness bench & global spend caps.** Bind separate
   connections for `build`, `draft`, `review`, `address`, and `judge` (with
   Anthropic system/prompt caching and automatic HTTP 429/5xx retry), verify any

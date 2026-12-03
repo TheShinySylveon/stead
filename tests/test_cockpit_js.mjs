@@ -2040,3 +2040,198 @@ test("81. Maintenance GC card renders #gc-orphans checkbox and forwards prune_or
   ]);
   assert.match(elements["gc-result"].textContent, /\[2 orphaned sidecar\(s\)\]/);
 });
+
+test("82. Phase 23 Welcome wizard renders 3 steps, demo button, and detected local model presets", async () => {
+  const ctx = loadCockpit();
+  ctx.state.snap = makeBaseSnap({ first_run: true, shared_server: false });
+  ctx.state.welcomeProbe = {
+    tools: { git: true, gh: true, docker: false },
+    local_models: [{ provider: "ollama", label: "Ollama (local)", base_url: "http://127.0.0.1:11434/v1", models: ["llama3.2"] }],
+  };
+
+  // Step 1 renders Explore demo workspace & detected environment pills
+  const step1 = ctx.renderWelcome();
+  assert.match(step1, /id="welcome-demo"/);
+  assert.match(step1, /git ready/);
+  assert.match(step1, /Ollama \(local\) \(1\)/);
+
+  // Step 2 renders inline repo linking form
+  ctx.state.welcomeStep = 2;
+  ctx.state.welcomeProject = "My App";
+  ctx.state.welcomeRepoId = "repo-my-app";
+  const step2 = ctx.renderWelcome();
+  assert.match(step2, /id="welcome-link-repo"/);
+  assert.match(step2, /Link &amp; detect checks/);
+
+  // Step 3 renders 1-click detected local model preset + skip button
+  ctx.state.welcomeStep = 3;
+  const step3 = ctx.renderWelcome();
+  assert.match(step3, /data-welcome-local-model="llama3\.2"/);
+  assert.match(step3, /Skip — open cockpit/);
+
+  // Clicking #welcome-demo calls /api/demo/seed and navigates to Pipeline
+  const calls = [];
+  let landed = null;
+  ctx.api = async (url, opts) => {
+    calls.push([url, opts && opts.body ? JSON.parse(opts.body) : null]);
+    return { ok: true, demo_mode: true };
+  };
+  ctx.load = async () => {};
+  ctx.go = (v, opts) => { landed = [v, opts]; };
+  const demoBtn = makeMockEl({ id: "welcome-demo" });
+  assert.equal(await ctx.handleUiClick({ target: demoBtn }), true);
+  assert.deepEqual(plain(calls[0]), ["/api/demo/seed", {}]);
+  assert.deepEqual(plain(landed), ["repos", { reposTab: "pipeline" }]);
+});
+
+test("83. Phase 23 Demo banner, Getting Started checklist, and Settings workspace default controls", async () => {
+  const ctx = loadCockpit();
+  ctx.state.snap = makeBaseSnap({
+    first_run: false,
+    shared_server: false,
+    demo_mode: true,
+    onboarding_dismissed: false,
+    onboarding_checklist: [
+      { id: "workspace", title: "Create workspace", detail: "Ready", done: true, action: "home", optional: false },
+      { id: "mcp", title: "Connect your IDE via MCP", detail: "Copy config", done: false, action: "mcp", optional: true },
+    ],
+    workspace: { root: "/tmp/my-ws", default_root: "", is_default: false },
+  });
+
+  const banner = ctx.renderDemoBanner();
+  assert.match(banner, /Demo workspace active/);
+  assert.match(banner, /data-demo-clear/);
+
+  const card = ctx.renderOnboardingChecklist();
+  assert.match(card, /Getting started with Stead/);
+  assert.match(card, /1 of 2 complete/);
+  assert.match(card, /data-onboarding-dismiss/);
+
+  ctx.state.view = "settings";
+  ctx.state.settingsTab = "server";
+  const settingsHtml = ctx.renderSettings();
+  assert.match(settingsHtml, /id="workspace-settings-card"/);
+  assert.match(settingsHtml, /data-workspace-default="set"/);
+
+  const calls = [];
+  ctx.api = async (url, opts) => {
+    calls.push([url, opts && opts.body ? JSON.parse(opts.body) : null]);
+    return { ok: true };
+  };
+  ctx.load = async () => {};
+
+  const dismissBtn = makeMockEl({ matchSelectors: ["[data-onboarding-dismiss]"] });
+  assert.equal(await ctx.handleUiClick({ target: dismissBtn }), true);
+  assert.deepEqual(plain(calls[0]), ["/api/settings/onboarding", { dismissed: true }]);
+
+  const wsBtn = makeMockEl({ dataset: { workspaceDefault: "set" }, matchSelectors: ["[data-workspace-default]"] });
+  assert.equal(await ctx.handleUiClick({ target: wsBtn }), true);
+  assert.deepEqual(plain(calls[1]), ["/api/workspace/default", { action: "set" }]);
+});
+
+test("84. Phase 24 executor presets and AGENTS.md / SKILL.md export controls", async () => {
+  const ctx = loadCockpit();
+  const safetyHtml = ctx.repoSafetyFields({ id: "r-1", executor: "claude-code" });
+  assert.match(safetyHtml, /claude-code/);
+  assert.match(safetyHtml, /codex/);
+  assert.match(safetyHtml, /gemini-cli/);
+
+  ctx.state.view = "settings";
+  ctx.state.settingsTab = "server";
+  ctx.state.snap = makeBaseSnap({ shared_server: false });
+  const html = ctx.renderSettings();
+  assert.match(html, /data-mcp-export="agents"/);
+  assert.match(html, /data-mcp-export="skill"/);
+  assert.match(html, /POST \/mcp/);
+
+  const calls = [];
+  ctx.api = async (url) => {
+    calls.push(url);
+    return { kind: "agents", filename: "AGENTS.md", content: "# AGENTS.md" };
+  };
+  ctx.render = () => {};
+  const btn = makeMockEl({ dataset: { mcpExport: "agents" }, matchSelectors: ["[data-mcp-export]"] });
+  assert.equal(await ctx.handleUiClick({ target: btn }), true);
+  assert.equal(calls[0], "/api/mcp/export?kind=agents");
+  assert.equal(ctx.state.mcpExport.filename, "AGENTS.md");
+});
+
+test("85. Phase 25 Diff Explorer supports side-by-side toggle, offline syntax highlighting, and Viewed checkboxes", async () => {
+  const ctx = loadCockpit();
+  ctx.state.snap = makeBaseSnap({ shared_server: false });
+  const el = makeMockEl({});
+  const diffData = {
+    branch: "feat/demo",
+    base: "main",
+    stat: "1 file changed",
+    diff: "diff --git a/ctx/app.py b/ctx/app.py\n--- a/ctx/app.py\n+++ b/ctx/app.py\n@@ -1,2 +1,2 @@\n-def old(): return 1\n+def new(): return 2\n",
+  };
+
+  ctx.renderDiffPanel(el, diffData, "c-1");
+  assert.match(el.innerHTML, /data-diff-layout="split"/);
+  assert.match(el.innerHTML, /data-diff-viewed="ctx\/app\.py"/);
+  assert.match(el.innerHTML, /0\/1 viewed/);
+
+  // Switch to side-by-side mode
+  ctx.state.diffLayout = "split";
+  ctx.renderDiffPanel(el, diffData, "c-1");
+  assert.match(el.innerHTML, /class="diff-split"/);
+  assert.match(el.innerHTML, /syn-kw/);
+  assert.match(el.innerHTML, /data-diff-layout="unified"/);
+
+  // Mark file viewed
+  ctx.state.diffViewed.add("ctx/app.py");
+  ctx.renderDiffPanel(el, diffData, "c-1");
+  assert.match(el.innerHTML, /1\/1 viewed/);
+});
+
+test("86. Phase 25 renders SVG depends_on DAG, Trust telemetry strip, and IDE deep-links", () => {
+  const ctx = loadCockpit();
+  ctx.state.snap = makeBaseSnap({
+    shared_server: false,
+    spend: { today_usd: 0.42 },
+    factory: { max_spend_per_day_usd: 5.0 },
+    counts: { attention: 2 },
+    repos: [{ id: "r-1", title: "My Repo", kind: "own", code_path: "/tmp/my-repo" }],
+    pipeline: [
+      { id: "c-1", act_id: "c-1", title: "Slice 1", repo: "r-1", stage: "merged", depends_on: [] },
+      { id: "c-2", act_id: "c-2", title: "Slice 2", repo: "r-1", stage: "drafted", depends_on: ["c-1"] },
+    ],
+  });
+
+  const strip = ctx.renderTrustStrip();
+  assert.match(strip, /\$0\.42 \/ \$5\.00 today/);
+  assert.match(strip, /Local-only/);
+
+  const dag = ctx.renderPipelineDag(ctx.state.snap.pipeline);
+  assert.match(dag, /id="pipeline-dag"/);
+  assert.match(dag, /<svg /);
+  assert.match(dag, /Slice 2/);
+
+  ctx.state.reposTab = "repos";
+  const reposHtml = ctx.renderRepos();
+  assert.match(reposHtml, /vscode:\/\/file\/%2Ftmp%2Fmy-repo|vscode:\/\/file\/\/tmp\/my-repo/);
+  assert.match(reposHtml, /cursor:\/\/file\//);
+});
+
+test("87. Phase 26 renders Obsidian [[wikilinks]], Semantic Search card, and allow_tracker_comment", async () => {
+  const ctx = loadCockpit();
+  const md = ctx.renderMarkdown("Read [[ADR-001|Rate Limiting]] and [[acme-glossary]].");
+  assert.match(md, /data-wikilink="ADR-001"/);
+  assert.match(md, />Rate Limiting<\/button>/);
+  assert.match(md, /data-wikilink="acme-glossary"/);
+
+  const safetyHtml = ctx.repoSafetyFields({ id: "r-1", tracker: "linear", allow_tracker_comment: true });
+  assert.match(safetyHtml, /data-field="allow_tracker_comment"/);
+
+  ctx.state.view = "settings";
+  ctx.state.settingsTab = "maintenance";
+  ctx.state.snap = makeBaseSnap({
+    shared_server: false,
+    embeddings: { enabled: true, provider: "ollama", model: "nomic-embed-text", indexed_count: 12 },
+  });
+  const html = ctx.renderSettings();
+  assert.match(html, /id="embeddings-settings-card"/);
+  assert.match(html, /12 object\(s\) indexed/);
+  assert.match(html, /data-embeddings-index/);
+});
