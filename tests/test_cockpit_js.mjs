@@ -2399,3 +2399,96 @@ test("91. Phase 28D repo cards include zed:// link and Settings schedules suppor
   assert.equal(await ctx.handleUiClick({ target: uninstMonitor }), true);
   assert.deepEqual(plain(calls[1]), ["/api/schedule", { action: "uninstall", job: "monitor" }]);
 });
+
+test("92. Phase 32 topological Bézier SVG Pipeline DAG and clickable node groups", () => {
+  const ctx = loadCockpit();
+  const html = ctx.renderPipelineDag([
+    { id: "c-root", act_id: "c-root", title: "Base slice", stage: "merged", depends_on: [] },
+    { id: "c-a", act_id: "c-a", title: "Branch A", stage: "drafted", depends_on: ["c-root"] },
+    { id: "c-b", act_id: "c-b", title: "Branch B", stage: "drafted", depends_on: ["c-root"] },
+    { id: "c-join", act_id: "c-join", title: "Fan-in join", stage: "drafted", depends_on: ["c-a", "c-b"] },
+  ]);
+  assert.match(html, /id="pipeline-dag"/);
+  assert.match(html, /3 ranks/);
+  assert.match(html, /<path d="M \d+ \d+ C /);
+  assert.match(html, /data-toggle-contrib="c-root"/);
+  assert.match(html, /data-toggle-contrib="c-join"/);
+
+  // Verify rank 0 < rank 1 < rank 2 x positions left-to-right
+  const xOf = (id) => {
+    const m = html.match(new RegExp(`data-toggle-contrib="${id}"[^>]*><rect x="(\\d+)"`));
+    assert.ok(m, `missing node rect for ${id}`);
+    return Number(m[1]);
+  };
+  assert.ok(xOf("c-root") < xOf("c-a"));
+  assert.equal(xOf("c-a"), xOf("c-b"));
+  assert.ok(xOf("c-a") < xOf("c-join"));
+});
+
+test("93. Phase 32 SVG Knowledge Graph, .vtt/.srt inbox accept, devcontainer choice, and ACP/Bench/Integrations", async () => {
+  const ctx = loadCockpit();
+  ctx.state.snap = makeBaseSnap({ shared_server: false });
+
+  // Inbox accepts .vtt and .srt transcripts
+  const inboxHtml = ctx.renderInbox();
+  assert.match(inboxHtml, /accept="\.eml,\.ics,\.md,\.txt,\.vtt,\.srt"/);
+
+  // Repo safety fields include devcontainer isolation
+  const safetyHtml = ctx.repoSafetyFields({ id: "r-1", checks_isolation: "devcontainer" });
+  assert.match(safetyHtml, /<option selected>devcontainer<\/option>/);
+
+  // Reader Related graph renders interactive SVG Knowledge Graph alongside relation list
+  const kgSvg = ctx.renderKnowledgeGraphSvg({
+    root_id: "doc-1",
+    cross_repo: true,
+    nodes: [
+      { id: "doc-1", title: "Root ADR", type: "document", depth: 0 },
+      { id: "task-1", title: "Impl Task", type: "task", depth: 1 },
+      { id: "proj-1", title: "Core Project", type: "project", depth: 2 },
+    ],
+    edges: [
+      { src: "doc-1", dst: "task-1", rel_type: "mentions" },
+      { src: "task-1", dst: "proj-1", rel_type: "project" },
+    ],
+  }, "doc-1");
+  assert.match(kgSvg, /<svg class="kg-svg"/);
+  assert.match(kgSvg, /data-open="task-1" data-type="task"/);
+  assert.match(kgSvg, /data-open="proj-1" data-type="project"/);
+
+  // Settings Server tab exposes ACP check, Context Bench, Desktop Integrations, and multi-target exports
+  ctx.state.view = "settings";
+  ctx.state.settingsTab = "server";
+  const settingsHtml = ctx.renderSettings();
+  assert.match(settingsHtml, /data-acp-check/);
+  assert.match(settingsHtml, /data-context-bench/);
+  assert.match(settingsHtml, /data-load-integrations/);
+  assert.match(settingsHtml, /data-mcp-export="claude"/);
+  assert.match(settingsHtml, /data-mcp-export="all"/);
+
+  const calls = [];
+  ctx.api = async (url, opts) => {
+    calls.push([url, opts && opts.method || "GET"]);
+    if (url === "/api/acp/check") return { ok: true, protocol_version: "1", notification_count: 1 };
+    if (url === "/api/context/bench") return { ok: true, passed_count: 1, total: 1, recall: 1.0, leak_free: true };
+    if (url.startsWith("/api/integrations")) return { ok: true, raycast_capture: "#!/bin/sh", raycast_search: "#!/bin/sh", bookmarklet: "javascript:void(0)" };
+    if (url.startsWith("/api/mcp/export")) return { ok: true, target: "claude", filename: "CLAUDE.md", content: "# CLAUDE" };
+    return { ok: true };
+  };
+  ctx.render = () => {};
+
+  const acpBtn = makeMockEl({ matchSelectors: ["[data-acp-check]"] });
+  assert.equal(await ctx.handleUiClick({ target: acpBtn }), true);
+  assert.deepEqual(plain(calls[0]), ["/api/acp/check", "POST"]);
+
+  const benchBtn = makeMockEl({ matchSelectors: ["[data-context-bench]"] });
+  assert.equal(await ctx.handleUiClick({ target: benchBtn }), true);
+  assert.deepEqual(plain(calls[1]), ["/api/context/bench", "GET"]);
+
+  const intBtn = makeMockEl({ matchSelectors: ["[data-load-integrations]"] });
+  assert.equal(await ctx.handleUiClick({ target: intBtn }), true);
+  assert.match(calls[2][0], /^\/api\/integrations\?origin=/);
+
+  const claudeBtn = makeMockEl({ dataset: { mcpExport: "claude" }, matchSelectors: ["[data-mcp-export]"] });
+  assert.equal(await ctx.handleUiClick({ target: claudeBtn }), true);
+  assert.equal(calls[3][0], "/api/mcp/export?target=claude");
+});

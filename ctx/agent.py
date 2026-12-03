@@ -798,20 +798,44 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
             progress_log("running pluggable CLI executor")
             cli_ran = True
             remaining = max(30, int(deadline - time.monotonic()))
+            contrib_id = str(spec.get("id") or contribution_ref)
             ok, exec_out, exec_mode = exec_mod.run_cli_executor(
-                code, prompt, exec_repo_meta, timeout=remaining)
+                code,
+                prompt,
+                exec_repo_meta,
+                timeout=remaining,
+                root=root,
+                contribution=contrib_id,
+                on_progress=progress_log,
+            )
+            telem = exec_mod.extract_executor_telemetry(exec_out or "")
+            use_reported = bool(telem.get("provider_reported") or int(telem.get("prompt_tokens") or 0) > 0)
+            rec_prompt = int(telem.get("prompt_tokens") or 0) if use_reported else max(1, len(prompt) // 4)
+            rec_completion = (
+                int(telem.get("completion_tokens") or 0) if use_reported else max(1, len(exec_out or "") // 4)
+            )
+            rec_cached = int(telem.get("cached_tokens") or 0) if use_reported else 0
+            raw_cost = telem.get("cost_usd")
+            rec_cost = spend_ledger.compute_cost_usd(
+                rec_prompt,
+                rec_completion,
+                None,
+                provider_cost_usd=raw_cost if isinstance(raw_cost, int | float) else None,
+                cached_tokens=rec_cached,
+            )
             try:
                 spend_ledger.record_spend(
                     root,
                     provider="cli",
-                    model=str(repo_meta.get("executor_command") or "cli").split()[0][:60],
-                    prompt_tokens=max(1, len(prompt) // 4),
-                    completion_tokens=max(1, len(exec_out or "") // 4),
-                    cost_usd=0.0,
-                    provider_reported=False,
-                    estimated=True,
+                    model=str(repo_meta.get("executor_command") or repo_meta.get("executor") or "cli").split()[0][:60],
+                    prompt_tokens=rec_prompt,
+                    completion_tokens=rec_completion,
+                    cached_tokens=rec_cached,
+                    cost_usd=rec_cost,
+                    provider_reported=bool(raw_cost is not None),
+                    estimated=not bool(telem.get("provider_reported")),
                     role="build",
-                    contribution=str(spec.get("id") or contribution_ref),
+                    contribution=contrib_id,
                 )
             except OSError:
                 pass  # best-effort spend estimate for external CLI executor

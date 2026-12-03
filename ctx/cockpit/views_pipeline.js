@@ -110,7 +110,7 @@ function repoSafetyFields(repo) {
   return `<div class="settings-grid">
     ${input("checks", "Checks command")}
     ${input("worktree_setup", "Worktree setup command", repo.worktree_setup || "", "e.g. uv sync --frozen")}
-    ${select("checks_isolation", "Checks isolation", ["host", "docker", "vm", "podman"], repo.checks_isolation || "host")}
+    ${select("checks_isolation", "Checks isolation", ["host", "docker", "vm", "podman", "devcontainer"], repo.checks_isolation || "host")}
     ${input("checks_runtime", "VM runtime", repo.checks_runtime || "", "runsc (for vm)")}
     ${input("checks_image", "Checks Docker image")}
     ${input("checks_cache_volumes", "Container cache volumes (comma-separated)", Array.isArray(repo.checks_cache_volumes) ? repo.checks_cache_volumes.join(", ") : (repo.checks_cache_volumes || ""), "e.g. stead-uv:/root/.cache/uv")}
@@ -756,18 +756,74 @@ function renderPipelineDag(items) {
   const withDeps = list.filter(c => Array.isArray(c.depends_on) && c.depends_on.length > 0);
   if (!withDeps.length) return "";
   const idSet = new Set();
+  const depMap = new Map();
   for (const c of withDeps) {
-    idSet.add(c.id || c.act_id);
-    for (const d of c.depends_on) idSet.add(d);
+    const cid = c.id || c.act_id;
+    idSet.add(cid);
+    const deps = [];
+    for (const d of c.depends_on) {
+      idSet.add(d);
+      deps.push(d);
+    }
+    depMap.set(cid, deps);
   }
-  const nodes = Array.from(idSet).map((id, idx) => {
-    const obj = list.find(c => (c.id || c.act_id) === id);
-    const title = (obj && obj.title ? obj.title : id).slice(0, 26);
-    const done = obj && (obj.stage === "merged" || obj.stage === "closed");
-    const blocked = obj && Array.isArray(obj.blocked_by) && obj.blocked_by.length > 0;
-    const stroke = done ? "var(--color-ok)" : (blocked ? "var(--color-accent)" : "var(--color-cool)");
-    return { id, title, x: 16 + (idx % 3) * 210, y: 16 + Math.floor(idx / 3) * 66, stroke };
-  });
+  // Topological depth rank computation (cycle-safe)
+  const rankById = new Map();
+  const computeRank = (id, visiting) => {
+    if (rankById.has(id)) return rankById.get(id);
+    if (visiting.has(id)) return 0;
+    visiting.add(id);
+    const deps = depMap.get(id) || [];
+    let rank = 0;
+    for (const d of deps) {
+      rank = Math.max(rank, computeRank(d, visiting) + 1);
+    }
+    visiting.delete(id);
+    rankById.set(id, rank);
+    return rank;
+  };
+  for (const id of idSet) computeRank(id, new Set());
+
+  const columns = new Map();
+  let maxRank = 0;
+  for (const id of idSet) {
+    const r = rankById.get(id) || 0;
+    if (r > maxRank) maxRank = r;
+    if (!columns.has(r)) columns.set(r, []);
+    columns.get(r).push(id);
+  }
+  const nodeW = 184;
+  const nodeH = 40;
+  const colGap = 44;
+  const rowGap = 24;
+  const padX = 16;
+  const padY = 16;
+  let maxRows = 1;
+  for (const ids of columns.values()) {
+    if (ids.length > maxRows) maxRows = ids.length;
+  }
+  const totalContentH = maxRows * nodeH + Math.max(0, maxRows - 1) * rowGap;
+  const nodes = [];
+  for (let r = 0; r <= maxRank; r += 1) {
+    const colIds = columns.get(r) || [];
+    const colH = colIds.length * nodeH + Math.max(0, colIds.length - 1) * rowGap;
+    const offsetY = padY + Math.floor((totalContentH - colH) / 2);
+    colIds.forEach((id, rowIdx) => {
+      const obj = list.find(c => (c.id || c.act_id) === id);
+      const title = (obj && obj.title ? obj.title : id).slice(0, 26);
+      const done = obj && (obj.stage === "merged" || obj.stage === "closed");
+      const blocked = obj && Array.isArray(obj.blocked_by) && obj.blocked_by.length > 0;
+      const stroke = done ? "var(--color-ok)" : (blocked ? "var(--color-accent)" : "var(--color-cool)");
+      nodes.push({
+        id,
+        title,
+        rank: r,
+        x: padX + r * (nodeW + colGap),
+        y: offsetY + rowIdx * (nodeH + rowGap),
+        stroke,
+      });
+    });
+  }
   const byId = new Map(nodes.map(n => [n.id, n]));
   const edges = [];
   for (const c of withDeps) {
@@ -778,16 +834,23 @@ function renderPipelineDag(items) {
       if (from) edges.push([from, to]);
     }
   }
-  const height = Math.max(82, (Math.floor((nodes.length - 1) / 3) + 1) * 66 + 22);
-  const width = Math.min(3, nodes.length) * 210 + 24;
-  const edgeSvg = edges.map(([a, b]) =>
-    `<line x1="${a.x + 184}" y1="${a.y + 20}" x2="${b.x}" y2="${b.y + 20}" stroke="var(--color-rule-2)" stroke-width="1.5" marker-end="url(#dag-arrow)" />`
-  ).join("");
+  const height = Math.max(82, totalContentH + padY * 2 + 8);
+  const width = Math.max(240, (maxRank + 1) * nodeW + maxRank * colGap + padX * 2 + 8);
+  const edgeSvg = edges.map(([a, b]) => {
+    const x1 = a.x + nodeW;
+    const y1 = a.y + nodeH / 2;
+    const x2 = b.x;
+    const y2 = b.y + nodeH / 2;
+    const dx = Math.max(24, Math.abs(x2 - x1) * 0.5);
+    const cx1 = x1 + dx;
+    const cx2 = x2 - dx;
+    return `<path d="M ${x1} ${y1} C ${cx1} ${y1}, ${cx2} ${y2}, ${x2} ${y2}" fill="none" stroke="var(--color-rule-2)" stroke-width="1.5" marker-end="url(#dag-arrow)" />`;
+  }).join("");
   const nodeSvg = nodes.map(n =>
-    `<g><rect x="${n.x}" y="${n.y}" width="184" height="40" rx="6" fill="var(--color-paper-3)" stroke="${n.stroke}" stroke-width="1.5" /><text x="${n.x + 10}" y="${n.y + 24}" fill="var(--color-ink)" font-size="11" font-family="var(--font-display)">${esc(n.title)}</text></g>`
+    `<g data-toggle-contrib="${esc(n.id)}" role="button" tabindex="0" style="cursor:pointer"><rect x="${n.x}" y="${n.y}" width="${nodeW}" height="${nodeH}" rx="6" fill="var(--color-paper-3)" stroke="${n.stroke}" stroke-width="1.5" /><text x="${n.x + 10}" y="${n.y + 24}" fill="var(--color-ink)" font-size="11" font-family="var(--font-display)">${esc(n.title)}</text></g>`
   ).join("");
   return `<div class="dag-panel" id="pipeline-dag" aria-label="Spec dependency graph">
-    <div class="meta" style="margin-bottom:6px"><strong>Spec dependency DAG</strong> (${nodes.length} slices, ${edges.length} link${edges.length === 1 ? "" : "s"})</div>
+    <div class="meta" style="margin-bottom:6px"><strong>Spec dependency DAG</strong> (${nodes.length} slices, ${edges.length} link${edges.length === 1 ? "" : "s"}, ${maxRank + 1} rank${maxRank === 0 ? "" : "s"})</div>
     <svg width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" role="img" aria-label="Spec dependency graph">
       <defs><marker id="dag-arrow" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 z" fill="var(--color-rule-2)" /></marker></defs>
       ${edgeSvg}${nodeSvg}

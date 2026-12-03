@@ -198,7 +198,7 @@ function renderInbox() {
       </div>`).join("")}</div>` : `<div class="empty">${state.inboxKind ? "No " + esc(state.inboxKind) + " items in inbox." : "Inbox is clear."}</div>`}
     ${disclose("Import a file",
       `<form class="inline" id="import-inbox" style="margin:0">
-        <input type="file" name="file" accept=".eml,.ics,.md,.txt" required aria-label="Import a file"${ro}>
+        <input type="file" name="file" accept=".eml,.ics,.md,.txt,.vtt,.srt" required aria-label="Import a file"${ro}>
         <button class="quiet" type="submit"${ro}>Import to inbox</button>
         <span class="meta">.eml, .ics, .md, or .txt. Local only.</span>
       </form>`, "inbox-import")}`;
@@ -662,17 +662,37 @@ function renderSettings() {
         <button type="button" class="primary" data-mcp-config>Generate Config</button>
         <button type="button" class="quiet" data-mcp-copy${state.mcpConfig && state.mcpConfig.snippet ? "" : " disabled"}>Copy</button>
         <button type="button" class="quiet" data-mcp-check>Run MCP Self-Test</button>
+        <button type="button" class="quiet" data-acp-check>Run ACP Self-Test</button>
+        <button type="button" class="quiet" data-context-bench>Run Context Bench</button>
+        <button type="button" class="quiet" data-load-integrations>Desktop Integrations</button>
       </div>
       <div class="meta" id="mcp-check-result" style="margin-top:8px">${state.mcpCheckResult ? esc(`${state.mcpCheckResult.ok ? "OK" : "FAILED"} · protocol ${state.mcpCheckResult.protocol_version} · ${state.mcpCheckResult.tool_count} tools · ${state.mcpCheckResult.resource_count} resources · ${state.mcpCheckResult.doctor_checked} checked`) : ""}</div>
+      <div class="meta" id="acp-check-result" style="margin-top:4px">${state.acpCheckResult ? esc(`ACP ${state.acpCheckResult.ok ? "OK" : "FAILED"} · protocol ${state.acpCheckResult.protocol_version || ""} · updates ${state.acpCheckResult.notification_count || 0}`) : ""}</div>
+      <div class="meta" id="context-bench-result" style="margin-top:4px">${state.contextBenchResult ? esc(`Context bench: ${state.contextBenchResult.passed_count}/${state.contextBenchResult.total} passed · recall ${state.contextBenchResult.recall} · leak-free ${state.contextBenchResult.leak_free ? "yes" : "no"}`) : ""}</div>
       <pre id="mcp-config-out" style="overflow:auto;margin-top:8px"${state.mcpConfig && state.mcpConfig.snippet ? "" : " hidden"}><code>${esc((state.mcpConfig && state.mcpConfig.snippet) || "")}</code></pre>
       <div style="margin-top:12px;padding-top:10px;border-top:var(--rule-hair) solid var(--color-rule)">
-        <div class="meta" style="margin-bottom:6px"><strong>Agent instruction exports &amp; Streamable HTTP MCP</strong> — Streamable HTTP endpoint: <code>POST /mcp</code> (JSON-RPC 2.0, tools + resources + prompts).</div>
+        <div class="meta" style="margin-bottom:6px"><strong>Agent instruction exports &amp; Streamable HTTP MCP</strong> — Streamable HTTP endpoint: <code>POST /mcp</code> (JSON-RPC 2.0 + MCP 2.0 <code>Mcp-Method</code>/<code>Mcp-Name</code> headers).</div>
         <div style="display:flex;gap:8px;flex-wrap:wrap">
           <button type="button" class="quiet" data-mcp-export="agents">Generate AGENTS.md</button>
           <button type="button" class="quiet" data-mcp-export="skill">Generate SKILL.md</button>
+          <button type="button" class="quiet" data-mcp-export="claude">CLAUDE.md</button>
+          <button type="button" class="quiet" data-mcp-export="gemini">GEMINI.md</button>
+          <button type="button" class="quiet" data-mcp-export="cursor">Cursor Rules</button>
+          <button type="button" class="quiet" data-mcp-export="copilot">Copilot</button>
+          <button type="button" class="quiet" data-mcp-export="windsurf">Windsurf</button>
+          <button type="button" class="quiet" data-mcp-export="all">All Targets</button>
           ${state.mcpExport && state.mcpExport.content ? `<button type="button" class="quiet" data-copy="${esc(state.mcpExport.content)}" data-copy-label="${esc(state.mcpExport.filename || "Export")}">Copy ${esc(state.mcpExport.filename || "export")}</button>` : ""}
         </div>
         <pre id="mcp-export-out" style="overflow:auto;margin-top:8px;max-height:260px"${state.mcpExport && state.mcpExport.content ? "" : " hidden"}><code>${esc((state.mcpExport && state.mcpExport.content) || "")}</code></pre>
+        ${state.integrationsData ? `<div style="margin-top:10px;padding-top:10px;border-top:var(--rule-hair) solid var(--color-rule)">
+          <div class="meta" style="margin-bottom:6px"><strong>Desktop Quick-Capture</strong> (Raycast + Web Clipper bookmarklet)</div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:6px">
+            <button type="button" class="quiet" data-copy="${esc(state.integrationsData.raycast_capture || "")}" data-copy-label="Raycast capture script">Copy Raycast Capture</button>
+            <button type="button" class="quiet" data-copy="${esc(state.integrationsData.raycast_search || "")}" data-copy-label="Raycast search script">Copy Raycast Search</button>
+            <button type="button" class="quiet" data-copy="${esc(state.integrationsData.bookmarklet || "")}" data-copy-label="Web Clipper bookmarklet">Copy Bookmarklet</button>
+          </div>
+          <pre style="overflow:auto;max-height:140px"><code>${esc(state.integrationsData.bookmarklet || "")}</code></pre>
+        </div>` : ""}
       </div>
     </div>
     <div class="section-title">People &amp; actors</div>
@@ -964,6 +984,55 @@ function showReaderPanel(label) {
   if (!panel.open) panel.showModal();
   return panel;
 }
+function renderKnowledgeGraphSvg(graph, rootId) {
+  const nodes = Array.isArray(graph && graph.nodes) ? graph.nodes : [];
+  const edges = Array.isArray(graph && graph.edges) ? graph.edges : [];
+  if (!nodes.length || !edges.length) return "";
+  const width = 460;
+  const height = 240;
+  const cx = Math.floor(width / 2);
+  const cy = Math.floor(height / 2);
+  const pos = new Map();
+  const rootNode = nodes.find(n => n.id === rootId) || nodes[0];
+  pos.set(rootNode.id, { x: cx, y: cy, node: rootNode });
+  const hop1 = nodes.filter(n => n.id !== rootNode.id && (n.depth || 1) === 1);
+  const hop2 = nodes.filter(n => n.id !== rootNode.id && (n.depth || 1) > 1);
+  const placeRing = (ringNodes, rx, ry, phase) => {
+    const count = ringNodes.length;
+    ringNodes.forEach((n, idx) => {
+      const angle = phase + (2 * Math.PI * idx) / Math.max(1, count);
+      pos.set(n.id, {
+        x: Math.round(cx + rx * Math.cos(angle)),
+        y: Math.round(cy + ry * Math.sin(angle)),
+        node: n,
+      });
+    });
+  };
+  placeRing(hop1, 128, 72, -Math.PI / 2);
+  placeRing(hop2, 196, 98, -Math.PI / 2 + Math.PI / Math.max(2, hop2.length));
+  const edgeSvg = edges.map(e => {
+    const a = pos.get(e.src);
+    const b = pos.get(e.dst);
+    if (!a || !b) return "";
+    const mx = Math.round((a.x + b.x) / 2);
+    const my = Math.round((a.y + b.y) / 2) - 10;
+    const rel = esc(e.rel_type || "link");
+    return `<path d="M ${a.x} ${a.y} Q ${mx} ${my}, ${b.x} ${b.y}" fill="none" stroke="var(--color-rule-2)" stroke-width="1.3"><title>${rel}</title></path>`;
+  }).join("");
+  const nodeSvg = Array.from(pos.values()).map(({ x, y, node }) => {
+    const isRoot = node.id === rootNode.id;
+    const label = String(node.title || node.id || "").slice(0, 18);
+    const fill = isRoot ? "var(--color-accent)" : "var(--color-paper-3)";
+    const stroke = isRoot ? "var(--color-accent)" : "var(--color-cool)";
+    const r = isRoot ? 14 : 10;
+    const clickable = !isRoot && node.type && node.type !== "unknown";
+    const attrs = clickable
+      ? ` data-open="${esc(node.id)}" data-type="${esc(node.type)}" role="button" tabindex="0" style="cursor:pointer"`
+      : "";
+    return `<g class="kg-node"${attrs}><title>${esc(node.title || node.id)} (${esc(node.type || "object")})</title><circle cx="${x}" cy="${y}" r="${r}" fill="${fill}" stroke="${stroke}" stroke-width="1.6" /><text x="${x}" y="${y + r + 12}" text-anchor="middle" fill="var(--color-ink)" font-size="10" font-family="var(--font-display)">${esc(label)}</text></g>`;
+  }).join("");
+  return `<svg class="kg-svg" width="100%" viewBox="0 0 ${width} ${height}" role="img" aria-label="Knowledge graph" style="max-width:${width}px;height:auto;display:block;margin:8px 0">${edgeSvg}${nodeSvg}</svg>`;
+}
 function renderReaderObject() {
   const panel = document.getElementById("reader");
   const cur = state.readerObj;
@@ -1002,7 +1071,7 @@ function renderReaderObject() {
       </div>
       <div id="reader-graph-out" class="meta" style="margin-top:8px">${state.readerGraph && state.readerGraph.root_id === (data.id || id) ? (
         (state.readerGraph.edges || []).length
-          ? `${state.readerGraph.cross_repo ? chip("cross-repo", "cool") + " " : ""}${(state.readerGraph.nodes || []).length} nodes · ${(state.readerGraph.edges || []).length} edges<div class="list" style="margin-top:8px">${state.readerGraph.nodes.filter(n => n.id !== (data.id || id)).map(n => `<div class="row"><span><strong>${esc(n.title || n.id)}</strong> <small>(${esc(n.type)}, hop ${n.depth})</small></span>${n.type && n.type !== "unknown" ? `<button type="button" class="quiet" data-open="${esc(n.id)}" data-type="${esc(n.type)}">Open</button>` : ""}</div>`).join("")}</div>`
+          ? `${state.readerGraph.cross_repo ? chip("cross-repo", "cool") + " " : ""}${(state.readerGraph.nodes || []).length} nodes · ${(state.readerGraph.edges || []).length} edges${renderKnowledgeGraphSvg(state.readerGraph, data.id || id)}<div class="list" style="margin-top:8px">${state.readerGraph.nodes.filter(n => n.id !== (data.id || id)).map(n => `<div class="row"><span><strong>${esc(n.title || n.id)}</strong> <small>(${esc(n.type)}, hop ${n.depth})</small></span>${n.type && n.type !== "unknown" ? `<button type="button" class="quiet" data-open="${esc(n.id)}" data-type="${esc(n.type)}">Open</button>` : ""}</div>`).join("")}</div>`
           : "No linked relations."
       ) : "Inspect incoming and outgoing cross-repo links."}</div>
     </div>` : "";

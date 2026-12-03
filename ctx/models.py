@@ -432,6 +432,7 @@ def complete(prompt: str, settings: dict, *, transport=None,
                                   response_format=response_format, system=system,
                                   messages=messages)
     key = settings.get("api_key") or ""
+    start_ns = time.time_ns()
     if transport is None:
         raw = _post(url, body, headers, key, timeout)
     else:
@@ -486,6 +487,27 @@ def complete(prompt: str, settings: dict, *, transport=None,
                     )
                 except OSError:
                     pass  # ledger write failure must not abort a completed model call
+                try:
+                    from ctx import otel
+                    otel_cfg = otel.load_otel_config(spend_root)
+                    if otel_cfg.get("enabled"):
+                        span = otel.build_genai_span(
+                            operation=str(settings.get("_role") or "chat"),
+                            provider=str(settings.get("provider") or ""),
+                            model=str(settings.get("name") or ""),
+                            input_tokens=int(call_usage.get("prompt_tokens", 0)),
+                            output_tokens=int(call_usage.get("completion_tokens", 0)),
+                            cached_tokens=cached_toks,
+                            cost_usd=cost_usd,
+                            contribution=str(settings.get("_contribution") or ""),
+                            status_ok=bool(text),
+                            start_ns=start_ns,
+                            end_ns=time.time_ns(),
+                            service_name=str(otel_cfg.get("service_name") or otel.DEFAULT_SERVICE_NAME),
+                        )
+                        otel.export_span(spend_root, span)
+                except Exception:
+                    pass  # telemetry must never break a model call
     return text
 
 

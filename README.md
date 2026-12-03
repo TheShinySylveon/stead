@@ -21,7 +21,7 @@ where a person had to step in.
 
 ## Quick start
 
-Requires Python 3.11+ (tested on 3.11–3.14). Zero third-party runtime dependencies (Python standard library only).
+Requires Python 3.11+ (tested on 3.11–3.14). Base `stead` has **zero third-party runtime dependencies** (Python standard library only). Optional modular capability extras unlock accelerated local features while degrading gracefully to stdlib fallbacks when absent: `stead[rag]` (local ONNX embeddings via `fastembed` + `numpy`), `stead[code]` (multi-language `tree-sitter` repo map & symbol drift), `stead[security]` (AES-256-GCM encrypted backups & Discord Ed25519 via `cryptography`), and `stead[live]` (instant filesystem watching via `watchfiles` and Socket Mode via `websockets`).
 
 Install from a GitHub Release wheel or PyPI (`pipx` / `uv tool` / `pip` — shipped factories are bundled in the wheel) or clone the repo directly. Follow [Getting started](docs/getting-started.md#install) for Windows or Linux. Keep the app and your workspace in separate folders so replacing the app never touches your notes, and use `stead upgrade` to pull newly shipped factory prompts and evals into an existing workspace. Open **http://127.0.0.1:8765/** and walk through the 3-step Welcome setup (no model or login required). The guide also covers setup without a browser.
 
@@ -36,15 +36,18 @@ Install from a GitHub Release wheel or PyPI (`pipx` / `uv tool` / `pip` — ship
   traversal (`stead context graph` + Cockpit reader **Related graph**) and
   external peer `.stead/` mounts (`stead context mount` + `--global`
   search/timeline). Git is the audit trail.
-- **Two readers, FTS5 retrieval & built-in MCP server.** Agents get
-  character-budgeted, provenance-tagged bundles (`stead context bundle`),
-  BM25-ranked FTS5 search (`stead context search`), `.stead/` export/hydration
-  (`stead context publish` / `hydrate`), `AGENTS.md` / `SKILL.md` generation
-  (`stead mcp export`), and a zero-dependency stdlib MCP server over stdio
-  (`stead mcp [serve|config|check|export]`, read-only by default with tools,
-  resources, workflow prompts, and opt-in `--allow-writes`) plus Streamable
-  HTTP (`POST /mcp`); people get a Confluence-style wiki with
-  `#wiki/<repo>/<page>` URLs. No second store to drift.
+- **Two readers, FTS5/hybrid retrieval, MCP 2.0 & ACP.** Agents get
+  character-budgeted, provenance-tagged bundles (`stead context bundle`,
+  benchmarkable via `stead context bench`), BM25 + RRF hybrid & graph-boosted
+  search (`stead context search`), `.stead/` export/hydration
+  (`stead context publish` / `hydrate`), universal instruction sync
+  (`stead mcp export --target agents|skill|claude|gemini|cursor|copilot|windsurf|all`),
+  a zero-dependency stdlib **MCP 2.0** server over stdio and stateless Streamable
+  HTTP (`POST /mcp` with `Mcp-Method`/`Mcp-Name`, tools, resource templates,
+  prompts, completions, elicitation, and MCP Apps), and a zero-dep **ACP**
+  stdio agent server (`stead acp serve` / `stead acp check`) for Zed/JetBrains;
+  people get a Confluence-style wiki with `#wiki/<repo>/<page>` URLs. No second
+  store to drift.
 - **One autonomy dial per repo, any forge or tracker.** Choose `observe / spec / build / deliver`
   per repo. Legacy values still work; `ghost` and `draft-pr` retain their distinct
   limits. Deliver requires an explicit per-repo setting and never bypasses branch
@@ -55,18 +58,27 @@ Install from a GitHub Release wheel or PyPI (`pipx` / `uv tool` / `pip` — ship
 - **Factories that execute.** Four shipped pipelines — contribution digest,
   project status, feature-builder, context maintenance — plus starter scaffolds
   (`stead factory new --template`), plan, assemble, and (with a model) edit code
-  (with `worktree_setup`, `--profile micro`, live mid-build `stead steer`, and
-  `spec split` `depends_on` DAGs), run checks (host, Docker, or gVisor `vm`),
-  handle local pre-PR review notes (`review-note` + `address --local`) and
-  proof-of-work walkthroughs, repair failing CI (`stead repair` with flaky
-  retries), and deliver under the repo's ceiling with parallel worktree builds
-  (`factory watch --workers N`).
-- **Write-back, event history & maintenance.** Builds that reach the model write
-  a versioned `build-record`. Lifecycle events go to `history/events.jsonl`
-  (compacted quarterly via `stead context compact`); decisions and glossary terms
-  are only *proposed* to the inbox, never quietly written. Verified zip backups
-  (`stead backup` / `restore`) and run-log + orphaned sidecar garbage collection
-  (`stead gc`) keep workspaces clean.
+  (with `worktree_setup`, `--profile micro`, live mid-build `stead steer`,
+  fan-out `spec split --dag --stack` DAGs, and stacked PR branch management via
+  `stead stack status` / `restack`), run checks (host, Docker, Podman, gVisor
+  `vm`, or hardened `.devcontainer` isolation), stream live progress & token/cost
+  telemetry from pluggable CLI executors (`claude-code`, `codex`, `gemini-cli`,
+  `opencode`, `aider`), handle local pre-PR review notes (`review-note` +
+  `address --local`) and proof-of-work walkthroughs, repair failing CI
+  (`stead repair` with flaky retries), and deliver under the repo's ceiling with
+  parallel worktree builds (`factory watch --workers N`).
+- **Write-back, SARIF/OTel, backups & cross-OS scheduling.** Builds that reach
+  the model write a versioned `build-record`. Lifecycle events go to
+  `history/events.jsonl` (compacted quarterly via `stead context compact`);
+  decisions and glossary terms are only *proposed* to the inbox (including
+  `.vtt`/`.srt` meeting transcripts and desktop Raycast / Web Clipper
+  `stead integrations`), never quietly written. Deterministic gates (`slop`,
+  `test-quality`, `doctor`) emit OASIS **SARIF 2.1.0** (`--format sarif`),
+  optional zero-dep **OpenTelemetry** (`gen_ai.*`) OTLP/HTTP spans trace model
+  calls, verified backups support optional AES-256-GCM encryption
+  (`stead backup --encrypt`), `stead schedule install` / `--uninstall` works
+  natively on Windows, macOS (`launchd`), and Linux (`systemd`/cron), and
+  `stead gc` keeps workspaces clean.
 - **A browser cockpit or the CLI.** Strict CLI ↔ GUI parity — an offline local
   cockpit with an interactive **3-step Welcome wizard** (with 1-click **Explore
   demo workspace**, local tool & Ollama/LM Studio detection, and a dismissible
@@ -86,13 +98,15 @@ Install from a GitHub Release wheel or PyPI (`pipx` / `uv tool` / `pip` — ship
   `aider`), and an optional hardened shared Docker server
   ([deploy](docs/deploy.md)) with persistent SQLite sessions, RBAC, per-repo
   ACLs, CSP nonces, audit log, `/healthz`, and native TLS.
-- **Per-role model profiles, readiness bench & global spend caps.** Bind separate
-  connections for `build`, `draft`, `review`, `address`, and `judge` (with
-  Anthropic system/prompt caching and automatic HTTP 429/5xx retry), verify any
-  model with `stead model bench` (`--suite core|role|all` + persisted comparison
-  history), enforce daily/monthly USD spend caps across *all* model roles, gate
-  prompt promotion with recorded judge evals, and run live pipeline replay
-  (`stead eval replay --live`).
+- **Per-role model profiles, multi-turn prompt caching, readiness bench & global spend caps.** Bind separate
+  connections for `build`, `draft`, `review`, `address`, and `judge` (including
+  built-in `openai`, `anthropic`, `gemini`, `grok`, `openrouter`, `ollama`,
+  `lmstudio`, and `custom` presets, multi-turn `messages` with Anthropic
+  ephemeral prompt-caching breakpoints, and automatic HTTP 429/5xx retry), verify
+  any model with `stead model bench` (`--suite core|role|all` + persisted
+  comparison history), enforce daily/monthly USD spend caps across *all* model
+  roles, gate prompt promotion with recorded judge evals, and run live pipeline
+  replay (`stead eval replay --live`).
 
 ## Build checks
 

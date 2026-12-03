@@ -175,10 +175,27 @@ class ScheduleAndSyncTest(unittest.TestCase):
         self.assertNotIn("push", calls[0])
         self.assertNotIn("merge", calls[0])
 
-    def test_install_refuses_a_non_windows_host(self) -> None:
+    def test_install_refuses_an_unsupported_host(self) -> None:
         from ctx.schedule import ScheduleError
         with self.assertRaises(ScheduleError):
-            install(Path("C:/notes"), runner=lambda argv: "", platform="linux")
+            install(Path("C:/notes"), runner=lambda argv: "", platform="freebsd")
+
+        # macOS (launchd) and Linux (systemd/cron) are supported cross-platform schedulers.
+        for plat in ("darwin", "linux"):
+            tmp = tempfile.TemporaryDirectory()
+            self.addCleanup(tmp.cleanup)
+            root = Path(tmp.name)
+            fake_home = root / "home"
+            fake_home.mkdir()
+            calls: list[list[str]] = []
+            name = install(
+                root,
+                runner=lambda argv, _calls=calls: _calls.append(list(argv)) or "",
+                platform=plat,
+                home=fake_home,
+            )
+            self.assertTrue(name)
+            self.assertTrue((root / "private" / "run-weekly.sh").is_file())
 
     def test_project_status_can_join_the_weekly_job(self) -> None:
         tmp = tempfile.TemporaryDirectory()

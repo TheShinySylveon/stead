@@ -1021,8 +1021,42 @@ async function handleUiClick(event) {
   if (mcpExportBtn) {
     try {
       const kind = mcpExportBtn.dataset.mcpExport || "agents";
-      state.mcpExport = await api(`/api/mcp/export?kind=${encodeURIComponent(kind)}`);
+      const qparam = (kind === "agents" || kind === "skill") ? `kind=${encodeURIComponent(kind)}` : `target=${encodeURIComponent(kind)}`;
+      state.mcpExport = await api(`/api/mcp/export?${qparam}`);
       toast(`Generated ${state.mcpExport.filename || kind}`);
+      render();
+    } catch (err) { toast(err.message); }
+    return true;
+  }
+  if (event.target.closest("[data-acp-check]")) {
+    const pubEl = document.getElementById("mcp-public-only");
+    const publicOnly = Boolean(pubEl ? pubEl.checked : state.mcpPublicOnly);
+    try {
+      const res = await api("/api/acp/check", {
+        method: "POST",
+        body: JSON.stringify({ public_only: publicOnly }),
+      });
+      state.acpCheckResult = res;
+      toast(res.ok ? "ACP self-test passed" : "ACP self-test failed");
+      render();
+    } catch (err) { toast(err.message); }
+    return true;
+  }
+  if (event.target.closest("[data-context-bench]")) {
+    try {
+      const res = await api("/api/context/bench");
+      state.contextBenchResult = res;
+      toast(`Context bench: ${res.passed_count}/${res.total} passed`);
+      render();
+    } catch (err) { toast(err.message); }
+    return true;
+  }
+  if (event.target.closest("[data-load-integrations]")) {
+    try {
+      const origin = (typeof window !== "undefined" && window.location && window.location.origin && window.location.origin !== "null")
+        ? window.location.origin : "http://127.0.0.1:8765";
+      state.integrationsData = await api(`/api/integrations?origin=${encodeURIComponent(origin)}`);
+      toast("Loaded desktop quick-capture snippets");
       render();
     } catch (err) { toast(err.message); }
     return true;

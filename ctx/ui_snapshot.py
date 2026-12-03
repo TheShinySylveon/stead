@@ -949,6 +949,7 @@ def snapshot(root: Path, port: int | None = None, session_actor: str = "", *,
             "factory_reach_install": list(autonomy.INSTALL_REACHES),
             "factory_input": list(__import__("ctx.scaffold", fromlist=["INPUTS"]).INPUTS),
             "factory_template": list(__import__("ctx.scaffold", fromlist=["TEMPLATES"]).TEMPLATES),
+            "checks_isolation": list(__import__("ctx.isolation", fromlist=["ISOLATION_MODES"]).ISOLATION_MODES),
             "model_provider": _model_providers(),
         },
     }

@@ -27,7 +27,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Protocol
 
-ISOLATION_MODES = ("host", "docker", "vm", "podman")
+ISOLATION_MODES = ("host", "docker", "vm", "podman", "devcontainer")
 
 _CACHE_VOLUME_RE = re.compile(r"^([A-Za-z0-9][A-Za-z0-9_.-]{0,63}):(/[A-Za-z0-9_./-]+)$")
 _DANGEROUS_EXACT_TARGETS = frozenset({"/", "/var"})
@@ -491,10 +491,20 @@ _ADAPTERS: dict[str, IsolationAdapter] = {
 
 def adapter_for_isolation(mode: str) -> IsolationAdapter:
     norm = (mode or "host").strip().lower()
+    if norm == "devcontainer":
+        cached = _ADAPTERS.get("devcontainer")
+        if cached is None:
+            from ctx.devcontainer import DevcontainerIsolationAdapter
+            cached = DevcontainerIsolationAdapter()
+            _ADAPTERS["devcontainer"] = cached
+        return cached
     adapter = _ADAPTERS.get(norm)
     if adapter is None:
         raise IsolationError(f"invalid checks_isolation {norm!r}")
     return adapter
+
+
+adapter_for = adapter_for_isolation
 
 
 def adapter_for_repo(repo_meta: dict) -> IsolationAdapter:

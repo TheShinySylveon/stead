@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import importlib
+import os
 from pathlib import Path
 from collections.abc import Callable
 
@@ -16,6 +17,7 @@ from ctx.tasks import TaskRunner
 
 JSON_CT = "application/json; charset=utf-8"
 HTML_CT = "text/html; charset=utf-8"
+MANIFEST_CT = "application/manifest+json; charset=utf-8"
 
 
 def _ui():
@@ -34,6 +36,8 @@ class RequestContext:
     tls_enabled: bool
     session_account: str = ""
     allowed_repos: set[str] | None = None
+    headers: dict[str, str] | None = None
+    raw_body: bytes | None = None
 
 
 def _json_resp(ui, data, status: int = 200) -> tuple[int, bytes, str]:
@@ -50,6 +54,21 @@ def _get_index(ctx: RequestContext) -> tuple[int, bytes, str]:
 
 def _get_favicon(ctx: RequestContext) -> tuple[int, bytes, str]:
     return 204, b"", "image/x-icon"
+
+
+def _get_manifest(ctx: RequestContext) -> tuple[int, bytes, str]:
+    ui = _ui()
+    manifest = {
+        "name": "Stead",
+        "short_name": "Stead",
+        "description": "Local-first engineering context & agentic delivery cockpit.",
+        "start_url": "/",
+        "display": "standalone",
+        "background_color": "#1a1d24",
+        "theme_color": "#1a1d24",
+        "icons": [],
+    }
+    return 200, ui._json(manifest), MANIFEST_CT
 
 
 def _get_bench_history(ctx: RequestContext) -> tuple[int, bytes, str]:
@@ -387,20 +406,28 @@ def _get_onboard_probe(ctx: RequestContext) -> tuple[int, bytes, str]:
 
 def _get_mcp_export(ctx: RequestContext) -> tuple[int, bytes, str]:
     ui = _ui()
-    from ctx.agent_exports import render_agents_md, render_skill_md
-    kind = (ctx.query.get("kind") or "agents").strip().lower()
+    from ctx.agent_exports import EXPORT_TARGETS, render_target
+    target = (ctx.query.get("target") or ctx.query.get("kind") or "agents").strip().lower()
+    if target not in EXPORT_TARGETS:
+        raise ui.UiError(f"target must be one of {', '.join(EXPORT_TARGETS)}")
     repo_id = (ctx.query.get("repo") or "").strip()
     if repo_id and ctx.allowed_repos is not None and repo_id not in ctx.allowed_repos:
         raise ui.UiError("access denied for this repository", 403)
-    if kind == "agents":
-        content = render_agents_md(ctx.root, repo_id)
-        filename = "AGENTS.md"
-    elif kind == "skill":
-        content = render_skill_md(ctx.root, repo_id)
-        filename = "SKILL.md"
+    files = render_target(ctx.root, target, repo_id=repo_id)
+    first_filename = next(iter(files.keys()), "AGENTS.md")
+    if len(files) == 1:
+        content = next(iter(files.values()))
     else:
-        raise ui.UiError("kind must be 'agents' or 'skill'")
-    return _json_resp(ui, {"kind": kind, "filename": filename, "repo": repo_id, "content": content})
+        content = "\n\n".join(f"<!-- {rel} -->\n{body}" for rel, body in files.items())
+    return _json_resp(ui, {
+        "ok": True,
+        "kind": target,
+        "target": target,
+        "filename": first_filename,
+        "repo": repo_id,
+        "content": content,
+        "files": files,
+    })
 
 
 def _get_hooks_snippets(ctx: RequestContext) -> tuple[int, bytes, str]:
@@ -412,9 +439,68 @@ def _get_hooks_snippets(ctx: RequestContext) -> tuple[int, bytes, str]:
     })
 
 
+def _get_stack(ctx: RequestContext) -> tuple[int, bytes, str]:
+    ui = _ui()
+    from ctx.stack import stack_graph
+    repo_ref = (ctx.query.get("repo") or "").strip()
+    if repo_ref and ctx.allowed_repos is not None:
+        found_repo = objects.find(ctx.root, "repo", repo_ref)
+        rid = str(found_repo[1].get("id") or repo_ref) if found_repo else repo_ref
+        if rid not in ctx.allowed_repos:
+            raise ui.UiError("access denied for this repository", 403)
+    res = stack_graph(ctx.root, repo_ref=repo_ref)
+    if ctx.allowed_repos is not None:
+        nodes = {
+            cid: node for cid, node in (res.get("nodes") or {}).items()
+            if str(node.get("repo") or "") in ctx.allowed_repos
+        }
+        chains = [
+            [item for item in chain if item.get("id") in nodes]
+            for chain in (res.get("chains") or [])
+        ]
+        chains = [c for c in chains if c]
+        res = {**res, "nodes": nodes, "chains": chains, "count": len(nodes)}
+    return _json_resp(ui, {"ok": True, **res})
+
+
+def _get_context_bench(ctx: RequestContext) -> tuple[int, bytes, str]:
+    ui = _ui()
+    from ctx.context_bench import ContextBenchError, run_bench
+    try:
+        res = run_bench(ctx.root)
+    except ContextBenchError as exc:
+        raise ui.UiError(str(exc)) from exc
+    return _json_resp(ui, res)
+
+
+def _get_integrations(ctx: RequestContext) -> tuple[int, bytes, str]:
+    ui = _ui()
+    from ctx.integrations import (
+        render_raycast_capture_script,
+        render_raycast_search_script,
+        render_web_clipper_bookmarklet,
+        watchfiles_available,
+    )
+    default_origin = f"http://127.0.0.1:{ctx.port or 8765}"
+    origin = (ctx.query.get("origin") or default_origin).strip() or default_origin
+    try:
+        bookmarklet = render_web_clipper_bookmarklet(origin)
+    except ValueError as exc:
+        raise ui.UiError(str(exc)) from exc
+    return _json_resp(ui, {
+        "ok": True,
+        "origin": origin,
+        "raycast_capture": render_raycast_capture_script(ctx.root),
+        "raycast_search": render_raycast_search_script(ctx.root),
+        "bookmarklet": bookmarklet,
+        "watchfiles_available": watchfiles_available(),
+    })
+
+
 GET_ROUTES: dict[str, Callable[[RequestContext], tuple[int, bytes, str]]] = {
     "/": _get_index,
     "/favicon.ico": _get_favicon,
+    "/manifest.webmanifest": _get_manifest,
     "/api/model/bench/history": _get_bench_history,
     "/api/snapshot": _get_snapshot,
     "/api/wiki": _get_wiki,
@@ -430,6 +516,7 @@ GET_ROUTES: dict[str, Callable[[RequestContext], tuple[int, bytes, str]]] = {
     "/api/context/timeline": _get_context_timeline,
     "/api/context/graph": _get_context_graph,
     "/api/context/mounts": _get_context_mounts,
+    "/api/context/bench": _get_context_bench,
     "/api/model/profiles": _get_model_profiles,
     "/api/tasks": _get_tasks,
     "/api/schedule/status": _get_schedule_status,
@@ -444,6 +531,8 @@ GET_ROUTES: dict[str, Callable[[RequestContext], tuple[int, bytes, str]]] = {
     "/api/onboard/probe": _get_onboard_probe,
     "/api/mcp/export": _get_mcp_export,
     "/api/hooks/snippets": _get_hooks_snippets,
+    "/api/stack": _get_stack,
+    "/api/integrations": _get_integrations,
 }
 
 
@@ -1129,6 +1218,8 @@ def _post_spec_split(ctx: RequestContext) -> dict:
             contribution,
             max_slices=max_slices if max_slices is not None else 4,
             deterministic=deterministic,
+            dag=bool(p.get("dag")),
+            stack=bool(p.get("stack")),
         )
     except ValueError as exc:
         raise ui.UiError(str(exc)) from exc
@@ -1567,11 +1658,20 @@ def _post_backup(ctx: RequestContext) -> dict:
     p = ctx.payload
     from ctx.backup import BackupError, create_backup
     raw_out = str(p.get("out") or "").strip()
+    encrypt = bool(p.get("encrypt"))
+    passphrase = ""
+    if encrypt:
+        env_name = str(p.get("passphrase_env") or "STEAD_BACKUP_PASSPHRASE").strip() or "STEAD_BACKUP_PASSPHRASE"
+        passphrase = os.environ.get(env_name, "")
+        if not passphrase:
+            raise ui.UiError(f"encrypted backup requires environment variable {env_name} to be set")
     try:
         return create_backup(
             ctx.root,
             out_path=Path(raw_out) if raw_out else None,
             include_private=bool(p.get("include_private", True)),
+            passphrase=passphrase,
+            include_private_config=bool(p.get("include_private_config")),
         )
     except BackupError as exc:
         raise ui.UiError(str(exc)) from exc
@@ -1742,7 +1842,7 @@ def _post_notify_test(ctx: RequestContext) -> dict:
 
 
 def _post_mcp_http(ctx: RequestContext) -> dict:
-    """Streamable HTTP JSON-RPC 2.0 MCP endpoint (/mcp)."""
+    """Streamable & MCP 2.0 (2026-07-28) stateless HTTP endpoint (/mcp)."""
     from ctx import mcp_server
     shared = _ui().shared_server(ctx.root)
     public_only = (
@@ -1751,13 +1851,110 @@ def _post_mcp_http(ctx: RequestContext) -> dict:
     )
     want_writes = (ctx.query.get("allow_writes") or "").strip().lower() in ("1", "true", "yes")
     allow_writes = bool(want_writes and not public_only and (not shared or ctx.session_role == "admin"))
-    resp = mcp_server.handle_rpc(
+    return mcp_server.handle_stateless_http(
         ctx.root,
         ctx.payload,
+        headers=ctx.headers,
         public_only=public_only,
         allow_writes=allow_writes,
     )
-    return resp if resp is not None else {"jsonrpc": "2.0", "result": {"ok": True}}
+
+
+def _post_acp_check(ctx: RequestContext) -> dict:
+    from ctx import acp_server
+    p = ctx.payload
+    return acp_server.run_acp_self_test(
+        ctx.root,
+        public_only=bool(p.get("public_only", False)),
+    )
+
+
+def _post_stack(ctx: RequestContext) -> dict:
+    ui = _ui()
+    ui.require_local_execution(ctx.root)
+    p = ctx.payload
+    from ctx.stack import StackError, restack_branches, stack_graph
+    action = str(p.get("action") or "restack").strip().lower()
+    repo_ref = str(p.get("repo") or "").strip()
+    if action == "status":
+        return {"ok": True, **stack_graph(ctx.root, repo_ref=repo_ref)}
+    if action != "restack":
+        raise ui.UiError("action must be 'status' or 'restack'")
+    if not repo_ref:
+        raise ui.UiError("repo is required for restack")
+    try:
+        return restack_branches(ctx.root, repo_ref, dry_run=bool(p.get("dry_run")))
+    except StackError as exc:
+        raise ui.UiError(str(exc)) from exc
+
+
+def _post_context_bench(ctx: RequestContext) -> dict:
+    ui = _ui()
+    from ctx.context_bench import ContextBenchError, run_bench
+    p = ctx.payload
+    raw_cases = p.get("cases") if isinstance(p.get("cases"), list) else None
+    try:
+        return run_bench(ctx.root, cases=raw_cases)
+    except ContextBenchError as exc:
+        raise ui.UiError(str(exc)) from exc
+
+
+def _post_chatops(ctx: RequestContext) -> dict:
+    """Strictly HTTPS + cryptographically verified ChatOps action endpoint."""
+    ui = _ui()
+    if not ctx.tls_enabled:
+        raise ui.UiError(
+            "ChatOps endpoint refused: HTTPS/TLS transport is required (plaintext HTTP is forbidden)",
+            403,
+        )
+    from ctx import chatops
+    p = ctx.payload
+    provider = str(p.get("provider") or "").strip().lower()
+    action = str(p.get("action") or "").strip().lower()
+    target_id = str(p.get("target_id") or p.get("contribution") or "").strip()
+    note = str(p.get("note") or "")
+    expected_spec_sha = str(p.get("expected_spec_sha") or p.get("spec_sha") or "")
+    headers = {str(k).lower(): str(v) for k, v in (ctx.headers or {}).items()}
+    raw_body = ctx.raw_body if ctx.raw_body is not None else ui._json(p)
+
+    verified = False
+    if provider == "slack":
+        sig = headers.get("x-slack-signature", "")
+        ts = headers.get("x-slack-request-timestamp", "")
+        secret = os.environ.get("STEAD_SLACK_SIGNING_SECRET", "")
+        if sig and ts and secret:
+            verified = chatops.verify_slack_request(raw_body, ts, sig, secret)
+    elif provider == "telegram":
+        tok = headers.get("x-telegram-bot-api-secret-token", "")
+        expected = os.environ.get("STEAD_TELEGRAM_SECRET_TOKEN", "")
+        nonce = str(p.get("update_id") or headers.get("x-request-id") or "")
+        if tok and expected:
+            verified = chatops.verify_telegram_request(tok, expected, nonce=nonce)
+    elif provider == "discord":
+        sig = headers.get("x-signature-ed25519", "")
+        ts = headers.get("x-signature-timestamp", "")
+        pubkey = os.environ.get("STEAD_DISCORD_PUBLIC_KEY", "")
+        if sig and ts and pubkey:
+            try:
+                verified = chatops.verify_discord_request(raw_body, ts, sig, pubkey)
+            except chatops.ChatOpsSecurityError as exc:
+                raise ui.UiError(str(exc), 403) from exc
+
+    try:
+        return chatops.handle_chatops_action(
+            ctx.root,
+            provider=provider,
+            action=action,
+            target_id=target_id,
+            note=note,
+            expected_spec_sha=expected_spec_sha,
+            is_https=bool(ctx.tls_enabled),
+            verified=verified,
+        )
+    except chatops.ChatOpsSecurityError as exc:
+        raise ui.UiError(str(exc), 403) from exc
+    except chatops.ChatOpsError as exc:
+        raise ui.UiError(str(exc), 400) from exc
 
 
 def _post_embeddings_config(ctx: RequestContext) -> dict:
@@ -1923,6 +2120,10 @@ POST_ROUTES: dict[str, Callable[[RequestContext], dict]] = {
     "/api/hook": _post_hook,
     "/api/schedule": _post_schedule,
     "/api/mcp/check": _post_mcp_check,
+    "/api/acp/check": _post_acp_check,
+    "/api/stack": _post_stack,
+    "/api/context/bench": _post_context_bench,
+    "/api/chatops": _post_chatops,
     "/mcp": _post_mcp_http,
     "/api/slop/rules/add": _post_slop_rules_add,
     "/api/slop/rules/remove": _post_slop_rules_remove,
@@ -1945,6 +2146,8 @@ def dispatch_request(
     allowed_repos: set[str] | None = None,
     tasks: TaskRunner | None = None,
     tls_enabled: bool = False,
+    headers: dict[str, str] | None = None,
+    raw_body: bytes | None = None,
 ) -> tuple[int, bytes, str]:
     """Dispatch one cockpit HTTP request through GET_ROUTES or POST_ROUTES."""
     ui = _ui()
@@ -1959,6 +2162,8 @@ def dispatch_request(
         allowed_repos=allowed_repos,
         tasks=tasks or ui._RUNNER,
         tls_enabled=tls_enabled,
+        headers=headers,
+        raw_body=raw_body,
     )
     try:
         if method == "GET":

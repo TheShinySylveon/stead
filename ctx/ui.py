@@ -615,8 +615,10 @@ def set_repo(root: Path, repo_id: str, payload: dict) -> dict:
     for text_field in REPO_SAFETY_TEXT:
         if text_field in payload:
             val = (payload.get(text_field) or "").strip()
-            if text_field == "checks_isolation" and val and val not in ("host", "docker", "vm", "podman"):
-                raise UiError(f"invalid checks_isolation {val!r}")
+            if text_field == "checks_isolation" and val:
+                from ctx.isolation import ISOLATION_MODES
+                if val not in ISOLATION_MODES:
+                    raise UiError(f"invalid checks_isolation {val!r}")
             if text_field == "forge" and val:
                 from ctx.forge import FORGES
                 val = val.lower()
@@ -1589,7 +1591,9 @@ def dispatch(root: Path, method: str, path: str, query: dict,
              session_account: str = "",
              allowed_repos: set[str] | None = None,
              tasks: TaskRunner | None = None,
-             tls_enabled: bool = False) -> tuple[int, bytes, str]:
+             tls_enabled: bool = False,
+             headers: dict[str, str] | None = None,
+             raw_body: bytes | None = None) -> tuple[int, bytes, str]:
     """Handle one cockpit request. Returns (status, body, content-type)."""
     from ctx.ui_routes import dispatch_request
     return dispatch_request(
@@ -1597,6 +1601,7 @@ def dispatch(root: Path, method: str, path: str, query: dict,
         token_ok=token_ok, port=port, session_actor=session_actor,
         session_role=session_role, session_account=session_account,
         allowed_repos=allowed_repos, tasks=tasks, tls_enabled=tls_enabled,
+        headers=headers, raw_body=raw_body,
     )
 
 

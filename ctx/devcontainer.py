@@ -16,11 +16,13 @@ import shutil
 import subprocess
 import tempfile
 import uuid
+from collections.abc import Callable
 from pathlib import Path
 
 from ctx.isolation import (
     _CONTAINER_CLI_ENV,
     IsolationError,
+    _run_popen_streaming,
     validate_cache_volumes,
 )
 
@@ -766,6 +768,7 @@ class DevcontainerIsolationAdapter:
         timeout: int,
         env: dict[str, str],
         extra_env: dict[str, str] | None = None,
+        on_line: Callable[[str], None] | None = None,
     ) -> tuple[bool, str, str]:
         cfg = load_devcontainer_config(code)
         run_env = dict(env)
@@ -780,6 +783,42 @@ class DevcontainerIsolationAdapter:
             code, command, image, cfg, repo_meta, name, extra_env=extra_env,
         )
         try:
+            if on_line is not None:
+                proc = subprocess.Popen(
+                    argv,
+                    cwd=code,
+                    shell=False,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    bufsize=1,
+                    env=run_env,
+                )
+
+                def _kill_container(p: subprocess.Popen) -> None:
+                    try:
+                        subprocess.run(
+                            [self.binary, "kill", name],
+                            capture_output=True,
+                            timeout=30,
+                            check=False,
+                        )
+                    except (OSError, subprocess.SubprocessError):
+                        pass
+                    try:
+                        p.kill()
+                    except OSError:
+                        pass
+
+                ok, output = _run_popen_streaming(
+                    proc,
+                    timeout=effective_timeout,
+                    on_line=on_line,
+                    on_timeout=_kill_container,
+                )
+                return ok, output, self.kind
             done = subprocess.run(
                 argv,
                 cwd=code,
