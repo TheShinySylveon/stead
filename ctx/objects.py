@@ -104,3 +104,8 @@ def remove_object(root: Path, path: Path) -> None:
     path.unlink(missing_ok=True)
     if _ensure_index_hooks(root) and _INDEX_DELETE is not None:
         _INDEX_DELETE(root, rel)
+    if (root / "state.db").is_file():
+        try:
+            importlib.import_module("ctx.semantic").remove_embeddings_for_path(root, rel)
+        except Exception:
+            pass  # best-effort cleanup of optional semantic embeddings

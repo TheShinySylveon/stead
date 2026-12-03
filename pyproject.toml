@@ -26,6 +26,13 @@ classifiers = [
     "Topic :: Software Development",
 ]
 
+[project.optional-dependencies]
+rag = ["sqlite-vec>=0.1.6", "fastembed>=0.5"]
+code = ["tree-sitter>=0.23", "tree-sitter-language-pack>=0.6"]
+security = ["cryptography>=44"]
+live = ["websockets>=14", "watchfiles>=1.0"]
+all = ["stead[rag,code,security,live]"]
+
 [project.urls]
 Homepage = "https://github.com/TheShinySylveon/stead"
 Repository = "https://github.com/TheShinySylveon/stead"
