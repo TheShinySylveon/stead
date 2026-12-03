@@ -15,7 +15,7 @@ import re
 from datetime import date
 from pathlib import Path
 
-from ctx import objects, search
+from ctx import graph, objects, search, semantic
 
 DEFAULT_BUDGET = 12000
 STALE_DAYS = 30
@@ -99,9 +99,91 @@ def _render_item(item: dict) -> str:
     )
 
 
+_GRAPH_OBJECT_TYPES = ("document", "contribution", "meeting", "task", "project")
+
+
+def _is_excluded_document(ometa: dict) -> bool:
+    raw_tags = ometa.get("tags") or []
+    if isinstance(raw_tags, str):
+        raw_tags = [raw_tags]
+    tag_set = {str(t).strip().lower() for t in raw_tags}
+    if "build-record" in tag_set and str(ometa.get("outcome") or "").strip().lower() == "failed":
+        return True
+    if "rejection-memory" in tag_set or str(ometa.get("status") or "").strip().lower() == "rejected":
+        return True
+    return False
+
+
+def _resolve_graph_object(root: Path, ref: str) -> tuple[str, Path, dict, str] | None:
+    """Resolve a 1-hop neighbor reference by id, stem, slug, or exact title."""
+    target = (ref or "").strip()
+    if not target:
+        return None
+    for otype in _GRAPH_OBJECT_TYPES:
+        found = objects.find(root, otype, target)
+        if found is not None:
+            return otype, found[0], found[1], found[2]
+    target_l = target.lower()
+    for otype in _GRAPH_OBJECT_TYPES:
+        for path, meta, body in objects.iter_objects(root, otype):
+            title = str(meta.get("title") or "").strip().lower()
+            if title and title == target_l:
+                return otype, path, meta, body
+    return None
+
+
+def _gather_one_hop_neighbors(
+    root: Path,
+    cid: str,
+    cmeta: dict,
+    cbody: str,
+    *,
+    allow_private: bool,
+) -> set[str]:
+    """Collect 1-hop neighbor IDs from frontmatter relations, wikilinks, and the relation graph."""
+    raw_refs: list[str] = []
+    for key in ("related", "drafted_from", "superseded_by"):
+        val = cmeta.get(key)
+        vals = val if isinstance(val, list) else ([val] if val else [])
+        for item in vals:
+            s = str(item or "").strip()
+            if s:
+                raw_refs.append(s)
+    for wl in graph.extract_wikilinks(cbody):
+        raw_refs.append(wl)
+    try:
+        trav = graph.traverse_relations(root, cid, depth=1, public_only=not allow_private)
+    except (ValueError, PermissionError):
+        trav = None
+    if isinstance(trav, dict):
+        for node in trav.get("nodes") or ():
+            nid = str(node.get("id") or "").strip()
+            ntype = str(node.get("type") or "").strip().lower()
+            if not nid or nid == cid or int(node.get("depth") or 0) != 1:
+                continue
+            if ntype in ("repo", "actor"):
+                continue
+            raw_refs.append(nid)
+
+    resolved_ids: set[str] = set()
+    for ref in raw_refs:
+        if ref == cid:
+            continue
+        hit = _resolve_graph_object(root, ref)
+        if hit is not None:
+            _otype, fpath, fmeta, _fbody = hit
+            oid = str(fmeta.get("id") or fpath.stem)
+            if oid and oid != cid:
+                resolved_ids.add(oid)
+        else:
+            resolved_ids.add(ref)
+    return resolved_ids
+
+
 def assemble_bundle(root: Path, contribution_ref: str, *,
                     budget: int = DEFAULT_BUDGET,
-                    include_private: bool = False) -> dict:
+                    include_private: bool = False,
+                    embed_fn: semantic.EmbedFn | None = None) -> dict:
     """Build a budgeted, provenance-tagged context bundle for ``contribution_ref``."""
     if budget < 200:
         raise BundleError("budget must be at least 200 characters")
@@ -203,13 +285,64 @@ def assemble_bundle(root: Path, contribution_ref: str, *,
     relevant: list[dict] = []
     rendered_relevant: list[str] = []
 
+    graph_ids = _gather_one_hop_neighbors(root, cid, cmeta, cbody, allow_private=allow_private) - seen_ids
     query_text = _extract_query_terms(f"{cmeta.get('title') or ''} {cbody[:600]}")
-    hits = search.fts_search(root, query_text, repo=repo_id or None, limit=30)
+    use_hybrid = bool(semantic.load_embeddings_config(root).get("enabled")) or embed_fn is not None
+    if use_hybrid:
+        hits = semantic.hybrid_search(
+            root,
+            query_text,
+            repo=repo_id or None,
+            limit=30,
+            include_private=allow_private,
+            boost_ids=graph_ids,
+            embed_fn=embed_fn,
+        )
+    else:
+        hits = search.fts_search(root, query_text, repo=repo_id or None, limit=30)
+
     today_ref = date.today()
     candidates: list[tuple[float, dict]] = []
+    candidate_ids: set[str] = set()
+
+    # High-priority Tier-2 candidates: visible 1-hop relation graph neighbors.
+    for gid in sorted(graph_ids):
+        if gid in seen_ids or gid in candidate_ids:
+            continue
+        resolved = _resolve_graph_object(root, gid)
+        if resolved is None:
+            continue
+        otype, opath, ometa, obody = resolved
+        oid = str(ometa.get("id") or opath.stem)
+        if oid in seen_ids or oid in candidate_ids:
+            continue
+        default_vis = "public" if otype in ("repo", "contribution") else "private"
+        vis = str(ometa.get("visibility") or default_vis).lower()
+        if vis != "public" and not allow_private:
+            continue
+        if otype == "document" and _is_excluded_document(ometa):
+            continue
+        updated_val = str(ometa.get("updated") or "")
+        stale = _is_stale(updated_val, today=today_ref)
+        score = 2.0 * _recency_weight(updated_val, today=today_ref)
+        item = {
+            "id": oid,
+            "type": otype,
+            "title": str(ometa.get("title") or oid),
+            "path": opath.relative_to(root).as_posix(),
+            "visibility": vis,
+            "updated": updated_val,
+            "stale": stale,
+            "tier": "relevant",
+            "why": "1-hop relation graph link",
+            "text": obody[:2000],
+        }
+        candidates.append((score, item))
+        candidate_ids.add(oid)
+
     for rank_idx, hit in enumerate(hits):
-        hid = hit["id"]
-        if hid in seen_ids:
+        hid = str(hit.get("id") or "")
+        if not hid or hid in seen_ids or hid in candidate_ids:
             continue
         vis = str(hit.get("visibility") or "private").lower()
         if vis != "public" and not allow_private:
@@ -218,19 +351,18 @@ def assemble_bundle(root: Path, contribution_ref: str, *,
         if obj is None:
             continue
         opath, ometa, obody = obj
-        if hit["type"] == "document":
-            raw_tags = ometa.get("tags") or []
-            if isinstance(raw_tags, str):
-                raw_tags = [raw_tags]
-            tag_set = {str(t).strip().lower() for t in raw_tags}
-            if "build-record" in tag_set and str(ometa.get("outcome") or "").strip().lower() == "failed":
-                continue
-            if "rejection-memory" in tag_set or str(ometa.get("status") or "").strip().lower() == "rejected":
-                continue
+        if hit["type"] == "document" and _is_excluded_document(ometa):
+            continue
         updated_val = str(ometa.get("updated") or "")
         stale = _is_stale(updated_val, today=today_ref)
         base_score = 1.0 / (1.0 + 0.15 * rank_idx)
         score = base_score * _recency_weight(updated_val, today=today_ref)
+        if use_hybrid:
+            matched_sec = str(hit.get("matched_section") or "").strip()
+            sec_tag = f"§ {matched_sec}, " if matched_sec else ""
+            why = f"hybrid+recency match ({sec_tag}updated {updated_val or 'unknown'})"
+        else:
+            why = f"FTS5+recency match (updated {updated_val or 'unknown'})"
         item = {
             "id": hid,
             "type": hit["type"],
@@ -240,10 +372,11 @@ def assemble_bundle(root: Path, contribution_ref: str, *,
             "updated": updated_val,
             "stale": stale,
             "tier": "relevant",
-            "why": f"FTS5+recency match (updated {updated_val or 'unknown'})",
+            "why": why,
             "text": obody[:2000],
         }
         candidates.append((score, item))
+        candidate_ids.add(hid)
 
     candidates.sort(key=lambda pair: pair[0], reverse=True)
     for _score, item in candidates:
