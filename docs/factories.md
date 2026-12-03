@@ -85,34 +85,48 @@ python -m stead factory run --factory feature-builder \
 ```
 
 Every run is planning-first. A thin, vague, or oversized spec is flagged for
-decomposition instead of being built (split large specs into dependency-ordered
-vertical slices with `stead spec split`, or opt small ≤3-file / ≤80-line
-changes into `--profile micro`). Rejected specs can record their approach as a
-private dead-end memory via `stead spec reject` so later drafts avoid repeating
-it. `method` on the spec is `spec-kit` or `builtin`. Both plan before code.
-Only the tooling changes. See [Spec Kit](spec-kit-workflow.md).
+decomposition instead of being built: split large specs into dependency-ordered
+vertical slices with `python -m stead spec split` (add `--dag --stack` to fan
+out a dependency DAG of stacked PR slices, then inspect or topologically rebase
+local build branches with `python -m stead stack status` and
+`python -m stead stack restack`), or opt small ≤3-file / ≤80-line changes into
+`--profile micro`. Rejected specs can record their approach as a private
+dead-end memory via `stead spec reject` so later drafts avoid repeating it.
+`method` on the spec is `spec-kit` or `builtin`. Both plan before code. Only
+the tooling changes. See [Spec Kit](spec-kit-workflow.md).
 
 **Build** (on the Repos spec, or `stead build --contribution ID`) goes one step
 further. With a model configured it asks for a plan first, bootstraps the
 worktree if `worktree_setup:` is configured (and mounts optional
-`checks_cache_volumes` in container mode), lets the model list, read, search,
-edit, patch (with whitespace-resilient fallback), write, and delete files
-inside the repo's `code_path`, runs the hollow-test assertion gate
+`checks_cache_volumes` under `checks_isolation: docker | podman | vm | devcontainer`),
+gives the builder a multi-language Repo Map (stdlib `ast` + structural
+extractors, upgrading automatically when `stead[code]` tree-sitter is
+installed) plus optional stdio LSP diagnostics (`pyright-langserver`,
+`typescript-language-server`, `gopls`, `rust-analyzer` when present on `PATH`),
+lets the model list, read, search (including batched read-only turns of up to 6
+actions), edit, patch (with whitespace-resilient fallback), write, and delete
+files inside the repo's `code_path`, runs the hollow-test assertion gate
 (`test_quality`), diff-hunk anti-slop gate (`slop`), repo `checks:` command,
 and optional per-spec `acceptance:` command, feeds failures back for repair,
-commits on an isolated branch, and stops. While a build is running or paused,
-an operator can queue mid-build guidance with `stead steer`. Before publishing,
-you can inspect the branch diff with `stead diff`, attach local pre-PR notes
-(`stead review-note add`), fix them locally (`stead address --local`), and run
-an independent review walkthrough (`stead review`). `--publish` opens the pull
-request (add `--include-proof` on `kind: own` repos to attach DLP-scrubbed
-acceptance proof and walkthrough); `--wait` waits for its checks; `--merge`
-requires explicit Deliver reach and passing merge gates. `--resume` continues a
-failed build, and `stead repair` fetches failing CI logs (with local flaky-test
-retries before spending tokens) to repair a red PR. The model never chooses a
-shell command, cannot touch `.git`, cannot leave the checkout, and cannot write
-protected test or CI paths unless the repo opts in. It may `propose` a decision
-or glossary term to the inbox. Each build records its plan and summary under
+commits on an isolated branch, and stops.
+
+Alternatively, repos can delegate implementation to an equal-priority streaming
+CLI executor (`executor: cli` with presets `claude-code`, `codex`, `gemini-cli`,
+`opencode`, or `aider`), which streams live progress, injects temporary Stead
+MCP config automatically when enabled, and honors queued mid-build guidance.
+While any build is running or paused, an operator can queue mid-build guidance
+with `stead steer`. Before publishing, you can inspect the branch diff with
+`stead diff`, attach local pre-PR notes (`stead review-note add`), fix them
+locally (`stead address --local`), and run an independent review walkthrough
+(`stead review`). `--publish` opens the pull request (add `--include-proof` on
+`kind: own` repos to attach DLP-scrubbed acceptance proof and walkthrough);
+`--wait` waits for its checks; `--merge` requires explicit Deliver reach and
+passing merge gates. `--resume` continues a failed build, and `stead repair`
+fetches failing CI logs (with local flaky-test retries before spending tokens)
+to repair a red PR. The model never chooses a shell command, cannot touch
+`.git`, cannot leave the checkout, and cannot write protected test or CI paths
+unless the repo opts in. It may `propose` a decision or glossary term to the
+inbox. Each build records its plan and summary under
 `factories/feature-builder/runs/`, and writes a versioned `build-record`
 document under `context/documents/`. On merge it marks the contribution merged
 and closes linked tasks; the next bundle reads the prior records.
@@ -195,13 +209,16 @@ call it. See
 
 ## Scheduling
 
-`stead schedule` wires the weekly local jobs. It is still just the CLI, so any
-scheduler can run it.
+`stead schedule` wires the weekly and monitor local jobs natively on
+**Windows** (Task Scheduler), **macOS** (`launchd`), and **Linux**
+(`systemd --user`, or print a `cron` line with `schedule show`). It is still
+just the CLI, so any scheduler can run it.
 
 ```bash
-python -m stead schedule show                 # print the command
+python -m stead schedule show                 # print the command and cron/task line
 python -m stead schedule show --project P     # add a status draft
-python -m stead schedule install              # Windows, current user
+python -m stead schedule install              # Windows Task Scheduler, macOS launchd, or Linux systemd --user
+python -m stead schedule uninstall            # remove installed weekly/monitor jobs
 ```
 
 The job runs a read-only GitHub sync, the digest only if the cache changed, the

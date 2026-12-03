@@ -111,6 +111,44 @@ Do not publish port 8765 to the public internet without a TLS proxy in front
 - `STEAD_SSO_HEADER` — optional reverse-proxy authenticated-user header (only
   honored from a trusted proxy and matched against an existing enabled account).
 
+## Server endpoints & off-host backups
+
+In addition to the Cockpit HTML/API and `GET /healthz`, the server exposes:
+
+- **`GET /manifest.webmanifest`** — serves the offline PWA Web App Manifest
+  (loaded dynamically by Cockpit JS on boot with zero external assets).
+- **`POST /hook`** — receives inbound webhooks when a hook token is configured
+  (`stead hook set`). Authenticates GitHub (`X-Hub-Signature-256` HMAC-SHA256),
+  GitLab (`X-Gitlab-Token`), Linear (`Linear-Signature` HMAC-SHA256), or Stead
+  (`X-Stead-Hook`) requests and deduplicates replays by delivery ID
+  (`X-GitHub-Delivery`, `X-Gitlab-Event-UUID`, `Linear-Delivery`).
+- **`POST /mcp`** — MCP 2.0 Streamable HTTP endpoint supporting JSON-RPC
+  bodies and `Mcp-Method` / `Mcp-Name` headers. Gated by the server's normal
+  session/token auth; opt-in writes (`?allow_writes=1`) require `admin` role on
+  a shared server and are refused when `public_only=1` or per-repo
+  `allowed_repos` scoping is active.
+- **`POST /api/chatops`** — human-gated ChatOps action endpoint (`steer`,
+  `approve_spec` pinned to `expected_spec_sha`, `stop_factory`, `status`).
+  **Unconditionally refused (`403`) over plaintext HTTP** — requires native TLS
+  (`--tls-cert` / `--tls-key`) or `X-Forwarded-Proto: https` from an IP in
+  `STEAD_TRUSTED_PROXIES`, plus cryptographic Slack `X-Slack-Signature`
+  HMAC-SHA256 (`STEAD_SLACK_SIGNING_SECRET`), Discord `X-Signature-Ed25519`
+  (`STEAD_DISCORD_PUBLIC_KEY`, requires `stead[security]`), or Telegram
+  `X-Telegram-Bot-Api-Secret-Token` (`STEAD_TELEGRAM_SECRET_TOKEN`)
+  verification.
+
+For off-host encrypted volume backups (requires `stead[security]`), read the
+passphrase from an environment variable rather than CLI arguments:
+
+```bash
+export STEAD_BACKUP_PASSPHRASE="your-long-passphrase"
+docker compose exec --user stead -e STEAD_BACKUP_PASSPHRASE stead \
+    python -m stead backup --encrypt --passphrase-env STEAD_BACKUP_PASSPHRASE
+```
+
+Restore an encrypted `.zip.enc` archive with
+`python -m stead restore <archive.zip.enc> --passphrase-env STEAD_BACKUP_PASSPHRASE`.
+
 ## Settings & account lifecycle
 
 After the first project exists, Settings → **Server & People** (and the CLI)
