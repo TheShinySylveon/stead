@@ -6,12 +6,34 @@ No network. Nothing is written into context/. A person still triages the note.
 from __future__ import annotations
 
 import email
+import html
 import re
 from email import policy
 from pathlib import Path
 
 _ICS_UNFOLD = re.compile(r"\r?\n[ \t]")
 MAX_IMPORT_BYTES = 2 * 1024 * 1024
+
+_CUE_TIME_RE = re.compile(
+    r"^(?:(\d{1,2}):)?(\d{2}):(\d{2})[.,](\d{3})\s*-->\s*"
+    r"(?:(\d{1,2}):)?(\d{2}):(\d{2})[.,](\d{3})(?:\s.*)?$"
+)
+_VTT_VOICE_RE = re.compile(r"<v(?:\.[^>\s]+)?\s+([^>]+)>", re.IGNORECASE)
+_HTML_TAG_RE = re.compile(r"</?[^>]+>")
+_LEADING_TS_RE = re.compile(r"^\[\d{2}:\d{2}(?::\d{2})?\]\s*")
+_SPEAKER_PREFIX_RE = re.compile(r"^([A-Za-z][A-Za-z0-9._' -]{0,39}):\s+(.+)$")
+_CHECKBOX_ACTION_RE = re.compile(r"^[-*]\s*\[\s*\]\s+(.+)$")
+_TODO_ACTION_RE = re.compile(r"(?:^|[\s.;(])TODO\s*[:\-]\s*(.+)$", re.IGNORECASE)
+_ACTION_LABEL_RE = re.compile(r"(?:^|[\s.;(])Action(?:\s+item)?\s*:\s*(.+)$", re.IGNORECASE)
+_MENTION_WILL_RE = re.compile(r"(@[A-Za-z0-9_.-]+\s+will\s+[^.!?\n]+[.!?]?)", re.IGNORECASE)
+_DECISION_RE = re.compile(r"(?:^|[\s.;(])(?:Decision|Agreed|Decided)\s*:\s*(.+)$", re.IGNORECASE)
+
+_NON_SPEAKER_LABELS = frozenset({
+    "todo", "action", "action item", "action items", "decision", "decisions",
+    "agreed", "decided", "note", "notes", "from", "to", "cc", "date", "subject",
+    "location", "description", "summary", "http", "https", "dtstart", "dtend",
+    "kind", "language",
+})
 
 
 class InboxImportError(Exception):
@@ -41,11 +63,14 @@ def import_bytes(root: Path, filename: str, data: bytes) -> list[dict]:
         notes = [(title, body)]
     elif suffix == ".ics":
         notes = _calendar_bytes(data)
+    elif suffix in {".vtt", ".srt"}:
+        title, body = _subtitle_transcript_bytes(filename, data)
+        notes = [(title, body)]
     elif suffix in {".md", ".txt"}:
         text = data.decode("utf-8", errors="replace")
         notes = [(_transcript_title_text(filename, text), text)]
     else:
-        raise InboxImportError("import a .eml, .ics, .md, or .txt file")
+        raise InboxImportError("import a .eml, .ics, .md, .txt, .vtt, or .srt file")
     from ctx.ui import UiError, capture
     written = []
     for title, body in notes:
@@ -101,6 +126,161 @@ def _calendar_bytes(data: bytes) -> list[tuple[str, str]]:
     if not events:
         raise InboxImportError("no calendar events in that file")
     return events[:20]
+
+
+def _format_cue_timestamp(match: re.Match[str]) -> str:
+    hours = int(match.group(1) or 0)
+    mins = int(match.group(2))
+    secs = int(match.group(3))
+    if hours > 0:
+        return f"[{hours:02d}:{mins:02d}:{secs:02d}]"
+    return f"[{mins:02d}:{secs:02d}]"
+
+
+def _clean_cue_lines(raw_lines: list[str]) -> str:
+    joined = " ".join(line.strip() for line in raw_lines if line.strip())
+    if not joined:
+        return ""
+    speaker = ""
+    voice_match = _VTT_VOICE_RE.search(joined)
+    if voice_match:
+        speaker = voice_match.group(1).strip()
+    stripped = _HTML_TAG_RE.sub("", joined)
+    stripped = html.unescape(stripped)
+    stripped = re.sub(r"\s+", " ", stripped).strip()
+    if not stripped:
+        return ""
+    if speaker and not stripped.lower().startswith(f"{speaker.lower()}:"):
+        return f"{speaker}: {stripped}"
+    return stripped
+
+
+def _subtitle_transcript_bytes(filename: str, data: bytes) -> tuple[str, str]:
+    """Convert a WebVTT (.vtt) or SubRip (.srt) transcript into clean Markdown."""
+    raw = data.decode("utf-8", errors="replace").lstrip("\ufeff")
+    lines = raw.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    title = Path(filename or "transcript").stem
+
+    idx = 0
+    n = len(lines)
+    while idx < n and not lines[idx].strip():
+        idx += 1
+
+    # Strip WEBVTT header and optional header metadata lines
+    if idx < n and lines[idx].strip().upper().startswith("WEBVTT"):
+        rest = lines[idx].strip()[6:].lstrip(" -:\t").strip()
+        if rest:
+            title = rest[:200]
+        idx += 1
+        while idx < n and lines[idx].strip():
+            idx += 1
+
+    cues: list[str] = []
+    current_ts: str | None = None
+    current_lines: list[str] = []
+    skip_block = False
+
+    def _flush() -> None:
+        nonlocal current_ts, current_lines
+        if current_ts is not None:
+            cleaned = _clean_cue_lines(current_lines)
+            if cleaned:
+                cues.append(f"{current_ts} {cleaned}")
+        current_ts = None
+        current_lines = []
+
+    while idx < n:
+        stripped = lines[idx].strip()
+        if skip_block:
+            if not stripped:
+                skip_block = False
+            idx += 1
+            continue
+
+        if current_ts is None and (
+            stripped == "NOTE"
+            or stripped.startswith(("NOTE ", "NOTE\t", "STYLE", "REGION"))
+        ):
+            skip_block = True
+            idx += 1
+            continue
+
+        time_match = _CUE_TIME_RE.match(stripped)
+        if time_match:
+            _flush()
+            current_ts = _format_cue_timestamp(time_match)
+            idx += 1
+            continue
+
+        if current_ts is not None:
+            if not stripped:
+                _flush()
+            elif idx + 1 < n and _CUE_TIME_RE.match(lines[idx + 1].strip()):
+                # Cue index/identifier for the next cue when blank line was omitted
+                _flush()
+            else:
+                current_lines.append(stripped)
+        idx += 1
+
+    _flush()
+    if not cues:
+        raise InboxImportError("no transcript cues found in that file")
+    return title[:200], "\n".join(cues) + "\n"
+
+
+def _append_unique(target: list[str], seen: set[str], value: str) -> None:
+    cleaned = value.strip()
+    key = cleaned.casefold()
+    if cleaned and key not in seen:
+        seen.add(key)
+        target.append(cleaned)
+
+
+def extract_transcript_items(text: str) -> dict:
+    """Deterministically extract action items, candidate decisions, and speakers."""
+    action_items: list[str] = []
+    decisions: list[str] = []
+    speakers: list[str] = []
+    seen_actions: set[str] = set()
+    seen_decisions: set[str] = set()
+    seen_speakers: set[str] = set()
+
+    for raw_line in str(text or "").splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        without_ts = _LEADING_TS_RE.sub("", line).strip()
+        content = without_ts
+
+        if not without_ts.startswith(("-", "*", "#")):
+            spk_match = _SPEAKER_PREFIX_RE.match(without_ts)
+            if spk_match:
+                candidate = spk_match.group(1).strip()
+                if candidate.lower() not in _NON_SPEAKER_LABELS:
+                    _append_unique(speakers, seen_speakers, candidate)
+                    content = spk_match.group(2).strip()
+
+        matched_explicit_action = False
+        for pattern in (_CHECKBOX_ACTION_RE, _TODO_ACTION_RE, _ACTION_LABEL_RE):
+            m = pattern.search(content)
+            if m:
+                _append_unique(action_items, seen_actions, m.group(1))
+                matched_explicit_action = True
+                break
+
+        if not matched_explicit_action:
+            for m in _MENTION_WILL_RE.finditer(content):
+                _append_unique(action_items, seen_actions, m.group(1))
+
+        dec_match = _DECISION_RE.search(content)
+        if dec_match:
+            _append_unique(decisions, seen_decisions, dec_match.group(1))
+
+    return {
+        "action_items": action_items,
+        "decisions": decisions,
+        "speakers": speakers,
+    }
 
 
 def _transcript_title_text(filename: str, text: str) -> str:
