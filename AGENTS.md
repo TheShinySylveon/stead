@@ -138,7 +138,7 @@ state.db             <- GITIGNORED, rebuildable operational index (stead init)
 ## CLI reference (run from the repo root, Python 3.11+, zero-dep base)
 
 ```
-python -m stead version                       # print 0.1.1
+python -m stead version                       # print 0.5.0
 python -m stead probe [--no-models] [--json]  # detect local tools (git/gh/docker) and Ollama/LM Studio
 python -m stead demo [--clear] [--json]       # seed or clear the self-contained offline demo workspace
 python -m stead workspace show [--json]       # show active workspace root and source

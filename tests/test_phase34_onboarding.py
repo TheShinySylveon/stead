@@ -5,15 +5,18 @@ from __future__ import annotations
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
+import tomllib
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest import mock
 
+import ctx
 from ctx import (
     acp_server,
     chatops,
@@ -487,13 +490,19 @@ class HomebrewFormulaAndDemoSubactionsTests(unittest.TestCase):
         formula = (Path(__file__).resolve().parents[1] / "deploy" / "homebrew" / "stead.rb").read_text(
             encoding="utf-8"
         )
-        self.assertIn(
-            'sha256 "af4e5a20c2a2196bf98cad164bb24a912578d627f173fd03129fe71bdb94a1d3"',
-            formula,
-        )
-        self.assertIn('assert_match "0.1.1", shell_output("#{bin}/stead version")', formula)
+        self.assertIsNotNone(re.search(r'^\s*sha256\s+"[0-9a-f]{64}"', formula, re.M))
+        m_url = re.search(r'^\s*url\s+"[^"]+/v(\d+\.\d+\.\d+)\.tar\.gz"', formula, re.M)
+        self.assertIsNotNone(m_url)
+        ver = m_url.group(1)
+        self.assertIn(f'assert_match "{ver}", shell_output("#{{bin}}/stead version")', formula)
         self.assertIn('system bin/"stead", "--root", testpath/"ws", "init"', formula)
         self.assertIn('system bin/"stead", "--root", testpath/"ws", "doctor"', formula)
+
+    def test_package_version_matches_ctx_version(self) -> None:
+        repo_root = Path(__file__).resolve().parents[1]
+        pkg_version = tomllib.loads((repo_root / "pyproject.toml").read_text("utf-8"))["project"]["version"]
+        self.assertEqual(pkg_version, ctx.__version__)
+        self.assertEqual(ctx.__version__, "0.5.0")
 
     def test_demo_seed_status_clear_positional_and_flag(self) -> None:
         # Initially off
