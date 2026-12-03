@@ -584,7 +584,7 @@ def _worktree_git_mounts_for_workspace(
                     if common.is_dir() and common != gitdir:
                         mounts += ["-v", f"{common}:{common}:ro"]
                 except OSError:
-                    pass
+                    pass  # optional git commondir mount skipped when unreadable
         return mounts, temp_files
 
     if gitdir.is_dir():
@@ -602,7 +602,7 @@ def _worktree_git_mounts_for_workspace(
                 if common.is_dir() and common != gitdir:
                     mounts += ["-v", f"{common}:/stead-commondir:ro"]
             except OSError:
-                pass
+                pass  # optional Windows git commondir mount skipped when unreadable
     else:
         mounts += ["-v", f"{git_entry}:{target_git}:ro"]
     return mounts, temp_files
@@ -686,7 +686,7 @@ class DevcontainerIsolationAdapter:
             if insp.returncode == 0:
                 return tag
         except (OSError, subprocess.SubprocessError):
-            pass
+            pass  # fall through to building the image when inspect fails
 
         build_ctx = code_root / str(cfg.get("build_context") or ".")
         df_path = code_root / dockerfile_rel
@@ -806,11 +806,11 @@ class DevcontainerIsolationAdapter:
                             check=False,
                         )
                     except (OSError, subprocess.SubprocessError):
-                        pass
+                        pass  # container may already have exited
                     try:
                         p.kill()
                     except OSError:
-                        pass
+                        pass  # process may already have exited after container kill
 
                 ok, output = _run_popen_streaming(
                     proc,
@@ -839,7 +839,7 @@ class DevcontainerIsolationAdapter:
                     check=False,
                 )
             except (OSError, subprocess.SubprocessError):
-                pass
+                pass  # best-effort container kill after check timeout
             raise IsolationError(f"checks timed out after {effective_timeout}s") from exc
         except (OSError, subprocess.SubprocessError) as exc:
             raise IsolationError(f"could not run checks: {exc}") from exc

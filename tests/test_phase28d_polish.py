@@ -10,9 +10,9 @@ import stat
 import subprocess
 import tempfile
 import unittest
+import unittest.mock
 from contextlib import redirect_stdout
 from pathlib import Path
-from unittest import mock
 
 from ctx import ci_hooks, cli, db, objects, schedule, slop, ui
 
@@ -356,7 +356,7 @@ class CrossPlatformScheduleTests(unittest.TestCase):
             "removed": ["dev.stead.weekly"],
             "files_removed": [],
         }
-        with mock.patch("ctx.schedule.uninstall", return_value=fake_res) as m_uninst:
+        with unittest.mock.patch("ctx.schedule.uninstall", return_value=fake_res) as m_uninst:
             buf = io.StringIO()
             with redirect_stdout(buf):
                 rc = cli.main(["--root", str(self.root), "schedule", "uninstall", "--job", "weekly", "--json"])
@@ -364,14 +364,14 @@ class CrossPlatformScheduleTests(unittest.TestCase):
             self.assertEqual(json.loads(buf.getvalue()), fake_res)
             m_uninst.assert_called_once_with(self.root.resolve(), job="weekly")
 
-        with mock.patch("ctx.schedule.uninstall", return_value=fake_res) as m_uninst2:
+        with unittest.mock.patch("ctx.schedule.uninstall", return_value=fake_res) as m_uninst2:
             buf = io.StringIO()
             with redirect_stdout(buf):
                 rc = cli.main(["--root", str(self.root), "schedule", "--uninstall", "--job", "weekly", "--json"])
             self.assertEqual(rc, 0)
             m_uninst2.assert_called_once_with(self.root.resolve(), job="weekly")
 
-        with mock.patch("ctx.schedule.uninstall", return_value=fake_res) as m_api:
+        with unittest.mock.patch("ctx.schedule.uninstall", return_value=fake_res) as m_api:
             status, body, _ct = ui.dispatch(
                 self.root,
                 "POST",
@@ -385,7 +385,7 @@ class CrossPlatformScheduleTests(unittest.TestCase):
             m_api.assert_called_once_with(self.root, job="weekly")
 
         # Refused on shared server
-        with mock.patch("ctx.ui.shared_server", return_value=True):
+        with unittest.mock.patch("ctx.ui.shared_server", return_value=True):
             status, _body, _ct = ui.dispatch(
                 self.root,
                 "POST",

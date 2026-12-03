@@ -251,7 +251,7 @@ def create_backup(
             try:
                 os.chmod(dest, 0o600)
             except OSError:
-                pass
+                pass  # best-effort permissions hardening on platforms supporting chmod
         else:
             shutil.move(str(tmp_zip), str(dest))
     finally:

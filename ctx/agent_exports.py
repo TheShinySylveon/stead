@@ -504,10 +504,10 @@ def _extract_header_and_body(disk_text: str) -> tuple[str, str]:
 
 def _validate_safe_rel_path(rel_path: str) -> Path:
     raw = str(rel_path or "").strip()
-    if not raw or "\\" in raw:
+    if not raw or "\\" in raw or raw.startswith("/") or ":" in raw:
         raise ValueError(f"invalid relative export path: {rel_path!r}")
     p = Path(raw)
-    if p.is_absolute() or any(part in ("", ".", "..") for part in p.parts):
+    if p.is_absolute() or bool(p.anchor) or any(part in ("", ".", "..") for part in p.parts):
         raise ValueError(f"refusing path traversal in export path: {rel_path!r}")
     return p
 
@@ -551,7 +551,7 @@ def _atomic_write_no_symlink(dest_dir: Path, rel_path: Path, text: str) -> Path:
         try:
             os.unlink(tmp_name)
         except OSError:
-            pass
+            pass  # best-effort cleanup of temp export file on error
         raise
     return target
 

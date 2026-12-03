@@ -1054,7 +1054,7 @@ async function handleUiClick(event) {
   if (event.target.closest("[data-load-integrations]")) {
     try {
       const origin = (typeof window !== "undefined" && window.location && window.location.origin && window.location.origin !== "null")
-        ? window.location.origin : "http://127.0.0.1:8765";
+        ? window.location.origin : "";
       state.integrationsData = await api(`/api/integrations?origin=${encodeURIComponent(origin)}`);
       toast("Loaded desktop quick-capture snippets");
       render();

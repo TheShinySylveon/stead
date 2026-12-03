@@ -9,8 +9,8 @@ import tempfile
 import tomllib
 import types
 import unittest
+import unittest.mock
 from pathlib import Path
-from unittest import mock
 
 from ctx import (
     agent_tools,
@@ -61,7 +61,7 @@ class PackagingAndDoctorCapabilitiesTests(unittest.TestCase):
                 },
                 "# Demo\n\nClean project.\n",
             )
-            with mock.patch("ctx.doctor.importlib.util.find_spec", return_value=None):
+            with unittest.mock.patch("ctx.doctor.importlib.util.find_spec", return_value=None):
                 caps = doctor.optional_capabilities()
                 self.assertEqual(set(caps.keys()), {"rag", "code", "security", "live"})
                 self.assertFalse(caps["rag"]["available"])
@@ -80,7 +80,7 @@ class PackagingAndDoctorCapabilitiesTests(unittest.TestCase):
             def _fake_spec(name: str) -> object | None:
                 return object() if name in ("sqlite_vec", "fastembed") else None
 
-            with mock.patch("ctx.doctor.importlib.util.find_spec", side_effect=_fake_spec):
+            with unittest.mock.patch("ctx.doctor.importlib.util.find_spec", side_effect=_fake_spec):
                 caps_rag = doctor.optional_capabilities()
                 self.assertTrue(caps_rag["rag"]["available"])
                 self.assertFalse(caps_rag["code"]["available"])
@@ -254,7 +254,7 @@ class FastEmbedAndCleanupTests(unittest.TestCase):
             self.assertTrue(cfg["key_set"])
             self.assertIn("fastembed", cfg["providers"])
 
-            with mock.patch.dict(sys.modules, {"fastembed": None}):
+            with unittest.mock.patch.dict(sys.modules, {"fastembed": None}):
                 with self.assertRaises(semantic.SemanticError) as ctx_err:
                     semantic.embed_text(root, "hello world")
                 self.assertIn("stead[rag]", str(ctx_err.exception))
@@ -272,7 +272,7 @@ class FastEmbedAndCleanupTests(unittest.TestCase):
             fake_mod = types.SimpleNamespace(TextEmbedding=_FakeTextEmbedding)
             semantic._FASTEMBED_CACHE.clear()
             try:
-                with mock.patch.dict(sys.modules, {"fastembed": fake_mod}):
+                with unittest.mock.patch.dict(sys.modules, {"fastembed": fake_mod}):
                     v1 = semantic.embed_text(root, "abc")
                     v2 = semantic.embed_text(root, "abcdef")
                 self.assertEqual(v1, [3.0, 1.0, 0.5])
@@ -446,7 +446,7 @@ class GraphRagBundleAndWiringTests(unittest.TestCase):
         semantic.save_embeddings_config(self.root, enabled=True, provider="ollama", model="wire-test")
         semantic.index_embeddings(self.root, embed_fn=fake_embed)
 
-        with mock.patch("ctx.semantic.embed_text", side_effect=lambda _r, txt, **_kw: fake_embed(txt)):
+        with unittest.mock.patch("ctx.semantic.embed_text", side_effect=lambda _r, txt, **_kw: fake_embed(txt)):
             # 1. federated_search / MCP context_search with public_only=True
             pub_hits = graph.federated_search(self.root, "zero-trust", public_only=True)
             pub_ids = [h["id"] for h in pub_hits]

@@ -466,7 +466,7 @@ def remove_embeddings_for_path(root: Path, rel_path: str) -> None:
                 conn.execute(f"DELETE FROM {tbl} WHERE rel_path = ?", (norm,))
         conn.commit()
     except sqlite3.Error:
-        pass
+        pass  # best-effort cleanup when embeddings tables are absent or locked
     finally:
         conn.close()
 

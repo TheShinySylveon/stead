@@ -7,9 +7,9 @@ import json
 import subprocess
 import tempfile
 import unittest
+import unittest.mock
 from datetime import UTC, datetime
 from pathlib import Path
-from unittest import mock
 
 from ctx import agent, db, frontmatter, models, spec as spec_approval, spend
 
@@ -375,7 +375,7 @@ class AgentEnginePhase28ATest(unittest.TestCase):
                 "usage": usage_obj,
             }
 
-        with mock.patch("ctx.models._post", side_effect=fake_post):
+        with unittest.mock.patch("ctx.models._post", side_effect=fake_post):
             result = agent.build(self.root, "contribution-me-app-issue-42")
 
         self.assertTrue(result["ok"])

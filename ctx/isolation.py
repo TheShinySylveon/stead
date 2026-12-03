@@ -29,9 +29,41 @@ from typing import Protocol
 
 ISOLATION_MODES = ("host", "docker", "vm", "podman", "devcontainer")
 
+_ENV_KEEP = (
+    "PATH", "PATHEXT", "SYSTEMROOT", "WINDIR", "COMSPEC",
+    "HOME", "USERPROFILE", "TMP", "TEMP", "TMPDIR",
+    "LANG", "LC_ALL", "LC_CTYPE", "TZ",
+)
+
 _CACHE_VOLUME_RE = re.compile(r"^([A-Za-z0-9][A-Za-z0-9_.-]{0,63}):(/[A-Za-z0-9_./-]+)$")
 _DANGEROUS_EXACT_TARGETS = frozenset({"/", "/var"})
 _DANGEROUS_PREFIX_TARGETS = ("/src", "/etc", "/proc", "/sys", "/dev", "/var/run", "/run")
+
+
+def _env_pairs(value) -> dict[str, str]:
+    if isinstance(value, dict):
+        return {str(k): str(v) for k, v in value.items()}
+    if value is None:
+        items: list[str] = []
+    elif isinstance(value, str):
+        items = [item.strip() for item in value.split(",") if item.strip()]
+    elif isinstance(value, list | tuple):
+        items = [str(item).strip() for item in value if str(item).strip()]
+    else:
+        items = []
+    pairs: dict[str, str] = {}
+    for item in items:
+        key, _sep, val = item.partition("=")
+        if key.strip():
+            pairs[key.strip()] = val.strip()
+    return pairs
+
+
+def _scrubbed_environment(repo_meta: dict) -> dict[str, str]:
+    env = {key: os.environ[key] for key in _ENV_KEEP if key in os.environ}
+    for key, value in _env_pairs(repo_meta.get("checks_env")).items():
+        env[key] = value
+    return env
 
 
 class IsolationError(Exception):
@@ -178,14 +210,14 @@ def _run_popen_streaming(
                     except Exception:
                         pass  # callback errors must not stall pipe draining
         except (OSError, ValueError):
-            pass
+            pass  # stream closed during subprocess shutdown/timeout
         finally:
             close_fn = getattr(stream, "close", None)
             if callable(close_fn):
                 try:
                     close_fn()
                 except OSError:
-                    pass
+                    pass  # best-effort pipe close during stream teardown
 
     t_out = threading.Thread(target=_drain, args=(proc.stdout, stdout_chunks), daemon=True)
     t_err = threading.Thread(target=_drain, args=(proc.stderr, stderr_chunks), daemon=True)
@@ -205,7 +237,7 @@ def _run_popen_streaming(
                 try:
                     close_fn()
                 except OSError:
-                    pass
+                    pass  # best-effort pipe close after subprocess timeout
         t_out.join(timeout=2)
         t_err.join(timeout=2)
         raise IsolationError(f"checks timed out after {timeout}s") from exc
@@ -435,7 +467,7 @@ class ContainerIsolationAdapter:
                     try:
                         p.kill()
                     except OSError:
-                        pass
+                        pass  # process may have already exited after container kill
 
                 ok, output = _run_popen_streaming(
                     proc,
@@ -526,9 +558,8 @@ def run_streaming(
     """Run ``command`` via the repo's configured IsolationAdapter with optional live line streaming."""
     adapter = adapter_for_repo(repo_meta)
     if env is None:
-        from ctx import safety
-        run_env = safety.environment(repo_meta)
-        merged_extra = safety._env_pairs(repo_meta.get("checks_env"))
+        run_env = _scrubbed_environment(repo_meta)
+        merged_extra = _env_pairs(repo_meta.get("checks_env"))
         if extra_env:
             for key, value in extra_env.items():
                 merged_extra[str(key)] = str(value)

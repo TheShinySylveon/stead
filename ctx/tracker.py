@@ -473,8 +473,16 @@ def _upsert_tracker_contribution(
     repo_kind = str(rmeta.get("kind") or "oss").strip().lower()
     vis = "private" if repo_kind == "own" else "public"
     ext_key = str(issue["external_key"])
-    stem = f"contribution-{repo_slug}-{tracker_kind}-{_key_slug(ext_key)}"
-    cpath = root / "context" / "contributions" / f"{stem}.md"
+    safe_repo = _key_slug(repo_slug)
+    safe_tracker = _key_slug(tracker_kind)
+    safe_ext = _key_slug(ext_key)
+    stem = f"contribution-{safe_repo}-{safe_tracker}-{safe_ext}"
+    if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,160}", stem):
+        raise TrackerError(f"invalid contribution stem: {stem!r}")
+    contribs_dir = (root / "context" / "contributions").resolve()
+    cpath = (contribs_dir / f"{stem}.md").resolve()
+    if not cpath.is_relative_to(contribs_dir):
+        raise TrackerError(f"refusing path outside contributions dir: {stem!r}")
     existed = cpath.is_file()
     if existed:
         old_meta, old_body = frontmatter.parse(cpath.read_text(encoding="utf-8"))
@@ -516,7 +524,8 @@ def _upsert_tracker_contribution(
         )
 
     objects.atomic_write_text(cpath, frontmatter.dumps(meta, body))
-    return contrib_id, cpath, meta, body, existed, preserve_body
+    rel_cpath = root / "context" / "contributions" / cpath.name
+    return contrib_id, rel_cpath, meta, body, existed, preserve_body
 
 
 def sync_tracker(

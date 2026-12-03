@@ -6,8 +6,8 @@ import sys
 import tempfile
 import types
 import unittest
+import unittest.mock
 from pathlib import Path
-from unittest import mock
 
 from ctx import db, drift, factory, frontmatter, lsp, repo_map, test_quality
 
@@ -201,7 +201,7 @@ class RepoMapExtractionTests(unittest.TestCase):
         fake_tslp = types.ModuleType("tree_sitter_language_pack")
         fake_tslp.get_parser = lambda _lang: _FakeParser()
 
-        with mock.patch.dict(sys.modules, {"tree_sitter": fake_ts, "tree_sitter_language_pack": fake_tslp}):
+        with unittest.mock.patch.dict(sys.modules, {"tree_sitter": fake_ts, "tree_sitter_language_pack": fake_tslp}):
             self.assertTrue(repo_map.tree_sitter_available())
             syms = repo_map.extract_file_symbols(Path("ui/widget.ts"), "export interface Widget {}\n")
             self.assertEqual([s["name"] for s in syms], ["Widget", "renderWidget"])
@@ -524,7 +524,7 @@ class TestQualityTreeSitterAstTests(unittest.TestCase):
         fake_tslp = types.ModuleType("tree_sitter_language_pack")
         fake_tslp.get_parser = lambda lang: _FakeParser(lang)
 
-        with mock.patch.dict(sys.modules, {"tree_sitter": fake_ts, "tree_sitter_language_pack": fake_tslp}):
+        with unittest.mock.patch.dict(sys.modules, {"tree_sitter": fake_ts, "tree_sitter_language_pack": fake_tslp}):
             js_hits = test_quality.check_test_file("src/a.spec.ts", "test('hollow', () => {});")
             self.assertEqual([h["rule"] for h in js_hits], ["hollow-test", "tautological-assert"])
 
@@ -550,12 +550,6 @@ class LspClientTests(unittest.TestCase):
         self.assertEqual(decoded, [m1, m2])
 
         # Extra Content-Type header + truncated trailing frame handled safely
-        extra = (
-            b"Content-Length: 27\r\n"
-            b"Content-Type: application/vscode-jsonrpc; charset=utf-8\r\n\r\n"
-            b'{"jsonrpc":"2.0","id":99}\r\n'
-        )
-        # Re-encode accurately with Content-Type header
         body = b'{"jsonrpc":"2.0","id":99}'
         extra = (
             f"Content-Length: {len(body)}\r\n"
@@ -567,7 +561,7 @@ class LspClientTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             code = Path(tmp)
             (code / "app.py").write_text("x: int = 'bad'\n", encoding="utf-8")
-            with mock.patch("ctx.lsp.shutil.which", return_value=None):
+            with unittest.mock.patch("ctx.lsp.shutil.which", return_value=None):
                 res = lsp.collect_diagnostics(code, ["app.py"])
             self.assertFalse(res["available"])
             self.assertEqual(res["server"], "pyright-langserver")

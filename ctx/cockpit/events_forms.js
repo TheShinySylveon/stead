@@ -527,6 +527,16 @@ async function handleSubmit(event) {
 
 function initCockpitEvents() {
   if (typeof document === "undefined" || !document.body) return;
+  if (
+    document.head
+    && typeof document.createElement === "function"
+    && (typeof document.head.querySelector !== "function" || !document.head.querySelector('link[rel="manifest"]'))
+  ) {
+    const manifestLink = document.createElement("link");
+    manifestLink.rel = "manifest";
+    manifestLink.href = "/manifest.webmanifest";
+    document.head.appendChild(manifestLink);
+  }
   document.body.addEventListener("click", async (event) => {
     if (await handleUiClick(event)) return;
     await handlePipelineClick(event);

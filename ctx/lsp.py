@@ -289,7 +289,7 @@ def _run_lsp_subprocess(
                 for m in msgs:
                     msg_queue.put(m)
         except OSError:
-            pass
+            pass  # LSP server stdout closed during shutdown
         finally:
             msg_queue.put(None)
 
@@ -359,13 +359,13 @@ def _run_lsp_subprocess(
                         break
                 _send(exit_notif)
             except OSError:
-                pass
+                pass  # LSP server may already have closed stdin before exit
     finally:
         if proc.stdin is not None:
             try:
                 proc.stdin.close()
             except OSError:
-                pass
+                pass  # best-effort stdin close during LSP teardown
         try:
             proc.wait(timeout=1.0)
         except subprocess.TimeoutExpired:
@@ -378,7 +378,7 @@ def _run_lsp_subprocess(
             try:
                 proc.stdout.close()
             except OSError:
-                pass
+                pass  # best-effort stdout close during LSP teardown
 
     return collected
 

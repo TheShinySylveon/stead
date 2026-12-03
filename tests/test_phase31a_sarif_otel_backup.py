@@ -8,6 +8,7 @@ import json
 import os
 import shutil
 import tempfile
+import time
 import unittest
 import urllib.error
 import urllib.request
@@ -585,6 +586,14 @@ class ReviewBotCommentParserTest(unittest.TestCase):
         self.assertEqual(normalized[2]["body"], human_1["body"])
         self.assertFalse(normalized[3]["is_bot"])
         self.assertEqual(normalized[3]["body"], human_2["body"])
+
+    def test_coderabbit_badge_stripper_is_linear_on_adversarial_input(self) -> None:
+        adversarial = "_" + "tiptip__" * 5000 + "!"
+        start = time.perf_counter()
+        result = agent_address._strip_coderabbit_badge_lines(adversarial)
+        elapsed = time.perf_counter() - start
+        self.assertEqual(result, adversarial)
+        self.assertLess(elapsed, 0.05)
 
 
 class EncryptedBackupTest(unittest.TestCase):

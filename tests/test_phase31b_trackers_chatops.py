@@ -12,8 +12,8 @@ import sys
 import tempfile
 import threading
 import unittest
+import unittest.mock
 from pathlib import Path
-from unittest import mock
 
 from ctx import (
     autonomy,
@@ -96,7 +96,7 @@ class TrackerPaginationWebhookTransitionTests(unittest.TestCase):
                 "nextPageToken": "tok-2",
             }
 
-        with mock.patch.dict(os.environ, {"STEAD_JIRA_TOKEN": "jtok"}, clear=False):
+        with unittest.mock.patch.dict(os.environ, {"STEAD_JIRA_TOKEN": "jtok"}, clear=False):
             issues = tracker.JiraTrackerAdapter().fetch_issues(
                 project="ENG",
                 url="https://acme.atlassian.net",
@@ -149,7 +149,7 @@ class TrackerPaginationWebhookTransitionTests(unittest.TestCase):
                 }
             }
 
-        with mock.patch.dict(os.environ, {"STEAD_LINEAR_API_KEY": "lin_tok"}, clear=False):
+        with unittest.mock.patch.dict(os.environ, {"STEAD_LINEAR_API_KEY": "lin_tok"}, clear=False):
             issues = tracker.LinearTrackerAdapter().fetch_issues(
                 project="ENG", limit=10, transport=fake_linear,
             )
@@ -313,7 +313,7 @@ class TrackerPaginationWebhookTransitionTests(unittest.TestCase):
                 }
             }
 
-        with mock.patch.dict(os.environ, {"STEAD_LINEAR_API_KEY": "lin_tok"}, clear=False):
+        with unittest.mock.patch.dict(os.environ, {"STEAD_LINEAR_API_KEY": "lin_tok"}, clear=False):
             out = tracker.transition_issue(
                 self.root, cid, "published", confirm=True, transport=fake_linear,
             )
@@ -350,7 +350,7 @@ class TrackerPaginationWebhookTransitionTests(unittest.TestCase):
             seen_jira.append((method, url, json.loads((body or b"{}").decode("utf-8"))))
             return {}
 
-        with mock.patch.dict(os.environ, {"STEAD_JIRA_TOKEN": "jtok"}, clear=False):
+        with unittest.mock.patch.dict(os.environ, {"STEAD_JIRA_TOKEN": "jtok"}, clear=False):
             jout = tracker.transition_issue(
                 self.root, jres["contribution"], "merged", confirm=True, transport=fake_jira,
             )
@@ -466,7 +466,7 @@ class ChatOpsSecurityTests(unittest.TestCase):
         self.assertFalse(chatops.verify_telegram_request("a" * 20, "b" * 20))
 
         # Discord missing cryptography raises clear ChatOpsSecurityError
-        with mock.patch.dict(
+        with unittest.mock.patch.dict(
             sys.modules,
             {
                 "cryptography": None,
@@ -719,7 +719,7 @@ class IntegrationsAndWatcherTests(unittest.TestCase):
         timer = threading.Timer(0.08, trigger_change)
         timer.start()
         try:
-            with mock.patch("ctx.integrations.watchfiles_available", return_value=False):
+            with unittest.mock.patch("ctx.integrations.watchfiles_available", return_value=False):
                 for batch in watcher.watch(stop_event=stop, poll_interval=0.05):
                     seen_batches.append(batch)
                     stop.set()

@@ -588,7 +588,7 @@ class ExecutorSteerParityTests(unittest.TestCase):
                     "elif pass_num == 2:",
                     "    steer.queue_steer(pathlib.Path(sys.argv[2]), 'contrib-steer', 'Third steer should not loop.')",
                     "print(json.dumps({'type': 'result', 'subtype': 'success', 'total_cost_usd': 0.01, "
-                    "'usage': {'input_tokens': 100 * pass_num, 'output_tokens': 20 * pass_num}}))",
+                    + "'usage': {'input_tokens': 100 * pass_num, 'output_tokens': 20 * pass_num}}))",
                 ]) + "\n",
                 encoding="utf-8",
             )

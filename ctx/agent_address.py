@@ -77,10 +77,39 @@ _SUGGESTION_FENCE_RE = re.compile(
     r"```(?:suggestion|committable(?:\s+suggestion)?)\s*\r?\n(.*?)```",
     re.DOTALL | re.IGNORECASE,
 )
-_CODERABBIT_BADGE_LINE_RE = re.compile(
-    r"^\s*(?:_[^_\n]*(?:Potential issue|Nitpick|Refactor suggestion|Tip|Praise|Warning|Critical|Major|Minor|Trivial|Verification)[^_\n]*_\s*(?:\|\s*)?)+$",
-    re.IGNORECASE | re.MULTILINE,
+_CODERABBIT_BADGE_KEYWORDS = (
+    "potential issue",
+    "nitpick",
+    "refactor suggestion",
+    "tip",
+    "praise",
+    "warning",
+    "critical",
+    "major",
+    "minor",
+    "trivial",
+    "verification",
 )
+
+
+def _strip_coderabbit_badge_lines(text: str) -> str:
+    """Drop CodeRabbit italic pipe-delimited badge lines in linear time without backtracking regexes."""
+    kept: list[str] = []
+    for line in text.splitlines(keepends=True):
+        stripped = line.strip()
+        if stripped:
+            segments = [seg.strip() for seg in stripped.split("|")]
+            if segments and all(
+                len(seg) >= 3
+                and seg.startswith("_")
+                and seg.endswith("_")
+                and "_" not in seg[1:-1]
+                and any(kw in seg[1:-1].lower() for kw in _CODERABBIT_BADGE_KEYWORDS)
+                for seg in segments
+            ):
+                continue
+        kept.append(line)
+    return "".join(kept)
 _NITPICK_PREFIX_RE = re.compile(r"^\s*(?:\[nitpick\]|\(nitpick\)|nitpick\s*:)\s*", re.IGNORECASE)
 _INJECTION_TAG_BLOCK_RE = re.compile(
     r"<\s*(system|assistant|developer|instructions?)\b[^>]*>.*?</\s*\1\s*>",
@@ -208,7 +237,7 @@ def normalize_review_comments(comments: list[dict]) -> list[dict]:
 
         prose, suggestions = _extract_suggestions(working)
         severity = _detect_bot_severity(working, bool(suggestions))
-        prose = _CODERABBIT_BADGE_LINE_RE.sub("", prose)
+        prose = _strip_coderabbit_badge_lines(prose)
         prose = _strip_prompt_injection(prose)
         prose = _NITPICK_PREFIX_RE.sub("", prose).strip()
         prose = re.sub(r"\n{3,}", "\n\n", prose).strip()

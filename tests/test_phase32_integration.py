@@ -7,6 +7,7 @@ import hmac
 import io
 import json
 import os
+import re
 import subprocess
 import tempfile
 import time
@@ -283,7 +284,10 @@ class Phase32IntegrationTests(unittest.TestCase):
         manifest = json.loads(m_body.decode("utf-8"))
         self.assertEqual(manifest["name"], "Stead")
         self.assertEqual(manifest["display"], "standalone")
-        self.assertIn('<link rel="manifest" href="/manifest.webmanifest">', ui.render_page())
+        page = ui.render_page()
+        self.assertIn("/manifest.webmanifest", page)
+        self.assertIsNone(re.search(r"<link\s+[^>]*href=", page, re.I))
+        self.assertNotIn("http://", page)
 
     def test_phase31b_chatops_route_enforces_https_and_crypto_signatures(self) -> None:
         self.assertIn("/api/chatops", ui_server.ADMIN_ONLY_PATHS)

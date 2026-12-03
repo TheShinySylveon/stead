@@ -159,7 +159,7 @@ class Phase30AMcpV2Tests(unittest.TestCase):
         replies = [json.loads(line) for line in stdout_buf.getvalue().decode("utf-8").splitlines() if line.strip()]
         self.assertEqual(replies[0]["result"]["protocolVersion"], "2026-07-28")
         names = {t["name"] for t in replies[1]["result"]["tools"]}
-        self.assertTrue({"slop_check", "test_quality_check", "spec_validate", "metrics_summary"} <= names)
+        self.assertLessEqual({"slop_check", "test_quality_check", "spec_validate", "metrics_summary"}, names)
 
     def test_stateless_http_header_routing_and_jsonrpc_envelope(self) -> None:
         # 1. Header-routed tools/list with empty bytes body (no prior initialize!)
@@ -167,7 +167,10 @@ class Phase30AMcpV2Tests(unittest.TestCase):
             self.root, b"", headers={"Mcp-Method": "tools/list"},
         )
         tool_names = {t["name"] for t in res_list["result"]["tools"]}
-        self.assertTrue({"context_search", "slop_check", "test_quality_check", "spec_validate", "metrics_summary"} <= tool_names)
+        self.assertLessEqual(
+            {"context_search", "slop_check", "test_quality_check", "spec_validate", "metrics_summary"},
+            tool_names,
+        )
 
         # 2. Header-routed tools/call using Mcp-Method + Mcp-Name and direct argument bytes
         res_call = mcp_server.handle_stateless_http(
