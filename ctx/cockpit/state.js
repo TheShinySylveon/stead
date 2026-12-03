@@ -37,7 +37,8 @@ const state = { snap: null, view: "home", q: "", onboardResult: null,
   slopRules: null, slopCheckResult: null, mounts: null,
   welcomeStep: 1, welcomeProject: "", welcomeRepoId: "",
   welcomeProbe: null, welcomeProbeLoading: false,
-  welcomeRepoStatus: "", welcomeModelStatus: "", welcomeInWizard: false,
+  welcomeRepoStatus: "", welcomeModelStatus: "", welcomeAgentSnippet: "", welcomeInWizard: false,
+  _captureQueryConsumed: false,
   diffLayout: "unified", diffViewed: new Set(), diffCache: {},
   activeTag: "", hooksSnippets: null, hooksActiveKind: "github_action",
   _kbdPrefix: "", _kbdPrefixAt: 0 };
@@ -283,28 +284,62 @@ function openShortcuts() {
     </form>`;
   dlg.showModal();
 }
-function openQuickCapture() {
+function openQuickCapture(prefill = null) {
   const dlg = document.getElementById("modal");
   if (!dlg || dlg.open) return;
   const projects = (state.snap && state.snap.projects) || [];
   const projOpts = projects.map(p => `<option value="${esc(p.id)}">${esc(p.title)}</option>`).join("");
+  const initTitle = (prefill && prefill.title) ? String(prefill.title) : "";
+  const rawBody = (prefill && prefill.body) ? String(prefill.body) : "";
+  const rawUrl = (prefill && prefill.url) ? String(prefill.url) : "";
+  const initBody = rawUrl && rawBody
+    ? (rawBody.includes(rawUrl) ? rawBody : (rawUrl + "\n\n" + rawBody))
+    : (rawUrl || rawBody);
+  const reqDest = (prefill && prefill.dest) ? String(prefill.dest) : "";
+  const initDest = (reqDest === "task" || reqDest === "document") && projects.length ? reqDest : "inbox";
   dlg.setAttribute("aria-labelledby", "modal-title");
   dlg.innerHTML = `
     <h1 id="modal-title">Quick capture</h1>
     <p class="meta" style="margin-top:0">Drop a thought into Inbox, add a Task, or create a private Document from anywhere.</p>
     <form class="stack" id="quick-capture-form">
       <div class="inline fields" style="margin:0">
-        ${field("Destination", `<select name="dest" id="qc-dest"><option value="inbox">Inbox note</option><option value="task"${projects.length ? "" : " disabled"}>Task</option><option value="document"${projects.length ? "" : " disabled"}>Document</option></select>`)}
+        ${field("Destination", `<select name="dest" id="qc-dest"><option value="inbox"${initDest === "inbox" ? " selected" : ""}>Inbox note</option><option value="task"${projects.length ? "" : " disabled"}${initDest === "task" ? " selected" : ""}>Task</option><option value="document"${projects.length ? "" : " disabled"}${initDest === "document" ? " selected" : ""}>Document</option></select>`)}
         ${field("Project <span class=\"meta\">for Task/Doc</span>", `<select name="project" id="qc-project"${projects.length ? "" : " disabled"}>${projOpts || '<option value="">No project</option>'}</select>`)}
       </div>
-      ${field("Title", `<input type="text" name="title" placeholder="Short title or summary" required autofocus>`)}
-      ${field("Details <span class=\"meta\">optional Markdown</span>", `<textarea name="body" rows="4" placeholder="Notes, URL, or context..."></textarea>`)}
+      ${field("Title", `<input type="text" name="title" value="${esc(initTitle)}" placeholder="Short title or summary" required autofocus>`)}
+      ${field("Details <span class=\"meta\">optional Markdown</span>", `<textarea name="body" rows="4" placeholder="Notes, URL, or context...">${esc(initBody)}</textarea>`)}
       <div class="modal-actions">
         <button type="button" class="quiet" id="qc-cancel">Cancel</button>
         <button type="submit" class="primary">Capture</button>
       </div>
     </form>`;
   dlg.showModal();
+}
+function consumeCaptureQuery() {
+  if (state._captureQueryConsumed) return;
+  const search = (typeof location !== "undefined" && location.search) ? location.search : "";
+  if (!search) return;
+  const params = new URLSearchParams(search);
+  if (params.get("capture") !== "1") return;
+  if (!document.getElementById("modal")) return;
+  state._captureQueryConsumed = true;
+  const title = params.get("title") || "";
+  const url = params.get("url") || "";
+  const body = params.get("body") || "";
+  const dest = params.get("dest") || "";
+  params.delete("capture");
+  params.delete("title");
+  params.delete("url");
+  params.delete("body");
+  params.delete("dest");
+  if (typeof history !== "undefined" && typeof history.replaceState === "function") {
+    const qs = params.toString();
+    const pathname = (typeof location !== "undefined" && location.pathname) ? location.pathname : "/";
+    const hash = (typeof location !== "undefined" && location.hash) ? location.hash : "";
+    const nextUrl = pathname + (qs ? "?" + qs : "") + hash;
+    history.replaceState(null, "", nextUrl);
+  }
+  openQuickCapture({ title, url, body, dest });
 }
 // Command Palette implementation lives in ctx/cockpit/palette.js.
 async function loadMetrics() {
@@ -627,4 +662,5 @@ async function load() {
   window.scrollTo(0, y);
   if (state.detailId) toggleContrib(state.detailId);
   reattachActiveTasks();
+  consumeCaptureQuery();
 }

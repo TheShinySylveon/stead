@@ -1026,8 +1026,15 @@ def _onboarding_dismissed(root: Path) -> bool:
 
 def _workspace_info(root: Path, *, shared: bool = False) -> dict:
     if shared:
-        return {"root": "", "default_root": "", "is_default": False, "recent_roots": []}
+        return {
+            "root": "",
+            "default_root": "",
+            "is_default": False,
+            "recent_roots": [],
+            "is_source_checkout": False,
+        }
     from ctx.config import default_workspace_path, recent_workspaces
+    from ctx.onboard import is_stead_source_checkout
     resolved = root.resolve()
     saved = default_workspace_path()
     return {
@@ -1035,6 +1042,7 @@ def _workspace_info(root: Path, *, shared: bool = False) -> dict:
         "default_root": str(saved) if saved else "",
         "is_default": bool(saved and saved == resolved),
         "recent_roots": recent_workspaces(),
+        "is_source_checkout": is_stead_source_checkout(resolved),
     }
 
 
@@ -1052,7 +1060,11 @@ def _onboarding_checklist(
     has_repo_linked = any(str(r.get("code_path") or "").strip() for r in repos)
     has_spec = bool(pipeline)
     has_wiki_content = bool(repos) and (bool(documents) or bool(pipeline))
-    has_model = bool(model_view.get("configured"))
+    has_executor = any(
+        str(r.get("executor") or "builtin").strip() not in ("", "builtin")
+        for r in repos
+    )
+    has_model = bool(model_view.get("configured")) or has_executor
     return [
         {
             "id": "workspace",
@@ -1096,8 +1108,8 @@ def _onboarding_checklist(
         },
         {
             "id": "model",
-            "title": "Configure a model profile",
-            "detail": "Optional: connect Ollama, LM Studio, or an API key for AI drafting/builds.",
+            "title": "Connect a model or agent",
+            "detail": "Configure an API/local model or bind a CLI agent harness.",
             "done": has_model,
             "action": "models",
             "optional": True,

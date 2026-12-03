@@ -511,6 +511,93 @@ def save_public_body(root: Path, ref: str, body: str, *,
     }
 
 
+_SCP_REMOTE_RE = re.compile(r"^(?:[^@\s]+@)?([A-Za-z0-9.-]+):([^/\s][^\s]*)$")
+_BRANCH_NAME_RE = re.compile(r"^[A-Za-z0-9._/-]{1,120}$")
+
+
+def _normalize_git_remote_url(raw_url: str) -> str:
+    """Normalize an SSH or HTTPS git remote URL to a clean https:// URL without credentials."""
+    from urllib.parse import urlsplit
+
+    raw = (raw_url or "").strip()
+    if not raw or any(ch.isspace() for ch in raw):
+        return ""
+    if raw.startswith("ssh://"):
+        try:
+            parts = urlsplit(raw)
+        except ValueError:
+            return ""
+        host = (parts.hostname or "").strip()
+        path = (parts.path or "").strip("/")
+        if not host or not path:
+            return ""
+        if path.endswith(".git"):
+            path = path[:-4]
+        return f"https://{host}/{path}" if path else ""
+    scp = _SCP_REMOTE_RE.match(raw)
+    if scp and "://" not in raw:
+        host = scp.group(1)
+        path = scp.group(2).strip("/")
+        if path.endswith(".git"):
+            path = path[:-4]
+        return f"https://{host}/{path}" if path else ""
+    if raw.startswith("https://"):
+        try:
+            parts = urlsplit(raw)
+            port = f":{parts.port}" if parts.port else ""
+        except ValueError:
+            return ""
+        host = (parts.hostname or "").strip()
+        path = (parts.path or "").rstrip("/")
+        if path.endswith(".git"):
+            path = path[:-4]
+        if not host or not path:
+            return ""
+        candidate = f"https://{host}{port}{path}"
+        return "" if any(ch.isspace() for ch in candidate) else candidate
+    return ""
+
+
+def detect_git_remote_metadata(code_dir: Path) -> dict:
+    """Best-effort detection of normalized origin HTTPS URL and default branch for a local git checkout."""
+    from ctx import safety
+
+    out = {"url": "", "default_branch": ""}
+    env = safety.environment({})
+
+    def _git(*args: str) -> str:
+        try:
+            proc = subprocess.run(
+                ["git", "-C", str(code_dir), *args],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=3,
+                check=False,
+                env=env,
+            )
+        except (OSError, subprocess.SubprocessError):
+            return ""
+        if proc.returncode != 0:
+            return ""
+        return (proc.stdout or "").strip()
+
+    raw_url = _git("remote", "get-url", "origin")
+    if raw_url:
+        out["url"] = _normalize_git_remote_url(raw_url)
+
+    branch = _git("symbolic-ref", "--short", "refs/remotes/origin/HEAD")
+    if branch.startswith("origin/"):
+        branch = branch[len("origin/"):]
+    if not branch:
+        branch = _git("symbolic-ref", "--short", "HEAD")
+    if branch and _BRANCH_NAME_RE.match(branch):
+        out["default_branch"] = branch
+
+    return out
+
+
 def set_repo(root: Path, repo_id: str, payload: dict) -> dict:
     found = objects.find(root, "repo", repo_id or "")
     if found is None:
@@ -532,6 +619,8 @@ def set_repo(root: Path, repo_id: str, payload: dict) -> dict:
         expected_sha=str(payload.get("expected_sha") or ""),
     )
     changed = False
+    detected_url = ""
+    detected_branch = ""
     if payload.get("status"):
         if payload["status"] not in commands.REPO_STATUSES:
             raise UiError(f"invalid status {payload['status']!r}")
@@ -580,6 +669,13 @@ def set_repo(root: Path, repo_id: str, payload: dict) -> dict:
             if target.resolve() == root.resolve():
                 raise UiError("code_path must be the project checkout, not this Stead repo")
             meta["code_path"] = str(target)
+            detected = detect_git_remote_metadata(target)
+            if "url" not in payload and not meta.get("url") and detected.get("url"):
+                meta["url"] = detected["url"]
+                detected_url = detected["url"]
+            if "default_branch" not in payload and not meta.get("default_branch") and detected.get("default_branch"):
+                meta["default_branch"] = detected["default_branch"]
+                detected_branch = detected["default_branch"]
         else:
             meta.pop("code_path", None)
         changed = True
@@ -692,9 +788,13 @@ def set_repo(root: Path, repo_id: str, payload: dict) -> dict:
     if raw_code and Path(raw_code).is_dir():
         from ctx import safety
         warnings = safety.runner_warnings(Path(raw_code), meta)
-    res = {"ok": True, "id": meta.get("id")}
+    res: dict = {"ok": True, "id": meta.get("id")}
     if warnings:
         res["warnings"] = warnings
+    if detected_url:
+        res["detected_url"] = detected_url
+    if detected_branch:
+        res["detected_branch"] = detected_branch
     return res
 
 
@@ -1569,9 +1669,9 @@ def shadow_run(root: Path, payload: dict) -> dict:
 
 
 def ensure_index(root: Path) -> None:
-    """Build state.db only when it is missing. Never rebuild an existing index."""
-    if not db.db_path(root).exists():
-        db.init_db(root)
+    """Seed built-in factories and build state.db when missing. Never rebuild an existing index."""
+    from ctx import onboard
+    onboard.ensure_workspace_ready(root)
 
 
 def dispatch(root: Path, method: str, path: str, query: dict,

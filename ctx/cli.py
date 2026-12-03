@@ -24,6 +24,10 @@ from ctx.commands import (  # noqa: F401
 )
 
 
+def _cli_prog() -> str:
+    return "stead" if Path(sys.argv[0] or "").stem == "stead" else "python -m stead"
+
+
 # --- init -----------------------------------------------------------------
 
 def cmd_init(root: Path, *, reset: bool = False, update_factories: bool = False) -> int:
@@ -43,9 +47,10 @@ def cmd_init(root: Path, *, reset: bool = False, update_factories: bool = False)
         )
     from ctx.onboard import needs_welcome
     if needs_welcome(root):
+        prog = _cli_prog()
         print("No projects yet. First run:")
-        print("  python -m stead ui")
-        print("  python -m stead welcome --title \"My Project\"")
+        print(f"  {prog} ui")
+        print(f'  {prog} welcome --title "My Project"')
     return 0
 
 
@@ -430,7 +435,9 @@ def build_parser() -> argparse.ArgumentParser:
                         help="also pull newly shipped factory prompts and evals into factories/")
     init_p.add_argument("--demo", action="store_true",
                         help="also seed the self-contained demo workspace for first-run evaluation")
-    demo_p = sub.add_parser("demo", help="seed or clear the self-contained offline demo workspace")
+    demo_p = sub.add_parser("demo", help="seed, inspect, or clear the self-contained offline demo workspace")
+    demo_p.add_argument("action", nargs="?", choices=("seed", "clear", "status"), default=None,
+                        help="demo action: seed (default), status, or clear")
     demo_p.add_argument("--clear", action="store_true",
                         help="remove only the files seeded by demo mode")
     demo_p.add_argument("--json", action="store_true", help="emit JSON")
@@ -1302,6 +1309,8 @@ def build_parser() -> argparse.ArgumentParser:
     welcome.add_argument("--url", help="https://github.com/owner/name")
     welcome.add_argument("--deployment", default="single", choices=("single", "multi"),
                          help="single: this computer. multi: shared server, needs Docker")
+    welcome.add_argument("--save-default", action="store_true", dest="save_default",
+                         help="save this workspace as the default root (avoiding --root)")
 
     ob = sub.add_parser("onboard", help="create a project, its repo record, and the initial constitution")
     ob.add_argument("--title", required=True)
@@ -1369,7 +1378,8 @@ def build_parser() -> argparse.ArgumentParser:
                          help="check an existing directory (--out) for drifted exported instruction files")
     mcp_exp.add_argument("--json", action="store_true", help="emit JSON")
 
-    acp_p = sub.add_parser("acp", help="run the built-in ACP (Agent Client Protocol) stdio server or self-test")
+    from ctx.acp_server import SUPPORTED_ACP_CLIENTS
+    acp_p = sub.add_parser("acp", help="run the built-in ACP (Agent Client Protocol) stdio server, config generator, or self-test")
     acp_p.add_argument("--public-only", action="store_true", dest="public_only",
                        help="expose only public repos/contributions (hide private notes/meetings)")
     acp_p.add_argument("--use-model", action="store_true", dest="use_model",
@@ -1380,6 +1390,14 @@ def build_parser() -> argparse.ArgumentParser:
                            help="expose only public repos/contributions")
     acp_serve.add_argument("--use-model", action="store_true", dest="use_model", default=argparse.SUPPRESS,
                            help="allow configured model responses during ACP prompt turns")
+    acp_cfg = acp_sub.add_parser("config", help="generate editor/client ACP configuration snippet")
+    acp_cfg.add_argument("--client", default="zed", choices=SUPPORTED_ACP_CLIENTS,
+                         help="target ACP client (zed, jetbrains, neovim, generic)")
+    acp_cfg.add_argument("--public-only", action="store_true", dest="public_only", default=argparse.SUPPRESS,
+                         help="include --public-only in generated args")
+    acp_cfg.add_argument("--use-model", action="store_true", dest="use_model", default=argparse.SUPPRESS,
+                         help="include --use-model in generated args")
+    acp_cfg.add_argument("--json", action="store_true", help="emit JSON metadata + snippet")
     acp_chk = acp_sub.add_parser("check", help="run an in-memory ACP stdio round-trip self-test")
     acp_chk.add_argument("--public-only", action="store_true", dest="public_only", default=argparse.SUPPRESS,
                          help="test with --public-only enabled")
@@ -1449,14 +1467,23 @@ def main(argv: list[str] | None = None) -> int:
     if argv is None:
         argv = sys.argv[1:]
     if not argv:
+        prog = _cli_prog()
         print("Stead")
-        print("  python -m stead ui")
-        print('  python -m stead welcome --title "My Project"')
-        print("  python -m stead --help")
+        print(f"  {prog} ui")
+        print(f'  {prog} welcome --title "My Project"')
+        print(f"  {prog} --help")
         return 0
     args = build_parser().parse_args(argv)
     from ctx.config import resolve_root
     root, root_source = resolve_root(args.root)
+    if args.command in ("init", "welcome", "onboard", "ui") and root_source in ("cwd", "walk"):
+        from ctx.onboard import is_stead_source_checkout, needs_welcome
+        if is_stead_source_checkout(root) and needs_welcome(root):
+            print(
+                "note: running inside the Stead source repository; pass --root ~/stead-workspace "
+                "(or stead workspace use ~/stead-workspace) to keep personal context separate from app code.",
+                file=sys.stderr,
+            )
     if args.command == "version":
         from ctx import __version__
         print(__version__)
@@ -1470,11 +1497,20 @@ def main(argv: list[str] | None = None) -> int:
         return rc
     if args.command == "demo":
         import json as _json
-        from ctx.demo import clear_demo, seed_demo
-        res = clear_demo(root) if getattr(args, "clear", False) else seed_demo(root)
+        from ctx.demo import clear_demo, demo_status, seed_demo
+        action = "clear" if getattr(args, "clear", False) else (getattr(args, "action", None) or "seed")
+        if action == "status":
+            res = demo_status(root)
+        elif action == "clear":
+            res = clear_demo(root)
+        else:
+            res = seed_demo(root)
         if getattr(args, "json", False):
             print(_json.dumps(res, indent=2))
-        elif getattr(args, "clear", False):
+        elif action == "status":
+            state_lbl = "active" if res["demo_mode"] else "off"
+            print(f"demo workspace: {state_lbl} ({res['tracked_count']} tracked file(s))")
+        elif action == "clear":
             print(f"demo workspace cleared ({res['removed_count']} file(s) removed)")
         else:
             print(f"demo workspace ready ({res['created_count']} file(s) created; project={res['project']})")
@@ -1488,6 +1524,10 @@ def main(argv: list[str] | None = None) -> int:
         else:
             tools_str = ", ".join(k for k, v in res["tools"].items() if v) or "(none)"
             print(f"tools: {tools_str}")
+            harnesses_str = ", ".join(
+                h["label"] for h in (res.get("harnesses") or []) if h.get("installed")
+            ) or "(none)"
+            print(f"harnesses: {harnesses_str}")
             if res["local_models"]:
                 for srv in res["local_models"]:
                     print(f"local model server: {srv['label']} @ {srv['base_url']} "

@@ -89,7 +89,7 @@ def save(root: Path, data: dict) -> None:
             "port": int(data.get("port") or 8765),
             "access_token": token,
         }
-        for key in ("model", "reviewer", "models", "roles", "factory", "sync", "ui", "notify", "embeddings"):
+        for key in ("model", "reviewer", "models", "roles", "factory", "sync", "ui", "notify", "embeddings", "otel", "chatops"):
             value = data[key] if key in data else current.get(key)
             if isinstance(value, dict) and value:
                 payload[key] = value

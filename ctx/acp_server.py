@@ -31,6 +31,7 @@ from typing import BinaryIO
 from ctx import __version__, bundle, doctor, graph, models, objects
 
 PROTOCOL_VERSION = "2025-11-01"
+SUPPORTED_ACP_CLIENTS = ("zed", "jetbrains", "neovim", "generic")
 
 _CONTRIB_REF_RE = re.compile(r"\b(contribution-[a-z0-9][a-z0-9_-]*)\b", re.IGNORECASE)
 _DOCTOR_RE = re.compile(r"\b(?:doctor|drift|lint|health\s*check)\b", re.IGNORECASE)
@@ -828,6 +829,60 @@ def serve_stdio(
         if reply is not None:
             _write_message(out_stream, reply, framing)
     return 0
+
+
+def generate_client_config(
+    root: Path,
+    client: str = "zed",
+    *,
+    public_only: bool = False,
+    use_model: bool = False,
+    python_cmd: str | None = None,
+) -> dict:
+    """Generate an ACP editor/agent client configuration snippet for this Stead workspace."""
+    from ctx import mcp_server
+
+    client_key = (client or "zed").strip().lower()
+    if client_key not in SUPPORTED_ACP_CLIENTS:
+        raise ValueError(
+            f"unsupported ACP client: {client!r}; choose from {', '.join(SUPPORTED_ACP_CLIENTS)}"
+        )
+    ws_root = str(Path(root).resolve())
+    cmd, prefix_args = mcp_server.resolve_stead_command(python_cmd)
+    args = [*prefix_args, "--root", ws_root, "acp"]
+    if public_only:
+        args.append("--public-only")
+    if use_model:
+        args.append("--use-model")
+
+    if client_key == "zed":
+        payload = {
+            "agent_servers": {
+                "stead": {
+                    "command": cmd,
+                    "args": args,
+                }
+            }
+        }
+    else:
+        payload = {
+            "acpServers": {
+                "stead": {
+                    "command": cmd,
+                    "args": args,
+                }
+            }
+        }
+    snippet = json.dumps(payload, indent=2, ensure_ascii=False)
+    return {
+        "client": client_key,
+        "format": "json",
+        "command": cmd,
+        "args": args,
+        "public_only": bool(public_only),
+        "use_model": bool(use_model),
+        "snippet": snippet,
+    }
 
 
 def run_acp_self_test(

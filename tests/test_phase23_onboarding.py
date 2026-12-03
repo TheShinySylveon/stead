@@ -69,6 +69,7 @@ class EnvironmentProbeTests(unittest.TestCase):
         self.assertEqual(len(res["local_models"]), 2)
         self.assertEqual(res["local_models"][0]["provider"], "ollama")
         self.assertEqual(res["local_models"][0]["models"], ["llama3.2:latest", "qwen3:8b"])
+        self.assertEqual(res["local_models"][1]["provider"], "lmstudio")
         self.assertEqual(res["local_models"][1]["models"], ["qwen3-coder"])
 
     def test_probe_rejects_non_loopback_url(self) -> None:

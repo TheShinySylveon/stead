@@ -22,8 +22,8 @@ omit `--root` for brevity.
 
 ```bash
 python -m stead ui [--no-browser] [--port N] [--host HOST] [--deploy] [--demo] [--tls-cert CERT --tls-key KEY]
-python -m stead welcome --title "My Project" [--url URL] [--deployment single|multi]
-python -m stead demo [--clear] [--json]
+python -m stead welcome --title "My Project" [--url URL] [--deployment single|multi] [--save-default]
+python -m stead demo [seed|clear|status] [--clear] [--json]
 python -m stead probe [--no-models] [--json]
 python -m stead workspace show [--json]
 python -m stead workspace use [PATH]
@@ -34,10 +34,15 @@ python -m stead init [--reset] [--update-factories] [--demo]
 python -m stead upgrade [--dry-run] [--json]
 ```
 
+`ui`, `welcome`, `onboard`, and `demo` automatically bootstrap a brand-new empty
+workspace directory (seeding built-in `factories/` and creating `state.db` when
+missing), so you do not need to run `stead init` first.
+
 `ui` opens the cockpit at **http://127.0.0.1:8765/** — port **8765** by
 default, printed at startup. `--port N` changes it; `stead.json` can also
 set `port`. Pass `--demo` to seed and open the self-contained offline demo
-workspace immediately (or manage it standalone via `stead demo [--clear]`).
+workspace immediately (or manage it standalone via `stead demo [seed|status|clear]`,
+with `--clear` kept as an alias for `clear`).
 On an empty checkout it shows Welcome. Without
 `--deploy` it stays on loopback, even if `stead.json` says multi.
 `--deploy` is the shared server. It refuses to start unless an account
@@ -45,15 +50,17 @@ exists, or `STEAD_ACCESS_TOKEN` is set for a server that has no accounts yet.
 `--tls-cert` / `--tls-key` (or `STEAD_TLS_CERT` / `STEAD_TLS_KEY`) enables
 native HTTPS. Prefer Docker. See [Deploy](deploy.md).
 
-`probe` checks local tools (`git`, `gh`, `glab`, `tea`, `docker`, `podman`, CLI
-executors) and loopback model servers (Ollama, LM Studio; skip model checks with
-`--no-models`). `workspace` shows, sets, lists, or clears your saved default
+`probe` checks local tools (`git`, `gh`, `glab`, `tea`, `docker`, `podman`,
+`specify`), installed CLI agent harnesses (`claude`, `codex`, `gemini`,
+`opencode`, `aider`), and loopback model servers (Ollama, LM Studio; skip model
+checks with `--no-models`). `workspace` shows, sets, lists, or clears your saved default
 workspace root (and recent workspaces). `completion` prints a shell completion
 script for `bash`, `zsh`, `fish`, or `powershell`.
 
 `welcome` creates one project and a repo record. It does not run Spec Kit.
-`--deployment multi` prints an access token once and tells you how to start
-the container. It does not open the port on this computer.
+Pass `--save-default` to save this workspace as your default root (equivalent to
+`stead workspace use`). `--deployment multi` prints an access token once and
+tells you how to start the container. It does not open the port on this computer.
 
 `init` rebuilds the Markdown index in `state.db` while preserving the runs
 ledger and prompt promotions unless `--reset` is passed. `--update-factories`
@@ -479,6 +486,7 @@ python -m stead mcp config --client claude-code|cursor|codex|windsurf|antigravit
 python -m stead mcp check [--public-only] [--allow-writes] [--json]
 python -m stead mcp export --target agents|skill|claude|gemini|cursor|copilot|windsurf|all [--repo ID] [--out PATH] [--check-drift] [--json]
 python -m stead acp serve [--public-only] [--use-model]
+python -m stead acp config [--client zed|jetbrains|neovim|generic] [--public-only] [--use-model] [--json]
 python -m stead acp check [--public-only] [--json]
 ```
 

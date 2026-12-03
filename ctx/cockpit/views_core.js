@@ -339,7 +339,7 @@ function renderWizardStepper(step) {
   const steps = [
     [1, "1. Create workspace"],
     [2, "2. Link repo & checks"],
-    [3, "3. Model (optional)"],
+    [3, "3. Connect agent or model"],
   ];
   return `<ol class="wizard-steps" aria-label="3-step setup">${steps.map(([n, label]) => {
     const cls = n < step ? "done" : (n === step ? "active" : "");
@@ -355,8 +355,11 @@ function renderWelcomeEnvPills() {
   if (!p) return "";
   const tools = p.tools || {};
   const pills = [];
-  for (const name of ["git", "gh", "glab", "docker"]) {
+  for (const name of ["git", "gh", "glab", "docker", "podman"]) {
     if (tools[name]) pills.push(chip(`${name} ready`, "done"));
+  }
+  for (const h of (p.harnesses || [])) {
+    if (h && h.installed) pills.push(chip((h.label || h.executor) + " ready", "done"));
   }
   for (const srv of (p.local_models || [])) {
     const count = (srv.models || []).length;
@@ -376,7 +379,7 @@ function renderWelcomeStep2() {
       ${field("Local checkout path <span class=\"meta\">optional</span>", `<input type="text" name="code_path" placeholder="/path/to/your/repo" autofocus>`)}
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:4px">
         <button type="submit" class="primary">Link &amp; detect checks</button>
-        <button type="button" class="quiet" id="welcome-step-3">Next: Model setup →</button>
+        <button type="button" class="quiet" id="welcome-step-3">Next: Agent &amp; model setup →</button>
         <button type="button" class="quiet" id="welcome-continue">Open cockpit now</button>
       </div>
     </form>
@@ -389,21 +392,47 @@ function renderWelcomeStep2() {
   </div>`;
 }
 function renderWelcomeStep3() {
+  const installedHarnesses = ((state.welcomeProbe && state.welcomeProbe.harnesses) || []).filter(h => h && h.installed);
   const localServers = (state.welcomeProbe && state.welcomeProbe.local_models) || [];
   const localPresets = localServers.flatMap(srv => (srv.models || []).slice(0, 4).map(m =>
     `<button type="button" class="quiet" data-welcome-local-model="${esc(m)}" data-provider="${esc(srv.provider)}" data-base-url="${esc(srv.base_url || "")}">${esc(srv.label || srv.provider)}: ${esc(m)}</button>`
   ));
+  const rawProviders = (state.snap && state.snap.choices && Array.isArray(state.snap.choices.model_provider) && state.snap.choices.model_provider.length)
+    ? state.snap.choices.model_provider
+    : ["ollama", "lmstudio", "openai", "anthropic", "gemini", "grok", "openrouter", "custom"];
+  const providerOpts = rawProviders.map(p => {
+    const id = typeof p === "string" ? p : (p && p.id) || "";
+    const label = typeof p === "string"
+      ? (p === "ollama" ? "ollama (local)" : p === "lmstudio" ? "lmstudio (local)" : p)
+      : ((p && p.label) || id);
+    return `<option value="${esc(id)}">${esc(label)}</option>`;
+  }).join("");
   return `<div class="welcome" id="welcome-model-step">
-    <h2>Configure a model <span class="meta">optional</span></h2>
+    <h2>Connect an agent or model <span class="meta">optional</span></h2>
     ${renderWizardStepper(3)}
-    <p>Stead works offline without a model. Connect a local Ollama/LM Studio server or an API provider now only if you want AI drafting or builds.</p>
+    <p>Stead works offline without a model. Connect an external CLI coding agent, an IDE via MCP or ACP, a local Ollama/LM Studio server, or a hosted API provider — all are first-class paths.</p>
+    ${installedHarnesses.length ? `<div id="welcome-harnesses" style="margin-bottom:12px"><div class="meta" style="margin-bottom:6px">Detected CLI coding agents (1-click repo binding):</div><div style="display:flex;gap:6px;flex-wrap:wrap">${installedHarnesses.map(h => `<button type="button" class="quiet" data-welcome-harness="${esc(h.executor)}">Bind repo to ${esc(h.label || h.executor)}</button>`).join("")}</div></div>` : ""}
     ${localPresets.length ? `<div style="margin-bottom:12px"><div class="meta" style="margin-bottom:6px">Detected local models (1-click setup, no API key):</div><div style="display:flex;gap:6px;flex-wrap:wrap">${localPresets.join("")}</div></div>` : ""}
+    <div id="welcome-ide-snippets" style="margin-bottom:12px">
+      <div class="meta" style="margin-bottom:6px">Connect an IDE or editor via MCP / ACP (1-click config snippet):</div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap">
+        <button type="button" class="quiet" data-welcome-mcp="claude-code">Claude Code MCP</button>
+        <button type="button" class="quiet" data-welcome-mcp="cursor">Cursor MCP</button>
+        <button type="button" class="quiet" data-welcome-mcp="codex">Codex MCP</button>
+        <button type="button" class="quiet" data-welcome-acp="zed">Zed ACP</button>
+      </div>
+      ${state.welcomeAgentSnippet ? `<pre class="code-block" id="welcome-agent-snippet" style="margin-top:8px;overflow:auto">${esc(state.welcomeAgentSnippet)}</pre>` : ""}
+    </div>
     <form class="stack" id="welcome-model">
       <div class="inline fields" style="margin:0">
-        ${field("Provider", `<select name="provider"><option value="ollama">ollama (local)</option><option value="openai">openai</option><option value="anthropic">anthropic</option><option value="grok">grok</option><option value="openrouter">openrouter</option><option value="custom">custom</option></select>`)}
+        ${field("Provider", `<select name="provider">${providerOpts}</select>`)}
         ${field("Model name", `<input type="text" name="name" placeholder="e.g. llama3.2 or gpt-4.1-mini" required>`)}
       </div>
       ${field("Base URL <span class=\"meta\">optional for custom/local</span>", `<input type="text" name="base_url" placeholder="e.g. 127.0.0.1:11434/v1 (blank = provider default)">`)}
+      <div class="inline fields" style="margin:0">
+        ${field("API key <span class=\"meta\">optional, gitignored</span>", `<input type="password" name="api_key" autocomplete="off" placeholder="sk-... (optional, gitignored in stead.json)">`)}
+        ${field("API key env var <span class=\"meta\">optional</span>", `<input type="text" name="api_key_env" placeholder="e.g. OPENAI_API_KEY (optional)">`)}
+      </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:4px">
         <button type="submit" class="primary">Save &amp; test model</button>
         <button type="button" class="quiet" id="welcome-continue">Skip — open cockpit</button>
@@ -421,16 +450,19 @@ function renderWelcome() {
   if (state.welcomeStep === 2) return renderWelcomeStep2();
   if (state.welcomeStep === 3) return renderWelcomeStep3();
   const shared = !!(state.snap && state.snap.shared_server);
+  const isSourceCheckout = !!(state.snap && state.snap.workspace && state.snap.workspace.is_source_checkout);
   return `<div class="welcome">
     <h2>Welcome to Stead</h2>
     <p><strong>Rent the model. Own the context.</strong> Create your first project or explore a ready-made demo workspace — plain Markdown files on your machine, no account required.</p>
     ${renderWizardStepper(1)}
     ${renderWelcomeEnvPills()}
+    ${(!shared && isSourceCheckout) ? `<div class="banner" id="welcome-source-warning" role="status" style="margin-bottom:12px"><span><strong>Heads up:</strong> You launched Stead inside its own source repository. To keep personal projects separate from Stead's code, launch with <code>stead --root ~/stead-workspace ui</code> instead.</span></div>` : ""}
     <form class="stack" id="welcome">
       ${field("Project title", `<input type="text" name="title" placeholder="e.g. My App" required autofocus>`)}
       ${field("GitHub or GitLab URL <span class=\"meta\">optional</span>", `<input type="text" name="url" placeholder="https://github.com/owner/name">`)}
       <label style="display:flex;gap:8px;align-items:baseline"><input type="radio" name="deployment" value="single" checked> <span><strong>Just me on this computer</strong> — private, local-only, no sign-in needed.</span></label>
       <label style="display:flex;gap:8px;align-items:baseline"><input type="radio" name="deployment" value="multi"> <span><strong>Shared team server</strong> — Docker deployment with sign-ins and an access token.</span></label>
+      ${shared ? "" : `<label style="display:flex;gap:8px;align-items:baseline;margin-top:4px"><input type="checkbox" name="save_default"${isSourceCheckout ? "" : " checked"}> <span><strong>Remember this folder as my default workspace</strong> — run <code>stead</code> from any terminal without <code>--root</code>.</span></label>`}
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
         <button class="primary" type="submit">Create workspace</button>
         ${shared ? "" : `<button type="button" class="quiet" id="welcome-demo">Explore demo workspace</button>`}

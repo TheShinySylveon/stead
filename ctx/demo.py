@@ -252,10 +252,23 @@ def _demo_objects(today: str) -> list[tuple[str, str, dict, str]]:
     ]
 
 
+def demo_status(root: Path) -> dict:
+    """Return demo mode status and tracked demo file list."""
+    st = config.demo_state(root)
+    return {
+        "ok": True,
+        "demo_mode": bool(st["enabled"]),
+        "tracked_count": len(st["files"]),
+        "files": list(st["files"]),
+    }
+
+
 def seed_demo(root: Path) -> dict:
     """Seed the self-contained demo workspace into ``root`` and index it."""
+    root.mkdir(parents=True, exist_ok=True)
     factory.seed_builtin_factories(root)
-    db.require_db(root)
+    if not db.db_path(root).exists():
+        db.init_db(root)
 
     today = date.today().isoformat()
     created: list[str] = []

@@ -47,15 +47,18 @@ pipx install ./stead-0.1.1-py3-none-any.whl
 # or: python3 -m pip install --no-deps ./stead-0.1.1-py3-none-any.whl
 
 mkdir -p "$HOME/Stead Workspace"
-stead --root "$HOME/Stead Workspace" init
 stead workspace use "$HOME/Stead Workspace"
 stead ui
 ```
 
-`stead workspace use <dir>` saves your default workspace root so later commands
-do not need `--root` on every invocation. To try Stead immediately in a
-self-contained disposable workspace with sample data and no network, run
-`stead ui --demo`.
+Day-0 commands (`stead ui`, `stead welcome`, `stead onboard`, and `stead demo`)
+auto-bootstrap an empty workspace directory by seeding built-in `factories/` and
+creating `state.db` automatically — you do not need to run `stead init` first.
+`stead workspace use <dir>` (or `stead welcome --title "My Project" --save-default`)
+saves your default workspace root so later commands do not need `--root` on every
+invocation. To try Stead immediately in a self-contained disposable workspace with
+sample data and no network, run `stead ui --demo` (or manage it standalone with
+`stead demo seed`, `stead demo status`, and `stead demo clear`).
 
 #### Optional capability extras
 
@@ -144,13 +147,14 @@ a model is optional). Stead opens in **Simplified** view (5 core views); click
 command and check that the task is still there. You don't need a GitHub login,
 a model, Docker, or a network connection after cloning for this walkthrough.
 
-For a terminal-only walkthrough, run `init` as shown above, skip `ui`, and
-use these subcommands with the same `--root` (Linux example):
+For a terminal-only walkthrough in a brand-new folder, skip `ui` and `init` —
+`welcome` auto-bootstraps `state.db` and built-in factories automatically
+(Linux/macOS example):
 
 ```bash
-python3 -m stead --root "$HOME/Stead Workspace" welcome --title "My Project"
-python3 -m stead --root "$HOME/Stead Workspace" task add --title "Try Stead" --project project-my-project
-python3 -m stead --root "$HOME/Stead Workspace" task list --project project-my-project
+python3 -m stead --root "$HOME/Stead Workspace" welcome --title "My Project" --save-default
+python3 -m stead task add --title "Try Stead" --project project-my-project
+python3 -m stead task list --project project-my-project
 ```
 
 ### Back up before upgrading

@@ -143,6 +143,26 @@ def _write(root: Path, path: Path, meta: dict, body: str) -> None:
     path.write_text(frontmatter.dumps(meta, text), encoding="utf-8")
 
 
+def ensure_workspace_ready(root: Path) -> None:
+    """Idempotently seed built-in factories and create state.db when missing."""
+    from ctx import db
+    root.mkdir(parents=True, exist_ok=True)
+    fdir = root / "factories"
+    if not fdir.is_dir() or not any(fdir.glob("*/FACTORY.md")):
+        factory.seed_builtin_factories(root)
+    if not db.db_path(root).exists():
+        db.init_db(root)
+
+
+def is_stead_source_checkout(root: Path) -> bool:
+    """True when ``root`` looks like the Stead application source repository itself."""
+    return (
+        (root / "ctx" / "cli.py").is_file()
+        and (root / "pyproject.toml").is_file()
+        and (root / "stead" / "__main__.py").is_file()
+    )
+
+
 def needs_welcome(root: Path) -> bool:
     """True when this checkout has no projects yet. That is a first run."""
     folder = root / "context" / "projects"
@@ -177,7 +197,7 @@ def onboard(root: Path, title: str, *, kind: str = "own", url: str | None = None
         raise OnboardError(f"invalid integration {integration!r}; choose from {INTEGRATIONS}")
     url = _https_or_empty(url)
     target = code_directory(root, code_path)
-    db.require_db(root)
+    ensure_workspace_ready(root)
 
     today = date.today().isoformat()
     project_id, project_path = _alloc(root, "project", title)
@@ -346,15 +366,23 @@ def probe_optional_packs() -> dict:
 
 
 def probe_environment(*, probe_local_models: bool = True, timeout: float = 0.4) -> dict:
-    """Detect local developer tools and loopback model servers (zero external network).
+    """Detect local developer tools, CLI agent harnesses, and loopback model servers (zero external network).
 
-    Checks PATH for git/gh/glab/tea/docker/specify and optionally probes
-    Ollama (127.0.0.1:11434) and LM Studio (127.0.0.1:1234) on loopback.
+    Checks PATH for git/gh/glab/tea/docker/podman/specify and supported CLI
+    harnesses, and optionally probes Ollama (127.0.0.1:11434) and LM Studio
+    (127.0.0.1:1234) on loopback.
     """
     tools = {
         name: bool(shutil.which(name))
-        for name in ("git", "gh", "glab", "tea", "docker", "specify")
+        for name in ("git", "gh", "glab", "tea", "docker", "podman", "specify")
     }
+    harnesses = [
+        {"binary": "claude", "executor": "claude-code", "label": "Claude Code", "installed": bool(shutil.which("claude"))},
+        {"binary": "codex", "executor": "codex", "label": "Codex CLI", "installed": bool(shutil.which("codex"))},
+        {"binary": "gemini", "executor": "gemini-cli", "label": "Gemini CLI", "installed": bool(shutil.which("gemini"))},
+        {"binary": "opencode", "executor": "opencode", "label": "OpenCode", "installed": bool(shutil.which("opencode"))},
+        {"binary": "aider", "executor": "aider", "label": "Aider", "installed": bool(shutil.which("aider"))},
+    ]
     local_models: list[dict] = []
     if probe_local_models:
         ollama = _probe_loopback_json("http://127.0.0.1:11434/api/tags", timeout=timeout)
@@ -378,13 +406,14 @@ def probe_environment(*, probe_local_models: bool = True, timeout: float = 0.4) 
                 if isinstance(m, dict) and str(m.get("id") or "").strip()
             ][:8]
             local_models.append({
-                "provider": "custom",
+                "provider": "lmstudio",
                 "label": "LM Studio (local)",
                 "base_url": "http://127.0.0.1:1234/v1",
                 "models": names,
             })
     return {
         "tools": tools,
+        "harnesses": harnesses,
         "local_models": local_models,
         "optional_packs": probe_optional_packs(),
     }

@@ -1,0 +1,550 @@
+"""Phase 34A tests: Day-0 onboarding backend, CLI auto-bootstrap, executable resolution & packaging."""
+
+from __future__ import annotations
+
+import io
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+from unittest import mock
+
+from ctx import (
+    acp_server,
+    chatops,
+    cli,
+    commands,
+    config,
+    db,
+    demo,
+    mcp_server,
+    objects,
+    onboard,
+    otel,
+    ui,
+    ui_routes,
+    ui_snapshot,
+)
+
+
+def _init_git_repo(repo_dir: Path, *, remote_url: str = "", branch: str = "main") -> None:
+    repo_dir.mkdir(parents=True, exist_ok=True)
+    env = {
+        **os.environ,
+        "GIT_AUTHOR_NAME": "Test",
+        "GIT_AUTHOR_EMAIL": "test@example.com",
+        "GIT_COMMITTER_NAME": "Test",
+        "GIT_COMMITTER_EMAIL": "test@example.com",
+    }
+    subprocess.run(
+        ["git", "init", "-b", branch],
+        cwd=str(repo_dir),
+        check=True,
+        capture_output=True,
+        env=env,
+    )
+    (repo_dir / "README.md").write_text("# Demo\n", encoding="utf-8")
+    subprocess.run(["git", "add", "README.md"], cwd=str(repo_dir), check=True, capture_output=True, env=env)
+    subprocess.run(
+        ["git", "commit", "-m", "initial"],
+        cwd=str(repo_dir),
+        check=True,
+        capture_output=True,
+        env=env,
+    )
+    if remote_url:
+        subprocess.run(
+            ["git", "remote", "add", "origin", remote_url],
+            cwd=str(repo_dir),
+            check=True,
+            capture_output=True,
+            env=env,
+        )
+
+
+class AutoBootstrapDay0Tests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.base = Path(self._tmp.name)
+
+    def test_ensure_workspace_ready_and_ui_ensure_index_seed_factories_and_db_idempotently(self) -> None:
+        ws = self.base / "empty-ui"
+        ws.mkdir()
+        self.assertFalse((ws / "factories").exists())
+        self.assertFalse(db.db_path(ws).exists())
+
+        ui.ensure_index(ws)
+        self.assertTrue(db.db_path(ws).exists())
+        self.assertTrue(any((ws / "factories").glob("*/FACTORY.md")))
+
+        # Record a run row and ensure calling ensure_index again does NOT rebuild state.db
+        conn = db.connect(ws)
+        try:
+            conn.execute(
+                "INSERT INTO runs (factory, task_ref, prompt_version, mode, output, verdict, created) "
+                "VALUES ('weekly-contribution-digest', 'digest', 'v1', 'shadow', 'keep', 'pending', '2026-12-01T00:00:00Z')"
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+        ui.ensure_index(ws)
+        conn = db.connect(ws)
+        try:
+            count = conn.execute("SELECT COUNT(*) FROM runs").fetchone()[0]
+        finally:
+            conn.close()
+        self.assertEqual(count, 1)
+
+    def test_welcome_succeeds_in_brand_new_empty_directory(self) -> None:
+        ws = self.base / "empty-welcome"
+        ws.mkdir()
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            rc = cli.main(["--root", str(ws), "welcome", "--title", "Fresh App"])
+        self.assertEqual(rc, 0)
+        self.assertTrue(db.db_path(ws).exists())
+        self.assertTrue(any((ws / "factories").glob("*/FACTORY.md")))
+        self.assertIsNotNone(objects.find(ws, "project", "project-fresh-app"))
+        self.assertIn("welcome project-fresh-app", buf.getvalue())
+
+    def test_onboard_succeeds_in_brand_new_empty_directory(self) -> None:
+        ws = self.base / "empty-onboard"
+        ws.mkdir()
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            rc = cli.main(["--root", str(ws), "onboard", "--title", "Onboard App", "--method", "builtin"])
+        self.assertEqual(rc, 0)
+        self.assertTrue(db.db_path(ws).exists())
+        self.assertTrue(any((ws / "factories").glob("*/FACTORY.md")))
+        self.assertIsNotNone(objects.find(ws, "project", "project-onboard-app"))
+
+    def test_demo_succeeds_in_brand_new_empty_directory(self) -> None:
+        ws = self.base / "empty-demo"
+        ws.mkdir()
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            rc = cli.main(["--root", str(ws), "demo", "--json"])
+        self.assertEqual(rc, 0)
+        data = json.loads(buf.getvalue())
+        self.assertTrue(data["ok"])
+        self.assertTrue(data["demo_mode"])
+        self.assertTrue(db.db_path(ws).exists())
+        self.assertTrue(any((ws / "factories").glob("*/FACTORY.md")))
+
+
+class ExecutableResolutionAndAcpConfigTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name) / "ws"
+        self.root.mkdir()
+        db.init_db(self.root)
+
+    def test_resolve_stead_command_prefers_explicit_then_stead_bin_then_sys_executable(self) -> None:
+        self.assertEqual(mcp_server.resolve_stead_command("python"), ("python", ["-m", "stead"]))
+        self.assertEqual(mcp_server.resolve_stead_command("  py  "), ("py", ["-m", "stead"]))
+
+        with mock.patch.object(shutil, "which", return_value="/opt/homebrew/bin/stead"):
+            cmd, prefix = mcp_server.resolve_stead_command()
+            self.assertEqual(cmd, "/opt/homebrew/bin/stead")
+            self.assertEqual(prefix, [])
+
+            cfg = mcp_server.generate_client_config(self.root, "claude-code")
+            self.assertEqual(cfg["command"], "/opt/homebrew/bin/stead")
+            self.assertEqual(cfg["args"], ["--root", str(self.root.resolve()), "mcp"])
+
+        with mock.patch.object(shutil, "which", return_value=None):
+            cmd, prefix = mcp_server.resolve_stead_command()
+            self.assertEqual(cmd, sys.executable or "python3")
+            self.assertEqual(prefix, ["-m", "stead"])
+
+            cfg = mcp_server.generate_client_config(self.root, "cursor", allow_writes=True)
+            self.assertEqual(cfg["command"], sys.executable or "python3")
+            self.assertEqual(
+                cfg["args"],
+                ["-m", "stead", "--root", str(self.root.resolve()), "mcp", "--allow-writes"],
+            )
+
+    def test_acp_generate_client_config_cli_and_route(self) -> None:
+        with mock.patch.object(shutil, "which", return_value="/usr/local/bin/stead"):
+            zed = acp_server.generate_client_config(
+                self.root, "zed", public_only=True, use_model=True,
+            )
+            self.assertEqual(zed["client"], "zed")
+            self.assertEqual(zed["format"], "json")
+            self.assertEqual(zed["command"], "/usr/local/bin/stead")
+            self.assertEqual(
+                zed["args"],
+                ["--root", str(self.root.resolve()), "acp", "--public-only", "--use-model"],
+            )
+            parsed_zed = json.loads(zed["snippet"])
+            self.assertIn("agent_servers", parsed_zed)
+            self.assertEqual(parsed_zed["agent_servers"]["stead"]["command"], "/usr/local/bin/stead")
+            self.assertEqual(parsed_zed["agent_servers"]["stead"]["args"], zed["args"])
+
+            for client in ("jetbrains", "neovim", "generic"):
+                with self.subTest(client=client):
+                    cfg = acp_server.generate_client_config(self.root, client)
+                    self.assertEqual(cfg["format"], "json")
+                    parsed = json.loads(cfg["snippet"])
+                    self.assertIn("acpServers", parsed)
+                    self.assertEqual(parsed["acpServers"]["stead"]["args"], cfg["args"])
+
+            with self.assertRaises(ValueError):
+                acp_server.generate_client_config(self.root, "unknown-editor")
+
+            # CLI `stead acp config`
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                rc = cli.main([
+                    "--root", str(self.root), "acp", "config",
+                    "--client", "zed", "--public-only", "--use-model", "--json",
+                ])
+            self.assertEqual(rc, 0)
+            cli_data = json.loads(buf.getvalue())
+            self.assertEqual(cli_data["client"], "zed")
+            self.assertIn("--public-only", cli_data["args"])
+            self.assertIn("--use-model", cli_data["args"])
+
+            buf_text = io.StringIO()
+            with redirect_stdout(buf_text):
+                rc = cli.main(["--root", str(self.root), "acp", "config", "--client", "neovim"])
+            self.assertEqual(rc, 0)
+            self.assertIn("acpServers", json.loads(buf_text.getvalue()))
+
+            # HTTP GET /api/acp/config
+            st, raw, _ct = ui_routes.dispatch_request(
+                self.root,
+                "GET",
+                "/api/acp/config",
+                {"client": "jetbrains", "public_only": "1", "use_model": "true"},
+                None,
+                token_ok=True,
+            )
+            self.assertEqual(st, 200)
+            api_data = json.loads(raw.decode("utf-8"))
+            self.assertTrue(api_data["ok"])
+            self.assertEqual(api_data["client"], "jetbrains")
+            self.assertIn("--public-only", api_data["args"])
+            self.assertIn("--use-model", api_data["args"])
+
+            st_bad, _raw_bad, _ct_bad = ui_routes.dispatch_request(
+                self.root, "GET", "/api/acp/config", {"client": "invalid"}, None, token_ok=True,
+            )
+            self.assertEqual(st_bad, 400)
+
+    def test_cli_prog_adapts_to_stead_script_vs_module_invocation(self) -> None:
+        with mock.patch.object(sys, "argv", ["/opt/homebrew/bin/stead"]):
+            self.assertEqual(cli._cli_prog(), "stead")
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                rc = cli.main([])
+            self.assertEqual(rc, 0)
+            self.assertIn("  stead ui", buf.getvalue())
+            self.assertNotIn("python -m stead", buf.getvalue())
+
+            buf_init = io.StringIO()
+            with redirect_stdout(buf_init):
+                cli.cmd_init(self.root)
+            self.assertIn("  stead ui", buf_init.getvalue())
+
+            buf_welcome = io.StringIO()
+            with redirect_stdout(buf_welcome):
+                cli.main(["--root", str(self.root), "welcome", "--title", "Prog Test"])
+            self.assertIn("stead ui", buf_welcome.getvalue())
+            self.assertNotIn("python -m stead ui", buf_welcome.getvalue())
+
+        with mock.patch.object(sys, "argv", ["/usr/bin/python3", "-m", "stead"]):
+            self.assertEqual(cli._cli_prog(), "python -m stead")
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                rc = cli.main([])
+            self.assertEqual(rc, 0)
+            self.assertIn("  python -m stead ui", buf.getvalue())
+
+
+class SourceCheckoutGuardAndDefaultWorkspaceTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.base = Path(self._tmp.name)
+        self.cfg_dir = self.base / "user_cfg"
+        self.ws = self.base / "ws"
+        self.ws.mkdir()
+
+    def test_config_save_and_choose_preserve_otel_and_chatops(self) -> None:
+        otel.save_otel_config(
+            self.ws, enabled=True, endpoint="https://otel.example.com/v1/traces", service_name="stead-x",
+        )
+        chatops.save_chatops_config(self.ws, enabled=False)
+
+        config.choose(self.ws, "single")
+        raw = config.read_raw(self.ws)
+        self.assertIn("otel", raw)
+        self.assertEqual(raw["otel"]["service_name"], "stead-x")
+        self.assertIn("chatops", raw)
+        self.assertEqual(raw["chatops"]["enabled"], False)
+
+    def test_is_stead_source_checkout_and_workspace_info(self) -> None:
+        fake_src = self.base / "fake-stead"
+        (fake_src / "ctx").mkdir(parents=True)
+        (fake_src / "stead").mkdir(parents=True)
+        (fake_src / "ctx" / "cli.py").write_text("# cli\n", encoding="utf-8")
+        (fake_src / "pyproject.toml").write_text("[project]\nname='stead'\n", encoding="utf-8")
+        (fake_src / "stead" / "__main__.py").write_text("# main\n", encoding="utf-8")
+
+        self.assertTrue(onboard.is_stead_source_checkout(fake_src))
+        self.assertFalse(onboard.is_stead_source_checkout(self.ws))
+
+        with mock.patch.dict(os.environ, {"STEAD_CONFIG_DIR": str(self.cfg_dir)}):
+            self.assertTrue(ui_snapshot._workspace_info(fake_src, shared=False)["is_source_checkout"])
+            self.assertFalse(ui_snapshot._workspace_info(fake_src, shared=True)["is_source_checkout"])
+            self.assertFalse(ui_snapshot._workspace_info(self.ws, shared=False)["is_source_checkout"])
+
+        # Source-checkout stderr warning when running inside checkout via cwd/walk with needs_welcome
+        env = {"STEAD_CONFIG_DIR": str(self.cfg_dir), "STEAD_ROOT": ""}
+        with mock.patch.dict(os.environ, env, clear=False), \
+             mock.patch.object(Path, "cwd", return_value=fake_src):
+            out = io.StringIO()
+            err = io.StringIO()
+            with redirect_stdout(out), redirect_stderr(err):
+                rc = cli.main(["init"])
+            self.assertEqual(rc, 0)
+            self.assertIn("note: running inside the Stead source repository", err.getvalue())
+
+        # Explicit --root does NOT emit the source-checkout warning
+        with mock.patch.dict(os.environ, env, clear=False):
+            out2 = io.StringIO()
+            err2 = io.StringIO()
+            with redirect_stdout(out2), redirect_stderr(err2):
+                rc = cli.main(["--root", str(fake_src), "init"])
+            self.assertEqual(rc, 0)
+            self.assertNotIn("running inside the Stead source repository", err2.getvalue())
+
+    def test_post_welcome_and_cli_welcome_save_default(self) -> None:
+        with mock.patch.dict(os.environ, {"STEAD_CONFIG_DIR": str(self.cfg_dir)}):
+            # Default (save_default omitted) does not save default workspace
+            st, raw, _ct = ui_routes.dispatch_request(
+                self.ws, "POST", "/api/welcome", {},
+                {"title": "Alpha", "deployment": "single"},
+                token_ok=True,
+            )
+            self.assertEqual(st, 200)
+            res = json.loads(raw.decode("utf-8"))
+            self.assertFalse(res["saved_default"])
+            self.assertIsNone(config.default_workspace_path())
+
+            # With save_default=True saves default workspace and returns default_root
+            ws2 = self.base / "ws2"
+            ws2.mkdir()
+            st2, raw2, _ct2 = ui_routes.dispatch_request(
+                ws2, "POST", "/api/welcome", {},
+                {"title": "Beta", "deployment": "single", "save_default": True},
+                token_ok=True,
+            )
+            self.assertEqual(st2, 200)
+            res2 = json.loads(raw2.decode("utf-8"))
+            self.assertTrue(res2["saved_default"])
+            self.assertEqual(res2["default_root"], str(ws2.resolve()))
+            self.assertEqual(config.default_workspace_path(), ws2.resolve())
+
+            # CLI `stead welcome --save-default`
+            ws3 = self.base / "ws3"
+            ws3.mkdir()
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                rc = cli.main(["--root", str(ws3), "welcome", "--title", "Gamma", "--save-default"])
+            self.assertEqual(rc, 0)
+            self.assertIn(f"default workspace saved: {ws3.resolve()}", buf.getvalue())
+            self.assertEqual(config.default_workspace_path(), ws3.resolve())
+
+
+class ProbeChecklistAndGitRemoteAutoDetectTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.base = Path(self._tmp.name)
+        self.root = self.base / "ws"
+        self.root.mkdir()
+        db.init_db(self.root)
+
+    def test_probe_environment_detects_podman_harnesses_and_lmstudio_provider(self) -> None:
+        installed = {"git", "podman", "claude", "aider"}
+
+        def fake_which(name: str) -> str | None:
+            return f"/usr/bin/{name}" if name in installed else None
+
+        def fake_loopback(url: str, timeout: float = 0.4):
+            if "1234" in url:
+                return {"data": [{"id": "qwen2.5-coder"}]}
+            return None
+
+        with mock.patch.object(shutil, "which", side_effect=fake_which), \
+             mock.patch.object(onboard, "_probe_loopback_json", side_effect=fake_loopback):
+            res = onboard.probe_environment(probe_local_models=True)
+            self.assertTrue(res["tools"]["git"])
+            self.assertTrue(res["tools"]["podman"])
+            self.assertFalse(res["tools"]["docker"])
+
+            by_bin = {h["binary"]: h for h in res["harnesses"]}
+            self.assertEqual(set(by_bin.keys()), {"claude", "codex", "gemini", "opencode", "aider"})
+            self.assertTrue(by_bin["claude"]["installed"])
+            self.assertEqual(by_bin["claude"]["executor"], "claude-code")
+            self.assertTrue(by_bin["aider"]["installed"])
+            self.assertFalse(by_bin["codex"]["installed"])
+            self.assertFalse(by_bin["gemini"]["installed"])
+            self.assertFalse(by_bin["opencode"]["installed"])
+
+            self.assertEqual(len(res["local_models"]), 1)
+            self.assertEqual(res["local_models"][0]["provider"], "lmstudio")
+
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                rc = cli.main(["--root", str(self.root), "probe", "--no-models"])
+            self.assertEqual(rc, 0)
+            self.assertIn("harnesses: Claude Code, Aider", buf.getvalue())
+
+    def test_onboarding_checklist_marks_model_done_when_cli_executor_bound(self) -> None:
+        commands.cmd_repo_add(self.root, "Agent App", "https://github.com/acme/agent-app", "own", "active")
+        snap0 = ui.snapshot(self.root)
+        item0 = next(c for c in snap0["onboarding_checklist"] if c["id"] == "model")
+        self.assertEqual(item0["title"], "Connect a model or agent")
+        self.assertEqual(item0["detail"], "Configure an API/local model or bind a CLI agent harness.")
+        self.assertFalse(item0["done"])
+
+        # Setting executor to "builtin" still does not satisfy it
+        ui.set_repo(self.root, "repo-acme-agent-app", {"executor": "builtin"})
+        snap1 = ui.snapshot(self.root)
+        item1 = next(c for c in snap1["onboarding_checklist"] if c["id"] == "model")
+        self.assertFalse(item1["done"])
+
+        # Binding a non-builtin CLI executor marks "model" checklist item done!
+        ui.set_repo(self.root, "repo-acme-agent-app", {"executor": "cli"})
+        snap2 = ui.snapshot(self.root)
+        item2 = next(c for c in snap2["onboarding_checklist"] if c["id"] == "model")
+        self.assertTrue(item2["done"])
+
+    def test_detect_git_remote_metadata_and_set_repo_autofill(self) -> None:
+        # Normalization edge cases
+        self.assertEqual(
+            ui._normalize_git_remote_url("git@github.com:acme/widget.git"),
+            "https://github.com/acme/widget",
+        )
+        self.assertEqual(
+            ui._normalize_git_remote_url("ssh://git@gitlab.com/team/sub/widget.git"),
+            "https://gitlab.com/team/sub/widget",
+        )
+        self.assertEqual(
+            ui._normalize_git_remote_url("https://user:secret@github.com/acme/widget.git"),
+            "https://github.com/acme/widget",
+        )
+        self.assertEqual(ui._normalize_git_remote_url("http://github.com/acme/widget"), "")
+        self.assertEqual(ui._normalize_git_remote_url("https://github.com/acme/bad url"), "")
+
+        # Real temporary git repo with SSH remote and branch "develop"
+        git_dir = self.base / "widget-checkout"
+        _init_git_repo(git_dir, remote_url="git@github.com:acme/widget.git", branch="develop")
+        detected = ui.detect_git_remote_metadata(git_dir)
+        self.assertEqual(detected["url"], "https://github.com/acme/widget")
+        self.assertEqual(detected["default_branch"], "develop")
+
+        # Repo without url/default_branch gets auto-filled on set_repo(code_path=...)
+        commands.cmd_repo_add(self.root, "Widget", None, "own", "active")
+        res = ui.set_repo(self.root, "repo-widget", {"code_path": str(git_dir)})
+        self.assertTrue(res["ok"])
+        self.assertEqual(res.get("detected_url"), "https://github.com/acme/widget")
+        self.assertEqual(res.get("detected_branch"), "develop")
+        _p, meta, _b = objects.find(self.root, "repo", "repo-widget")
+        self.assertEqual(meta["url"], "https://github.com/acme/widget")
+        self.assertEqual(meta["default_branch"], "develop")
+
+        # Existing url/default_branch is NOT overwritten when code_path changes
+        git_dir2 = self.base / "other-checkout"
+        _init_git_repo(git_dir2, remote_url="https://github.com/other/repo.git", branch="trunk")
+        res2 = ui.set_repo(self.root, "repo-widget", {"code_path": str(git_dir2)})
+        self.assertNotIn("detected_url", res2)
+        self.assertNotIn("detected_branch", res2)
+        _p2, meta2, _b2 = objects.find(self.root, "repo", "repo-widget")
+        self.assertEqual(meta2["url"], "https://github.com/acme/widget")
+        self.assertEqual(meta2["default_branch"], "develop")
+
+
+class HomebrewFormulaAndDemoSubactionsTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name) / "ws"
+        self.root.mkdir()
+
+    def test_homebrew_formula_has_sha256_and_smoke_tests(self) -> None:
+        formula = (Path(__file__).resolve().parents[1] / "deploy" / "homebrew" / "stead.rb").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn(
+            'sha256 "af4e5a20c2a2196bf98cad164bb24a912578d627f173fd03129fe71bdb94a1d3"',
+            formula,
+        )
+        self.assertIn('assert_match "0.1.1", shell_output("#{bin}/stead version")', formula)
+        self.assertIn('system bin/"stead", "--root", testpath/"ws", "init"', formula)
+        self.assertIn('system bin/"stead", "--root", testpath/"ws", "doctor"', formula)
+
+    def test_demo_seed_status_clear_positional_and_flag(self) -> None:
+        # Initially off
+        st0 = demo.demo_status(self.root)
+        self.assertTrue(st0["ok"])
+        self.assertFalse(st0["demo_mode"])
+        self.assertEqual(st0["tracked_count"], 0)
+        self.assertEqual(st0["files"], [])
+
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            rc = cli.main(["--root", str(self.root), "demo", "status"])
+        self.assertEqual(rc, 0)
+        self.assertIn("off", buf.getvalue())
+
+        # `stead demo seed --json`
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            rc = cli.main(["--root", str(self.root), "demo", "seed", "--json"])
+        self.assertEqual(rc, 0)
+        seeded = json.loads(buf.getvalue())
+        self.assertTrue(seeded["demo_mode"])
+        self.assertGreaterEqual(seeded["created_count"], 10)
+
+        # `stead demo status --json`
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            rc = cli.main(["--root", str(self.root), "demo", "status", "--json"])
+        self.assertEqual(rc, 0)
+        st1 = json.loads(buf.getvalue())
+        self.assertTrue(st1["ok"])
+        self.assertTrue(st1["demo_mode"])
+        self.assertGreaterEqual(st1["tracked_count"], 10)
+        self.assertEqual(st1["tracked_count"], len(st1["files"]))
+
+        # `stead demo clear` (positional)
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            rc = cli.main(["--root", str(self.root), "demo", "clear"])
+        self.assertEqual(rc, 0)
+        self.assertIn("demo workspace cleared", buf.getvalue())
+        self.assertFalse(demo.demo_status(self.root)["demo_mode"])
+
+        # `--clear` flag overrides positional and still works
+        demo.seed_demo(self.root)
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            rc = cli.main(["--root", str(self.root), "demo", "--clear", "--json"])
+        self.assertEqual(rc, 0)
+        self.assertFalse(json.loads(buf.getvalue())["demo_mode"])
+
+
+if __name__ == "__main__":
+    unittest.main()
