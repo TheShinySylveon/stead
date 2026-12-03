@@ -131,6 +131,7 @@ ADMIN_ONLY_PATHS = frozenset({
     "/api/embeddings/config",
     "/api/embeddings/index",
     "/api/tracker/comment",
+    "/api/hooks/install",
     "/api/hook",
     "/api/model",
     "/api/model/add",

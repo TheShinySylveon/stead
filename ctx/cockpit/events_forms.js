@@ -176,6 +176,7 @@ async function handleSubmit(event) {
     || form.id === "add-spec" || form.id === "onboard" || form.id === "welcome"
     || form.id === "welcome-link-repo" || form.id === "welcome-model"
     || form.id === "notify-config-form" || form.id === "embeddings-config-form"
+    || form.id === "quick-capture-form"
     || form.id === "add-actor" || form.id === "use-actor" || form.id === "add-account" || form.id === "change-password" || form.id === "set-model" || form.id === "set-factory"
     || form.id === "add-model" || form.id === "add-slop-rule"
     || form.id === "new-factory" || form.id === "log-run" || form.id === "import-inbox" || form.dataset.promote
@@ -271,6 +272,25 @@ async function handleSubmit(event) {
       };
       await api("/api/embeddings/config", {method: "POST", body: JSON.stringify(body)});
       toast("Embeddings settings saved");
+      await load();
+      return;
+    } else if (form.id === "quick-capture-form") {
+      const dest = String(data.dest || "inbox");
+      const title = String(data.title || "").trim();
+      const body = String(data.body || "");
+      const project = String(data.project || "");
+      if (dest === "task") {
+        await api("/api/task", {method: "POST", body: JSON.stringify({title, project, status: "to-do"})});
+        toast("Task captured");
+      } else if (dest === "document") {
+        await api("/api/object", {method: "POST", body: JSON.stringify({type: "document", title, project, body})});
+        toast("Document captured");
+      } else {
+        await api("/api/capture", {method: "POST", body: JSON.stringify({title, body})});
+        toast("Captured to Inbox");
+      }
+      const dlg = document.getElementById("modal");
+      if (dlg && dlg.open) dlg.close();
       await load();
       return;
     } else if (form.id === "set-factory") {
@@ -685,6 +705,11 @@ function initCockpitEvents() {
     const pEl = document.getElementById("palette");
     const modalOpen = (rEl && rEl.open) || (mEl && mEl.open) || (pEl && pEl.open);
     if (event.key === "?" && !inField && !modalOpen) { event.preventDefault(); openShortcuts(); return; }
+    if (event.key.toLowerCase() === "n" && !inField && !modalOpen && !event.ctrlKey && !event.metaKey && !event.altKey && !document.body.classList.contains("first-run")) {
+      event.preventDefault();
+      openQuickCapture();
+      return;
+    }
     if (event.key === "/" && (!document.activeElement || document.activeElement.id !== "q") && !inField && !modalOpen) {
       event.preventDefault();
       const qBox = document.getElementById("q");

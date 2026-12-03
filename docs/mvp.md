@@ -183,6 +183,7 @@ all Phase 3–5 code roadmap items have now shipped on `main`:
   - **Phase 24 (Agent Ecosystem Bridge):** named `executor: cli` presets (`claude-code`, `codex`, `gemini-cli`, `opencode`, `aider`), MCP `prompts/list` & `prompts/get`, Streamable HTTP `POST /mcp`, and `AGENTS.md` / `SKILL.md` generation (`ctx/agent_exports.py`, `stead mcp export`).
   - **Phase 25 (Review-Centric Cockpit Polish):** unified vs. side-by-side diff explorer with offline zero-dep JS syntax highlighting and per-file Viewed checkboxes, `VS Code`/`Cursor` deep-links, inline SVG `depends_on` DAG, Trust & Spend telemetry strip, and Linear-style `g` keyboard navigation chords.
   - **Phase 26 (Tier 3 Power Features):** optional zero-dependency hybrid BM25 + cosine semantic search (`ctx/semantic.py`, `stead embeddings`), opt-in bi-directional Linear/Jira comments (`allow_tracker_comment`, `stead tracker comment`), Obsidian `[[wikilink]]` rendering & relation graph extraction, and a Homebrew formula (`deploy/homebrew/stead.rb`).
+  - **Phase 27 (Daily UX Polish & CI Hooks):** global Quick-Capture modal (`n` hotkey, `+ Capture`, `stead capture`), Print/PDF + Download `.md` + Copy `.md` + fenced code-block Copy buttons, 1-click GitHub Actions & local `pre-push` git hook generator (`ctx/ci_hooks.py`, `stead hooks`), clickable `#tag` filters in Library, recent workspaces list (`stead workspace list`), and Split-pane Markdown editor preview.
 
 Remaining open tracking issues:
 - **External developer Alpha pilot** — issue #197 (human pilot).

@@ -39,6 +39,7 @@ const state = { snap: null, view: "home", q: "", onboardResult: null,
   welcomeProbe: null, welcomeProbeLoading: false,
   welcomeRepoStatus: "", welcomeModelStatus: "", welcomeInWizard: false,
   diffLayout: "unified", diffViewed: new Set(), diffCache: {},
+  activeTag: "", hooksSnippets: null, hooksActiveKind: "github_action",
   _kbdPrefix: "", _kbdPrefixAt: 0 };
 
 function currentTheme() {
@@ -269,6 +270,7 @@ function openShortcuts() {
     <h1 id="modal-title">Keyboard shortcuts</h1>
     <table class="kbd-table">
       <tr><td>Open command palette (jump / actions)</td><td><kbd>Ctrl</kbd> + <kbd>K</kbd></td></tr>
+      <tr><td>Quick capture (Inbox / Task / Document)</td><td><kbd>n</kbd></td></tr>
       <tr><td>Focus filter / global search</td><td><kbd>/</kbd></td></tr>
       <tr><td>Go to Home / Pipeline / Wiki / Inbox / Tasks / Factories / Settings</td><td><kbd>g</kbd> then <kbd>h</kbd>/<kbd>p</kbd>/<kbd>w</kbd>/<kbd>i</kbd>/<kbd>t</kbd>/<kbd>f</kbd>/<kbd>s</kbd></td></tr>
       <tr><td>Save note or spec while editing</td><td><kbd>Ctrl</kbd> + <kbd>Enter</kbd></td></tr>
@@ -278,6 +280,29 @@ function openShortcuts() {
     </table>
     <form method="dialog" class="modal-actions">
       <button type="submit" value="close" class="primary" autofocus>Close</button>
+    </form>`;
+  dlg.showModal();
+}
+function openQuickCapture() {
+  const dlg = document.getElementById("modal");
+  if (!dlg || dlg.open) return;
+  const projects = (state.snap && state.snap.projects) || [];
+  const projOpts = projects.map(p => `<option value="${esc(p.id)}">${esc(p.title)}</option>`).join("");
+  dlg.setAttribute("aria-labelledby", "modal-title");
+  dlg.innerHTML = `
+    <h1 id="modal-title">Quick capture</h1>
+    <p class="meta" style="margin-top:0">Drop a thought into Inbox, add a Task, or create a private Document from anywhere.</p>
+    <form class="stack" id="quick-capture-form">
+      <div class="inline fields" style="margin:0">
+        ${field("Destination", `<select name="dest" id="qc-dest"><option value="inbox">Inbox note</option><option value="task"${projects.length ? "" : " disabled"}>Task</option><option value="document"${projects.length ? "" : " disabled"}>Document</option></select>`)}
+        ${field("Project <span class=\"meta\">for Task/Doc</span>", `<select name="project" id="qc-project"${projects.length ? "" : " disabled"}>${projOpts || '<option value="">No project</option>'}</select>`)}
+      </div>
+      ${field("Title", `<input type="text" name="title" placeholder="Short title or summary" required autofocus>`)}
+      ${field("Details <span class=\"meta\">optional Markdown</span>", `<textarea name="body" rows="4" placeholder="Notes, URL, or context..."></textarea>`)}
+      <div class="modal-actions">
+        <button type="button" class="quiet" id="qc-cancel">Cancel</button>
+        <button type="submit" class="primary">Capture</button>
+      </div>
     </form>`;
   dlg.showModal();
 }

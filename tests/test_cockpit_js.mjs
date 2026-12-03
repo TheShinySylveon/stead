@@ -2235,3 +2235,61 @@ test("87. Phase 26 renders Obsidian [[wikilinks]], Semantic Search card, and all
   assert.match(html, /12 object\(s\) indexed/);
   assert.match(html, /data-embeddings-index/);
 });
+
+test("88. Phase 27 code-block copy button, clickable #tag filter in Library, and CI & Git Hooks card", async () => {
+  const ctx = loadCockpit();
+  const md = ctx.renderMarkdown("```python\nprint('hi')\n```");
+  assert.match(md, /code-copy-btn/);
+  assert.match(md, /data-copy=/);
+
+  ctx.state.snap = makeBaseSnap({
+    shared_server: false,
+    documents: [
+      { id: "d-1", title: "Auth ADR", project: "", updated: "2026-12-03", tags: ["decision", "auth"] },
+      { id: "d-2", title: "UI Notes", project: "", updated: "2026-12-03", tags: ["design"] },
+    ],
+    meetings: [],
+    repos: [{ id: "r-1", title: "My App", code_path: "/tmp/my-app" }],
+    workspace: { root: "/tmp/ws", default_root: "/tmp/ws", is_default: true, recent_roots: ["/tmp/ws", "/tmp/other"] },
+  });
+
+  const libAll = ctx.renderLibrary();
+  assert.match(libAll, /data-tag-filter="auth"/);
+  assert.match(libAll, /Auth ADR/);
+  assert.match(libAll, /UI Notes/);
+
+  ctx.state.activeTag = "auth";
+  const libFiltered = ctx.renderLibrary();
+  assert.match(libFiltered, /id="active-tag-bar"/);
+  assert.match(libFiltered, /Auth ADR/);
+  assert.doesNotMatch(libFiltered, /UI Notes/);
+
+  ctx.state.view = "settings";
+  ctx.state.settingsTab = "maintenance";
+  const maintHtml = ctx.renderSettings();
+  assert.match(maintHtml, /id="ci-hooks-card"/);
+  assert.match(maintHtml, /data-hooks-preview="github_action"/);
+  assert.match(maintHtml, /data-hooks-install/);
+
+  ctx.state.settingsTab = "server";
+  const srvHtml = ctx.renderSettings();
+  assert.match(srvHtml, /Recent workspaces:/);
+  assert.match(srvHtml, /\/tmp\/other/);
+});
+
+test("89. Phase 27 Reader exposes Copy .md, Download .md, Print/PDF, and Split editor tab", () => {
+  const panel = makeMockEl({});
+  const ctx = loadCockpit({ elements: { reader: panel } });
+  ctx.state.snap = makeBaseSnap({ shared_server: false });
+  ctx.state.readerMode = "read";
+  ctx.state.readerObj = { type: "document", id: "d-1", data: { id: "d-1", title: "Spec", body: "# Hello\n" } };
+  ctx.renderReaderObject();
+  assert.match(panel.innerHTML, /data-download-md="d-1\.md"/);
+  assert.match(panel.innerHTML, /data-print-page/);
+  assert.match(panel.innerHTML, /Copy \.md/);
+
+  ctx.state.readerMode = "edit";
+  ctx.renderReaderObject();
+  assert.match(panel.innerHTML, /data-reader-tab="split"/);
+  assert.match(panel.innerHTML, /data-editor-panes/);
+});
