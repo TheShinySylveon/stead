@@ -16,7 +16,7 @@ On this computer the server refuses any address except loopback
 `stead ui --deploy`. It starts if a person account exists, or if
 `STEAD_ACCESS_TOKEN` is set and no account exists yet. See [Deploy](deploy.md).
 
-The page has no external fonts or scripts. It works offline and serves a Web App Manifest (`/manifest.webmanifest`) for installable offline PWA use.
+The page has no external fonts or scripts. It works offline and serves a Web App Manifest (`/manifest.webmanifest`) for installable offline PWA use — linked dynamically by Cockpit JS on boot so the rendered HTML contains zero external `<link href=` tags.
 
 Each section has a `#hash` route (for example `#repos`, `#tasks`, or `#wiki/<repo>/<page>`), so the back
 button, browser history, and shared URLs land on the right view or wiki page.
@@ -36,11 +36,18 @@ The cockpit supports **System** (follows your browser's `prefers-color-scheme`),
 (or via `stead settings theme --mode system|dark|light`); the choice is saved in
 `stead.json` and mirrored across browser sessions.
 
-### Command Palette (`Ctrl+K`)
+### Command Palette (`Ctrl+K`), Quick Capture (`n`), and keyboard chords
 
-Press `Ctrl+K` (or click **Jump**) to search views, actions, and objects with
-ranked/fuzzy matching and debounced full-text FTS5 body search (`/api/search`).
-In Simplified mode, hidden views are filtered out automatically.
+- **Command Palette (`Ctrl+K`)**: Press `Ctrl+K` (or click **Jump**) to search
+  views, actions, and objects with ranked/fuzzy matching and debounced
+  full-text FTS5 body search (`/api/search`). In Simplified mode, hidden views
+  are filtered out automatically.
+- **Quick Capture (`n`)**: Press `n` (or click **`+ Capture`** in the top bar)
+  from any view to drop a note straight into `inbox/`, matching `stead capture`.
+- **Navigation chords & help (`g`, `?`)**: Use Linear-style `g` navigation
+  chords (`g h` Home, `g p` Pipeline & Repos, `g w` Wiki, `g i` Inbox,
+  `g t` Tasks, `g f` Factories, `g s` Settings), press `/` to focus search, or
+  press `?` to open the keyboard shortcut modal.
 
 Writes go through the same rules as the CLI. Markdown stays the source of
 truth. The page calls a model only through explicitly selected model actions, such as
@@ -65,15 +72,17 @@ auto-detect checks or (3) configure a model profile. See [First run](first-run.m
 | Home | What needs you, projects, recent factory runs, and the Global timeline (with `Global (.stead/ mounts)` toggle and JSON export). Open a run to read its draft, prompt, and bundle. Approve or reject, with a review note that is kept apart from the draft. File an approved digest or status as a document. |
 | Tasks | Add a task, drag it between status columns or change its status with the card controls, and export the task list as JSON. The title opens the note. |
 | Projects | Onboard a later project (repo + constitution, optional Spec Kit). Or add a project with no repo. Change a project's status. |
-| Library | Add and edit documents and meetings. Rename them. The id does not change. |
-| Pipeline & Repos | Add a repo. Sync GitHub or configured Linear/Jira trackers read-only (`Sync Tracker`), or re-index offline. Change kind, status, trigger, `worktree_setup`, `tracker`/`tracker_url`/`tracker_project`, and the factory ceiling. Add a local issue or feature spec (`standard` or `micro` profile), split large specs into `depends_on` slices, inspect branch diffs with local pre-PR review notes, queue live mid-build steering notes, and run `Review` walkthroughs with proof-of-work. On a shared server, trigger, reach, code_path, and the checks/protected-path/tracker fields are read-only. |
+| Library | Add and edit documents and meetings, filter by clickable `#tag` chips, and rename them without changing the id. |
+| Pipeline & Repos | Add a repo. Sync GitHub or configured Linear/Jira trackers read-only (`Sync Tracker`), or re-index offline. Open linked repos directly in `VS Code`, `Cursor`, or `Zed` (`zed://`). Change kind, status, trigger, `worktree_setup`, `tracker`/`tracker_url`/`tracker_project`, and the factory ceiling. Add a local issue or feature spec (`standard` or `micro` profile), split large specs into `depends_on` slices (including stacked PR flows with `Stack status` / `Restack` via `/api/stack` & `stead stack status|restack`), inspect branch diffs in Unified or Side-by-side (Split) view with local pre-PR review notes, queue live mid-build steering notes, and run `Review` walkthroughs with proof-of-work. On a shared server, trigger, reach, code_path, and the checks/protected-path/tracker fields are read-only. |
 | Wiki | A Confluence-style space per repo: home, page tree, child pages, labels, metadata, on-page table of contents, and wiki search (with `Global (.stead/ mounts)` toggle). Arrange reorders and pins; Request a change files a request document instead of editing generated pages. |
-| Inbox | Drop a note, or import a local `.eml`, `.ics`, `.md`, `.txt`, `.vtt`, or `.srt` file (meeting transcripts convert automatically to timestamped speaker Markdown). File it as a document, meeting, or task, or delete it. |
+| Inbox | Drop a note (or press `n` / `+ Capture` anywhere), or import a local `.eml`, `.ics`, `.md`, `.txt`, `.vtt`, or `.srt` file (meeting transcripts convert automatically to timestamped speaker Markdown). File it as a document, meeting, or task, or delete it. |
 | Factories | What a factory is and what each one reads, in plain language. Assemble a shadow run; check Draft with model to write `output.md`. Watch now assembles; Watch and build plans, edits, checks, and commits locally. Guided New factory (a custom factory reads a project). Delete a factory (shipped factories and run logs need force). Check evals shows pass rates for the selected prompt version; set Runs beside a case before clicking Judge. Promote prompt uses that version’s recorded evidence. feature-builder's Draft → Approve → Build → Publish lives on Repos. A shared server refuses any build. |
 | Improvements | Review, edit, accept, or reject proposed changes to evals, prompts, and code tasks. |
-| Settings | This computer or a shared server (accounts, roles `viewer`/`editor`/`admin`, enable/disable/delete, per-repo ACLs, self-service password change, active SQLite sessions list & revoke/revoke-all, and admin-only mutation audit log). Theme (`system`/`dark`/`light`) and view mode (`simplified`/`advanced`). IDE & MCP Server config generator and self-test. The rented model, named profiles, role bindings, bench, and call timeout. The install factory default (including build minutes and spend caps). The build kill switch. The build ledger (metrics) with Correct/Incorrect marking. The weekly job and the hourly/daily monitor cadence. Doctor (with drift check & safe fixes), Context git sync, External `.stead/` Mounts, custom anti-slop rules, GC (with orphaned private sidecar sweep toggle), verified zip backups, quarterly compaction, and bundled factory upgrades. |
+| Settings | **Workspace & onboarding** (default workspace root and recent workspaces), **Server & People** (accounts, roles `viewer`/`editor`/`admin`, enable/disable/delete, per-repo ACLs, self-service password change, active SQLite sessions list & revoke/revoke-all, and admin-only mutation audit log), **Notifications** (OS desktop, terminal bell, SSRF-guarded HTTPS webhooks), **Semantic search (optional embeddings)**, **CI & Git Hooks** (GitHub Actions workflow snippet and `pre-push` hook installer), **Desktop Quick-Capture** integrations (Raycast capture/search scripts and Web Clipper bookmarklet), **Workspace backup** (verified SHA-256 zip backups, plus AES-256-GCM encrypted backups via `/api/backup` or `stead backup --encrypt`), Theme (`system`/`dark`/`light`) and view mode (`simplified`/`advanced`), IDE & MCP Server config generator and self-test, Models (named profiles, role bindings, bench, call timeout), install factory defaults (build minutes & spend caps), build kill switch, build ledger metrics, weekly/monitor schedules, Doctor (with drift check & safe fixes), Context git sync, External `.stead/` Mounts, custom anti-slop rules, GC (with orphaned private sidecar sweep), quarterly compaction, and bundled factory upgrades. |
 
-Opening a project, task, document, or meeting shows the note, an editor, and a
+Opening a project, task, document, or meeting shows the note, reader actions
+(**Copy .md**, **Download .md**, **Print / PDF**), clickable inline
+`[[wikilinks]]`, a **Write / Split / Preview** Markdown editor, and a
 **Related graph** panel traversing incoming and outgoing cross-repo relations
 with an interactive inline SVG Knowledge Graph node-link diagram. Pipeline specs
 with `depends_on` links render a topological Bézier SVG DAG with clickable nodes.
@@ -97,12 +106,16 @@ spec, the current stage, and the next action — Draft, Approve, Build, or
 Publish — all in one pane. **Approve** records a hash of the current body; any
 later edit needs re-approval. **Build options** (minutes / tokens / USD / reach)
 bound the build; an explicit `0` turns the token or cost limit off. **Preview bundle** assembles the feature-builder bundle without building,
-**Diff** opens a collapsible, refreshable branch diff explorer with inline local
-pre-PR review notes, and **Review** runs the independent reviewer (once a branch
-exists). Active Pipeline cards show an inline **Cancel** button and auto-reattach
-to live SSE progress streams across page reloads. Builds, drafts, and reviews
-stream their progress into an inline log. On a shared server, approval, the
-author role, and authoring a spec with acceptance criteria are read-only.
+**Diff** opens a collapsible, refreshable branch diff explorer with full
+**Unified** and **Side-by-side (Split)** parity — syntax highlighting in both
+views, intra-line `<mark>` word diffs, inline `+` local pre-PR review notes in
+both views, per-file **Viewed** checkboxes, and `VS Code` / `Cursor` / `Zed`
+(`zed://`) deep-links — and **Review** runs the independent reviewer (once a
+branch exists). Active Pipeline cards show an inline **Cancel** button and
+auto-reattach to live SSE progress streams across page reloads. Builds, drafts,
+and reviews stream their progress into an inline log. On a shared server,
+approval, the author role, and authoring a spec with acceptance criteria are
+read-only.
 
 ## GitHub sync
 

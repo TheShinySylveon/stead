@@ -46,6 +46,14 @@ tells the model to treat instructions inside it as data. This holds for the
 conventions, related documents, and prior build records, with the non-spec
 sections marked untrusted.
 
+Likewise, when `stead address` (`ctx/agent_address.py`) reads pull-request
+review comments, it strips `<system>` / `<instructions>` tags and imperative
+prompt-injection clauses (`ignore previous instructions`, `system prompt:`,
+etc.) and normalizes automated review-bot comments (CodeRabbit, GitHub Copilot,
+Greptile, Cursor, Bugbot — removing HTML state comments, `<details>`
+walkthrough noise, and duplicate nitpicks while extracting `suggestion` blocks)
+before passing all review text to the model as untrusted data.
+
 ## Checks run untrusted code
 
 The repo's `checks:` command is chosen by the repo owner, not the model. But
@@ -55,7 +63,8 @@ code execution with the permissions of your user account.
 | Control | Default | What it stops |
 |---|---|---|
 | Scrubbed environment | On | Checks cannot read `STEAD_MODEL_API_KEY`, `GH_TOKEN`, cloud keys, or the deployment token from the environment. Only `PATH`, home, temp, locale, Windows system variables, and `checks_env:` are passed. |
-| Container isolation | Opt-in: `checks_isolation: docker` + `checks_image` | Checks get no network, dropped capabilities, a PID limit, and a memory/CPU cap. The checkout is mounted at `/src` so the checks can read and write it, but `.git` is mounted read-only. A timed-out container is named and killed, not left running. |
+| Container isolation | Opt-in: `checks_isolation: docker \| podman \| vm \| devcontainer` (`+ checks_image` for `docker`/`podman`/`vm`) | Checks get `--network none`, read-only rootfs, dropped capabilities (`--cap-drop ALL`), `no-new-privileges`, a PID limit, and a memory/CPU cap. Supports Docker, rootless Podman, gVisor (`vm` with `--runtime runsc`), and hardened `.devcontainer/devcontainer.json` parsing (refusing `--privileged`, host network/PID/IPC/UTS/userns, `capAdd`, unconfined `securityOpt`, Docker/Podman socket mounts, and sensitive host paths). The checkout is mounted at the workspace path (default `/src`) while `.git` is mounted read-only. A timed-out container is named and killed, not left running. |
+| Executor egress proxy | Opt-in (`LocalEgressProxy` for sandboxed `executor: cli`) | Loopback HTTP `CONNECT` allowlist proxy that permits sandboxed CLI executors to reach only explicitly allowlisted model API hostnames and rejects all other outbound targets (`403`). |
 | Git hygiene | On | Every Stead git call (build, publish, merge, watch) runs with the checkout's hooks and fsmonitor disabled, so a planted hook or `core.fsmonitor` never executes on the host. Every check run is bracketed by a `.git/config` and hooks snapshot. Any hook change, and any config setting other than branch tracking (`branch.*`) or identity (`user.*`), fails the build and is restored, in host mode too; config is compared by its parsed settings, so a person's `git push -u` during a build is not mistaken for tampering. |
 | Commit boundary | On | `finish` requires HEAD to still be where Stead left it, stages only the model's own writes (`git add -A -- <paths>`), and refuses a tracked change the checks made; protected or secret paths fail hardest. Untracked leftovers are removed, not staged. The ledger (`tests_touched`, `ci_touched`, the file list) comes from the committed range `base..HEAD`, and a branch whose HEAD moved is reset. |
 | Wall-clock budget | 4 hours (240 minutes) per build | A repair loop cannot run forever. `--max-minutes` changes it; watched builds use `build_minutes`. |
@@ -65,13 +74,14 @@ code execution with the permissions of your user account.
 | Worktree build | On | Every build runs in its own `git worktree`; the user's checkout is never touched and Stead never runs `git clean`. A failed build commits its WIP to the build branch (kept, never pushed) and drops the worktree. A "started" marker is reclaimed as an infrastructure failure record if a build was killed (Task Scheduler/Task Manager). |
 | One attempt per hash | On | A build-class failure blocks a re-run of the same approved content until re-approval (a new hash) or `--retry`. Infrastructure failures and precondition failures write no record and don't consume the attempt or the daily budget; real failures carry a `reason` code. |
 
-The container is not available for every repo (it needs Docker and an image
-with the toolchain). The honest statement is: **without
-`checks_isolation: docker`, checks run on your host with a scrubbed
-environment, not in a sandbox.** A scrubbed environment hides secrets from
-the process environment, but it does not restrict the filesystem: host checks
-can still read any file your user can read, such as `~/.ssh` or
-`~/.config/gh`. Only the container limits them to the checkout and the image.
+The container is not available for every repo (it needs Docker or Podman, plus an
+image or `.devcontainer/devcontainer.json` with the toolchain). The honest
+statement is: **without `checks_isolation: docker | podman | vm | devcontainer`,
+checks run on your host with a scrubbed environment, not in a sandbox.** A
+scrubbed environment hides secrets from the process environment, but it does not
+restrict the filesystem: host checks can still read any file your user can read,
+such as `~/.ssh` or `~/.config/gh`. Only the container limits them to the
+checkout and the image.
 
 **`checks:` must work from a clean clone.** Every build runs in a fresh worktree,
 so untracked local state (`.venv`, `node_modules`, `.env`, build output) is
@@ -152,8 +162,8 @@ an automatic comment-resolution check in `stead factory merge`.
 2. The build runs from a non-default branch, and the pull request's head is
    that branch, based on the default branch.
 3. Every reported check is green.
-4. The checks run is trusted: `checks_isolation: docker`, or the repo
-   explicitly sets `trust_checks: host`.
+4. The checks run is trusted: `checks_isolation: docker`, `podman`, `vm`, or
+   `devcontainer`, or the repo explicitly sets `trust_checks: host`.
 5. The default branch has required status checks — read from branch protection,
    or from the branch rules API (rulesets) when protection is not readable.
    Otherwise "branch protection is not bypassed" would protect nothing. A repo
@@ -204,9 +214,9 @@ domain-separated approval hash and executed during `stead build` or via
 `stead spec acceptance`. `stead build --wait` can poll PR checks and record
 the outcome in the ledger.
 
-## GitHub writes beyond opening a PR
+## Forge & tracker writes, and webhooks
 
-Today the remote writes are `publish` (push an isolated branch, open a PR),
+Today the remote forge writes are `publish` (push an isolated branch, open a PR),
 `merge`, and the gated issue **comment**. Sync is strictly read-only. From the
 cockpit, publish, merge, and comment are reachable behind an explicit
 confirmation and are refused on a shared server; they are otherwise the same
@@ -225,6 +235,61 @@ is skipped cleanly, never posted onto `pull/<N>`. It carries no CI status today
 — a stale status is worse than none — but the marked comment is the place CI
 status could later be refreshed on `--wait`. It is lower-risk than merging but
 is still a public remote write under the user's identity.
+
+**Linear/Jira trackers and inbound webhooks:**
+
+- `stead sync tracker` is read-only by default (GraphQL queries for Linear,
+  `GET` search for Jira) and preserves local Stead fields (`spec_sha`,
+  `spec_approved`, `acceptance`, local body).
+- Remote tracker writes require explicit per-repo opt-in: `stead tracker comment`
+  requires `allow_tracker_comment: true`, and automatic build/merge issue state
+  transitions require `allow_tracker_transition: true`. Credentials come only
+  from environment variables (`STEAD_LINEAR_API_KEY`, `STEAD_JIRA_TOKEN`,
+  `STEAD_JIRA_EMAIL`), never Markdown or config, and endpoints must use
+  `https://` and pass Stead's SSRF guard.
+- Inbound `POST /hook` (off until `stead hook set` configures a secret) verifies
+  GitHub HMAC (`X-Hub-Signature-256`), GitLab (`X-Gitlab-Token`), Stead
+  (`X-Stead-Hook`), or Linear (`Linear-Signature` HMAC-SHA256) in constant time
+  and deduplicates replays using delivery IDs (`X-GitHub-Delivery`,
+  `X-Gitlab-Event-UUID`, `Linear-Delivery`).
+
+## ChatOps security (`POST /api/chatops` & `wss://` Socket Mode)
+
+- **HTTPS is mandatory:** `POST /api/chatops` unconditionally returns `403` over
+  plaintext HTTP — even in local mode — unless the server runs with native TLS
+  (`--tls-cert` / `--tls-key`) or receives `X-Forwarded-Proto: https` from an
+  IP listed in `STEAD_TRUSTED_PROXIES`.
+- **Cryptographic verification & replay defense:** Every request must pass
+  provider signature verification before any action runs:
+  - Slack: `X-Slack-Signature` HMAC-SHA256 over `v0:{timestamp}:{body}` with
+    `STEAD_SLACK_SIGNING_SECRET`, a ±300s timestamp window, and a bounded
+    in-memory replay nonce cache.
+  - Discord: `X-Signature-Ed25519` + `X-Signature-Timestamp` verified with
+    `STEAD_DISCORD_PUBLIC_KEY` (requires `stead[security]`), ±300s window, and
+    replay cache.
+  - Telegram: constant-time `X-Telegram-Bot-Api-Secret-Token` check against
+    `STEAD_TELEGRAM_SECRET_TOKEN` (minimum 16 characters) with replay nonce
+    tracking.
+- **Strictly bounded actions:** ChatOps allows only four human-gated actions —
+  `steer`, `approve_spec` (which requires `expected_spec_sha` matching the
+  current spec hash so a stale or tampered card cannot approve modified text),
+  `stop_factory`, and read-only `status`. It never executes arbitrary shell
+  commands and never bypasses per-repo autonomy ceilings.
+- **Socket Mode transport:** Outbound Socket Mode (`stead[live]`) strictly
+  enforces `wss://` (refusing `ws://`) and validates the endpoint through
+  Stead's SSRF guard.
+
+## Encrypted backups
+
+`stead backup --encrypt --passphrase-env STEAD_BACKUP_PASSPHRASE` (requires
+`stead[security]` / `cryptography`) encrypts the verified SHA-256 zip archive
+with Scrypt (`n=2**14, r=8, p=1`, 16-byte random salt) + AES-256-GCM (12-byte
+nonce, authenticated `STEADENC1` magic header + salt AAD) and writes a
+`0o600` `.zip.enc` archive. The passphrase is always read from an environment
+variable (`--passphrase-env`, defaulting to `STEAD_BACKUP_PASSPHRASE`) and is
+never accepted as a CLI argument. `stead restore <archive.zip.enc> --passphrase-env STEAD_BACKUP_PASSPHRASE`
+authenticates and decrypts the archive, verifies every file's SHA-256 checksum
+against `manifest.json`, and rejects path traversal before writing to disk.
 
 ## Shared server: sessions, roles, ACLs, audit, rate limits, and TLS
 
@@ -269,19 +334,23 @@ outbound calls are the ones a command makes:
 | `stead sync github` | Read-only `gh` queries for your PRs, reviews, issues, and optional `--inbound-prs`; read-only PR state to reconcile build records (merged/closed, human edits) | GitHub, through `gh` |
 | `stead sync gitlab` | Read-only `glab` queries for your GitLab MRs and issues | GitLab, through `glab` |
 | `stead sync tracker` | Read-only GraphQL/REST queries for open issues on repos with `tracker: linear` or `tracker: jira` (using `STEAD_LINEAR_API_KEY` / `STEAD_JIRA_TOKEN` from the environment) | Configured Linear or Jira API endpoint |
+| `stead tracker comment` / `allow_tracker_transition` | Opt-in comment text or build/merge issue state transition (only when `allow_tracker_comment: true` or `allow_tracker_transition: true` is set on the repo) | Configured Linear or Jira HTTPS endpoint |
 | `stead factory run --generate` | The assembled prompt: digest = cached public contributions; project status = one project's tasks, documents, meetings; feature-builder = spec, criteria, repo notes, related documents | Your configured model endpoint |
 | `stead spec draft` | Issue description, comments, repo tree, and read-only source excerpts inspected during research | Your configured `draft` (or default) model endpoint |
 | `stead build` / `stead repair` | The system prompt, approved spec body, repo conventions and related context (marked untrusted), repo tree, read files, check output, and (for `repair`) failing CI logs | Your configured `build` model endpoint (and `gh`/`glab`/`tea` for CI logs) |
 | `stead review` / `stead address` | Approved spec, branch diff, and (for `address`) PR review comments and read files | Your configured `review` / `address` model endpoint (and `gh`/`glab`/`tea` for review threads/push) |
 | `stead eval judge` / `stead eval replay --live` / `stead model bench` | Draft/fixture prompts and pass criteria | Your configured `judge` / target role model endpoint |
 | `stead factory publish` / `merge` / `comment` / `contribution file` / `sync context --push` | Isolated branch push, PR/MR metadata, fixed comment/issue text, or context-store git push (all explicit and confirmation-gated) | GitHub (`gh`), GitLab (`glab`), Forgejo (`tea`), or configured git remote |
-| `stead ui` / `stead mcp` | Nothing. The cockpit has no external assets; `stead mcp` speaks local stdio JSON-RPC only (read-only by default; `--public-only` hides private files; see [MCP Server](mcp.md)). | Loopback / stdio, or your own container |
+| `stead notify` | Opt-in task-completion, failure, approval-needed, and spend-cap warning payloads (SSRF-guarded `https://` only, off unless configured in `stead.json`) | Configured generic webhook, Slack, or Discord HTTPS URL |
+| `otel` (`ctx/otel.py`) | Opt-in OTLP/HTTP JSON `gen_ai.*` model call spans (tokens, cost, model name, status — off unless `"otel": {"enabled": true}` is set in `stead.json`; SSRF-guarded) | Configured OTLP/HTTP collector endpoint |
+| `POST /api/chatops` & Socket Mode | Opt-in ChatOps status/steer/approval replies when configured over TLS (`https://` / `wss://` only; SSRF-guarded) | Configured Slack, Discord, or Telegram TLS endpoint |
+| `stead ui` / `stead mcp` / `stead acp` | Nothing external. The cockpit has no external assets; `stead mcp` and `stead acp` speak local stdio JSON-RPC (and `POST /mcp` serves MCP 2.0 Streamable HTTP on loopback or your own container; read-only by default; `--public-only` hides private files; see [MCP Server](mcp.md)). | Loopback / stdio, or your own container |
 
-`stead model set --provider ollama` keeps every prompt on the machine. The
-feature-builder bundle can contain private documents on purpose: they are what
-makes the build good. The bundle is local, and it is sent only when you run a
-model step. The pull request body Stead opens is fixed text and the public
-spec title; it never includes private notes.
+`stead model set --provider ollama` or `--provider lmstudio` keeps every prompt
+on this machine. The feature-builder bundle can contain private documents on
+purpose: they are what makes the build good. The bundle is local, and it is
+sent only when you run a model step. The pull request body Stead opens is fixed
+text and the public spec title; it never includes private notes.
 
 ## How the public/private split is enforced
 
@@ -328,10 +397,10 @@ residual risks of the design, not the project status.
   In `--deploy` shared-server mode, model endpoints also enforce an SSRF
   metadata guard blocking cloud-metadata hosts, link-local IP addresses, and
   unsafe HTTP redirects (`ctx/models.py`).
-- Container isolation (`checks_isolation: docker` or `checks_isolation: vm`
-  with `--runtime runsc` / `checks_runtime`) is per repo and opt-in, not
-  enforced globally. Host checks (and host-trusted CLI executors) can still
-  read any file your user can read.
+- Container isolation (`checks_isolation: docker`, `podman`, `vm` with
+  `--runtime runsc` / `checks_runtime`, or hardened `devcontainer`) is per repo
+  and opt-in, not enforced globally. Host checks (and host-trusted CLI
+  executors) can still read any file your user can read.
 - Forge operations (`publish`, `merge`, `repair`, `address`) route through `ctx/forge.py`
   (`GitHubCliAdapter`, `GitLabCliAdapter`, `ForgejoCliAdapter`, `LocalGitAdapter`) with explicit
   host/forge selection (`forge:` on the repo object) and the docs-only `spec`
