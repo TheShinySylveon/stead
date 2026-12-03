@@ -380,6 +380,24 @@ def _get_mcp_config(ctx: RequestContext) -> tuple[int, bytes, str]:
     return _json_resp(ui, {"ok": True, **res})
 
 
+def _get_acp_config(ctx: RequestContext) -> tuple[int, bytes, str]:
+    ui = _ui()
+    from ctx import acp_server
+    client = str(ctx.query.get("client") or "zed").strip() or "zed"
+    public_only = str(ctx.query.get("public_only") or "").strip().lower() in ("1", "true", "yes")
+    use_model = str(ctx.query.get("use_model") or "").strip().lower() in ("1", "true", "yes")
+    try:
+        res = acp_server.generate_client_config(
+            ctx.root,
+            client=client,
+            public_only=public_only,
+            use_model=use_model,
+        )
+    except ValueError as exc:
+        raise ui.UiError(str(exc)) from exc
+    return _json_resp(ui, {"ok": True, **res})
+
+
 def _get_slop_rules(ctx: RequestContext) -> tuple[int, bytes, str]:
     ui = _ui()
     from ctx import slop
@@ -569,6 +587,7 @@ GET_ROUTES: dict[str, Callable[[RequestContext], tuple[int, bytes, str]]] = {
     "/api/account/sessions": _get_account_sessions,
     "/api/audit": _get_audit,
     "/api/mcp/config": _get_mcp_config,
+    "/api/acp/config": _get_acp_config,
     "/api/slop/rules": _get_slop_rules,
     "/api/pr-triage": _get_pr_triage,
     "/api/onboard/probe": _get_onboard_probe,
@@ -739,6 +758,17 @@ def _post_welcome(ctx: RequestContext) -> dict:
     except ConfigError as exc:
         raise ui.UiError(str(exc)) from exc
     result["deployment"] = chosen["deployment"]
+    save_default = bool(p.get("save_default", False))
+    if save_default and not ui.shared_server(ctx.root):
+        from ctx.config import save_default_workspace
+        try:
+            saved = save_default_workspace(ctx.root)
+        except ConfigError as exc:
+            raise ui.UiError(str(exc)) from exc
+        result["saved_default"] = True
+        result["default_root"] = str(saved)
+    else:
+        result["saved_default"] = False
     if chosen.get("access_token"):
         result["access_token"] = chosen["access_token"]
         result["next"] = (

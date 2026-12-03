@@ -1588,7 +1588,7 @@ def _handle_welcome(args, root: Path) -> int:
         result = run_welcome(root, args.title, url=args.url)
     except OnboardError as exc:
         raise SystemExit(str(exc)) from exc
-    from ctx.config import ConfigError, choose
+    from ctx.config import ConfigError, choose, save_default_workspace
     try:
         chosen = choose(root, args.deployment)
     except ConfigError as exc:
@@ -1596,6 +1596,12 @@ def _handle_welcome(args, root: Path) -> int:
     print(f"welcome {result['project']}")
     print(f"repo: {result['repo']}")
     print(f"deployment: {chosen['deployment']}")
+    if getattr(args, "save_default", False):
+        try:
+            saved = save_default_workspace(root)
+        except ConfigError as exc:
+            raise SystemExit(str(exc)) from exc
+        print(f"default workspace saved: {saved}")
     if chosen.get("access_token"):
         print("access token (shown once, not saved in git):")
         print(chosen["access_token"])
@@ -1603,7 +1609,7 @@ def _handle_welcome(args, root: Path) -> int:
         print("  docker compose up --build")
         print("This computer stays loopback until you start that container.")
     else:
-        print("context/ is yours now. Open the cockpit with: python -m stead ui")
+        print(f"context/ is yours now. Open the cockpit with: {_cli()._cli_prog()} ui")
     return 0
 
 
@@ -2006,7 +2012,7 @@ def _handle_pr_triage(args, root: Path) -> int:
 
 
 def _handle_acp(args, root: Path) -> int:
-    from ctx.acp_server import run_acp_self_test, serve_stdio
+    from ctx.acp_server import generate_client_config, run_acp_self_test, serve_stdio
 
     sub = getattr(args, "acp_sub", None)
     public_only = bool(getattr(args, "public_only", False))
@@ -2014,6 +2020,21 @@ def _handle_acp(args, root: Path) -> int:
 
     if sub in (None, "serve"):
         return serve_stdio(root, public_only=public_only, use_model=use_model)
+    if sub == "config":
+        try:
+            res = generate_client_config(
+                root,
+                client=str(getattr(args, "client", "zed") or "zed"),
+                public_only=public_only,
+                use_model=use_model,
+            )
+        except ValueError as exc:
+            raise SystemExit(str(exc)) from exc
+        if getattr(args, "json", False):
+            print(json.dumps(res, indent=2))
+        else:
+            print(res["snippet"], end="" if res["snippet"].endswith("\n") else "\n")
+        return 0
     if sub == "check":
         res = run_acp_self_test(root, public_only=public_only)
         if getattr(args, "json", False):

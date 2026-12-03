@@ -249,8 +249,16 @@ class Phase18AMcpResourcesConfigWritesTests(unittest.TestCase):
             self.assertIn("--public-only", cfg["args"])
             self.assertNotIn("--allow-writes", cfg["args"])
             parsed = json.loads(cfg["snippet"])
-            self.assertEqual(parsed["mcpServers"]["stead"]["command"], "python")
+            self.assertTrue(bool(cfg["command"]))
+            self.assertEqual(parsed["mcpServers"]["stead"]["command"], cfg["command"])
             self.assertEqual(parsed["mcpServers"]["stead"]["args"], cfg["args"])
+
+        self.assertEqual(
+            mcp_server.generate_client_config(
+                self.root, "claude-code", python_cmd="python"
+            )["command"],
+            "python",
+        )
 
         codex_cfg = mcp_server.generate_client_config(
             self.root, "codex", public_only=False, allow_writes=True,

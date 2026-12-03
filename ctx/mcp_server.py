@@ -18,6 +18,7 @@ from __future__ import annotations
 import html
 import io
 import json
+import shutil
 import sys
 from pathlib import Path
 from typing import BinaryIO
@@ -1686,13 +1687,23 @@ def serve_stdio(
     return 0
 
 
+def resolve_stead_command(python_cmd: str | None = None) -> tuple[str, list[str]]:
+    """Resolve the Stead command and prefix args for external IDE/agent configurations."""
+    if python_cmd is not None and python_cmd.strip():
+        return python_cmd.strip(), ["-m", "stead"]
+    stead_exe = shutil.which("stead")
+    if stead_exe:
+        return stead_exe, []
+    return sys.executable or "python3", ["-m", "stead"]
+
+
 def generate_client_config(
     root: Path,
     client: str = "claude-code",
     *,
     public_only: bool = False,
     allow_writes: bool = False,
-    python_cmd: str = "python",
+    python_cmd: str | None = None,
 ) -> dict:
     """Generate an IDE/agent MCP client configuration snippet for this Stead workspace."""
     client_key = (client or "claude-code").strip().lower()
@@ -1701,8 +1712,8 @@ def generate_client_config(
             f"unsupported client: {client!r}; choose from {', '.join(SUPPORTED_CLIENTS)}"
         )
     ws_root = str(Path(root).resolve())
-    cmd = (python_cmd or "python").strip() or "python"
-    args = ["-m", "stead", "--root", ws_root, "mcp"]
+    cmd, prefix_args = resolve_stead_command(python_cmd)
+    args = [*prefix_args, "--root", ws_root, "mcp"]
     if public_only:
         args.append("--public-only")
     if allow_writes:
