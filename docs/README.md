@@ -10,7 +10,7 @@ the copyright in code you write.
 
 ## Start here
 
-1. [Getting started](getting-started.md) — clone, requirements, first command.
+1. [Getting started](getting-started.md) — macOS, Linux, and Windows install (PyPI, wheel, Homebrew, or git clone), optional capability extras, and first command.
 2. [First run](first-run.md) — the welcome screen, and what it does not do.
 3. [Issue-to-merge walkthrough](walkthrough.md) — a real build, what it took, and where a person stepped in.
 4. [MVP](mvp.md) — the one loop that must work; the focus filter for all other work.
@@ -26,9 +26,9 @@ repo context, and one context graph across repos.
 
 - [Cockpit](cockpit.md) — the local browser UI.
 - [CLI](cli.md) — every `stead` command.
-- [MCP Server](mcp.md) — built-in stdlib stdio MCP server (`python -m stead mcp`, read-only by default with resources and opt-in safe writes) for external coding agents.
+- [MCP Server](mcp.md) — MCP 2.0 stdio and Streamable HTTP server (`python -m stead mcp`), ACP server (`python -m stead acp`), and universal agent instruction exports (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, Cursor, Copilot, Windsurf).
 - [Factories](factories.md) — the four workflows, scheduling, and why a draft is not a merge.
-- [Models](models.md) — the optional OpenAI-compatible endpoint factories draft with.
+- [Models](models.md) — OpenAI, Anthropic, Gemini, Grok, OpenRouter, Ollama, LM Studio, multi-turn prompt caching, profiles, bench, and evals.
 - [Spec Kit](spec-kit-workflow.md) — planning before code, and `stead onboard`.
 - [Review guide](review.md) — what to verify before merging a PR.
 

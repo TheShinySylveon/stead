@@ -6,14 +6,19 @@ It does not call a model unless you ask for a draft.
 
 ## Requirements
 
-- Python 3.11 or newer (CI tests 3.11, 3.12, 3.13, and 3.14 on Linux and Windows). The standard library is enough. There are no third-party runtime dependencies.
+- Python 3.11 or newer (CI tests 3.11, 3.12, 3.13, and 3.14 on Linux and Windows;
+  Stead runs natively on **macOS**, Linux, and Windows). Base `stead` requires
+  only the Python standard library with zero third-party runtime dependencies;
+  optional capability extras (`stead[rag]`, `stead[code]`, `stead[security]`,
+  `stead[live]`, `stead[all]`) unlock enhanced local features with stdlib
+  fallbacks when omitted.
 - Git, if you want history. The app does not require a remote.
 - Optional: the [GitHub CLI](https://cli.github.com) (`gh`), signed in, for a
   read-only cache of GitHub issues and pull requests, or for allowed GitHub delivery actions.
 - Optional: the [GitLab CLI](https://gitlab.com/gitlab-org/cli) (`glab`), signed in,
   for read-only GitLab issue/MR caching (`stead sync gitlab`) and GitLab delivery/repair actions.
-- Optional: the Forgejo CLI (`tea`) for Forgejo delivery actions, or `STEAD_LINEAR_API_KEY` / `STEAD_JIRA_TOKEN` for read-only tracker issue sync (`stead sync tracker`).
-- Optional: Docker, if several people will use one shared server, or for containerized `checks_isolation: docker` / `vm` checks. The multi-arch image
+- Optional: the Forgejo CLI (`tea`) for Forgejo delivery actions, or `STEAD_LINEAR_API_KEY` / `STEAD_JIRA_TOKEN` for Linear/Jira issue sync (`stead sync tracker`, read-only by default; comments, state transitions, and webhooks are explicit opt-ins).
+- Optional: Docker, rootless Podman, or a repo `.devcontainer/devcontainer.json` for isolated checks (`checks_isolation: docker | podman | vm | devcontainer`), or Docker when several people share one server. The multi-arch image
   is `ghcr.io/theshinysylveon/stead`. See [Deploy](deploy.md).
 - Optional: [uv](https://docs.astral.sh/uv/) and `specify-cli`, if you later
   want Spec Kit scaffolding in a code repository. The app works without them.
@@ -28,7 +33,7 @@ On Windows, `python` is often the same interpreter.
 
 ## Install
 
-You can install Stead from **PyPI** or a **GitHub Release wheel** (shipped factories are bundled inside the wheel, so `stead` works from any directory) or **clone the repository** directly.
+You can install Stead from **PyPI** or a **GitHub Release wheel** (shipped factories are bundled inside the wheel, so `stead` works from any directory), via **Homebrew** on macOS, or by **cloning the repository** directly.
 
 ### Option A: Install a release package (`pipx` / `uv tool` / `pip`)
 
@@ -43,10 +48,49 @@ pipx install ./stead-0.1.1-py3-none-any.whl
 
 mkdir -p "$HOME/Stead Workspace"
 stead --root "$HOME/Stead Workspace" init
-stead --root "$HOME/Stead Workspace" ui
+stead workspace use "$HOME/Stead Workspace"
+stead ui
 ```
 
-### Option B: Run from a git clone
+`stead workspace use <dir>` saves your default workspace root so later commands
+do not need `--root` on every invocation. To try Stead immediately in a
+self-contained disposable workspace with sample data and no network, run
+`stead ui --demo`.
+
+#### Optional capability extras
+
+Base `stead` works offline using only the Python standard library and falls back
+cleanly when extras are absent. Install optional capability packs when you want
+native acceleration or cryptographic features:
+
+| Extra | Packages | Unlocks |
+|---|---|---|
+| `stead[rag]` | `sqlite-vec`, `fastembed` | Local SQLite vector index and offline semantic embeddings |
+| `stead[code]` | `tree-sitter`, `tree-sitter-language-pack` | Tree-sitter AST multi-language symbol extraction and repo maps |
+| `stead[security]` | `cryptography` | AES-256-GCM `--encrypt` backups and Discord Ed25519 ChatOps verification |
+| `stead[live]` | `watchfiles`, `websockets` | Event-driven file watching and outbound `wss://` Socket Mode |
+| `stead[all]` | All four packs above | Full optional capability bundle |
+
+```bash
+pip install "stead[all]"
+# or pick one pack, e.g.:
+pip install "stead[security]"
+```
+
+### Option B: Install on macOS with Homebrew
+
+From a checkout of this repository, you can install Stead into an isolated
+virtualenv using the bundled formula (`deploy/homebrew/stead.rb`):
+
+```bash
+brew install --formula ./deploy/homebrew/stead.rb
+mkdir -p "$HOME/Stead Workspace"
+stead --root "$HOME/Stead Workspace" init
+stead workspace use "$HOME/Stead Workspace"
+stead ui
+```
+
+### Option C: Run from a git clone
 
 Keep the app in `stead` and your data in a separate folder, `Stead Workspace`.
 Choose a new, empty workspace folder. If you already have data inside a Stead
@@ -61,24 +105,27 @@ git clone https://github.com/TheShinySylveon/stead.git stead
 New-Item -ItemType Directory -Path "$HOME\Stead Workspace"
 Set-Location "$HOME\stead"
 py -3 -m stead --root "$HOME\Stead Workspace" init
-py -3 -m stead --root "$HOME\Stead Workspace" ui
+py -3 -m stead workspace use "$HOME\Stead Workspace"
+py -3 -m stead ui
 ```
 
-**Linux:**
+**macOS & Linux:**
 
 ```bash
 cd "$HOME"
 git clone https://github.com/TheShinySylveon/stead.git stead
-mkdir "$HOME/Stead Workspace"
+mkdir -p "$HOME/Stead Workspace"
 cd "$HOME/stead"
 python3 -m stead --root "$HOME/Stead Workspace" init
-python3 -m stead --root "$HOME/Stead Workspace" ui
+python3 -m stead workspace use "$HOME/Stead Workspace"
+python3 -m stead ui
 ```
 
 Run `init` once for a new workspace to create the index and copy the built-in
 factories. Run the launch command from the app checkout. Put `--root` **before** `ui`
-or any other subcommand. Always pass the same absolute data path; leaving
-out `--root` uses the current directory instead. If your launcher, app path,
+or any other subcommand (or save your default once with `stead workspace use`).
+Leaving out `--root` without a saved default or `STEAD_ROOT` uses the nearest
+workspace or current directory instead. If your launcher, app path,
 or workspace name differs, keep using the values that worked for you.
 
 The browser opens at **http://127.0.0.1:8765/** by default (`--port N` changes
@@ -109,16 +156,20 @@ python3 -m stead --root "$HOME/Stead Workspace" task list --project project-my-p
 ### Back up before upgrading
 
 Stop the cockpit, builds, and scheduled jobs. Create a verified zip backup with
-`stead --root "$HOME/Stead Workspace" backup` (or make a private copy of the
-whole workspace, including hidden files — it can contain credentials and model
-prompts). A clone of the app alone is not a backup of your data.
+`stead --root "$HOME/Stead Workspace" backup` (or an AES-256-GCM encrypted
+archive with `stead[security]` installed:
+`stead --root "$HOME/Stead Workspace" backup --encrypt --passphrase-env STEAD_BACKUP_PASSPHRASE`),
+or make a private copy of the whole workspace, including hidden files — it can
+contain credentials and model prompts. A clone of the app alone is not a backup
+of your data.
 
 Update or replace the app checkout (or wheel), then run `stead --root "$HOME/Stead Workspace" upgrade`
 (preview with `--dry-run`) to pull newly shipped factory prompts and evals
 safely without touching your existing prompt promotions or run logs. Launch
 with the same `--root` and check that your tasks and notes are present before
 resuming jobs. To roll back after a failed upgrade, restore with
-`stead --root <dir> restore <archive.zip>` or use the previous app version with
+`stead --root <dir> restore <archive.zip>` (add `--passphrase-env STEAD_BACKUP_PASSPHRASE`
+for an encrypted `.zip.enc` archive) or use the previous app version with
 the backup copy as `--root`, leaving the original data untouched.
 
 ### Copy an existing workspace
@@ -194,4 +245,4 @@ node --test tests/test_cockpit_js.mjs
 - [Concepts](concepts.md), if you want the model before the screens.
 - [Cockpit](cockpit.md), if you are staying in the browser.
 - [CLI](cli.md), if you want the commands.
-- [MCP Server](mcp.md), if you want to connect external coding agents via MCP.
+- [MCP Server](mcp.md), if you want to connect external coding agents via MCP (`stead mcp`) or ACP (`stead acp`).

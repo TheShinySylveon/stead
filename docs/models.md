@@ -42,15 +42,22 @@ either.
 The same form is in the cockpit, under Settings (including optional `--input-price`, `--output-price`, `--call-timeout`, `--context`, `--max-tokens`, `--prompt-caching` / `--no-prompt-caching`, and `--key-env`).
 
 Anthropic profiles send system instructions in the top-level `system` field and
-support multi-turn ephemeral prompt caching (`--prompt-caching`). Optional
-zero-dependency OpenTelemetry (`gen_ai.*`) OTLP/HTTP span export (`ctx/otel.py`,
-configured under `"otel"` in gitignored `stead.json` with SSRF validation) can
-trace completed model calls without interrupting builds. Transient HTTP 5xx and
-HTTP 429 responses retry automatically with exponential backoff (respecting
-`Retry-After`), while exhausted-quota HTTP 429/402 errors raise
-`QuotaExceededError`. In `--deploy` shared-server mode, outbound model requests
-pass through a DNS-resolving SSRF guard blocking cloud-metadata hosts,
-private/link-local IPs, and unsafe redirects.
+support multi-turn ephemeral prompt caching (`--prompt-caching`): Stead places
+rolling `cache_control: {"type": "ephemeral"}` breakpoints on the system prompt
+and the penultimate conversation turn, and accounts for provider-reported
+`cached_tokens` at a 90% input-price discount (`0.1 × input_price`) in
+`private/spend.jsonl`. During `stead build`, the model can also batch up to 6
+read-only actions (`list`, `read`, `search`, `context_search`, `context_read`,
+`context_timeline`) into a single `{"actions": [...]}` turn to cut round-trips
+and prompt resend volume. Optional zero-dependency OpenTelemetry (`gen_ai.*`)
+OTLP/HTTP span export (`ctx/otel.py`, configured under `"otel"` in gitignored
+`stead.json` with SSRF validation) can trace completed model calls without
+interrupting builds. Transient HTTP 5xx and HTTP 429 responses retry
+automatically with exponential backoff (respecting `Retry-After`), while
+exhausted-quota HTTP 429/402 errors raise `QuotaExceededError`. In `--deploy`
+shared-server mode, outbound model requests pass through a DNS-resolving SSRF
+guard blocking cloud-metadata hosts, private/link-local IPs, and unsafe
+redirects.
 
 ## Multiple profiles & role bindings
 
@@ -139,13 +146,17 @@ Settings → **Models** has **Test connection**, **List models**, **Bench model*
 that do the same.
 
 All model calls across every role (`build`, `draft`, `review`, `address`,
-`judge`, and `bench`, as well as `executor: cli` runs) are recorded in
-gitignored `private/spend.jsonl` with role attribution and checked against
-configured daily/monthly USD spend caps
+`judge`, and `bench`) as well as streaming CLI executor runs (`executor: cli`
+with `claude-code`, `codex`, `gemini-cli`, or `opencode`, which emit
+provider-reported token usage, `cached_tokens`, and USD cost telemetry when
+available) are recorded in gitignored `private/spend.jsonl` with role
+attribution and checked against configured daily/monthly USD spend caps
 (`stead factory defaults --max-spend-per-day / --max-spend-per-month`).
 For each paid profile, set `--input-price` and `--output-price` unless the
-provider returns the dollar cost. Without either source of prices, calls are
-recorded as costing zero and dollar caps will not stop them.
+provider returns the dollar cost (`cached_tokens` are automatically billed at
+the 90% cached-input discount when computing from configured prices). Without
+either source of prices, calls are recorded as costing zero and dollar caps
+will not stop them.
 
 For local-first use, Ollama keeps every prompt on this computer and needs no
 key. If it is not installed:

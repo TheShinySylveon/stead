@@ -67,11 +67,19 @@ reach: observe                       # optional ceiling: observe | spec | build 
 auto_publish: false                  # optional: true lets a successful build open a PR
                                      # when reach permits it (spec is docs-only). Default false.
 checks: python -m pytest -q          # optional command `stead build` runs before it commits
-checks_isolation: docker             # optional: host (default) | docker | vm
-checks_image: python:3.12-slim       # required when checks_isolation is docker or vm
+checks_isolation: docker             # optional: host (default) | docker | podman | vm | devcontainer
+checks_image: python:3.12-slim       # required when checks_isolation is docker, podman, or vm (devcontainer reads .devcontainer/devcontainer.json)
+checks_runtime: runsc                # optional OCI runtime (e.g. runsc for gVisor with vm isolation)
+checks_cache_volumes: ""             # optional comma-separated container cache volumes
 worktree_setup: uv sync --frozen     # optional dependency bootstrap for build worktrees
+executor: builtin                    # optional: builtin (default) | cli
+executor_preset: claude-code         # optional CLI preset: claude-code | codex | gemini-cli | opencode | aider
+executor_command: ""                 # optional custom CLI executor command template (with {prompt_file})
 forge: github                        # optional: github | gitlab | forgejo | local
 tracker: none                        # optional: none | linear | jira (+ tracker_project, tracker_url)
+allow_tracker_comment: false         # optional opt-in: allow `stead tracker comment` on Linear/Jira issues
+allow_tracker_transition: false      # optional opt-in: transition issue status via tracker_state_map
+tracker_state_map: ""                # optional JSON/mapping of Stead stages -> tracker state names
 ---
 ```
 
@@ -95,7 +103,11 @@ review: requested                    # requested | approved | changes | none
 method: spec-kit                     # spec-kit (default) | builtin — tooling only
 profile: standard                    # optional: standard (default) | micro (<=3 files / <=80 lines)
 acceptance: ""                       # optional per-spec acceptance command (bound to spec approval hash)
-depends_on: []                       # optional dependency contribution IDs (DAG readiness)
+depends_on: []                       # optional dependency contribution IDs (DAG readiness & spec split --dag)
+base_branch: ""                      # optional stacked parent branch (set by spec split --stack, managed by stead stack)
+base_slice: ""                       # optional parent slice contribution ID in a stacked spec chain
+external_tracker: ""                 # optional external tracker kind for synced issues (linear | jira)
+external_key: ""                     # optional external issue key (e.g. ENG-42, PROJ-101)
 visibility: public                   # GitHub-derived data is always public
 ---
 ```
@@ -209,7 +221,9 @@ is a feature, not a limitation: any tool can parse it.
 - A task/document/meeting points at its project with `project: <project-id>`.
 - A contribution points at its repo with `repo: <repo-id>`.
 - Relations reference **ids**, never filenames or titles.
-- One primary project per object. Cross-links go in `related:`.
+- One primary project per object. Cross-links go in `related:` or as inline
+  Obsidian `[[wikilinks]]` (`[[object-id]]` or `[[object-id|alias]]`), which
+  are extracted alongside `related:` into the `relations` table.
 - Every object has exactly one logical home. Unclassified capture goes to
   `inbox/` and must be triaged (filed into `context/` with full frontmatter),
   not left to rot.
@@ -269,8 +283,9 @@ factual and concise; agents read these verbatim into context bundles.
 `state.db` is a **rebuildable index**, never the source of truth:
 
 - `tasks`, `repos`, `contributions` — mirror of `context/` frontmatter (rebuilt by `stead init`; contributions upserted by `stead sync github|gitlab|tracker`)
-- `fts_objects` — SQLite FTS5 full-text search index (incrementally updated on writes; rebuilt by `stead init`)
-- `relations` — cross-repo relation graph table (`stead context graph`; rebuilt by `stead init`)
+- `objects`, `objects_fts` — unified object mirror and SQLite FTS5 full-text search index (incrementally updated on writes; rebuilt by `stead init`)
+- `relations` — cross-repo relation graph table (`project`, `repo`, `related`, and inline `[[wikilinks]]`; queried by `stead context graph`, rebuilt by `stead init`)
+- `object_embeddings`, `object_embedding_chunks` — optional hybrid GraphRAG vector index (`stead embeddings index`), storing heading-chunked IEEE 754 `float32` BLOBs (accelerated with `sqlite-vec` when `stead[rag]` is installed)
 - `prompt_versions` — testing / production / retired per factory
 - `runs` — one row per factory run or manually logged run
 - `evals` — loaded from `factories/*/evals/*.json`

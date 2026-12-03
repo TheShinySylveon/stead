@@ -42,3 +42,15 @@ class DocCommandTest(unittest.TestCase):
             text = path.read_text(encoding="utf-8")
             for name in re.findall(r"--factory ([a-z0-9-]+)", text):
                 self.assertIn(name, names, f"{path.name}: {name}")
+
+    def test_every_top_level_cli_command_is_documented(self) -> None:
+        tops = set(_tops().keys())
+        for rel in ("docs/cli.md", "AGENTS.md"):
+            text = (ROOT / rel).read_text(encoding="utf-8")
+            documented = {m.group(1) for m in _CMD.finditer(text)}
+            missing = sorted(tops - documented)
+            self.assertEqual(
+                missing,
+                [],
+                f"{rel} is missing top-level CLI command(s): {', '.join(missing)}",
+            )

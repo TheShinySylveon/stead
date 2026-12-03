@@ -12,8 +12,11 @@ one step further:
    configured it can write the code, run the checks, and open or merge the
    pull request under a per-repo ceiling.
 
-Nothing here is tied to one vendor. Hermes, Claude Code, Codex, or a human
-can read the same files; the model is rented, not required.
+Nothing here is tied to one vendor. Hermes, Claude Code, Codex, Gemini CLI,
+OpenCode, or a human can read the same files directly, connect over MCP 2.0
+(`stead mcp`) or ACP (`stead acp`), or consume generated universal instruction
+files (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, Cursor, Copilot, Windsurf); the
+model is rented, not required.
 
 ## Notion's model, our twist
 
@@ -23,7 +26,7 @@ can read the same files; the model is rented, not required.
 | Factory | A specific, repeatable, scrutinized workflow | The factory executes: `stead build` plans, edits, checks, and commits |
 | Human review | A person watches consequential steps | Every code build requires an approved spec; only Deliver can merge after the merge gates pass |
 | Prompt versions and evals | Test prompts before trusting them | Built in: eval cases, recorded passes, and a promote gate |
-| Model choice | Intelligence is rented | Any OpenAI-compatible server, Anthropic, Grok, or Ollama; no vendor SDK |
+| Model choice | Intelligence is rented | Any OpenAI-compatible server, Anthropic, Google Gemini, Grok, OpenRouter, Ollama, or LM Studio; no vendor SDK |
 | Governance | The work is legible | Git history, run logs, and an explicit ceiling per repo |
 
 Two differences matter most. First, a Stead factory is not only an assembly
@@ -103,6 +106,10 @@ Objects point at each other with ids, not with folder guessing.
 - A task, document, or meeting has `project:`.
 - A contribution has `repo:`.
 - A repo created by welcome or onboard has `project:`.
+- Any object can declare explicit `related:` links in frontmatter and/or inline
+  `[[wikilinks]]` (or `[[target|Label]]`) in its Markdown body; both are
+  indexed into the knowledge graph (`stead context graph` and Cockpit's Related
+  graph panel).
 
 Ids are stable. Renaming a note in the cockpit changes the title, not the id.
 

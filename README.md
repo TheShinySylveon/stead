@@ -21,9 +21,15 @@ where a person had to step in.
 
 ## Quick start
 
-Requires Python 3.11+ (tested on 3.11–3.14). Base `stead` has **zero third-party runtime dependencies** (Python standard library only). Optional modular capability extras unlock accelerated local features while degrading gracefully to stdlib fallbacks when absent: `stead[rag]` (local ONNX embeddings via `fastembed` + `numpy`), `stead[code]` (multi-language `tree-sitter` repo map & symbol drift), `stead[security]` (AES-256-GCM encrypted backups & Discord Ed25519 via `cryptography`), and `stead[live]` (instant filesystem watching via `watchfiles` and Socket Mode via `websockets`).
+Requires Python 3.11+ (tested on 3.11–3.14). Base `stead` has **zero third-party runtime dependencies** (Python standard library only). Optional modular capability extras unlock accelerated local features while degrading gracefully to stdlib fallbacks when absent:
 
-Install from a GitHub Release wheel or PyPI (`pipx` / `uv tool` / `pip` — shipped factories are bundled in the wheel) or clone the repo directly. Follow [Getting started](docs/getting-started.md#install) for Windows or Linux. Keep the app and your workspace in separate folders so replacing the app never touches your notes, and use `stead upgrade` to pull newly shipped factory prompts and evals into an existing workspace. Open **http://127.0.0.1:8765/** and walk through the 3-step Welcome setup (no model or login required). The guide also covers setup without a browser.
+- `stead[rag]` — local ONNX embeddings and vector search (`sqlite-vec` + `fastembed`)
+- `stead[code]` — multi-language Repo Map and symbol drift (`tree-sitter` + `tree-sitter-language-pack`)
+- `stead[security]` — AES-256-GCM encrypted backups and Discord Ed25519 verification (`cryptography`)
+- `stead[live]` — instant filesystem watching and Socket Mode (`watchfiles` + `websockets`)
+- `stead[all]` — all optional packs above
+
+Install from a GitHub Release wheel or PyPI (`pipx` / `uv tool` / `pip` — shipped factories are bundled in the wheel), via the macOS/Linux Homebrew formula (`deploy/homebrew/stead.rb`), or by cloning the repo directly. Follow [Getting started](docs/getting-started.md#install) for macOS, Linux, or Windows. Keep the app and your workspace in separate folders so replacing the app never touches your notes, set a saved default workspace with `stead workspace use` (or `STEAD_ROOT`) to avoid repeating `--root`, and use `stead upgrade` to pull newly shipped factory prompts and evals into an existing workspace. Open **http://127.0.0.1:8765/** and walk through the 3-step Welcome setup — or launch an offline sandbox immediately with `stead ui --demo` (`stead demo`) — with no model or login required.
 
 ![Stead cockpit in Advanced mode, showing a fictional project's task board with four status columns](docs/images/cockpit.png)
 
@@ -31,82 +37,13 @@ Install from a GitHub Release wheel or PyPI (`pipx` / `uv tool` / `pip` — ship
 
 ## What you get
 
-- **One connected graph.** Projects, tasks, documents, meetings, and repos linked
-  by relations in flat-YAML-frontmatter markdown, with cross-repo relation graph
-  traversal (`stead context graph` + Cockpit reader **Related graph**) and
-  external peer `.stead/` mounts (`stead context mount` + `--global`
-  search/timeline). Git is the audit trail.
-- **Two readers, FTS5/hybrid retrieval, MCP 2.0 & ACP.** Agents get
-  character-budgeted, provenance-tagged bundles (`stead context bundle`,
-  benchmarkable via `stead context bench`), BM25 + RRF hybrid & graph-boosted
-  search (`stead context search`), `.stead/` export/hydration
-  (`stead context publish` / `hydrate`), universal instruction sync
-  (`stead mcp export --target agents|skill|claude|gemini|cursor|copilot|windsurf|all`),
-  a zero-dependency stdlib **MCP 2.0** server over stdio and stateless Streamable
-  HTTP (`POST /mcp` with `Mcp-Method`/`Mcp-Name`, tools, resource templates,
-  prompts, completions, elicitation, and MCP Apps), and a zero-dep **ACP**
-  stdio agent server (`stead acp serve` / `stead acp check`) for Zed/JetBrains;
-  people get a Confluence-style wiki with `#wiki/<repo>/<page>` URLs. No second
-  store to drift.
-- **One autonomy dial per repo, any forge or tracker.** Choose `observe / spec / build / deliver`
-  per repo. Legacy values still work; `ghost` and `draft-pr` retain their distinct
-  limits. Deliver requires an explicit per-repo setting and never bypasses branch
-  protection. Forge adapters support GitHub (`gh`), GitLab (`glab`, including
-  `stead sync gitlab`), Forgejo (`tea`), and air-gapped `local` Git checkouts;
-  read-only tracker adapters sync Linear and Jira (`stead sync tracker`), and
-  `stead pr-triage` triages cached inbound PRs.
-- **Factories that execute.** Four shipped pipelines — contribution digest,
-  project status, feature-builder, context maintenance — plus starter scaffolds
-  (`stead factory new --template`), plan, assemble, and (with a model) edit code
-  (with `worktree_setup`, `--profile micro`, live mid-build `stead steer`,
-  fan-out `spec split --dag --stack` DAGs, and stacked PR branch management via
-  `stead stack status` / `restack`), run checks (host, Docker, Podman, gVisor
-  `vm`, or hardened `.devcontainer` isolation), stream live progress & token/cost
-  telemetry from pluggable CLI executors (`claude-code`, `codex`, `gemini-cli`,
-  `opencode`, `aider`), handle local pre-PR review notes (`review-note` +
-  `address --local`) and proof-of-work walkthroughs, repair failing CI
-  (`stead repair` with flaky retries), and deliver under the repo's ceiling with
-  parallel worktree builds (`factory watch --workers N`).
-- **Write-back, SARIF/OTel, backups & cross-OS scheduling.** Builds that reach
-  the model write a versioned `build-record`. Lifecycle events go to
-  `history/events.jsonl` (compacted quarterly via `stead context compact`);
-  decisions and glossary terms are only *proposed* to the inbox (including
-  `.vtt`/`.srt` meeting transcripts and desktop Raycast / Web Clipper
-  `stead integrations`), never quietly written. Deterministic gates (`slop`,
-  `test-quality`, `doctor`) emit OASIS **SARIF 2.1.0** (`--format sarif`),
-  optional zero-dep **OpenTelemetry** (`gen_ai.*`) OTLP/HTTP spans trace model
-  calls, verified backups support optional AES-256-GCM encryption
-  (`stead backup --encrypt`), `stead schedule install` / `--uninstall` works
-  natively on Windows, macOS (`launchd`), and Linux (`systemd`/cron), and
-  `stead gc` keeps workspaces clean.
-- **A browser cockpit or the CLI.** Strict CLI ↔ GUI parity — an offline local
-  cockpit with an interactive **3-step Welcome wizard** (with 1-click **Explore
-  demo workspace**, local tool & Ollama/LM Studio detection, and a dismissible
-  **Getting Started** checklist), `STEAD_ROOT` & saved default workspace
-  auto-discovery (`stead workspace use`), **System / Dark / Light** themes
-  (`stead settings theme` + `prefers-color-scheme`), **Simplified** (5 core
-  views) and **Advanced** (all 10 views) modes, a `Ctrl+K` command palette with
-  ranked/fuzzy and FTS5 body search, Linear-style `g` keyboard chords (`?`
-  cheat sheet), resilient SSE live progress with persisted Background Jobs,
-  inline per-task cancel, and outbound OS desktop + Slack/Discord/webhook
-  alerts (`stead notify`), an interactive unified/side-by-side diff explorer
-  with offline syntax highlighting, per-file Viewed checkboxes, local review
-  notes, and `VS Code`/`Cursor` deep-links, inline SVG `depends_on` DAGs, a
-  Trust & Spend telemetry strip, drag-and-drop task board with undo, Wiki focus
-  mode, slide-over drawers with optimistic concurrency (`409 Conflict`), named
-  `executor: cli` presets (`claude-code`, `codex`, `gemini-cli`, `opencode`,
-  `aider`), and an optional hardened shared Docker server
-  ([deploy](docs/deploy.md)) with persistent SQLite sessions, RBAC, per-repo
-  ACLs, CSP nonces, audit log, `/healthz`, and native TLS.
-- **Per-role model profiles, multi-turn prompt caching, readiness bench & global spend caps.** Bind separate
-  connections for `build`, `draft`, `review`, `address`, and `judge` (including
-  built-in `openai`, `anthropic`, `gemini`, `grok`, `openrouter`, `ollama`,
-  `lmstudio`, and `custom` presets, multi-turn `messages` with Anthropic
-  ephemeral prompt-caching breakpoints, and automatic HTTP 429/5xx retry), verify
-  any model with `stead model bench` (`--suite core|role|all` + persisted
-  comparison history), enforce daily/monthly USD spend caps across *all* model
-  roles, gate prompt promotion with recorded judge evals, and run live pipeline
-  replay (`stead eval replay --live`).
+- **Connected Markdown graph & Hybrid GraphRAG.** Projects, tasks, documents, meetings, and repos linked by flat-YAML frontmatter relations and inline Obsidian `[[wikilinks]]`. Traverse links across repos (`stead context graph` + Cockpit reader interactive inline SVG **Knowledge Graph**), mount external peer `.stead/` directories (`stead context mount` + `--global` search/timeline), publish/hydrate `.stead/` packs, and query via RRF hybrid BM25 + heading-chunked `float32` semantic + 1-hop graph-boosted retrieval (`stead embeddings`, `stead context bundle`, `stead context bench`). People get a Confluence-style wiki with `#wiki/<repo>/<page>` URLs — no second store to drift. Git is the audit trail.
+- **Equal-priority external agents, MCP 2.0 & ACP.** External CLI harnesses (`claude-code`, `codex`, `gemini-cli`, `opencode`, `aider`) get live NDJSON streaming, exact token/cost telemetry, auto-injected `.stead-executor-mcp.json`, and mid-run `stead steer` parity alongside `builtin`. Built-in stdlib **MCP 2.0 (`2026-07-28`)** serves stdio and stateless Streamable HTTP (`POST /mcp` with `Mcp-Method`/`Mcp-Name`, deterministic verification gate tools `slop_check`/`test_quality_check`/`spec_validate`/`metrics_summary`, URI templates, argument completions, spec elicitation, workflow prompts, and interactive MCP Apps `stead://ui/spec/<id>`). A zero-dep **ACP** stdio server (`stead acp serve` / `stead acp check`) connects Zed, JetBrains, and Neovim, and `stead mcp export --target agents|skill|claude|gemini|cursor|copilot|windsurf|all` keeps multi-harness instruction files in sync with SHA-256 drift checks.
+- **Per-repo autonomy, multi-forge, live trackers & HTTPS ChatOps.** Set `observe / spec / build / deliver` per repo (legacy `ghost` and `draft-pr` retain their distinct limits; Deliver requires an explicit per-repo setting and never bypasses branch protection). Forge adapters support GitHub (`gh`), GitLab (`glab`, including `stead sync gitlab`), Forgejo (`tea`), and air-gapped `local` Git checkouts, plus deterministic offline `stead pr-triage`. Linear and Jira sync (`stead sync tracker`, Jira `/rest/api/3/search/jql`) is read-only by default, with signed `Linear-Signature` / Jira webhook ingestion on `POST /hook` and explicit per-repo opt-ins for comments and status transitions (`allow_tracker_comment`, `allow_tracker_transition`, `stead tracker comment`). Strictly HTTPS and cryptographically verified Slack/Discord/Telegram **ChatOps** (`POST /api/chatops` + outbound `wss://` Socket Mode) unconditionally refuses plaintext HTTP.
+- **Factories, stacked PRs, multi-language code intel & hardened isolation.** Four shipped pipelines plus starter scaffolds (`stead factory new --template`), AST/Tree-Sitter multi-language Repo Map, non-Python `dead-symbol` drift (`stead doctor --drift`), multi-language AST `test-quality`, stdio LSP diagnostics, `worktree_setup`, `--profile micro`, fan-out `spec split --dag --stack`, stacked branch management (`stead stack status` / `restack`), AI review-bot suggestion/severity parsing (`CodeRabbit`/`Copilot`/`Greptile` in `stead address`), flaky-aware `stead repair`, parallel worktree builds (`factory watch --workers N`), and host / Docker / rootless Podman / gVisor `vm` / hardened `.devcontainer` check isolation with a loopback egress allowlist proxy.
+- **Write-back, SARIF/OTel, backups & cross-OS scheduling.** Builds that reach a model write a versioned `build-record`. Lifecycle events append to `history/events.jsonl` (compacted quarterly via `stead context compact`); decisions and glossary terms are only *proposed* to `inbox/` (alongside `.vtt`/`.srt` meeting transcripts and desktop Raycast / Web Clipper `stead integrations`), never quietly written. Deterministic gates (`slop`, `test-quality`, `doctor`) emit OASIS **SARIF 2.1.0** (`--format sarif`), optional stdlib **OpenTelemetry** (`gen_ai.*`) OTLP/HTTP spans trace model calls, checksum-verified backups support optional Scrypt + AES-256-GCM encryption (`stead backup --encrypt`), `stead schedule install` / `uninstall` works natively on Windows, macOS (`launchd`), and Linux (`systemd`/cron), and `stead gc` prunes old runs and orphaned sidecars.
+- **Cockpit UX, offline PWA & daily workflows.** Strict CLI ↔ GUI parity in an offline local cockpit and installable offline PWA (`/manifest.webmanifest` dynamically linked on boot): 3-step Welcome wizard (1-click **Explore demo workspace**, `stead probe` tool/Ollama/LM Studio detection, dismissible Getting Started checklist), **System / Dark / Light** themes, **Simplified** / **Advanced** modes, `Ctrl+K` command palette, `g` keyboard chords (`?` cheat sheet), global Quick Capture (`n` hotkey, `+ Capture`, `stead capture`), unified & side-by-side diff explorer with full parity (offline syntax highlighting in both modes, intra-line `<mark>` word diffs, inline `+` pre-PR review notes in both modes, per-file Viewed checkboxes, and `VS Code` / `Cursor` / `Zed` `zed://` deep-links), topological cubic-Bézier SVG Pipeline DAGs, Split-pane Markdown editor, Reader Copy/Download/Print-PDF, clickable `#tag` filters, CI/pre-push hook generator (`stead hooks`), resilient SSE live progress with persisted Background Jobs and desktop/Slack/Discord/webhook alerts (`stead notify`), plus an optional hardened shared Docker server ([deploy](docs/deploy.md)) with persistent SQLite sessions, RBAC, per-repo ACLs, CSP nonces, audit log, `/healthz`, and native TLS.
+- **Per-role model profiles, multi-turn prompt caching, readiness bench & global spend caps.** Bind separate connections for `build`, `draft`, `review`, `address`, and `judge` across `openai`, `anthropic`, `gemini`, `grok`, `openrouter`, `ollama`, `lmstudio`, and `custom` presets (with multi-turn `messages`, Anthropic ephemeral prompt-caching breakpoints, and automatic HTTP 429/5xx retry), verify any model with `stead model bench` (`--suite core|role|all` + persisted comparison history), enforce daily/monthly USD spend caps across *all* model roles, gate prompt promotion with recorded judge evals, and run live pipeline replay (`stead eval replay --live`).
 
 ## Build checks
 
@@ -117,21 +54,26 @@ These checks complement human review:
   an approved plan; autonomy changes what the agent may produce, never whether
   it plans. Rejected approaches are recorded as private dead-end memory
   (`stead spec reject`) so later drafts do not repeat them.
-- **Spec validation & acceptance checks.** A spec is refused if it's too vague,
+- **Spec validation, multi-language symbol & citation checks.** A spec is refused if it's too vague,
   too large, has no acceptance criteria, or asks for a value a hardcoded number
   could satisfy — a "score" or "non-zero float" gets flagged `fabricated-value`
-  before any code is written. Optional per-spec `acceptance:` commands bind to
-  the approval hash and run during build or via `stead spec acceptance`.
-- **Fail-before, pass-after & hollow-test gates.** The build maps acceptance
-  criteria to tests. When enabled, Stead checks that new tests contain real
-  assertions (`stead test-quality`, rejecting smoke-only or tautological tests)
-  and fail without the change before passing with it.
-- **Anti-slop gate on diff hunks.** Deterministic, language-agnostic built-in
-  and custom rules (`stead slop`, `context/slop-rules.json`) refuse hard
-  findings (bare `except:`, `gets(`, `%`-format, commented-out code, dead
-  branches) and nudge on advisory ones (debug `print`, `console.log`, `any`
-  types). The repo's own linter via `checks:` stays the authoritative gate —
-  Stead layers on top, it doesn't replace it.
+  before any code is written. Multi-language AST/Tree-Sitter symbol maps verify
+  referenced symbols and `(file:line)` citations against the checkout, and optional
+  per-spec `acceptance:` commands bind to the approval hash and run during build or
+  via `stead spec acceptance`.
+- **Fail-before, pass-after & multi-language hollow-test gates.** The build maps
+  acceptance criteria to tests. When enabled, Stead checks that new tests contain
+  real assertions (`stead test-quality`, using AST checks across Python, JS/TS, Go,
+  and Rust to reject smoke-only or tautological tests) and fail without the change
+  before passing with it.
+- **Anti-slop gate, SARIF & CI/pre-push hooks.** Deterministic, language-agnostic
+  built-in and custom rules (`stead slop`, `context/slop-rules.json`) check build
+  diffs, git ranges (`--diff` / `--staged`), or files, refusing hard findings
+  (bare `except:`, `gets(`, `%`-format, commented-out code, dead branches) and
+  nudging on advisory ones (debug `print`, `console.log`, `any` types). Gates emit
+  OASIS **SARIF 2.1.0** (`--format sarif`) and wire directly into GitHub Actions or
+  local pre-push git hooks via `stead hooks`. The repo's own linter via `checks:`
+  stays the authoritative gate — Stead layers on top, it doesn't replace it.
 - **Honest CI.** The build runs the repo's checks and reports them truthfully.
   Nothing is claimed green that wasn't checked.
 
@@ -152,30 +94,34 @@ rubric. When a build is wrong, that verdict feeds back two ways:
 
 ## Safety
 
-Stead can run code and merge it. The threat model, the merge gates, and exactly
-what leaves the machine: **[docs/trust.md](docs/trust.md)**. It's 0.1.1 — the
-known limits (no per-object shared-server permissions, opt-in check sandboxing,
-reviewer strength) live there too.
+Stead can run code and merge it. Hardened containment includes container check
+isolation (Docker, rootless Podman, gVisor `vm`, and `.devcontainer` with no
+network and loopback egress allowlist proxy), strictly HTTPS and cryptographically
+verified ChatOps (`POST /api/chatops`), and optional Scrypt + AES-256-GCM
+encrypted backups (`stead backup --encrypt`). The threat model, merge gates, and
+exactly what leaves the machine live in **[docs/trust.md](docs/trust.md)** —
+alongside current limits (no per-object shared-server permissions, opt-in check
+sandboxing, reviewer strength).
 
 ## Documentation
 
 | | |
 |---|---|
-| [Getting started](docs/getting-started.md) | Requirements, wheel/clone install, first command |
+| [Getting started](docs/getting-started.md) | Requirements, macOS/Linux/Windows & Homebrew install, first command |
 | [MVP](docs/mvp.md) | What shipped, what remains for the external pilot, and what’s deferred |
 | [First run](docs/first-run.md) | Welcome, and what it refuses to do |
 | [Walkthrough](docs/walkthrough.md) | A real issue-to-merge run and where a person stepped in |
 | [Concepts](docs/concepts.md) | Files, the index, public and private, the glossary |
-| [Trust](docs/trust.md) | Threat model, merge gates, and what leaves the machine |
-| [Cockpit](docs/cockpit.md) | The browser UI |
+| [Trust](docs/trust.md) | Threat model, merge gates, isolation, and what leaves the machine |
+| [Cockpit](docs/cockpit.md) | The browser UI and offline PWA |
 | [CLI](docs/cli.md) | Every command |
-| [MCP Server](docs/mcp.md) | Built-in stdlib stdio MCP server (`stead mcp`) for external agents |
+| [MCP Server](docs/mcp.md) | Built-in stdlib MCP 2.0 stdio/HTTP server (`stead mcp`), ACP (`stead acp`), and multi-harness exports |
 | [Factories](docs/factories.md) | The four workflows and custom factory scaffolds |
-| [Models](docs/models.md) | Model profiles, role bindings, bench, and evals |
+| [Models](docs/models.md) | Model profiles, role bindings, prompt caching, bench, and evals |
 | [Spec Kit](docs/spec-kit-workflow.md) | Spec-Driven Development flow and `stead onboard` |
 | [Review guide](docs/review.md) | What to verify before merging a PR |
 | [Dogfood](docs/dogfood.md) | Stead manages Stead: the contract and the ledger |
-| [Deploy](docs/deploy.md) | Hardened shared Docker server, RBAC, ACLs, and TLS |
+| [Deploy](docs/deploy.md) | Hardened shared Docker server, RBAC, ACLs, HTTPS ChatOps, and TLS |
 | [Several writers](docs/multi-actor.md) | Actors, git, and why SQLite stays |
 | [Vision](docs/vision.md) | The autonomy slider and long-range design |
 | [Roadmap](PLAN.md) | Design history and the §7 roadmap |
