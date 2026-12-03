@@ -2293,3 +2293,109 @@ test("89. Phase 27 Reader exposes Copy .md, Download .md, Print/PDF, and Split e
   assert.match(panel.innerHTML, /data-reader-tab="split"/);
   assert.match(panel.innerHTML, /data-editor-panes/);
 });
+
+test("90. Phase 28D Unified syntax highlighting, Split inline annotations, and intra-line diff-word marks", () => {
+  const ctx = loadCockpit();
+  ctx.state.snap = makeBaseSnap({
+    shared_server: false,
+    repos: [{ id: "repo-org-stead", title: "stead", kind: "own", status: "active", code_path: "/tmp/my-repo" }],
+  });
+  const el = makeMockEl({});
+  const diffData = {
+    branch: "stead/feat-28d",
+    base: "main",
+    stat: "ctx/app.py | 2 +-",
+    diff: [
+      "diff --git a/ctx/app.py b/ctx/app.py",
+      "--- a/ctx/app.py",
+      "+++ b/ctx/app.py",
+      "@@ -1,3 +1,3 @@",
+      " import os",
+      "-def old_fn(): return 1",
+      "+def new_fn(): return 2",
+      " x = 'ok'",
+    ].join("\n") + "\n",
+  };
+
+  // Unified mode highlights code tokens while keeping leading +/-/space sign
+  ctx.state.diffLayout = "unified";
+  ctx.renderDiffPanel(el, diffData, "contribution-org-stead-issue-1");
+  assert.match(el.innerHTML, /class="diff-line diff-add"[^>]*>.*\+<span class="syn-kw">def<\/span>/);
+  assert.match(el.innerHTML, /class="diff-line diff-del"[^>]*>.*-<span class="syn-kw">def<\/span>/);
+  assert.match(el.innerHTML, /class="diff-line diff-ctx"[^>]*>.* <span class="syn-kw">import<\/span>/);
+  assert.match(el.innerHTML, /<span class="syn-str">&#39;ok&#39;<\/span>/);
+
+  // Diff file headers include vscode://, cursor://, and zed:// deep-links in local mode
+  assert.match(el.innerHTML, /href="vscode:\/\/file\/\/tmp\/my-repo\/ctx\/app\.py"/);
+  assert.match(el.innerHTML, /href="cursor:\/\/file\/\/tmp\/my-repo\/ctx\/app\.py"/);
+  assert.match(el.innerHTML, /href="zed:\/\/file\/\/tmp\/my-repo\/ctx\/app\.py"/);
+
+  // Split mode renders inline + annotation triggers on added and context right-hand cells AND <mark class="diff-word">
+  ctx.state.diffLayout = "split";
+  ctx.renderDiffPanel(el, diffData, "contribution-org-stead-issue-1");
+  assert.match(el.innerHTML, /class="diff-split"/);
+  assert.match(el.innerHTML, /<mark class="diff-word">old_fn<\/mark>/);
+  assert.match(el.innerHTML, /<mark class="diff-word">new_fn<\/mark>/);
+  assert.match(el.innerHTML, /<mark class="diff-word"><span class="syn-num">1<\/span><\/mark>/);
+  assert.match(el.innerHTML, /<mark class="diff-word"><span class="syn-num">2<\/span><\/mark>/);
+  assert.match(el.innerHTML, /data-add-diff-note="contribution-org-stead-issue-1" data-path="ctx\/app\.py" data-line="1"/);
+  assert.match(el.innerHTML, /data-add-diff-note="contribution-org-stead-issue-1" data-path="ctx\/app\.py" data-line="2"/);
+  assert.match(el.innerHTML, /data-add-diff-note="contribution-org-stead-issue-1" data-path="ctx\/app\.py" data-line="3"/);
+
+  // Shared server hides IDE deep-links and inline annotation triggers
+  ctx.state.snap = makeBaseSnap({
+    shared_server: true,
+    repos: [{ id: "repo-org-stead", title: "stead", kind: "own", status: "active", code_path: "/tmp/my-repo" }],
+  });
+  ctx.renderDiffPanel(el, diffData, "contribution-org-stead-issue-1");
+  assert.doesNotMatch(el.innerHTML, /zed:\/\/file\//);
+  assert.doesNotMatch(el.innerHTML, /data-add-diff-note=/);
+});
+
+test("91. Phase 28D repo cards include zed:// link and Settings schedules support macOS/Linux install & uninstall", async () => {
+  const ctx = loadCockpit();
+  ctx.state.snap = makeBaseSnap({
+    shared_server: false,
+    schedule: { platform: "darwin" },
+    repos: [{ id: "r-1", title: "My Repo", kind: "own", code_path: "/tmp/my-repo" }],
+  });
+
+  // Repo card includes zed:// deep-link
+  ctx.state.reposTab = "repos";
+  const reposHtml = ctx.renderRepos();
+  assert.match(reposHtml, /href="zed:\/\/file\/\/tmp\/my-repo"/);
+
+  // Settings -> Factory & Schedules enables macOS install + Uninstall schedule buttons
+  ctx.state.settingsTab = "factory";
+  const macHtml = ctx.renderSettings();
+  assert.match(macHtml, /data-schedule="install" >Install on macOS</);
+  assert.match(macHtml, /data-schedule="uninstall" >Uninstall schedule</);
+  assert.match(macHtml, /data-monitor="install" >Install on macOS</);
+  assert.match(macHtml, /data-monitor="uninstall" >Uninstall schedule</);
+
+  // Linux is also enabled
+  ctx.state.snap = makeBaseSnap({ shared_server: false, schedule: { platform: "linux" } });
+  const linuxHtml = ctx.renderSettings();
+  assert.match(linuxHtml, /data-schedule="install" >Install on Linux</);
+
+  // Clicking uninstall buttons posts {action: "uninstall", job: ...} to /api/schedule
+  const calls = [];
+  ctx.confirmDialog = async () => true;
+  ctx.api = async (url, opts) => {
+    calls.push([url, opts && opts.body ? JSON.parse(opts.body) : null]);
+    return { ok: true, removed: [] };
+  };
+  const uninstWeekly = makeMockEl({
+    dataset: { schedule: "uninstall" },
+    matchSelectors: ["[data-schedule]"],
+  });
+  assert.equal(await ctx.handleUiClick({ target: uninstWeekly }), true);
+  assert.deepEqual(plain(calls[0]), ["/api/schedule", { action: "uninstall", job: "weekly" }]);
+
+  const uninstMonitor = makeMockEl({
+    dataset: { monitor: "uninstall" },
+    matchSelectors: ["[data-monitor]"],
+  });
+  assert.equal(await ctx.handleUiClick({ target: uninstMonitor }), true);
+  assert.deepEqual(plain(calls[1]), ["/api/schedule", { action: "uninstall", job: "monitor" }]);
+});

@@ -42,7 +42,7 @@ def render_github_action() -> str:
         "      - name: Run Stead context drift check\n"
         "        run: stead doctor --drift\n"
         "      - name: Run Stead anti-slop gate\n"
-        "        run: stead slop --diff HEAD~1..HEAD\n"
+        "        run: stead slop check --diff HEAD~1..HEAD --github-annotations\n"
     )
 
 
@@ -61,6 +61,39 @@ def render_pre_push_hook() -> str:
     )
 
 
+def _resolve_git_hooks_dir(code_dir: Path) -> Path:
+    """Resolve the git hooks directory for regular clones and git worktrees."""
+    dot_git = code_dir / ".git"
+    if dot_git.is_dir():
+        return dot_git / "hooks"
+    if dot_git.is_file():
+        raw = dot_git.read_text(encoding="utf-8", errors="replace").strip()
+        if not raw.startswith("gitdir:"):
+            raise HookError(f"invalid .git pointer file in {code_dir}: expected 'gitdir:'")
+        target_raw = raw[len("gitdir:"):].strip()
+        if not target_raw:
+            raise HookError(f"empty gitdir pointer in {dot_git}")
+        target = Path(target_raw)
+        target = target.resolve() if target.is_absolute() else (code_dir / target).resolve()
+        if not target.is_dir():
+            raise HookError(f"resolved gitdir does not exist: {target}")
+        commondir_file = target / "commondir"
+        if commondir_file.is_file():
+            common_raw = commondir_file.read_text(encoding="utf-8", errors="replace").strip()
+            if common_raw:
+                common_path = Path(common_raw)
+                common_path = (
+                    common_path.resolve()
+                    if common_path.is_absolute()
+                    else (target / common_path).resolve()
+                )
+                if not common_path.is_dir():
+                    raise HookError(f"resolved git commondir does not exist: {common_path}")
+                return common_path / "hooks"
+        return target / "hooks"
+    raise HookError(f"no .git directory or worktree pointer found in {code_dir}")
+
+
 def install_pre_push_hook(root: Path, repo_id: str, *, force: bool = False) -> dict:
     """Install Stead's pre-push hook into a registered repo's local checkout."""
     found = objects.find(root, "repo", repo_id)
@@ -71,12 +104,11 @@ def install_pre_push_hook(root: Path, repo_id: str, *, force: bool = False) -> d
     if not raw_code:
         raise HookError(f"repo {repo_id} has no code_path configured")
     code_dir = Path(raw_code).expanduser().resolve()
-    git_dir = code_dir / ".git"
-    if not git_dir.is_dir():
-        raise HookError(f"no .git directory found in {code_dir}")
-    hooks_dir = git_dir / "hooks"
+    hooks_dir = _resolve_git_hooks_dir(code_dir)
     hooks_dir.mkdir(parents=True, exist_ok=True)
     hook_path = hooks_dir / "pre-push"
+    if hook_path.is_symlink():
+        raise HookError(f"refusing to overwrite symbolic link: {hook_path}")
     if hook_path.exists() and not force:
         existing = hook_path.read_text(encoding="utf-8", errors="replace")
         if STEAD_HOOK_MARKER not in existing:

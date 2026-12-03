@@ -464,6 +464,19 @@ async function handleUiClick(event) {
   }
   const monitor = event.target.closest("[data-monitor]");
   if (monitor) {
+    if (monitor.dataset.monitor === "uninstall") {
+      if (!(await confirmDialog({
+        title: "Uninstall monitor schedule?",
+        message: "Remove the installed monitor scheduled job from this machine.",
+        confirmLabel: "Uninstall",
+        danger: true,
+      }))) return true;
+      try {
+        await api("/api/schedule", {method: "POST", body: JSON.stringify({action: "uninstall", job: "monitor"})});
+        toast("Monitor schedule uninstalled");
+      } catch (err) { toast(err.message); }
+      return true;
+    }
     const interval = (document.getElementById("schedule-interval") || {}).value || "";
     if (!interval) { toast("Pick an interval first"); return true; }
     const merge = Boolean(document.getElementById("monitor-merge") && document.getElementById("monitor-merge").checked);
@@ -509,6 +522,19 @@ async function handleUiClick(event) {
   }
   const sched = event.target.closest("[data-schedule]");
   if (sched) {
+    if (sched.dataset.schedule === "uninstall") {
+      if (!(await confirmDialog({
+        title: "Uninstall weekly schedule?",
+        message: "Remove the installed weekly scheduled job from this machine.",
+        confirmLabel: "Uninstall",
+        danger: true,
+      }))) return true;
+      try {
+        await api("/api/schedule", {method: "POST", body: JSON.stringify({action: "uninstall", job: "weekly"})});
+        toast("Weekly schedule uninstalled");
+      } catch (err) { toast(err.message); }
+      return true;
+    }
     const picker = document.getElementById("schedule-project");
     const project = picker ? picker.value : "";
     const watch = Boolean(document.getElementById("schedule-watch") && document.getElementById("schedule-watch").checked);

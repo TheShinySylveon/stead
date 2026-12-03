@@ -8,6 +8,8 @@ also assembles that project's status. Nothing is posted.
 from __future__ import annotations
 
 import json
+import os
+import plistlib
 import re
 import subprocess
 import sys
@@ -15,6 +17,11 @@ from datetime import datetime, UTC
 from pathlib import Path
 
 TASK_NAME = "SteadWeekly"
+MONITOR_TASK_NAME = "SteadMonitor"
+DARWIN_WEEKLY_LABEL = "dev.stead.weekly"
+DARWIN_MONITOR_LABEL = "dev.stead.monitor"
+LINUX_WEEKLY_UNIT = "stead-weekly"
+LINUX_MONITOR_UNIT = "stead-monitor"
 _PROJECT = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,119}$")
 # The folder that holds the Stead code (`ctx/` and `stead/`), where the
 # scheduled command runs so `python -m stead` resolves. The store is a separate
@@ -114,6 +121,8 @@ def _weekly_posix(root: Path, project: str | None = None, *,
 
 def _monitor_posix(root: Path, *, watch: bool = True, merge: bool = False) -> str:
     """The monitor command in POSIX syntax, for the cron line."""
+    if merge and not watch:
+        raise ScheduleError("--merge needs --watch")
     stead = _stead_posix(str(root))
     command = (f"cd {_posix_dq(_CODE_DIR)} && {stead} sync github --limit 30"
                f" && {stead} spec draft --all")
@@ -196,52 +205,285 @@ def show(root: Path, project: str | None = None, *, watch: bool = False,
     )
 
 
+def _write_posix_launcher(root: Path, posix_command: str, name: str = "run-weekly.sh") -> Path:
+    path = root / "private" / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    script = f"#!/bin/sh\n{posix_command}\n"
+    path.write_text(script, encoding="utf-8", newline="\n")
+    try:
+        os.chmod(path, 0o700)
+    except OSError:
+        pass  # chmod is best-effort on platforms without POSIX permission bits
+    return path
+
+
+def _systemd_quote(value: str) -> str:
+    escaped = value.replace("\\", "\\\\").replace('"', '\\"')
+    return f'"{escaped}"'
+
+
+def _install_darwin(
+    root: Path,
+    *,
+    label: str,
+    launcher: Path,
+    calendar: dict[str, int],
+    home: Path | None,
+    runner,
+) -> str:
+    base_home = Path(home) if home is not None else Path.home()
+    agents_dir = base_home / "Library" / "LaunchAgents"
+    agents_dir.mkdir(parents=True, exist_ok=True)
+    plist_path = agents_dir / f"{label}.plist"
+    plist_data = {
+        "Label": label,
+        "ProgramArguments": ["/bin/sh", str(launcher)],
+        "StartCalendarInterval": calendar,
+        "StandardOutPath": str(root / "private" / f"{label}.out.log"),
+        "StandardErrorPath": str(root / "private" / f"{label}.err.log"),
+        "RunAtLoad": False,
+    }
+    plist_path.write_bytes(plistlib.dumps(plist_data, fmt=plistlib.FMT_XML))
+    run = runner or _run
+    run(["launchctl", "load", "-w", str(plist_path)])
+    return label
+
+
+def _install_linux(
+    *,
+    unit_base: str,
+    description: str,
+    launcher: Path,
+    on_calendar: str,
+    home: Path | None,
+    runner,
+) -> str:
+    base_home = Path(home) if home is not None else Path.home()
+    unit_dir = base_home / ".config" / "systemd" / "user"
+    unit_dir.mkdir(parents=True, exist_ok=True)
+    service_path = unit_dir / f"{unit_base}.service"
+    timer_path = unit_dir / f"{unit_base}.timer"
+    service_text = (
+        "[Unit]\n"
+        f"Description={description}\n\n"
+        "[Service]\n"
+        "Type=oneshot\n"
+        f"ExecStart=/bin/sh {_systemd_quote(str(launcher))}\n"
+    )
+    timer_text = (
+        "[Unit]\n"
+        f"Description={description} timer\n\n"
+        "[Timer]\n"
+        f"OnCalendar={on_calendar}\n"
+        "Persistent=true\n\n"
+        "[Install]\n"
+        "WantedBy=timers.target\n"
+    )
+    service_path.write_text(service_text, encoding="utf-8", newline="\n")
+    timer_path.write_text(timer_text, encoding="utf-8", newline="\n")
+    timer_unit = f"{unit_base}.timer"
+    run = runner or _run
+    run(["systemctl", "--user", "daemon-reload"])
+    run(["systemctl", "--user", "enable", "--now", timer_unit])
+    return timer_unit
+
+
 def install(root: Path, *, runner=None, platform: str | None = None,
             project: str | None = None, watch: bool = False,
-            merge: bool = False) -> str:
+            merge: bool = False, home: Path | None = None) -> str:
     """Create the current user's weekly task. Does not touch GitHub itself."""
-    if (platform or sys.platform) != "win32":
-        raise ScheduleError("this install is for Windows Task Scheduler. Use `stead schedule show` for the cron line.")
-    command = weekly_command(root, project, watch=watch, merge=merge)
-    launcher = _write_launcher(root, command)
-    trigger = f'cmd /c "{launcher}"'
-    if len(trigger) > 261:
-        raise ScheduleError("the launcher path is too long for Task Scheduler")
-    argv = [
-        "schtasks", "/Create", "/TN", TASK_NAME, "/SC", "WEEKLY", "/D", "FRI",
-        "/ST", "16:00", "/TR", trigger, "/F",
-    ]
-    run = runner or _run
-    run(argv)
-    return TASK_NAME
+    plat = (platform or sys.platform).lower()
+    if plat == "win32":
+        command = weekly_command(root, project, watch=watch, merge=merge)
+        launcher = _write_launcher(root, command)
+        trigger = f'cmd /c "{launcher}"'
+        if len(trigger) > 261:
+            raise ScheduleError("the launcher path is too long for Task Scheduler")
+        argv = [
+            "schtasks", "/Create", "/TN", TASK_NAME, "/SC", "WEEKLY", "/D", "FRI",
+            "/ST", "16:00", "/TR", trigger, "/F",
+        ]
+        run = runner or _run
+        run(argv)
+        return TASK_NAME
+    if plat == "darwin":
+        posix_cmd = _weekly_posix(root, project, watch=watch, merge=merge)
+        launcher = _write_posix_launcher(root, posix_cmd, name="run-weekly.sh")
+        return _install_darwin(
+            root,
+            label=DARWIN_WEEKLY_LABEL,
+            launcher=launcher,
+            calendar={"Weekday": 5, "Hour": 16, "Minute": 0},
+            home=home,
+            runner=runner,
+        )
+    if plat == "linux" or plat.startswith("linux"):
+        posix_cmd = _weekly_posix(root, project, watch=watch, merge=merge)
+        launcher = _write_posix_launcher(root, posix_cmd, name="run-weekly.sh")
+        return _install_linux(
+            unit_base=LINUX_WEEKLY_UNIT,
+            description="Stead weekly local sync and factory drafts",
+            launcher=launcher,
+            on_calendar="Fri *-*-* 16:00:00",
+            home=home,
+            runner=runner,
+        )
+    raise ScheduleError(
+        f"unsupported platform for schedule install: {plat}. Use `stead schedule show` for the cron line."
+    )
 
 
 def install_monitor(root: Path, *, runner=None, platform: str | None = None,
                     interval: str = "hourly", watch: bool = True,
-                    merge: bool = False) -> str:
-    """Create the current user's shorter monitor task (Windows)."""
+                    merge: bool = False, home: Path | None = None) -> str:
+    """Create the current user's shorter monitor task (Windows, macOS, or Linux)."""
     if interval not in ("hourly", "daily"):
         raise ScheduleError("interval must be hourly or daily")
-    if (platform or sys.platform) != "win32":
-        raise ScheduleError(
-            "this install is for Windows Task Scheduler. Use "
-            "`stead schedule show --interval` for the cron line.")
     if merge and not watch:
         raise ScheduleError("--merge needs --watch")
-    command = monitor_command(root, watch=watch, merge=merge)
-    launcher = _write_launcher(root, command, name="run-monitor.cmd", job="monitor")
-    trigger = f'cmd /c "{launcher}"'
-    if len(trigger) > 261:
-        raise ScheduleError("the launcher path is too long for Task Scheduler")
-    if interval == "hourly":
-        argv = ["schtasks", "/Create", "/TN", "SteadMonitor",
-                "/SC", "HOURLY", "/TR", trigger, "/F"]
-    else:
-        argv = ["schtasks", "/Create", "/TN", "SteadMonitor",
-                "/SC", "DAILY", "/ST", "09:00", "/TR", trigger, "/F"]
+    plat = (platform or sys.platform).lower()
+    if plat == "win32":
+        command = monitor_command(root, watch=watch, merge=merge)
+        launcher = _write_launcher(root, command, name="run-monitor.cmd", job="monitor")
+        trigger = f'cmd /c "{launcher}"'
+        if len(trigger) > 261:
+            raise ScheduleError("the launcher path is too long for Task Scheduler")
+        if interval == "hourly":
+            argv = ["schtasks", "/Create", "/TN", MONITOR_TASK_NAME,
+                    "/SC", "HOURLY", "/TR", trigger, "/F"]
+        else:
+            argv = ["schtasks", "/Create", "/TN", MONITOR_TASK_NAME,
+                    "/SC", "DAILY", "/ST", "09:00", "/TR", trigger, "/F"]
+        run = runner or _run
+        run(argv)
+        return MONITOR_TASK_NAME
+    if plat == "darwin":
+        posix_cmd = _monitor_posix(root, watch=watch, merge=merge)
+        launcher = _write_posix_launcher(root, posix_cmd, name="run-monitor.sh")
+        calendar = {"Minute": 0} if interval == "hourly" else {"Hour": 9, "Minute": 0}
+        return _install_darwin(
+            root,
+            label=DARWIN_MONITOR_LABEL,
+            launcher=launcher,
+            calendar=calendar,
+            home=home,
+            runner=runner,
+        )
+    if plat == "linux" or plat.startswith("linux"):
+        posix_cmd = _monitor_posix(root, watch=watch, merge=merge)
+        launcher = _write_posix_launcher(root, posix_cmd, name="run-monitor.sh")
+        on_calendar = "hourly" if interval == "hourly" else "*-*-* 09:00:00"
+        return _install_linux(
+            unit_base=LINUX_MONITOR_UNIT,
+            description=f"Stead {interval} monitor cadence",
+            launcher=launcher,
+            on_calendar=on_calendar,
+            home=home,
+            runner=runner,
+        )
+    raise ScheduleError(
+        f"unsupported platform for schedule install: {plat}. Use `stead schedule show --interval` for the cron line."
+    )
+
+
+def uninstall(
+    root: Path,
+    *,
+    job: str = "all",
+    platform: str | None = None,
+    home: Path | None = None,
+    runner=None,
+) -> dict:
+    """Remove installed weekly and/or monitor scheduled jobs across win32, darwin, and linux."""
+    job_name = (job or "all").strip().lower()
+    if job_name not in ("all", "weekly", "monitor"):
+        raise ScheduleError(f"unknown job {job!r} (expected weekly, monitor, or all)")
+    targets = ("weekly", "monitor") if job_name == "all" else (job_name,)
+    plat = (platform or sys.platform).lower()
     run = runner or _run
-    run(argv)
-    return "SteadMonitor"
+    base_home = Path(home) if home is not None else Path.home()
+    removed: list[str] = []
+    files_removed: list[str] = []
+
+    def _unlink(path: Path) -> None:
+        if path.is_file() or path.is_symlink():
+            path.unlink()
+            files_removed.append(str(path))
+
+    if plat == "win32":
+        specs = {
+            "weekly": (TASK_NAME, root / "private" / "run-weekly.cmd"),
+            "monitor": (MONITOR_TASK_NAME, root / "private" / "run-monitor.cmd"),
+        }
+        for target in targets:
+            task_name, launcher = specs[target]
+            try:
+                run(["schtasks", "/Delete", "/TN", task_name, "/F"])
+                removed.append(task_name)
+            except ScheduleError:
+                if job_name != "all":
+                    raise
+            _unlink(launcher)
+        return {
+            "ok": True,
+            "platform": "windows",
+            "job": job_name,
+            "removed": removed,
+            "files_removed": files_removed,
+        }
+
+    if plat == "darwin":
+        agents_dir = base_home / "Library" / "LaunchAgents"
+        specs = {
+            "weekly": (DARWIN_WEEKLY_LABEL, root / "private" / "run-weekly.sh"),
+            "monitor": (DARWIN_MONITOR_LABEL, root / "private" / "run-monitor.sh"),
+        }
+        for target in targets:
+            label, launcher = specs[target]
+            plist_path = agents_dir / f"{label}.plist"
+            if plist_path.is_file() or plist_path.is_symlink():
+                run(["launchctl", "unload", "-w", str(plist_path)])
+                _unlink(plist_path)
+                removed.append(label)
+            _unlink(launcher)
+        return {
+            "ok": True,
+            "platform": "darwin",
+            "job": job_name,
+            "removed": removed,
+            "files_removed": files_removed,
+        }
+
+    if plat == "linux" or plat.startswith("linux"):
+        unit_dir = base_home / ".config" / "systemd" / "user"
+        specs = {
+            "weekly": (LINUX_WEEKLY_UNIT, root / "private" / "run-weekly.sh"),
+            "monitor": (LINUX_MONITOR_UNIT, root / "private" / "run-monitor.sh"),
+        }
+        touched_systemd = False
+        for target in targets:
+            unit_base, launcher = specs[target]
+            timer_unit = f"{unit_base}.timer"
+            service_path = unit_dir / f"{unit_base}.service"
+            timer_path = unit_dir / timer_unit
+            if timer_path.is_file() or service_path.is_file():
+                run(["systemctl", "--user", "disable", "--now", timer_unit])
+                _unlink(timer_path)
+                _unlink(service_path)
+                removed.append(timer_unit)
+                touched_systemd = True
+            _unlink(launcher)
+        if touched_systemd:
+            run(["systemctl", "--user", "daemon-reload"])
+        return {
+            "ok": True,
+            "platform": "linux",
+            "job": job_name,
+            "removed": removed,
+            "files_removed": files_removed,
+        }
+
+    raise ScheduleError(f"unsupported platform for schedule uninstall: {plat}")
 
 
 HEALTH_FILE = "private/schedule-health.jsonl"
@@ -337,11 +579,12 @@ def job_status(root: Path, *, limit: int = 20) -> dict:
 
 
 def _run(argv: list[str]) -> str:
+    prog = argv[0] if argv else "scheduler"
     try:
         done = subprocess.run(argv, check=True, capture_output=True, text=True)
     except subprocess.CalledProcessError as exc:
         detail = (exc.stderr or exc.stdout or "").strip()
-        raise ScheduleError(detail or "schtasks failed") from exc
+        raise ScheduleError(detail or f"{prog} failed") from exc
     except FileNotFoundError as exc:
-        raise ScheduleError("schtasks is not installed") from exc
+        raise ScheduleError(f"{prog} is not installed") from exc
     return done.stdout or ""
