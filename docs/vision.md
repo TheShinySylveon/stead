@@ -250,10 +250,24 @@ portable. The files are the source; the index is a cache.
 
 ### Later
 
-8. ~~Cross-repo context graph queries~~ — **Shipped** (`stead context graph`, MCP `context_graph`, Cockpit reader **Related graph**).
+8. ~~Cross-repo context graph queries~~ — **Shipped** (`stead context graph`, MCP `context_graph`, Cockpit reader **Related graph** with interactive inline SVG diagram).
 9. Multi-writer server storage (Postgres) with the same file truth — deferred (single-process SQLite shared server remains the supported deployment).
 10. ~~Policy: per-repo and per-person read scopes on a shared server~~ — **Shipped** (Phase 15 RBAC `viewer`/`editor`/`admin` + per-repo `allowed_repos` ACLs via `stead account repos`).
-11. Stronger code isolation for checks — `checks_isolation: vm` (`--runtime runsc` / `checks_runtime`) **seam shipped** (PR #262); optional remote microVM sandbox backend remains deferred.
+11. Stronger code isolation for checks — `checks_isolation: vm` (`--runtime runsc` / `checks_runtime`) and `checks_isolation: devcontainer` (`.devcontainer/devcontainer.json`) **shipped**; optional remote microVM sandbox backend remains in the Future Additions Backlog.
+
+### Phases 28–32 (shipped)
+
+- **Multi-turn caching, streaming CLI parity & hybrid GraphRAG (Phase 28):** native multi-turn `messages` + Anthropic prompt-caching breakpoints, `gemini`/`lmstudio` providers, live NDJSON streaming & telemetry extraction for pluggable CLI executors, RRF hybrid BM25 + semantic + graph-boosted retrieval (optional `stead[rag]`), intra-line diff highlights, `zed://` links, `stead slop --diff`, and native macOS/Linux/Windows scheduling.
+- **Code intel, stacked PRs & devcontainers (Phase 29):** multi-language repo map & symbol drift (optional `stead[code]`), stdio LSP diagnostics, `spec split --dag --stack`, `stead stack status|restack`, and hardened `devcontainer` isolation.
+- **MCP 2.0, ACP & universal harness sync (Phase 30):** MCP `2026-07-28` stateless HTTP (`Mcp-Method`/`Mcp-Name`), verification gate tools, templates/completions/elicitation/MCP Apps, zero-dep ACP stdio server (`stead acp`), and universal `stead mcp export --target` across `AGENTS.md`, `SKILL.md`, `CLAUDE.md`, `GEMINI.md`, Cursor, Copilot, and Windsurf.
+- **Enterprise interchange, telemetry & live integrations (Phase 31–32):** SARIF 2.1.0 (`--format sarif`), zero-dep OpenTelemetry `gen_ai.*` OTLP/HTTP spans, `stead context bench`, encrypted backups (`stead[security]`, `--encrypt`), signed Linear/Jira webhooks, HTTPS-only ChatOps (`POST /api/chatops`), `.vtt`/`.srt` transcript import, Raycast/bookmarklet quick capture (`stead integrations`), live workspace watcher (`stead[live]`), PWA manifest, Bézier topological DAGs, and interactive SVG Knowledge Graphs.
+
+### Future Additions Backlog (Deferred Optional Packs)
+
+- **`stead[ingest]` (`pymupdf` / `markitdown`, `faster-whisper`):** local PDF, Office (`.docx`/`.pptx`/`.xlsx`), and meeting audio ingestion.
+- **`stead[visual]` (`playwright`):** automated headless browser screenshot and axe accessibility proof-of-work.
+- **Hardware Passkeys (`webauthn`):** FIDO2 biometric step-up approvals.
+- **Cloud MicroVM Sandboxes (`e2b` / `modal` / `daytona`):** remote microVM execution for multi-tenant Shared Server builds.
 
 ## Open decisions
 

@@ -181,6 +181,7 @@ ADMIN_ONLY_PATHS = frozenset({
     "/api/context/compact",
     "/api/context/mount",
     "/api/context/unmount",
+    "/api/context/bench",
     "/api/schedule",
     "/api/gc",
     "/api/backup",
@@ -191,6 +192,9 @@ ADMIN_ONLY_PATHS = frozenset({
     "/api/sync/context",
     "/api/sync/tracker",
     "/api/mcp/check",
+    "/api/acp/check",
+    "/api/stack",
+    "/api/chatops",
 })
 
 
@@ -678,8 +682,22 @@ class CockpitHandler(BaseHTTPRequestHandler):
         dep_token = ui._SERVER_DEPLOYMENT.set(getattr(self.server, "deployment", "single"))
         try:
             token_ok = self._csrf_ok()
+            raw_body: bytes | None = None
             try:
-                payload = self._read_json() if method == "POST" else None
+                if method == "POST":
+                    raw_body = self._read_body(ui.MAX_BODY)
+                    if not raw_body:
+                        payload = {}
+                    else:
+                        try:
+                            parsed_payload = json.loads(raw_body.decode("utf-8"))
+                        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+                            raise ui.UiError("expected a JSON object") from exc
+                        if not isinstance(parsed_payload, dict):
+                            raise ui.UiError("expected a JSON object")
+                        payload = parsed_payload
+                else:
+                    payload = None
             except ui.UiError as exc:
                 self._reject(exc.status, str(exc), force_close=True)
                 return
@@ -692,7 +710,9 @@ class CockpitHandler(BaseHTTPRequestHandler):
                 session_account=acct_name,
                 allowed_repos=allowed_repos,
                 tasks=getattr(self.server, "tasks", None),
-                tls_enabled=self._is_https())
+                tls_enabled=self._is_https(),
+                headers=dict(self.headers.items()),
+                raw_body=raw_body)
             if is_multi and method == "POST":
                 self._record_audit(method, parsed.path, status, payload=payload)
             if status == 200 and method == "POST":
@@ -853,10 +873,11 @@ class CockpitHandler(BaseHTTPRequestHandler):
             self._reject(exc.status, str(exc), force_close=True)
             return
 
-        # Support Stead static header, GitLab token header, or GitHub HMAC-SHA256 signature.
+        # Support Stead static header, GitLab token header, GitHub HMAC-SHA256, or Linear HMAC-SHA256.
         presented_stead = self.headers.get("X-Stead-Hook", "")
         presented_gitlab = self.headers.get("X-Gitlab-Token", "")
         presented_sig = self.headers.get("X-Hub-Signature-256", "")
+        presented_linear_sig = self.headers.get("Linear-Signature", "")
         authed = False
         if presented_stead and secrets.compare_digest(presented_stead, expected):
             authed = True
@@ -868,6 +889,10 @@ class CockpitHandler(BaseHTTPRequestHandler):
             ).hexdigest()
             if hmac.compare_digest(presented_sig.lower(), digest.lower()):
                 authed = True
+        elif presented_linear_sig:
+            from ctx import tracker
+            if tracker.verify_linear_signature(raw, presented_linear_sig, expected):
+                authed = True
         if not authed:
             self._reject(401, "valid webhook token or signature required")
             return
@@ -876,6 +901,7 @@ class CockpitHandler(BaseHTTPRequestHandler):
         delivery_id = (
             self.headers.get("X-GitHub-Delivery", "").strip()
             or self.headers.get("X-Gitlab-Event-UUID", "").strip()
+            or self.headers.get("Linear-Delivery", "").strip()
         )
         if delivery_id:
             seen_lock = getattr(self.server, "_hook_seen_lock", None)
@@ -909,12 +935,22 @@ class CockpitHandler(BaseHTTPRequestHandler):
             self._send(200, ui._json({"ok": True, "pong": True}), "application/json; charset=utf-8")
             return
 
-        title, body, event_kind, repo_name = _parse_webhook_payload(payload, gh_event, gl_event)
+        title, body, event_kind, repo_name = _parse_webhook_payload(
+            payload, gh_event, gl_event, is_linear=bool(presented_linear_sig),
+        )
         try:
             result = ui.capture(self.server.root, title, body, source="a webhook")
         except ui.UiError as exc:
             self._reject(exc.status, str(exc))
             return
+        tracker_res: dict | None = None
+        tracker_kind = _detect_tracker_webhook_kind(payload, is_linear=bool(presented_linear_sig))
+        if tracker_kind:
+            from ctx import tracker
+            try:
+                tracker_res = tracker.ingest_tracker_webhook(self.server.root, tracker_kind, payload)
+            except tracker.TrackerError as exc:
+                tracker_res = {"ok": False, "tracker": tracker_kind, "error": str(exc)}
         if event_kind:
             from ctx import events as events_mod
             try:
@@ -922,15 +958,18 @@ class CockpitHandler(BaseHTTPRequestHandler):
                     self.server.root,
                     event_kind,
                     target=result["name"],
-                    repo=repo_name,
+                    repo=(tracker_res.get("repo") if isinstance(tracker_res, dict) and tracker_res.get("repo") else repo_name),
                     summary=title[:200],
                     visibility="private",
                 )
             except OSError:
                 pass  # best-effort event log; inbox note already captured
+        resp_body: dict = {"ok": True, "name": result["name"], "event": event_kind or "capture"}
+        if tracker_res is not None:
+            resp_body["tracker"] = tracker_res
         self._send(
             200,
-            ui._json({"ok": True, "name": result["name"], "event": event_kind or "capture"}),
+            ui._json(resp_body),
             "application/json; charset=utf-8",
         )
 
@@ -1155,8 +1194,30 @@ def make_server(root: Path, host: str | None = None, port: int | None = None,
     return httpd
 
 
-def _parse_webhook_payload(payload: dict, gh_event: str, gl_event: str) -> tuple[str, str, str, str]:
-    """Extract ``(title, body, event_kind, repo_name)`` from Stead, GitHub, or GitLab webhooks."""
+def _detect_tracker_webhook_kind(payload: dict, *, is_linear: bool = False) -> str:
+    """Detect whether ``payload`` is a Linear or Jira issue webhook."""
+    if not isinstance(payload, dict):
+        return ""
+    if is_linear or (
+        str(payload.get("type") or "").strip().lower() == "issue"
+        and isinstance(payload.get("data"), dict)
+        and str(payload.get("action") or "").strip().lower() in ("create", "update", "remove")
+    ):
+        return "linear"
+    jira_event = str(payload.get("webhookEvent") or "").strip().lower()
+    if jira_event.startswith("jira:issue_") and isinstance(payload.get("issue"), dict):
+        return "jira"
+    return ""
+
+
+def _parse_webhook_payload(
+    payload: dict,
+    gh_event: str,
+    gl_event: str,
+    *,
+    is_linear: bool = False,
+) -> tuple[str, str, str, str]:
+    """Extract ``(title, body, event_kind, repo_name)`` from Stead, GitHub, GitLab, Linear, or Jira webhooks."""
     if gh_event:
         repo = (payload.get("repository") or {}).get("full_name") or ""
         action = str(payload.get("action") or "").strip()
@@ -1201,6 +1262,36 @@ def _parse_webhook_payload(payload: dict, gh_event: str, gl_event: str) -> tuple
         title = f"[GitLab {proj}] {gl_event} #{iid}: {atitle}"[:180]
         body = f"Event: `{gl_event}`\nProject: `{proj}`\nURL: {url}\n\n{str(attrs.get('description') or attrs.get('note') or '')[:2000]}".strip()
         return title, body, "webhook_gitlab", proj
+
+    tracker_kind = _detect_tracker_webhook_kind(payload, is_linear=is_linear)
+    if tracker_kind == "linear":
+        data = payload.get("data") if isinstance(payload.get("data"), dict) else {}
+        action = str(payload.get("action") or "event").strip()
+        ident = str(data.get("identifier") or data.get("id") or "issue").strip()
+        ititle = str(data.get("title") or ident).strip()
+        url = str(data.get("url") or payload.get("url") or "").strip()
+        team = data.get("team") if isinstance(data.get("team"), dict) else {}
+        team_key = str(team.get("key") or "").strip()
+        title = f"[Linear {ident}] ({action}): {ititle}"[:180]
+        lines = [f"Event: `linear.{action}`", f"Identifier: `{ident}`"]
+        if url:
+            lines.append(f"URL: {url}")
+        if data.get("description"):
+            lines += ["", str(data["description"])[:2000]]
+        return title, "\n".join(lines), "webhook_linear", team_key
+
+    if tracker_kind == "jira":
+        issue = payload.get("issue") if isinstance(payload.get("issue"), dict) else {}
+        fields = issue.get("fields") if isinstance(issue.get("fields"), dict) else {}
+        event_name = str(payload.get("webhookEvent") or "jira:issue").strip()
+        key = str(issue.get("key") or "issue").strip()
+        summary = str(fields.get("summary") or key).strip()
+        proj = (fields.get("project") or {}).get("key") if isinstance(fields.get("project"), dict) else ""
+        title = f"[Jira {key}] ({event_name}): {summary}"[:180]
+        lines = [f"Event: `{event_name}`", f"Key: `{key}`"]
+        if fields.get("description"):
+            lines += ["", str(fields["description"])[:2000]]
+        return title, "\n".join(lines), "webhook_jira", str(proj or "")
 
     return str(payload.get("title") or ""), str(payload.get("body") or ""), "", ""
 

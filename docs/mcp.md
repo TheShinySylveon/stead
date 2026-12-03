@@ -11,13 +11,14 @@ Stead ships a **zero-dependency, stdlib-only** [Model Context Protocol (MCP)](ht
 
 ## CLI subcommands & Cockpit parity
 
-- `python -m stead mcp [--public-only] [--allow-writes]` — start the MCP stdio server (same as `python -m stead mcp serve`).
+- `python -m stead mcp serve [--public-only] [--allow-writes]` — start the MCP stdio server (default when subcommand is omitted).
 - `python -m stead mcp config --client claude-code|cursor|codex|windsurf|antigravity [--public-only] [--allow-writes] [--json]` — print ready-to-paste client configuration.
 - `python -m stead mcp check [--public-only] [--allow-writes] [--json]` — run an in-memory JSON-RPC round-trip self-test.
-- `python -m stead mcp export --kind agents|skill [--repo ID] [--out PATH]` — generate a concise, budget-capped `AGENTS.md` or portable `SKILL.md` pointing external agents to Stead MCP.
-- **Streamable HTTP (`POST /mcp`):** The Cockpit / shared server exposes the same JSON-RPC 2.0 MCP handler over HTTP (read-only by default; inherits session/CSRF auth and per-repo ACLs).
+- `python -m stead mcp export --target agents|skill|claude|gemini|cursor|copilot|windsurf|all [--repo ID] [--out PATH] [--check-drift] [--json]` — generate budget-capped, drift-checked instruction files across agent harnesses (`AGENTS.md`, `SKILL.md`, `CLAUDE.md`, `GEMINI.md`, Cursor `.mdc`, GitHub Copilot, Windsurf).
+- `python -m stead acp serve [--public-only] [--use-model]` and `python -m stead acp check [--public-only] [--json]` — run or self-test the zero-dependency **Agent Client Protocol (ACP)** stdio server for Zed and JetBrains.
+- **MCP 2.0 (`2026-07-28`) & Streamable HTTP (`POST /mcp`):** Supports both standard JSON-RPC 2.0 envelopes and stateless `Mcp-Method` / `Mcp-Name` header routing, deterministic verification gate tools (`slop_check`, `test_quality_check`, `spec_validate`, `metrics_summary`), URI resource templates (`resources/templates/list`), argument completions (`completion/complete`), spec elicitation, and interactive MCP Apps HTML cards (`stead://app/spec/<id>`).
 - **Workflow prompts (`prompts/list` & `prompts/get`):** Exposes `stead:draft-spec`, `stead:review-branch`, `stead:triage-inbox`, and `stead:onboard-repo` with live workspace context.
-- **Cockpit:** Settings → **Server & People** → **IDE & MCP Server** exposes the client selector, `Public-only` and `Allow inbox/task writes` toggles, **Generate Config** / **Copy**, **Run MCP Self-Test**, and **Generate AGENTS.md** / **Generate SKILL.md** buttons.
+- **Cockpit:** Settings → **Server & People** → **IDE & MCP Server** exposes the client selector, `Public-only` and `Allow inbox/task writes` toggles, **Generate Config** / **Copy**, **Run MCP Self-Test**, **Run ACP Self-Test**, **Run Context Bench**, **Desktop Integrations**, and multi-target agent export buttons.
 
 ## Tools exposed
 

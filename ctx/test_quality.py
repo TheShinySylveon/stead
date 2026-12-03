@@ -10,11 +10,12 @@ JS/TS, Go, and Rust via structural heuristics) and unified diffs so both
 from __future__ import annotations
 
 import ast
+import importlib
 import re
 import textwrap
 from pathlib import Path
 
-from ctx import objects, safety
+from ctx import objects, repo_map, safety
 
 
 class TestQualityError(Exception):
@@ -314,7 +315,372 @@ def _extract_brace_block(text: str, open_brace_idx: int) -> str:
     return text[open_brace_idx:]
 
 
+_TS_LITERAL_TYPES = frozenset({
+    "true",
+    "false",
+    "number",
+    "string",
+    "template_string",
+    "null",
+    "undefined",
+})
+_TS_JS_TEST_CALLS = frozenset({
+    "test",
+    "it",
+    "test.only",
+    "it.only",
+    "test.concurrent",
+    "it.concurrent",
+    "Deno.test",
+})
+_TS_JS_SKIP_CALLS = frozenset({
+    "test.skip",
+    "it.skip",
+    "test.todo",
+    "it.todo",
+})
+_TS_GO_FAIL_METHODS = frozenset({"Error", "Errorf", "Fatal", "Fatalf", "Fail", "FailNow"})
+_TS_RUST_ASSERT_MACROS = frozenset({
+    "assert",
+    "assert_eq",
+    "assert_ne",
+    "debug_assert",
+    "debug_assert_eq",
+    "debug_assert_ne",
+})
+
+
+def _parse_tree_sitter(rel_path: str, text: str):
+    """Parse ``text`` via optional ``tree_sitter_language_pack``, returning ``(root, bytes)`` or ``(None, b'')``."""
+    if not repo_map.tree_sitter_available():
+        return None, b""
+    ext = Path(rel_path).suffix.casefold()
+    lang = repo_map.TREE_SITTER_LANGUAGES.get(ext)
+    if not lang:
+        return None, b""
+    try:
+        tslp = importlib.import_module("tree_sitter_language_pack")
+        get_parser = getattr(tslp, "get_parser", None)
+        if get_parser is None:
+            return None, b""
+        parser = get_parser(lang)
+        if parser is None:
+            return None, b""
+        src = text.encode("utf-8", errors="replace")
+        tree = parser.parse(src)
+        root = getattr(tree, "root_node", None)
+        if root is None or getattr(root, "has_error", False):
+            return None, b""
+        return root, src
+    except Exception:
+        return None, b""
+
+
+def _ts_text(node, src: bytes) -> str:
+    raw = getattr(node, "text", None)
+    if isinstance(raw, bytes):
+        return raw.decode("utf-8", errors="replace")
+    if isinstance(raw, str):
+        return raw
+    start = getattr(node, "start_byte", 0)
+    end = getattr(node, "end_byte", 0)
+    return src[start:end].decode("utf-8", errors="replace")
+
+
+def _ts_walk(node):
+    stack = [node]
+    while stack:
+        cur = stack.pop()
+        yield cur
+        children = getattr(cur, "children", ())
+        if children:
+            stack.extend(reversed(children))
+
+
+def _ts_call_args(call_node) -> list:
+    args_node = call_node.child_by_field_name("arguments")
+    if args_node is None:
+        return []
+    return [
+        ch for ch in getattr(args_node, "children", ())
+        if getattr(ch, "is_named", True) and ch.type not in {"(", ")", ","}
+    ]
+
+
+def _ts_is_js_literal(node) -> bool:
+    if node is None:
+        return False
+    ntype = getattr(node, "type", "")
+    if ntype in _TS_LITERAL_TYPES:
+        return True
+    if ntype == "parenthesized_expression":
+        named = [c for c in getattr(node, "children", ()) if getattr(c, "is_named", True)]
+        return len(named) == 1 and _ts_is_js_literal(named[0])
+    return False
+
+
+def _ts_analyze_js_scope(scope_node, src: bytes) -> tuple[int, bool]:
+    meaningful = 0
+    saw_tautology = False
+    for node in _ts_walk(scope_node):
+        if getattr(node, "type", "") != "call_expression":
+            continue
+        fn_node = node.child_by_field_name("function")
+        if fn_node is None:
+            continue
+        fn_txt = re.sub(r"\s+", "", _ts_text(fn_node, src))
+        args = _ts_call_args(node)
+
+        # expect(x).toBe(y) / toEqual / toStrictEqual
+        if fn_node.type == "member_expression":
+            prop = fn_node.child_by_field_name("property")
+            obj = fn_node.child_by_field_name("object")
+            prop_txt = _ts_text(prop, src).strip() if prop is not None else ""
+            if obj is not None and obj.type == "call_expression":
+                inner_fn = obj.child_by_field_name("function")
+                inner_txt = re.sub(r"\s+", "", _ts_text(inner_fn, src)) if inner_fn is not None else ""
+                if inner_txt == "expect" and prop_txt in {"toBe", "toEqual", "toStrictEqual"}:
+                    inner_args = _ts_call_args(obj)
+                    if inner_args and args and _ts_is_js_literal(inner_args[0]) and _ts_is_js_literal(args[0]):
+                        saw_tautology = True
+                    else:
+                        meaningful += 1
+                    continue
+
+        if fn_txt in {"assert", "assert.ok", "assert.assert"}:
+            if args and _ts_is_js_literal(args[0]):
+                val_txt = _ts_text(args[0], src).strip()
+                if val_txt in {"true", "1"} or (
+                    len(val_txt) >= 3 and val_txt[0] in {"'", '"'} and val_txt[0] == val_txt[-1]
+                ):
+                    saw_tautology = True
+                    continue
+            meaningful += 1
+        elif fn_txt in {"assert.equal", "assert.strictEqual", "assert.deepEqual", "assert.deepStrictEqual"}:
+            if len(args) >= 2 and _ts_is_js_literal(args[0]) and _ts_is_js_literal(args[1]):
+                saw_tautology = True
+            else:
+                meaningful += 1
+        elif fn_txt == "expect" or fn_txt.startswith("assert.") or ".throws" in fn_txt or ".rejects" in fn_txt or ".should." in fn_txt:
+            meaningful += 1
+    return meaningful, saw_tautology
+
+
+def _check_js_tests_ast(rel_path: str, root, src: bytes) -> list[dict]:
+    test_blocks: list[tuple[str, object]] = []
+    skipped_blocks = 0
+    for node in _ts_walk(root):
+        if getattr(node, "type", "") != "call_expression":
+            continue
+        fn_node = node.child_by_field_name("function")
+        if fn_node is None:
+            continue
+        fn_txt = re.sub(r"\s+", "", _ts_text(fn_node, src))
+        if fn_txt in _TS_JS_SKIP_CALLS:
+            skipped_blocks += 1
+            continue
+        if fn_txt in _TS_JS_TEST_CALLS:
+            args = _ts_call_args(node)
+            name = ""
+            cb = None
+            for arg in args:
+                if not name and arg.type in {"string", "template_string"}:
+                    name = _ts_text(arg, src).strip("\"'` ")
+                elif arg.type in {"arrow_function", "function_expression", "function"}:
+                    cb = arg
+            test_blocks.append((name, cb if cb is not None else node))
+
+    if not test_blocks:
+        if skipped_blocks:
+            return []
+        meaningful, saw_tautology = _ts_analyze_js_scope(root, src)
+        if saw_tautology:
+            return [{
+                "path": rel_path,
+                "rule": "tautological-assert",
+                "message": "JS/TS test uses a tautological constant assertion",
+            }]
+        if meaningful == 0:
+            return [{
+                "path": rel_path,
+                "rule": "hollow-test",
+                "message": "JS/TS test file contains no test blocks or assertions",
+            }]
+        return []
+
+    findings: list[dict] = []
+    for name, scope in test_blocks:
+        meaningful, saw_tautology = _ts_analyze_js_scope(scope, src)
+        if saw_tautology:
+            item = {
+                "path": rel_path,
+                "rule": "tautological-assert",
+                "message": "JS/TS test uses a tautological constant assertion",
+            }
+            if name:
+                item["function"] = name
+            findings.append(item)
+        elif meaningful == 0:
+            item = {
+                "path": rel_path,
+                "rule": "hollow-test",
+                "message": "JS/TS test block(s) contain no assert/expect/rejects/throws calls",
+            }
+            if name:
+                item["function"] = name
+            findings.append(item)
+    return findings
+
+
+def _check_go_tests_ast(
+    rel_path: str,
+    root,
+    src: bytes,
+    *,
+    require_test_functions: bool = True,
+) -> list[dict]:
+    test_fns: list[tuple[str, str, object]] = []
+    has_non_test = False
+    for node in _ts_walk(root):
+        if getattr(node, "type", "") != "function_declaration":
+            continue
+        name_node = node.child_by_field_name("name")
+        if name_node is None:
+            continue
+        fn_name = _ts_text(name_node, src).strip()
+        if fn_name.startswith(("Benchmark", "Example", "Fuzz")):
+            has_non_test = True
+            continue
+        if not fn_name.startswith("Test"):
+            continue
+        params_node = node.child_by_field_name("parameters")
+        params_txt = _ts_text(params_node, src) if params_node is not None else ""
+        t_param = "t"
+        t_match = re.search(r"\b([A-Za-z_][A-Za-z0-9_]*)\s+\*testing\.\w+", params_txt)
+        if t_match:
+            t_param = t_match.group(1)
+        body = node.child_by_field_name("body")
+        if body is not None:
+            test_fns.append((fn_name, t_param, body))
+
+    if not test_fns:
+        if require_test_functions and not has_non_test:
+            return [{
+                "path": rel_path,
+                "rule": "no-test-functions",
+                "message": "Go test file defines no func Test* functions",
+            }]
+        return []
+
+    findings: list[dict] = []
+    for fn_name, t_param, body in test_fns:
+        has_assert = False
+        for node in _ts_walk(body):
+            if getattr(node, "type", "") != "call_expression":
+                continue
+            fn_node = node.child_by_field_name("function")
+            if fn_node is None:
+                continue
+            call_txt = re.sub(r"\s+", "", _ts_text(fn_node, src))
+            if "." in call_txt:
+                recv, method = call_txt.rsplit(".", 1)
+                if recv == t_param and method in _TS_GO_FAIL_METHODS:
+                    has_assert = True
+                    break
+                if recv.endswith("assert") or recv.endswith("require"):
+                    has_assert = True
+                    break
+            elif call_txt == "assert":
+                has_assert = True
+                break
+        if not has_assert:
+            findings.append({
+                "path": rel_path,
+                "function": fn_name,
+                "rule": "hollow-test",
+                "message": (
+                    f"{fn_name} contains no t.Error/t.Fatal/t.Fail/assert/require calls"
+                ),
+            })
+    return findings
+
+
+def _check_rust_tests_ast(
+    rel_path: str,
+    root,
+    src: bytes,
+    *,
+    require_test_functions: bool = True,
+) -> list[dict]:
+    test_fns: list[tuple[str, object, bool]] = []
+    for parent in _ts_walk(root):
+        children = list(getattr(parent, "children", ()))
+        if not children:
+            continue
+        pending_attrs: list[str] = []
+        for ch in children:
+            ctype = getattr(ch, "type", "")
+            if ctype == "attribute_item":
+                pending_attrs.append(_ts_text(ch, src))
+            elif ctype == "function_item":
+                attrs_joined = "\n".join(pending_attrs)
+                pending_attrs = []
+                if _RUST_TEST_ATTR_RE.search(attrs_joined):
+                    name_node = ch.child_by_field_name("name")
+                    fn_name = _ts_text(name_node, src).strip() if name_node is not None else ""
+                    body = ch.child_by_field_name("body")
+                    if fn_name and body is not None:
+                        test_fns.append((fn_name, body, "should_panic" in attrs_joined))
+            elif ctype not in {"line_comment", "block_comment"}:
+                pending_attrs = []
+
+    if not test_fns:
+        if require_test_functions:
+            return [{
+                "path": rel_path,
+                "rule": "no-test-functions",
+                "message": "Rust test file defines no #[test] functions",
+            }]
+        return []
+
+    findings: list[dict] = []
+    for fn_name, body, should_panic in test_fns:
+        if should_panic:
+            continue
+        has_assert = False
+        saw_tautology = False
+        for node in _ts_walk(body):
+            if getattr(node, "type", "") != "macro_invocation":
+                continue
+            macro_node = node.child_by_field_name("macro")
+            macro_name = _ts_text(macro_node, src).strip().rsplit("::", 1)[-1] if macro_node is not None else ""
+            if macro_name in _TS_RUST_ASSERT_MACROS:
+                macro_txt = _ts_text(node, src)
+                if _RUST_TAUTOLOGY_RE.search(macro_txt):
+                    saw_tautology = True
+                else:
+                    has_assert = True
+        if saw_tautology:
+            findings.append({
+                "path": rel_path,
+                "function": fn_name,
+                "rule": "tautological-assert",
+                "message": f"{fn_name} uses a tautological constant assertion",
+            })
+        elif not has_assert:
+            findings.append({
+                "path": rel_path,
+                "function": fn_name,
+                "rule": "hollow-test",
+                "message": f"{fn_name} contains no assert!/assert_eq!/assert_ne!/#[should_panic]",
+            })
+    return findings
+
+
 def _check_js_tests(rel_path: str, text: str) -> list[dict]:
+    root, src = _parse_tree_sitter(rel_path, text)
+    if root is not None:
+        return _check_js_tests_ast(rel_path, root, src)
     has_blocks = bool(_JS_TEST_BLOCK_RE.search(text))
     if _JS_TAUTOLOGY_RE.search(text):
         return [{
@@ -338,6 +704,9 @@ def _check_js_tests(rel_path: str, text: str) -> list[dict]:
 
 
 def _check_go_tests(rel_path: str, text: str, *, require_test_functions: bool = True) -> list[dict]:
+    root, src = _parse_tree_sitter(rel_path, text)
+    if root is not None:
+        return _check_go_tests_ast(rel_path, root, src, require_test_functions=require_test_functions)
     matches = list(_GO_TEST_FN_RE.finditer(text))
     if not matches:
         if require_test_functions and not _GO_NON_TEST_FN_RE.search(text):
@@ -372,6 +741,9 @@ def _check_go_tests(rel_path: str, text: str, *, require_test_functions: bool = 
 
 
 def _check_rust_tests(rel_path: str, text: str, *, require_test_functions: bool = True) -> list[dict]:
+    root, src = _parse_tree_sitter(rel_path, text)
+    if root is not None:
+        return _check_rust_tests_ast(rel_path, root, src, require_test_functions=require_test_functions)
     attr_matches = list(_RUST_TEST_ATTR_RE.finditer(text))
     if not attr_matches:
         if require_test_functions:

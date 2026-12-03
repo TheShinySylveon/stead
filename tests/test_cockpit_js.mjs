@@ -2293,3 +2293,202 @@ test("89. Phase 27 Reader exposes Copy .md, Download .md, Print/PDF, and Split e
   assert.match(panel.innerHTML, /data-reader-tab="split"/);
   assert.match(panel.innerHTML, /data-editor-panes/);
 });
+
+test("90. Phase 28D Unified syntax highlighting, Split inline annotations, and intra-line diff-word marks", () => {
+  const ctx = loadCockpit();
+  ctx.state.snap = makeBaseSnap({
+    shared_server: false,
+    repos: [{ id: "repo-org-stead", title: "stead", kind: "own", status: "active", code_path: "/tmp/my-repo" }],
+  });
+  const el = makeMockEl({});
+  const diffData = {
+    branch: "stead/feat-28d",
+    base: "main",
+    stat: "ctx/app.py | 2 +-",
+    diff: [
+      "diff --git a/ctx/app.py b/ctx/app.py",
+      "--- a/ctx/app.py",
+      "+++ b/ctx/app.py",
+      "@@ -1,3 +1,3 @@",
+      " import os",
+      "-def old_fn(): return 1",
+      "+def new_fn(): return 2",
+      " x = 'ok'",
+    ].join("\n") + "\n",
+  };
+
+  // Unified mode highlights code tokens while keeping leading +/-/space sign
+  ctx.state.diffLayout = "unified";
+  ctx.renderDiffPanel(el, diffData, "contribution-org-stead-issue-1");
+  assert.match(el.innerHTML, /class="diff-line diff-add"[^>]*>.*\+<span class="syn-kw">def<\/span>/);
+  assert.match(el.innerHTML, /class="diff-line diff-del"[^>]*>.*-<span class="syn-kw">def<\/span>/);
+  assert.match(el.innerHTML, /class="diff-line diff-ctx"[^>]*>.* <span class="syn-kw">import<\/span>/);
+  assert.match(el.innerHTML, /<span class="syn-str">&#39;ok&#39;<\/span>/);
+
+  // Diff file headers include vscode://, cursor://, and zed:// deep-links in local mode
+  assert.match(el.innerHTML, /href="vscode:\/\/file\/\/tmp\/my-repo\/ctx\/app\.py"/);
+  assert.match(el.innerHTML, /href="cursor:\/\/file\/\/tmp\/my-repo\/ctx\/app\.py"/);
+  assert.match(el.innerHTML, /href="zed:\/\/file\/\/tmp\/my-repo\/ctx\/app\.py"/);
+
+  // Split mode renders inline + annotation triggers on added and context right-hand cells AND <mark class="diff-word">
+  ctx.state.diffLayout = "split";
+  ctx.renderDiffPanel(el, diffData, "contribution-org-stead-issue-1");
+  assert.match(el.innerHTML, /class="diff-split"/);
+  assert.match(el.innerHTML, /<mark class="diff-word">old_fn<\/mark>/);
+  assert.match(el.innerHTML, /<mark class="diff-word">new_fn<\/mark>/);
+  assert.match(el.innerHTML, /<mark class="diff-word"><span class="syn-num">1<\/span><\/mark>/);
+  assert.match(el.innerHTML, /<mark class="diff-word"><span class="syn-num">2<\/span><\/mark>/);
+  assert.match(el.innerHTML, /data-add-diff-note="contribution-org-stead-issue-1" data-path="ctx\/app\.py" data-line="1"/);
+  assert.match(el.innerHTML, /data-add-diff-note="contribution-org-stead-issue-1" data-path="ctx\/app\.py" data-line="2"/);
+  assert.match(el.innerHTML, /data-add-diff-note="contribution-org-stead-issue-1" data-path="ctx\/app\.py" data-line="3"/);
+
+  // Shared server hides IDE deep-links and inline annotation triggers
+  ctx.state.snap = makeBaseSnap({
+    shared_server: true,
+    repos: [{ id: "repo-org-stead", title: "stead", kind: "own", status: "active", code_path: "/tmp/my-repo" }],
+  });
+  ctx.renderDiffPanel(el, diffData, "contribution-org-stead-issue-1");
+  assert.doesNotMatch(el.innerHTML, /zed:\/\/file\//);
+  assert.doesNotMatch(el.innerHTML, /data-add-diff-note=/);
+});
+
+test("91. Phase 28D repo cards include zed:// link and Settings schedules support macOS/Linux install & uninstall", async () => {
+  const ctx = loadCockpit();
+  ctx.state.snap = makeBaseSnap({
+    shared_server: false,
+    schedule: { platform: "darwin" },
+    repos: [{ id: "r-1", title: "My Repo", kind: "own", code_path: "/tmp/my-repo" }],
+  });
+
+  // Repo card includes zed:// deep-link
+  ctx.state.reposTab = "repos";
+  const reposHtml = ctx.renderRepos();
+  assert.match(reposHtml, /href="zed:\/\/file\/\/tmp\/my-repo"/);
+
+  // Settings -> Factory & Schedules enables macOS install + Uninstall schedule buttons
+  ctx.state.settingsTab = "factory";
+  const macHtml = ctx.renderSettings();
+  assert.match(macHtml, /data-schedule="install" >Install on macOS</);
+  assert.match(macHtml, /data-schedule="uninstall" >Uninstall schedule</);
+  assert.match(macHtml, /data-monitor="install" >Install on macOS</);
+  assert.match(macHtml, /data-monitor="uninstall" >Uninstall schedule</);
+
+  // Linux is also enabled
+  ctx.state.snap = makeBaseSnap({ shared_server: false, schedule: { platform: "linux" } });
+  const linuxHtml = ctx.renderSettings();
+  assert.match(linuxHtml, /data-schedule="install" >Install on Linux</);
+
+  // Clicking uninstall buttons posts {action: "uninstall", job: ...} to /api/schedule
+  const calls = [];
+  ctx.confirmDialog = async () => true;
+  ctx.api = async (url, opts) => {
+    calls.push([url, opts && opts.body ? JSON.parse(opts.body) : null]);
+    return { ok: true, removed: [] };
+  };
+  const uninstWeekly = makeMockEl({
+    dataset: { schedule: "uninstall" },
+    matchSelectors: ["[data-schedule]"],
+  });
+  assert.equal(await ctx.handleUiClick({ target: uninstWeekly }), true);
+  assert.deepEqual(plain(calls[0]), ["/api/schedule", { action: "uninstall", job: "weekly" }]);
+
+  const uninstMonitor = makeMockEl({
+    dataset: { monitor: "uninstall" },
+    matchSelectors: ["[data-monitor]"],
+  });
+  assert.equal(await ctx.handleUiClick({ target: uninstMonitor }), true);
+  assert.deepEqual(plain(calls[1]), ["/api/schedule", { action: "uninstall", job: "monitor" }]);
+});
+
+test("92. Phase 32 topological Bézier SVG Pipeline DAG and clickable node groups", () => {
+  const ctx = loadCockpit();
+  const html = ctx.renderPipelineDag([
+    { id: "c-root", act_id: "c-root", title: "Base slice", stage: "merged", depends_on: [] },
+    { id: "c-a", act_id: "c-a", title: "Branch A", stage: "drafted", depends_on: ["c-root"] },
+    { id: "c-b", act_id: "c-b", title: "Branch B", stage: "drafted", depends_on: ["c-root"] },
+    { id: "c-join", act_id: "c-join", title: "Fan-in join", stage: "drafted", depends_on: ["c-a", "c-b"] },
+  ]);
+  assert.match(html, /id="pipeline-dag"/);
+  assert.match(html, /3 ranks/);
+  assert.match(html, /<path d="M \d+ \d+ C /);
+  assert.match(html, /data-toggle-contrib="c-root"/);
+  assert.match(html, /data-toggle-contrib="c-join"/);
+
+  // Verify rank 0 < rank 1 < rank 2 x positions left-to-right
+  const xOf = (id) => {
+    const m = html.match(new RegExp(`data-toggle-contrib="${id}"[^>]*><rect x="(\\d+)"`));
+    assert.ok(m, `missing node rect for ${id}`);
+    return Number(m[1]);
+  };
+  assert.ok(xOf("c-root") < xOf("c-a"));
+  assert.equal(xOf("c-a"), xOf("c-b"));
+  assert.ok(xOf("c-a") < xOf("c-join"));
+});
+
+test("93. Phase 32 SVG Knowledge Graph, .vtt/.srt inbox accept, devcontainer choice, and ACP/Bench/Integrations", async () => {
+  const ctx = loadCockpit();
+  ctx.state.snap = makeBaseSnap({ shared_server: false });
+
+  // Inbox accepts .vtt and .srt transcripts
+  const inboxHtml = ctx.renderInbox();
+  assert.match(inboxHtml, /accept="\.eml,\.ics,\.md,\.txt,\.vtt,\.srt"/);
+
+  // Repo safety fields include devcontainer isolation
+  const safetyHtml = ctx.repoSafetyFields({ id: "r-1", checks_isolation: "devcontainer" });
+  assert.match(safetyHtml, /<option selected>devcontainer<\/option>/);
+
+  // Reader Related graph renders interactive SVG Knowledge Graph alongside relation list
+  const kgSvg = ctx.renderKnowledgeGraphSvg({
+    root_id: "doc-1",
+    cross_repo: true,
+    nodes: [
+      { id: "doc-1", title: "Root ADR", type: "document", depth: 0 },
+      { id: "task-1", title: "Impl Task", type: "task", depth: 1 },
+      { id: "proj-1", title: "Core Project", type: "project", depth: 2 },
+    ],
+    edges: [
+      { src: "doc-1", dst: "task-1", rel_type: "mentions" },
+      { src: "task-1", dst: "proj-1", rel_type: "project" },
+    ],
+  }, "doc-1");
+  assert.match(kgSvg, /<svg class="kg-svg"/);
+  assert.match(kgSvg, /data-open="task-1" data-type="task"/);
+  assert.match(kgSvg, /data-open="proj-1" data-type="project"/);
+
+  // Settings Server tab exposes ACP check, Context Bench, Desktop Integrations, and multi-target exports
+  ctx.state.view = "settings";
+  ctx.state.settingsTab = "server";
+  const settingsHtml = ctx.renderSettings();
+  assert.match(settingsHtml, /data-acp-check/);
+  assert.match(settingsHtml, /data-context-bench/);
+  assert.match(settingsHtml, /data-load-integrations/);
+  assert.match(settingsHtml, /data-mcp-export="claude"/);
+  assert.match(settingsHtml, /data-mcp-export="all"/);
+
+  const calls = [];
+  ctx.api = async (url, opts) => {
+    calls.push([url, opts && opts.method || "GET"]);
+    if (url === "/api/acp/check") return { ok: true, protocol_version: "1", notification_count: 1 };
+    if (url === "/api/context/bench") return { ok: true, passed_count: 1, total: 1, recall: 1.0, leak_free: true };
+    if (url.startsWith("/api/integrations")) return { ok: true, raycast_capture: "#!/bin/sh", raycast_search: "#!/bin/sh", bookmarklet: "javascript:void(0)" };
+    if (url.startsWith("/api/mcp/export")) return { ok: true, target: "claude", filename: "CLAUDE.md", content: "# CLAUDE" };
+    return { ok: true };
+  };
+  ctx.render = () => {};
+
+  const acpBtn = makeMockEl({ matchSelectors: ["[data-acp-check]"] });
+  assert.equal(await ctx.handleUiClick({ target: acpBtn }), true);
+  assert.deepEqual(plain(calls[0]), ["/api/acp/check", "POST"]);
+
+  const benchBtn = makeMockEl({ matchSelectors: ["[data-context-bench]"] });
+  assert.equal(await ctx.handleUiClick({ target: benchBtn }), true);
+  assert.deepEqual(plain(calls[1]), ["/api/context/bench", "GET"]);
+
+  const intBtn = makeMockEl({ matchSelectors: ["[data-load-integrations]"] });
+  assert.equal(await ctx.handleUiClick({ target: intBtn }), true);
+  assert.match(calls[2][0], /^\/api\/integrations\?origin=/);
+
+  const claudeBtn = makeMockEl({ dataset: { mcpExport: "claude" }, matchSelectors: ["[data-mcp-export]"] });
+  assert.equal(await ctx.handleUiClick({ target: claudeBtn }), true);
+  assert.equal(calls[3][0], "/api/mcp/export?target=claude");
+});

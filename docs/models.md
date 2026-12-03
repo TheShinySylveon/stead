@@ -3,18 +3,21 @@
 Factories can draft without you pasting the prompt into a chat window. The
 model is rented. The files stay here.
 
-No vendor is hardwired. OpenAI, Grok, OpenRouter, and Ollama use chat
-completions. Anthropic uses its messages API. Custom is any other
-chat-completions server. Python standard library only. No pip package.
+No vendor is hardwired. OpenAI, Google Gemini, Grok, OpenRouter, Ollama, and
+LM Studio use chat completions. Anthropic uses its messages API with native
+multi-turn `messages` arrays and ephemeral prompt-caching breakpoints. Custom is
+any other chat-completions server. Python standard library only. No pip package.
 
 ## Set one
 
 ```bash
 python -m stead model set --provider openai --name gpt-4.1-mini
-python -m stead model set --provider anthropic --name claude-sonnet-4-5
+python -m stead model set --provider anthropic --name claude-sonnet-4-5 --prompt-caching
+python -m stead model set --provider gemini --name gemini-2.5-flash
 python -m stead model set --provider grok --name grok-4
 python -m stead model set --provider openrouter --name openai/gpt-4.1-mini
 python -m stead model set --provider ollama --name llama3.2
+python -m stead model set --provider lmstudio --name qwen3-8b
 python -m stead model set --provider custom --name my-model --base-url http://127.0.0.1:8000/v1
 python -m stead model show
 ```
@@ -33,13 +36,16 @@ export STEAD_MODEL_API_KEY="the-key"
 Settings never print it. It is not written into `context/`, a bundle, or
 `run.json`.
 
-Ollama on this computer does not need a key. A loopback base URL does not
+Ollama and LM Studio on this computer do not need a key. A loopback base URL does not
 either.
 
 The same form is in the cockpit, under Settings (including optional `--input-price`, `--output-price`, `--call-timeout`, `--context`, `--max-tokens`, `--prompt-caching` / `--no-prompt-caching`, and `--key-env`).
 
 Anthropic profiles send system instructions in the top-level `system` field and
-support ephemeral prompt caching (`--prompt-caching`). Transient HTTP 5xx and
+support multi-turn ephemeral prompt caching (`--prompt-caching`). Optional
+zero-dependency OpenTelemetry (`gen_ai.*`) OTLP/HTTP span export (`ctx/otel.py`,
+configured under `"otel"` in gitignored `stead.json` with SSRF validation) can
+trace completed model calls without interrupting builds. Transient HTTP 5xx and
 HTTP 429 responses retry automatically with exponential backoff (respecting
 `Retry-After`), while exhausted-quota HTTP 429/402 errors raise
 `QuotaExceededError`. In `--deploy` shared-server mode, outbound model requests

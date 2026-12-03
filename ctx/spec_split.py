@@ -8,11 +8,20 @@ import re
 from datetime import date
 from pathlib import Path
 
-from ctx import db, events, factory, frontmatter, objects, plan_paths
+from ctx import db, events, factory, frontmatter, objects, plan_paths, safety
 from ctx.actors import stamp
 
 _MIN_SLICES = 2
 _MAX_SLICES = 6
+_FOUNDATION_EXTS = frozenset({".sql", ".proto", ".graphql", ".prisma", ".avsc"})
+_FOUNDATION_NAMES = frozenset({
+    "schema", "schemas", "migration", "migrations", "db", "database",
+    "model", "models", "entity", "entities", "types", "storage", "store",
+    "foundation",
+})
+_INTEGRATION_MARKERS = (
+    "integration", "end-to-end", "end to end", "e2e", "smoke test",
+)
 _STOPWORDS = frozenset({
     "that", "this", "with", "from", "into", "when", "where", "which", "will",
     "must", "should", "have", "been", "being", "than", "then", "also", "only",
@@ -210,13 +219,144 @@ def _extract_json_object(raw: str) -> dict | None:
     return parsed if isinstance(parsed, dict) else None
 
 
+def _parse_depends_on_indices(raw: object, current_idx: int) -> list[int] | None:
+    """Validate optional 0-based ``depends_on_indices`` strictly referencing earlier slices."""
+    if not isinstance(raw, list):
+        return None
+    out: list[int] = []
+    seen: set[int] = set()
+    for item in raw:
+        if isinstance(item, bool) or not isinstance(item, int):
+            return None
+        if item < 0 or item >= current_idx:
+            return None
+        if item not in seen:
+            seen.add(item)
+            out.append(item)
+    return sorted(out)
+
+
+def _is_foundation_path(rel_path: str) -> bool:
+    p = Path(rel_path)
+    if p.suffix.lower() in _FOUNDATION_EXTS:
+        return True
+    parts = [seg.lower() for seg in p.parts]
+    if any(seg in _FOUNDATION_NAMES for seg in parts[:-1]):
+        return True
+    stem_tokens = [tok for tok in re.split(r"[_\-.]+", p.stem.lower()) if tok]
+    return any(tok in _FOUNDATION_NAMES for tok in stem_tokens)
+
+
+def _slice_layer(sl: dict, paths: set[str]) -> int:
+    """Classify a slice into an architectural layer: 0=foundation, 1=feature/surface, 2=integration."""
+    non_test = {p for p in paths if not safety.is_test_path(p)}
+    if paths and not non_test:
+        return 2
+    if non_test and any(_is_foundation_path(p) for p in non_test):
+        return 0
+    if not paths:
+        title_low = str(sl.get("title") or "").lower()
+        text_low = " ".join([
+            title_low,
+            str(sl.get("description") or "").lower(),
+            " ".join(str(c).lower() for c in (sl.get("criteria") or [])),
+        ])
+        if any(marker in text_low for marker in _INTEGRATION_MARKERS):
+            return 2
+        if any(tok in _FOUNDATION_NAMES for tok in re.findall(r"[a-z0-9]+", title_low)):
+            return 0
+    return 1
+
+
+def infer_slice_dag(slices: list[dict]) -> list[list[int]]:
+    """Infer a cycle-free fan-out/fan-in dependency DAG across ordered slices.
+
+    Returns ``deps`` of length ``len(slices)`` where ``deps[i]`` is a sorted
+    list of earlier slice indices (``< i``) that slice ``i`` depends on:
+    - Slices touching overlapping planned files depend on the most recent prior
+      slice touching each shared file.
+    - Feature/surface slices (API, CLI, UI) depend on earlier foundation slices
+      (schema/db/model) while sibling slices with disjoint files run in parallel.
+    - Integration/test-only slices fan in from earlier lower-layer slices.
+    - Transitive reduction prunes redundant ancestor edges.
+    """
+    n = len(slices)
+    if n == 0:
+        return []
+
+    slice_paths: list[set[str]] = []
+    layers: list[int] = []
+    for sl in slices:
+        plan_text = str(sl.get("plan") or "")
+        paths = plan_paths.extract_planned_paths(plan_text)
+        if not paths:
+            fallback_text = "\n".join([
+                str(sl.get("title") or ""),
+                str(sl.get("description") or ""),
+                " ".join(str(c) for c in (sl.get("criteria") or [])),
+            ])
+            paths = plan_paths.extract_planned_paths(fallback_text)
+        slice_paths.append(paths)
+        layers.append(_slice_layer(sl, paths))
+
+    last_touch: dict[str, int] = {}
+    ancestors: list[set[int]] = []
+    dag: list[list[int]] = []
+
+    for i, sl in enumerate(slices):
+        explicit_raw = sl.get("depends_on_indices")
+        if explicit_raw is not None:
+            parsed = _parse_depends_on_indices(explicit_raw, i)
+            if parsed is not None:
+                anc_i = set(parsed)
+                for dep in parsed:
+                    anc_i |= ancestors[dep]
+                ancestors.append(anc_i)
+                for fp in slice_paths[i]:
+                    last_touch[fp] = i
+                dag.append(parsed)
+                continue
+
+        raw_deps: set[int] = set()
+        paths_i = slice_paths[i]
+        for fp in paths_i:
+            if fp in last_touch:
+                raw_deps.add(last_touch[fp])
+        if not paths_i and i > 0:
+            raw_deps.add(i - 1)
+
+        layer_i = layers[i]
+        if layer_i == 1:
+            for j in range(i):
+                if layers[j] == 0:
+                    raw_deps.add(j)
+        elif layer_i == 2:
+            for j in range(i):
+                if layers[j] < 2:
+                    raw_deps.add(j)
+
+        direct = sorted(
+            u for u in raw_deps
+            if not any(u in ancestors[v] for v in raw_deps if v != u)
+        )
+        anc_i = set(direct)
+        for dep in direct:
+            anc_i |= ancestors[dep]
+        ancestors.append(anc_i)
+        for fp in paths_i:
+            last_touch[fp] = i
+        dag.append(direct)
+
+    return dag
+
+
 def _validate_model_slices(raw_slices: object, max_slices: int) -> list[dict] | None:
     if not isinstance(raw_slices, list):
         return None
     if not (_MIN_SLICES <= len(raw_slices) <= max_slices):
         return None
     validated: list[dict] = []
-    for item in raw_slices:
+    for idx, item in enumerate(raw_slices):
         if not isinstance(item, dict):
             return None
         title = str(item.get("title") or "").strip()
@@ -233,12 +373,18 @@ def _validate_model_slices(raw_slices: object, max_slices: int) -> list[dict] | 
         flags = factory.spec_flags(desc, [(False, c) for c in crit], plan=plan)
         if flags:
             return None
-        validated.append({
+        entry: dict = {
             "title": title,
             "description": desc,
             "criteria": crit,
             "plan": plan,
-        })
+        }
+        if "depends_on_indices" in item and item.get("depends_on_indices") is not None:
+            parsed_deps = _parse_depends_on_indices(item.get("depends_on_indices"), idx)
+            if parsed_deps is None:
+                return None
+            entry["depends_on_indices"] = parsed_deps
+        validated.append(entry)
     return validated
 
 
@@ -249,6 +395,8 @@ def _model_slices(
     body: str,
     max_slices: int,
     responder=None,
+    *,
+    dag: bool = False,
 ) -> list[dict] | None:
     from ctx import models
 
@@ -259,16 +407,25 @@ def _model_slices(
             return None
         responder = lambda prompt_text: models.draft(root, prompt_text)
 
+    dag_hint = (
+        ' Optionally include "depends_on_indices": [0] (0-based earlier slice indices) '
+        "so disjoint sibling slices can run in parallel."
+        if dag
+        else ""
+    )
     prompt = (
         f"Decompose feature spec `{parent_id}` ({parent_title}) into 2 to {max_slices} "
-        "vertical, independently testable slices ordered sequentially.\n"
+        "vertical, independently testable slices ordered topologically.\n"
         "Return ONLY a JSON object matching:\n"
         '{"slices": [{"title": "...", "description": ">=25 words", '
-        '"criteria": ["testable criterion"], "plan": "concrete steps citing file paths"}]}\n\n'
+        '"criteria": ["testable criterion"], "plan": "concrete steps citing file paths"'
+        + (', "depends_on_indices": [0]' if dag else "")
+        + "}]}\n\n"
         "Rules:\n"
         f"- Between 2 and {max_slices} slices, each with 1 to 8 criteria.\n"
         "- Each description must be at least 25 words and at most 350 words.\n"
-        "- Each plan MUST name concrete file paths (e.g. `ctx/foo.py`, `tests/test_foo.py`).\n\n"
+        "- Each plan MUST name concrete file paths (e.g. `ctx/foo.py`, `tests/test_foo.py`)."
+        f"{dag_hint}\n\n"
         "Parent spec:\n" + body.strip()
     )
     try:
@@ -300,8 +457,16 @@ def split_spec_into_slices(
     max_slices: int = 4,
     deterministic: bool = False,
     responder=None,
+    dag: bool = False,
+    stack: bool = False,
 ) -> dict:
-    """Split a contribution issue spec into 2..6 sequential ``depends_on``-linked slices."""
+    """Split a contribution issue spec into 2..6 ``depends_on``-linked slices.
+
+    Defaults to sequential linking for backward compatibility. Pass ``dag=True``
+    (or return ``depends_on_indices`` from the model) to wire a fan-out/fan-in
+    dependency DAG, and ``stack=True`` to record ``base_slice`` on single-parent
+    dependencies so child slices can branch and open stacked PRs immediately.
+    """
     found = objects.find(root, "contribution", contribution_ref)
     if found is None:
         raise ValueError(f"contribution not found: {contribution_ref}")
@@ -323,7 +488,7 @@ def split_spec_into_slices(
     mode = "deterministic"
     if not deterministic:
         slices = _model_slices(
-            root, parent_id, parent_title, body, limit, responder=responder,
+            root, parent_id, parent_title, body, limit, responder=responder, dag=dag,
         )
         if slices is not None:
             mode = "model"
@@ -333,18 +498,28 @@ def split_spec_into_slices(
             description, criteria, plan, body, limit,
         )
 
+    has_explicit_dag = any("depends_on_indices" in sl for sl in slices)
+    use_dag = bool(dag or has_explicit_dag)
+    if has_explicit_dag:
+        dep_indices = [list(sl.get("depends_on_indices") or []) for sl in slices]
+    elif dag:
+        dep_indices = infer_slice_dag(slices)
+    else:
+        dep_indices = [[] if i == 0 else [i - 1] for i in range(len(slices))]
+
     today = date.today().isoformat()
     parent_stem = parent_id.removeprefix("contribution-")
     method = str(meta.get("method") or factory.DEFAULT_METHOD)
 
     written: list[dict] = []
-    prev_id = ""
+    slice_ids: list[str] = []
     conn = db.connect(root) if db.db_path(root).exists() else None
     try:
-        for idx, sl in enumerate(slices, 1):
+        for i, sl in enumerate(slices):
+            idx = i + 1
             slice_path = _allocate_slice_path(root, parent_stem, idx)
             slice_id = f"contribution-{slice_path.stem}"
-            depends = [prev_id] if prev_id else []
+            depends = [slice_ids[dep_idx] for dep_idx in dep_indices[i]]
             slice_meta: dict = {
                 "id": slice_id,
                 "type": "contribution",
@@ -365,6 +540,9 @@ def split_spec_into_slices(
             }
             if depends:
                 slice_meta["depends_on"] = depends
+            base_slice = depends[0] if (stack and len(depends) == 1) else ""
+            if base_slice:
+                slice_meta["base_slice"] = base_slice
             stamp(root, slice_meta)
 
             criteria_md = "\n".join(f"- [ ] {c}" for c in sl["criteria"])
@@ -377,13 +555,16 @@ def split_spec_into_slices(
             slice_path.write_text(frontmatter.dumps(slice_meta, slice_body), encoding="utf-8")
             if conn is not None:
                 db.index_contribution(conn, root, slice_path, slice_meta, today, body=slice_body)
-            written.append({
+            entry: dict = {
                 "id": slice_id,
                 "title": sl["title"],
                 "path": slice_path.relative_to(root).as_posix(),
                 "depends_on": depends,
-            })
-            prev_id = slice_id
+            }
+            if base_slice:
+                entry["base_slice"] = base_slice
+            written.append(entry)
+            slice_ids.append(slice_id)
         if conn is not None:
             conn.commit()
     finally:
@@ -401,5 +582,7 @@ def split_spec_into_slices(
         "ok": True,
         "parent": parent_id,
         "mode": mode,
+        "dag": use_dag,
+        "stack": bool(stack),
         "slices": written,
     }

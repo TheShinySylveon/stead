@@ -8,7 +8,9 @@ archived file is checksummed in ``manifest.json`` and verified before restore.
 from __future__ import annotations
 
 import hashlib
+import io
 import json
+import os
 import shutil
 import sqlite3
 import tempfile
@@ -18,9 +20,102 @@ from pathlib import Path
 
 from ctx import __version__, db
 
+ENCRYPTED_MAGIC = b"STEADENC1"
+_SALT_LEN = 16
+_NONCE_LEN = 12
+_GCM_TAG_LEN = 16
+_SCRYPT_N = 2**14
+_SCRYPT_R = 8
+_SCRYPT_P = 1
+_KEY_LEN = 32
+_MISSING_CRYPTO_ERROR = "install stead[security] (cryptography) to use encrypted backups"
+
 
 class BackupError(Exception):
     pass
+
+
+def _load_crypto():
+    """Import optional ``cryptography`` primitives or raise a clear BackupError."""
+    try:
+        from cryptography.exceptions import InvalidTag
+        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+        from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
+    except ImportError as exc:
+        raise BackupError(_MISSING_CRYPTO_ERROR) from exc
+    return AESGCM, Scrypt, InvalidTag
+
+
+def encryption_available() -> bool:
+    """Return True when optional ``stead[security]`` (``cryptography``) is installed."""
+    try:
+        _load_crypto()
+        return True
+    except BackupError:
+        return False
+
+
+def encrypt_bytes(plaintext: bytes, passphrase: str) -> bytes:
+    """Encrypt ``plaintext`` with Scrypt + AES-256-GCM using magic header ``STEADENC1``."""
+    if not isinstance(passphrase, str) or not passphrase:
+        raise BackupError("a non-empty passphrase is required for encrypted backups")
+    AESGCM, Scrypt, _InvalidTag = _load_crypto()
+    salt = os.urandom(_SALT_LEN)
+    nonce = os.urandom(_NONCE_LEN)
+    key = Scrypt(
+        salt=salt,
+        length=_KEY_LEN,
+        n=_SCRYPT_N,
+        r=_SCRYPT_R,
+        p=_SCRYPT_P,
+    ).derive(passphrase.encode("utf-8"))
+    aad = ENCRYPTED_MAGIC + salt
+    ciphertext = AESGCM(key).encrypt(nonce, plaintext, aad)
+    return ENCRYPTED_MAGIC + salt + nonce + ciphertext
+
+
+def decrypt_bytes(blob: bytes, passphrase: str) -> bytes:
+    """Authenticate and decrypt a ``STEADENC1`` encrypted backup payload."""
+    if not isinstance(passphrase, str) or not passphrase:
+        raise BackupError("a non-empty passphrase is required to decrypt an encrypted backup")
+    AESGCM, Scrypt, InvalidTag = _load_crypto()
+    if not isinstance(blob, bytes | bytearray) or not bytes(blob).startswith(ENCRYPTED_MAGIC):
+        raise BackupError("not a Stead encrypted backup archive (missing STEADENC1 header)")
+    raw = bytes(blob)
+    min_len = len(ENCRYPTED_MAGIC) + _SALT_LEN + _NONCE_LEN + _GCM_TAG_LEN
+    if len(raw) < min_len:
+        raise BackupError("encrypted backup archive is truncated or corrupted")
+    offset = len(ENCRYPTED_MAGIC)
+    salt = raw[offset:offset + _SALT_LEN]
+    offset += _SALT_LEN
+    nonce = raw[offset:offset + _NONCE_LEN]
+    ciphertext = raw[offset + _NONCE_LEN:]
+    key = Scrypt(
+        salt=salt,
+        length=_KEY_LEN,
+        n=_SCRYPT_N,
+        r=_SCRYPT_R,
+        p=_SCRYPT_P,
+    ).derive(passphrase.encode("utf-8"))
+    aad = ENCRYPTED_MAGIC + salt
+    try:
+        return AESGCM(key).decrypt(nonce, ciphertext, aad)
+    except InvalidTag as exc:
+        raise BackupError(
+            "failed to decrypt backup: wrong passphrase or tampered ciphertext"
+        ) from exc
+
+
+def is_encrypted_backup(archive_path: Path) -> bool:
+    """Return True if ``archive_path`` begins with the ``STEADENC1`` header."""
+    path = Path(archive_path)
+    if not path.is_file():
+        return False
+    try:
+        with path.open("rb") as fh:
+            return fh.read(len(ENCRYPTED_MAGIC)) == ENCRYPTED_MAGIC
+    except OSError:
+        return False
 
 
 def _sha256_bytes(data: bytes) -> str:
@@ -79,22 +174,38 @@ def _collect_files(root: Path, *, include_private: bool = True) -> list[tuple[st
     return out
 
 
-def create_backup(root: Path, *, out_path: Path | None = None,
-                  include_private: bool = True) -> dict:
-    """Create a verified zip backup of ``root`` including an online SQLite snapshot."""
+def create_backup(
+    root: Path,
+    *,
+    out_path: Path | None = None,
+    include_private: bool = True,
+    passphrase: str = "",
+    include_private_config: bool = False,
+) -> dict:
+    """Create a verified zip backup (optionally AES-256-GCM encrypted) of ``root``."""
+    if include_private_config and not passphrase:
+        raise BackupError(
+            "include_private_config=True requires a non-empty passphrase (use --encrypt)"
+        )
+    encrypted = bool(passphrase)
+    if encrypted:
+        _load_crypto()
+
     root = Path(root).resolve()
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+    ext = ".zip.enc" if encrypted else ".zip"
     if out_path is None:
-        dest = root / "private" / "backups" / f"stead-backup-{stamp}.zip"
+        dest = root / "private" / "backups" / f"stead-backup-{stamp}{ext}"
     else:
         dest = Path(out_path)
         if not dest.is_absolute():
             dest = (Path.cwd() / dest).resolve()
         if dest.is_dir():
-            dest = dest / f"stead-backup-{stamp}.zip"
+            dest = dest / f"stead-backup-{stamp}{ext}"
     dest.parent.mkdir(parents=True, exist_ok=True)
 
-    files = _collect_files(root, include_private=include_private)
+    effective_include_private = bool(include_private or include_private_config)
+    files = _collect_files(root, include_private=effective_include_private)
     checksums: dict[str, str] = {}
     has_db = False
 
@@ -124,13 +235,25 @@ def create_backup(root: Path, *, out_path: Path | None = None,
                 "format": "stead-backup-v1",
                 "stead_version": __version__,
                 "created": datetime.now(UTC).isoformat(timespec="seconds"),
-                "include_private": bool(include_private),
+                "include_private": effective_include_private,
+                "include_private_config": bool(include_private_config),
+                "encrypted": encrypted,
                 "has_state_db": has_db,
                 "file_count": len(checksums),
                 "sha256": checksums,
             }
             zf.writestr("manifest.json", json.dumps(manifest, indent=2, sort_keys=True) + "\n")
-        shutil.move(str(tmp_zip), str(dest))
+        if encrypted:
+            enc_bytes = encrypt_bytes(tmp_zip.read_bytes(), passphrase)
+            tmp_enc = tmp_dir / "archive.zip.enc"
+            tmp_enc.write_bytes(enc_bytes)
+            shutil.move(str(tmp_enc), str(dest))
+            try:
+                os.chmod(dest, 0o600)
+            except OSError:
+                pass  # best-effort permissions hardening on platforms supporting chmod
+        else:
+            shutil.move(str(tmp_zip), str(dest))
     finally:
         shutil.rmtree(tmp_dir, ignore_errors=True)
 
@@ -141,7 +264,9 @@ def create_backup(root: Path, *, out_path: Path | None = None,
         "bytes": size,
         "file_count": len(checksums),
         "has_state_db": has_db,
-        "include_private": bool(include_private),
+        "include_private": effective_include_private,
+        "include_private_config": bool(include_private_config),
+        "encrypted": encrypted,
     }
 
 
@@ -157,8 +282,19 @@ def _validate_member_name(name: str) -> str:
     return "/".join(parts)
 
 
-def restore_backup(root: Path, archive_path: Path, *, force: bool = False) -> dict:
-    """Verify checksums and restore a Stead backup archive into ``root``."""
+def restore_backup(
+    root: Path,
+    archive_path: Path,
+    *,
+    force: bool = False,
+    passphrase: str = "",
+    include_private_config: bool = False,
+) -> dict:
+    """Verify checksums and restore a Stead backup archive (plain or encrypted) into ``root``."""
+    if include_private_config and not passphrase:
+        raise BackupError(
+            "include_private_config=True requires a non-empty passphrase"
+        )
     archive = Path(archive_path)
     if not archive.is_file():
         raise BackupError(f"backup archive not found: {archive}")
@@ -169,8 +305,25 @@ def restore_backup(root: Path, archive_path: Path, *, force: bool = False) -> di
             f"target workspace {root} already has {len(existing_md)} markdown object(s). "
             "Pass --force to overwrite."
         )
+
+    was_encrypted = is_encrypted_backup(archive)
+    if include_private_config and not was_encrypted:
+        raise BackupError(
+            "refusing include_private_config=True on an unencrypted backup archive"
+        )
+    zip_source: Path | io.BytesIO
+    if was_encrypted:
+        if not passphrase:
+            raise BackupError(
+                "backup archive is encrypted; provide a passphrase to restore"
+            )
+        plain_zip = decrypt_bytes(archive.read_bytes(), passphrase)
+        zip_source = io.BytesIO(plain_zip)
+    else:
+        zip_source = archive
+
     try:
-        with zipfile.ZipFile(archive, "r") as zf:
+        with zipfile.ZipFile(zip_source, "r") as zf:
             if "manifest.json" not in zf.namelist():
                 raise BackupError("backup archive is missing manifest.json")
             manifest = json.loads(zf.read("manifest.json").decode("utf-8"))
@@ -230,4 +383,5 @@ def restore_backup(root: Path, archive_path: Path, *, force: bool = False) -> di
         "root": str(root),
         "restored_files": len(verified),
         "db_integrity": db_ok,
+        "encrypted": was_encrypted,
     }

@@ -16,13 +16,16 @@ import re
 from datetime import date
 from pathlib import Path
 
-from ctx import frontmatter, objects
+from ctx import frontmatter, objects, repo_map, safety
 
 _BACKTICK_REL_PATH_RE = re.compile(
     r"`([A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+\.[A-Za-z0-9]+)`"
 )
 _FILE_SYMBOL_RE = re.compile(
     r"`?([A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*\.py):([A-Za-z_][A-Za-z0-9_]*)`?"
+)
+_NON_PY_FILE_SYMBOL_RE = re.compile(
+    r"`([A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*\.(?:tsx?|m?js|go|rs)):([A-Za-z_][A-Za-z0-9_]*)`"
 )
 _DOTTED_SYMBOL_RE = re.compile(
     r"`([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)+)(?:\(\))?`"
@@ -134,6 +137,8 @@ def _scan_repo_citations(
 ) -> list[dict]:
     findings: list[dict] = []
     mod_syms = _module_symbols(code_dir)
+    code_root = code_dir.resolve()
+    non_py_syms: dict[str, set[str]] = {}
     seen_paths: set[tuple[str, str]] = set()
     seen_syms: set[tuple[str, str, str]] = set()
 
@@ -168,6 +173,38 @@ def _scan_repo_citations(
                 findings.append({
                     "path": source_rel,
                     "message": f"cited symbol `{rel_py}:{sym_name}` is not defined in `{rel_py}`",
+                    "kind": "dead-symbol",
+                    "repo": repo_id,
+                })
+
+        for m in _NON_PY_FILE_SYMBOL_RE.finditer(body):
+            rel_file, sym_name = m.group(1), m.group(2)
+            if _should_skip_cited_path(rel_file):
+                continue
+            if safety.secret_by(rel_file):
+                continue
+            target = code_dir / rel_file
+            try:
+                resolved = target.resolve()
+            except OSError:
+                continue
+            if not resolved.is_relative_to(code_root) or not resolved.is_file():
+                continue
+            if safety.secret_by(resolved.relative_to(code_root).as_posix()):
+                continue
+            key = (source_rel, rel_file, sym_name)
+            if key in seen_syms:
+                continue
+            if rel_file not in non_py_syms:
+                extracted = repo_map.extract_file_symbols(resolved)
+                non_py_syms[rel_file] = {
+                    str(item["name"]) for item in extracted if item.get("name")
+                }
+            if sym_name not in non_py_syms[rel_file]:
+                seen_syms.add(key)
+                findings.append({
+                    "path": source_rel,
+                    "message": f"cited symbol `{rel_file}:{sym_name}` is not defined in `{rel_file}`",
                     "kind": "dead-symbol",
                     "repo": repo_id,
                 })

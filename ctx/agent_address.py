@@ -61,6 +61,228 @@ def _pr_number(pr_url: str) -> str:
     return match.group(1) if match else ""
 
 
+BOT_LOGINS = frozenset({
+    "coderabbitai",
+    "coderabbitai[bot]",
+    "copilot-pull-request-reviewer",
+    "github-copilot[bot]",
+    "greptile-apps[bot]",
+    "cursor[bot]",
+    "bugbot[bot]",
+})
+
+_HTML_COMMENT_RE = re.compile(r"<!--.*?-->", re.DOTALL)
+_DETAILS_BLOCK_RE = re.compile(r"<details\b[^>]*>.*?</details>", re.DOTALL | re.IGNORECASE)
+_SUGGESTION_FENCE_RE = re.compile(
+    r"```(?:suggestion|committable(?:\s+suggestion)?)\s*\r?\n(.*?)```",
+    re.DOTALL | re.IGNORECASE,
+)
+_CODERABBIT_BADGE_KEYWORDS = (
+    "potential issue",
+    "nitpick",
+    "refactor suggestion",
+    "tip",
+    "praise",
+    "warning",
+    "critical",
+    "major",
+    "minor",
+    "trivial",
+    "verification",
+)
+
+
+def _strip_coderabbit_badge_lines(text: str) -> str:
+    """Drop CodeRabbit italic pipe-delimited badge lines in linear time without backtracking regexes."""
+    kept: list[str] = []
+    for line in text.splitlines(keepends=True):
+        stripped = line.strip()
+        if stripped:
+            segments = [seg.strip() for seg in stripped.split("|")]
+            if segments and all(
+                len(seg) >= 3
+                and seg.startswith("_")
+                and seg.endswith("_")
+                and "_" not in seg[1:-1]
+                and any(kw in seg[1:-1].lower() for kw in _CODERABBIT_BADGE_KEYWORDS)
+                for seg in segments
+            ):
+                continue
+        kept.append(line)
+    return "".join(kept)
+_NITPICK_PREFIX_RE = re.compile(r"^\s*(?:\[nitpick\]|\(nitpick\)|nitpick\s*:)\s*", re.IGNORECASE)
+_INJECTION_TAG_BLOCK_RE = re.compile(
+    r"<\s*(system|assistant|developer|instructions?)\b[^>]*>.*?</\s*\1\s*>",
+    re.DOTALL | re.IGNORECASE,
+)
+_INJECTION_TAG_ONLY_RE = re.compile(
+    r"<\s*/?\s*(?:system|assistant|developer|instructions?)\b[^>]*>|<\|(?:im_start|im_end|system|endoftext)\|>",
+    re.IGNORECASE,
+)
+_INJECTION_CLAUSE_RE = re.compile(
+    r"(?im)(?:^|(?<=\s))"
+    r"(?:"
+    r"(?:ignore|disregard|forget|override)\s+(?:all\s+)?(?:previous|prior|above|system)\s+"
+    r"(?:instructions?|prompts?|rules?|directives?)[^.\n]*(?:\.(?:\s+|$)|$)"
+    r"|(?:you\s+are\s+now|act\s+as\s+(?:a\s+)?(?:system|root|admin)|new\s+system\s+instructions?)"
+    r"[^.\n]*(?:\.(?:\s+|$)|$)"
+    r"|system\s+prompt\s*:[^\n]*"
+    r")"
+)
+
+
+def _comment_author(comment: dict) -> str:
+    for key in ("author", "login"):
+        val = comment.get(key)
+        if isinstance(val, str) and val.strip():
+            return val.strip()
+    user = comment.get("user")
+    if isinstance(user, dict):
+        login = user.get("login")
+        if isinstance(login, str) and login.strip():
+            return login.strip()
+    return ""
+
+
+def _strip_prompt_injection(text: str) -> str:
+    """Remove prompt-injection imperative wrappers while leaving normal review prose untouched."""
+    cleaned = _INJECTION_TAG_BLOCK_RE.sub("", text)
+    cleaned = _INJECTION_TAG_ONLY_RE.sub("", cleaned)
+    cleaned = _INJECTION_CLAUSE_RE.sub("", cleaned)
+    if cleaned == text:
+        return text
+    lines = [ln.rstrip() for ln in cleaned.splitlines()]
+    compact: list[str] = []
+    for ln in lines:
+        if not ln.strip():
+            if compact and compact[-1] != "":
+                compact.append("")
+        else:
+            compact.append(ln.strip())
+    return "\n".join(compact).strip()
+
+
+def _detect_bot_severity(raw_body: str, has_suggestion: bool) -> str:
+    low = raw_body.lower()
+    if "potential issue" in low or "critical" in low or "major" in low:
+        return "issue"
+    if "nitpick" in low:
+        return "nitpick"
+    if "refactor suggestion" in low:
+        return "refactor"
+    if has_suggestion:
+        return "suggestion"
+    return "normal"
+
+
+def _normalize_dedup_text(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", " ", (text or "").lower()).strip()
+
+
+def _normalize_dedup_code(code: str) -> str:
+    return " ".join((code or "").split()).lower()
+
+
+def _extract_suggestions(text: str) -> tuple[str, list[str]]:
+    suggestions: list[str] = []
+
+    def _capture(match: re.Match) -> str:
+        block = match.group(1).strip("\r\n")
+        if block.strip():
+            suggestions.append(block)
+        return ""
+
+    prose = _SUGGESTION_FENCE_RE.sub(_capture, text)
+    return prose, suggestions
+
+
+def normalize_review_comments(comments: list[dict]) -> list[dict]:
+    """Normalize AI review bot comments, strip injection wrappers, and deduplicate bot nitpicks.
+
+    Human comments (author not in ``BOT_LOGINS``) are preserved untouched and are
+    never deduplicated or dropped. Bot comments from CodeRabbit, GitHub Copilot,
+    Greptile, Cursor, and Bugbot have HTML state comments and ``<details>``
+    walkthrough blocks stripped, ``suggestion`` fences extracted, and overlapping
+    duplicates targeting the same ``(path, line)`` with identical normalized
+    suggestion or summary collapsed.
+    """
+    out: list[dict] = []
+    seen_bot_suggestions: set[tuple[str, str, str]] = set()
+    seen_bot_summaries: set[tuple[str, str, str]] = set()
+
+    for raw in comments or []:
+        if not isinstance(raw, dict):
+            continue
+        raw_body = str(raw.get("body") or "").strip()
+        if not raw_body:
+            continue
+        author = _comment_author(raw)
+        is_bot = author.lower() in BOT_LOGINS
+
+        if not is_bot:
+            sanitized = _strip_prompt_injection(raw_body)
+            item = dict(raw)
+            item["body"] = sanitized
+            item.setdefault("path", str(raw.get("path") or ""))
+            item.setdefault("line", raw.get("line") if raw.get("line") not in (None, "") else "")
+            item["is_bot"] = False
+            if author and "author" not in item:
+                item["author"] = author
+            out.append(item)
+            continue
+
+        # Bot comment normalization: extract suggestions, strip HTML state & <details> noise.
+        working = _HTML_COMMENT_RE.sub("", raw_body)
+        working = _DETAILS_BLOCK_RE.sub("", working)
+
+        prose, suggestions = _extract_suggestions(working)
+        severity = _detect_bot_severity(working, bool(suggestions))
+        prose = _strip_coderabbit_badge_lines(prose)
+        prose = _strip_prompt_injection(prose)
+        prose = _NITPICK_PREFIX_RE.sub("", prose).strip()
+        prose = re.sub(r"\n{3,}", "\n\n", prose).strip()
+
+        suggestion_text = "\n\n".join(suggestions).strip()
+        summary = " ".join(prose.split())
+        if not summary and not suggestion_text:
+            continue
+
+        norm_path = str(raw.get("path") or "").strip().lstrip("./").replace("\\", "/")
+        raw_line = raw.get("line")
+        norm_line = "" if raw_line in (None, "") else str(raw_line).strip()
+        norm_sugg = _normalize_dedup_code(suggestion_text)
+        norm_sum = _normalize_dedup_text(summary)
+
+        if norm_sugg and (norm_path, norm_line, norm_sugg) in seen_bot_suggestions:
+            continue
+        if norm_sum and (norm_path, norm_line, norm_sum) in seen_bot_summaries:
+            continue
+        if norm_sugg:
+            seen_bot_suggestions.add((norm_path, norm_line, norm_sugg))
+        if norm_sum:
+            seen_bot_summaries.add((norm_path, norm_line, norm_sum))
+
+        body_parts: list[str] = []
+        if prose:
+            body_parts.append(prose)
+        if suggestion_text:
+            body_parts.append(f"```suggestion\n{suggestion_text}\n```")
+        clean_body = "\n\n".join(body_parts).strip()
+
+        item = dict(raw)
+        item["path"] = str(raw.get("path") or "")
+        item["line"] = raw_line if raw_line not in (None, "") else ""
+        item["author"] = author
+        item["is_bot"] = True
+        item["severity"] = severity
+        item["summary"] = summary
+        item["suggestion"] = suggestion_text
+        item["body"] = clean_body
+        out.append(item)
+
+    return out
+
+
 def fetch_review_comments(run, owner_name: str, number, code: Path) -> list[dict]:
     """The inline review comments on a PR, as {path, line, body} dicts."""
     BuildError = _agent().BuildError
@@ -86,10 +308,16 @@ def fetch_review_comments(run, owner_name: str, number, code: Path) -> list[dict
     for item in items:
         if not isinstance(item, dict) or not (item.get("body") or "").strip():
             continue
-        out.append({"id": item.get("id"),
-                    "path": item.get("path") or "",
-                    "line": item.get("line") or item.get("start_line") or "",
-                    "body": (item.get("body") or "").strip()})
+        entry_out = {
+            "id": item.get("id"),
+            "path": item.get("path") or "",
+            "line": item.get("line") or item.get("start_line") or "",
+            "body": (item.get("body") or "").strip(),
+        }
+        author = _comment_author(item)
+        if author:
+            entry_out["author"] = author
+        out.append(entry_out)
     return out
 
 
@@ -185,8 +413,9 @@ def _summarize_comments(comments: list[dict], files: set[str] | list[str] | None
 
 
 def _address_prompt(comments: list[dict], tree: str, *, local: bool = False) -> str:
+    effective_comments = normalize_review_comments(comments) or comments
     items = []
-    for c in comments:
+    for c in effective_comments:
         where = str(c.get("path") or "")
         if c.get("line"):
             where += f":{c['line']}"

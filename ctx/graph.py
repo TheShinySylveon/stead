@@ -122,7 +122,7 @@ def _load_db_graph(root: Path) -> tuple[dict[str, dict], list[tuple[str, str, st
     try:
         db.ensure_migrations(conn)
         obj_rows = conn.execute(
-            "SELECT id, type, title, repo, project, visibility, path FROM objects"
+            "SELECT id, type, title, repo, project, visibility, path, body FROM objects"
         ).fetchall()
         rel_rows = conn.execute(
             "SELECT src_id, dst_id, rel_type FROM relations"
@@ -134,9 +134,13 @@ def _load_db_graph(root: Path) -> tuple[dict[str, dict], list[tuple[str, str, st
     if not obj_rows:
         return None
     nodes: dict[str, dict] = {}
+    lookup: dict[str, str] = {}
+    raw_wikilinks: list[tuple[str, str]] = []
     for row in obj_rows:
         oid = str(row["id"] or "")
         otype = str(row["type"] or "")
+        title = str(row["title"] or oid)
+        rel_path = str(row["path"] or "")
         repo_csv = str(row["repo"] or "")
         repo_list = [r.strip() for r in repo_csv.split(",") if r.strip()]
         if otype == "repo" and oid not in repo_list:
@@ -144,17 +148,32 @@ def _load_db_graph(root: Path) -> tuple[dict[str, dict], list[tuple[str, str, st
         nodes[oid] = {
             "id": oid,
             "type": otype,
-            "title": str(row["title"] or oid),
+            "title": title,
             "repo": repo_list[0] if repo_list else "",
             "repos": repo_list,
             "project": str(row["project"] or ""),
             "visibility": str(row["visibility"] or "private"),
-            "path": str(row["path"] or ""),
+            "path": rel_path,
         }
+        if oid:
+            lookup[oid.lower()] = oid
+        if rel_path:
+            lookup[Path(rel_path).stem.lower()] = oid
+        if title:
+            lookup[title.lower()] = oid
+        for wl in extract_wikilinks(str(row["body"] or "")):
+            raw_wikilinks.append((oid, wl))
     edges = [
         (str(r["src_id"]), str(r["dst_id"]), str(r["rel_type"]))
         for r in rel_rows
     ]
+    edge_set = set(edges)
+    for src, target in raw_wikilinks:
+        resolved = lookup.get(target.lower()) or target
+        edge = (src, resolved, "wikilink")
+        if resolved != src and edge not in edge_set:
+            edge_set.add(edge)
+            edges.append(edge)
     return nodes, edges
 
 
@@ -285,11 +304,42 @@ def federated_search(
     include_mounts: bool = False,
 ) -> list[dict]:
     """Search across one or multiple repositories, deduplicated by path."""
+    from ctx import semantic
+
     repo_ids = _normalize_repo_ids(root, repos)
     lim = max(1, int(limit or 50))
     hits: list[dict] = []
     seen: set[str] = set()
-    if not repo_ids:
+    use_hybrid = bool(semantic.load_embeddings_config(root).get("enabled"))
+    if use_hybrid:
+        if not repo_ids:
+            raw_hits = semantic.hybrid_search(
+                root, query, repo=None, limit=lim * 2 if public_only else lim,
+                include_private=not public_only,
+            )
+        else:
+            merged_by_path: dict[str, dict] = {}
+            for rid in repo_ids:
+                try:
+                    part = semantic.hybrid_search(
+                        root, query, repo=rid, limit=lim * 2 if public_only else lim,
+                        include_private=not public_only,
+                    )
+                except ValueError:
+                    continue
+                for item in part:
+                    p = str(item.get("path") or "")
+                    if not p:
+                        continue
+                    prev = merged_by_path.get(p)
+                    if prev is None or float(item.get("hybrid_score") or 0.0) > float(prev.get("hybrid_score") or 0.0):
+                        merged_by_path[p] = item
+            raw_hits = sorted(
+                merged_by_path.values(),
+                key=lambda r: (float(r.get("hybrid_score") or 0.0), float(r.get("semantic_score") or 0.0)),
+                reverse=True,
+            )
+    elif not repo_ids:
         raw_hits = search_mod.search(root, query, repo=None)
     else:
         raw_hits = []

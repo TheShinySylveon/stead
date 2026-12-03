@@ -504,6 +504,8 @@ def build_parser() -> argparse.ArgumentParser:
                      help="check for context drift (dead paths/symbols, broken supersession chains)")
     doc.add_argument("--repo", default="",
                      help="with --drift, limit drift checks to one repo id")
+    doc.add_argument("--format", choices=("text", "json", "sarif"), default="text",
+                     help="output format: text (default), json, or sarif (SARIF 2.1.0)")
     doc.add_argument("--json", action="store_true", help="machine-readable report")
     met = sub.add_parser("metrics", help="dogfood numbers from the build records")
     met.add_argument("--repo", help="only this repo id")
@@ -721,6 +723,9 @@ def build_parser() -> argparse.ArgumentParser:
     cumnt.add_argument("--json", action="store_true", help="emit JSON")
     cmnts = ctx.add_parser("mounts", help="list mounted and auto-discovered .stead/ directories")
     cmnts.add_argument("--json", action="store_true", help="emit JSON")
+    cbench = ctx.add_parser("bench", help="run golden-task context retrieval benchmark against context/retrieval-evals.json")
+    cbench.add_argument("--path", default="", help="optional path to golden retrieval evals JSON file")
+    cbench.add_argument("--json", action="store_true", help="emit JSON")
 
     account = sub.add_parser("account", help="shared-server sign-in. Not a login on this computer.").add_subparsers(dest="sub", required=True)
     ac = account.add_parser("add", help="add a person. Prints a password once.")
@@ -789,11 +794,27 @@ def build_parser() -> argparse.ArgumentParser:
     imp_edit.add_argument("name")
     imp_edit.add_argument("--change", required=True, help="replacement text for ## Change")
 
-    slop_p = sub.add_parser("slop", help="inspect and manage deterministic anti-slop rules").add_subparsers(dest="sub", required=True)
-    slop_chk = slop_p.add_parser("check", help="check a contribution diff or file against built-in + custom rules")
+    slop_root = sub.add_parser("slop", help="inspect and manage deterministic anti-slop rules")
+    slop_root.add_argument("--contribution", default="", help="contribution id whose branch diff hunks to check")
+    slop_root.add_argument("--path", default="", help="local file path to check")
+    slop_root.add_argument("--diff", dest="git_diff", default="", help="git diff range to check (e.g. HEAD~1..HEAD)")
+    slop_root.add_argument("--staged", action="store_true", help="check staged git diff (--cached)")
+    slop_root.add_argument("--github-annotations", action="store_true", dest="github_annotations",
+                           help="emit GitHub Actions ::error / ::warning annotations")
+    slop_root.add_argument("--format", choices=("text", "json", "sarif"), default="text",
+                           help="output format: text (default), json, or sarif (SARIF 2.1.0)")
+    slop_root.add_argument("--json", action="store_true", help="emit JSON")
+    slop_p = slop_root.add_subparsers(dest="sub")
+    slop_chk = slop_p.add_parser("check", help="check a contribution diff, git diff, or file against built-in + custom rules")
     slop_chk_tgt = slop_chk.add_mutually_exclusive_group(required=True)
     slop_chk_tgt.add_argument("--contribution", help="contribution id whose branch diff hunks to check")
     slop_chk_tgt.add_argument("--path", help="local file path to check")
+    slop_chk_tgt.add_argument("--diff", dest="git_diff", help="git diff range to check (e.g. HEAD~1..HEAD)")
+    slop_chk_tgt.add_argument("--staged", action="store_true", help="check staged git diff (--cached)")
+    slop_chk.add_argument("--github-annotations", action="store_true", dest="github_annotations",
+                          help="emit GitHub Actions ::error / ::warning annotations")
+    slop_chk.add_argument("--format", choices=("text", "json", "sarif"), default="text",
+                          help="output format: text (default), json, or sarif (SARIF 2.1.0)")
     slop_chk.add_argument("--json", action="store_true", help="emit JSON")
     slop_rules = slop_p.add_parser("rules", help="list built-in and custom anti-slop rules")
     slop_rules.add_argument("--repo", default="", help="optional repo id to include .stead/slop-rules.json")
@@ -826,7 +847,12 @@ def build_parser() -> argparse.ArgumentParser:
     sonb_g = sonb.add_mutually_exclusive_group()
     sonb_g.add_argument("--dismiss", action="store_true", help="hide the Getting Started checklist")
     sonb_g.add_argument("--show", action="store_true", help="show the Getting Started checklist")
-    sched = sub.add_parser("schedule", help="the weekly local jobs").add_subparsers(dest="sub", required=True)
+    sched_root = sub.add_parser("schedule", help="the weekly and monitor local jobs")
+    sched_root.add_argument("--uninstall", action="store_true", help="remove installed scheduled jobs")
+    sched_root.add_argument("--job", default="all", choices=("all", "weekly", "monitor"),
+                            help="with --uninstall, which job to remove (default: all)")
+    sched_root.add_argument("--json", action="store_true", help="emit JSON")
+    sched = sched_root.add_subparsers(dest="sub")
     sshow = sched.add_parser("show", help="print the Friday command. Does not install it.")
     sshow.add_argument("--project", help="also assemble this project's status")
     sshow.add_argument("--watch", action="store_true", help="also build and publish watched specs")
@@ -834,13 +860,17 @@ def build_parser() -> argparse.ArgumentParser:
     sshow.add_argument("--interval", choices=("hourly", "daily"),
                        help="print the shorter monitor cadence (sync + watch) "
                             "instead of the weekly digest job")
-    sinst = sched.add_parser("install", help="Windows only. Current user, Friday 16:00. No remote writes.")
+    sinst = sched.add_parser("install", help="install weekly or monitor local job (Windows/macOS/Linux). No remote writes.")
     sinst.add_argument("--project", help="also assemble this project's status")
     sinst.add_argument("--watch", action="store_true", help="also build and publish watched specs")
     sinst.add_argument("--merge", action="store_true", help="with --watch, merge when reach: merge")
     sinst.add_argument("--interval", choices=("hourly", "daily"),
                        help="install the shorter monitor cadence (sync + watch) "
                             "instead of the weekly digest job")
+    suninst = sched.add_parser("uninstall", help="remove installed weekly/monitor scheduled jobs")
+    suninst.add_argument("--job", default="all", choices=("all", "weekly", "monitor"),
+                         help="which job to remove (default: all)")
+    suninst.add_argument("--json", action="store_true", help="emit JSON")
     sstat = sched.add_parser("status", help="show last-run health and recent errors for scheduled jobs")
     sstat.add_argument("--json", action="store_true", help="emit JSON")
     sstat.add_argument("--limit", type=int, default=20, help="recent runs to include (default 20)")
@@ -865,11 +895,21 @@ def build_parser() -> argparse.ArgumentParser:
     bak_p.add_argument("--out", default="", help="optional output zip file or directory")
     bak_p.add_argument("--no-private", action="store_true", dest="no_private",
                        help="exclude private/ from the backup archive")
+    bak_p.add_argument("--encrypt", action="store_true",
+                       help="encrypt archive with Scrypt + AES-256-GCM (requires stead[security])")
+    bak_p.add_argument("--passphrase-env", default="STEAD_BACKUP_PASSPHRASE", dest="passphrase_env",
+                       help="environment variable holding backup encryption passphrase (default: STEAD_BACKUP_PASSPHRASE)")
+    bak_p.add_argument("--include-private-config", action="store_true", dest="include_private_config",
+                       help="with --encrypt, include private config inside the encrypted archive")
     bak_p.add_argument("--json", action="store_true", help="emit JSON")
     res_p = sub.add_parser("restore", help="verify checksums and restore a Stead backup archive")
-    res_p.add_argument("archive", help="path to stead-backup-*.zip")
+    res_p.add_argument("archive", help="path to stead-backup-*.zip or .zip.enc")
     res_p.add_argument("--force", action="store_true",
                        help="overwrite existing markdown files in target workspace")
+    res_p.add_argument("--passphrase-env", default="STEAD_BACKUP_PASSPHRASE", dest="passphrase_env",
+                       help="environment variable holding decryption passphrase (default: STEAD_BACKUP_PASSPHRASE)")
+    res_p.add_argument("--include-private-config", action="store_true", dest="include_private_config",
+                       help="allow restoring private config from an encrypted backup archive")
     res_p.add_argument("--json", action="store_true", help="emit JSON")
     hook = sub.add_parser("hook", help="loopback or shared-server capture webhook").add_subparsers(dest="sub", required=True)
     hook.add_parser("set", help="create a webhook token. Printed once. Stored in stead.json.")
@@ -938,6 +978,8 @@ def build_parser() -> argparse.ArgumentParser:
     tq = sub.add_parser("test-quality", help="check a test file or build branch diff for hollow or tautological assertions")
     tq.add_argument("--path", default="", help="repository-relative or local test file path")
     tq.add_argument("--contribution", default="", help="contribution id whose build branch diff tests to inspect")
+    tq.add_argument("--format", choices=("text", "json", "sarif"), default="text",
+                    help="output format: text (default), json, or sarif (SARIF 2.1.0)")
     tq.add_argument("--json", action="store_true", help="emit machine-readable JSON")
     rn_note = sub.add_parser("review-note", help="manage local pre-PR inline review notes").add_subparsers(dest="sub", required=True)
     rna = rn_note.add_parser("add", help="attach a local review note to a file and line")
@@ -1009,6 +1051,10 @@ def build_parser() -> argparse.ArgumentParser:
                      help="maximum number of child slices to create (2..6, default 4)")
     sps.add_argument("--deterministic", action="store_true",
                      help="use deterministic vertical slicer without calling a model")
+    sps.add_argument("--dag", action="store_true",
+                     help="wire fan-out/fan-in dependency DAG instead of a linear chain")
+    sps.add_argument("--stack", action="store_true",
+                     help="record base_slice on single-parent slices for stacked PR branches")
     sps.add_argument("--json", action="store_true", help="emit machine-readable JSON")
 
     sy = sub.add_parser("sync", help="sync external context or git-sync local context").add_subparsers(dest="sub", required=True)
@@ -1311,11 +1357,58 @@ def build_parser() -> argparse.ArgumentParser:
     mcp_chk.add_argument("--allow-writes", action="store_true", dest="allow_writes", default=argparse.SUPPRESS,
                          help="test with --allow-writes enabled")
     mcp_chk.add_argument("--json", action="store_true", help="emit JSON self-test report")
-    mcp_exp = mcp_sub.add_parser("export", help="generate a concise AGENTS.md or SKILL.md pointing agents to Stead MCP")
-    mcp_exp.add_argument("--kind", default="agents", choices=("agents", "skill"),
-                         help="export format: agents (AGENTS.md) or skill (SKILL.md)")
+    from ctx.agent_exports import EXPORT_TARGETS
+    mcp_exp = mcp_sub.add_parser("export", help="generate agent instruction files (AGENTS.md, SKILL.md, CLAUDE.md, GEMINI.md, Cursor, Copilot, Windsurf)")
+    mcp_exp.add_argument("--kind", default="", choices=("", *EXPORT_TARGETS),
+                         help="legacy alias for --target (default: agents)")
+    mcp_exp.add_argument("--target", default="", choices=("", *EXPORT_TARGETS),
+                         help="export target: agents, skill, claude, gemini, cursor, copilot, windsurf, or all")
     mcp_exp.add_argument("--repo", default="", help="optional repo id to scope conventions and ADRs")
-    mcp_exp.add_argument("--out", default="", help="optional output file path to write")
+    mcp_exp.add_argument("--out", default="", help="optional output file or directory path to write")
+    mcp_exp.add_argument("--check-drift", action="store_true", dest="check_drift",
+                         help="check an existing directory (--out) for drifted exported instruction files")
+    mcp_exp.add_argument("--json", action="store_true", help="emit JSON")
+
+    acp_p = sub.add_parser("acp", help="run the built-in ACP (Agent Client Protocol) stdio server or self-test")
+    acp_p.add_argument("--public-only", action="store_true", dest="public_only",
+                       help="expose only public repos/contributions (hide private notes/meetings)")
+    acp_p.add_argument("--use-model", action="store_true", dest="use_model",
+                       help="allow configured model responses during ACP prompt turns")
+    acp_sub = acp_p.add_subparsers(dest="acp_sub")
+    acp_serve = acp_sub.add_parser("serve", help="run the ACP stdio JSON-RPC server (default)")
+    acp_serve.add_argument("--public-only", action="store_true", dest="public_only", default=argparse.SUPPRESS,
+                           help="expose only public repos/contributions")
+    acp_serve.add_argument("--use-model", action="store_true", dest="use_model", default=argparse.SUPPRESS,
+                           help="allow configured model responses during ACP prompt turns")
+    acp_chk = acp_sub.add_parser("check", help="run an in-memory ACP stdio round-trip self-test")
+    acp_chk.add_argument("--public-only", action="store_true", dest="public_only", default=argparse.SUPPRESS,
+                         help="test with --public-only enabled")
+    acp_chk.add_argument("--json", action="store_true", help="emit JSON self-test report")
+
+    stack_p = sub.add_parser("stack", help="inspect stacked contribution branches or topologically restack them")
+    stack_p.add_argument("--repo", default="", help="filter stack status to one repo id or slug")
+    stack_p.add_argument("--json", action="store_true", help="emit JSON")
+    stack_sub = stack_p.add_subparsers(dest="stack_sub")
+    stack_st = stack_sub.add_parser("status", help="show dependency-ordered branch stacks (default)")
+    stack_st.add_argument("--repo", default=argparse.SUPPRESS, help="filter stack status to one repo id or slug")
+    stack_st.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="emit JSON")
+    stack_re = stack_sub.add_parser("restack", help="topologically rebase stacked local build branches onto parent tips")
+    stack_re.add_argument("--repo", required=True, help="repo id or slug whose local build branches to restack")
+    stack_re.add_argument("--dry-run", action="store_true", dest="dry_run",
+                          help="preview rebase plan without modifying branches")
+    stack_re.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="emit JSON")
+
+    int_p = sub.add_parser("integrations", help="generate desktop quick-capture integrations (Raycast scripts, Web Clipper bookmarklet)")
+    int_p.add_argument("--json", action="store_true", help="emit JSON")
+    int_sub = int_p.add_subparsers(dest="int_sub")
+    int_ray = int_sub.add_parser("raycast", help="print Raycast script commands for Stead capture & context search")
+    int_ray.add_argument("--kind", default="all", choices=("capture", "search", "all"),
+                         help="script kind: capture, search, or all (default)")
+    int_ray.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="emit JSON")
+    int_bm = int_sub.add_parser("bookmarklet", help="print a browser Web Clipper javascript: bookmarklet")
+    int_bm.add_argument("--origin", default="http://127.0.0.1:8765",
+                        help="Stead cockpit origin URL (default: http://127.0.0.1:8765)")
+    int_bm.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="emit JSON")
 
     return p
 
@@ -1475,7 +1568,7 @@ def main(argv: list[str] | None = None) -> int:
         except NotifyError as exc:
             raise SystemExit(str(exc)) from exc
     if args.command == "completion":
-        cmds = "version init demo probe workspace notify completion upgrade doctor metrics task sync digest status prompt ui model repo contribution actor eval context run inbox improve slop spec review test-quality review-note address repair build steer diff schedule gc backup restore factory account audit lock settings delete hook welcome onboard project document meeting show rename wiki pr-triage mcp"
+        cmds = "version init demo probe workspace notify completion upgrade doctor metrics task sync digest status prompt ui model repo contribution actor eval context run inbox improve slop spec review test-quality review-note address repair build steer diff schedule gc backup restore factory account audit lock settings delete hook welcome onboard project document meeting show rename wiki pr-triage mcp acp stack integrations"
         if args.shell == "bash":
             print(f'_stead_completions() {{ COMPREPLY=($(compgen -W "{cmds}" -- "${{COMP_WORDS[COMP_CWORD]}}")); }}\ncomplete -F _stead_completions stead')
         elif args.shell == "zsh":
@@ -1562,21 +1655,56 @@ def main(argv: list[str] | None = None) -> int:
         return handlers._handle_mcp(args, root)
     if args.command == "doctor":
         import json as _json
-        from ctx import doctor
+        from ctx import doctor, sarif
+        fmt = str(getattr(args, "format", "text") or "text").strip().lower()
+        want_json = bool(args.json) or fmt == "json"
         if args.fix:
             result = doctor.fix(
                 root, dry_run=args.dry_run,
                 drift=bool(getattr(args, "drift", False)),
                 repo=(getattr(args, "repo", "") or None),
             )
-            print(_json.dumps(result, indent=2) if args.json else doctor.render_fix(result))
+            if fmt == "sarif":
+                rep = result["report"]
+                findings = [
+                    {"rule": "doctor.error", "severity": "error", "hard": True,
+                     "path": item.get("path", "."), "message": item.get("message", "")}
+                    for item in rep.get("errors") or []
+                ] + [
+                    {"rule": "doctor.warning", "severity": "warning",
+                     "path": item.get("path", "."), "message": item.get("message", "")}
+                    for item in rep.get("warnings") or []
+                ] + [
+                    {"rule": f"doctor.drift.{item.get('kind', 'drift')}", "severity": "warning",
+                     "path": item.get("path", "."), "message": item.get("message", "")}
+                    for item in rep.get("drift") or []
+                ]
+                print(sarif.to_sarif_json("stead-doctor", findings), end="")
+            else:
+                print(_json.dumps(result, indent=2) if want_json else doctor.render_fix(result))
             return 1 if result["report"]["errors"] else 0
         report = doctor.run(
             root,
             drift=bool(getattr(args, "drift", False)),
             repo=(getattr(args, "repo", "") or None),
         )
-        print(_json.dumps(report, indent=2) if args.json else doctor.render(report))
+        if fmt == "sarif":
+            findings = [
+                {"rule": "doctor.error", "severity": "error", "hard": True,
+                 "path": item.get("path", "."), "message": item.get("message", "")}
+                for item in report.get("errors") or []
+            ] + [
+                {"rule": "doctor.warning", "severity": "warning",
+                 "path": item.get("path", "."), "message": item.get("message", "")}
+                for item in report.get("warnings") or []
+            ] + [
+                {"rule": f"doctor.drift.{item.get('kind', 'drift')}", "severity": "warning",
+                 "path": item.get("path", "."), "message": item.get("message", "")}
+                for item in report.get("drift") or []
+            ]
+            print(sarif.to_sarif_json("stead-doctor", findings), end="")
+        else:
+            print(_json.dumps(report, indent=2) if want_json else doctor.render(report))
         return 1 if report["errors"] else 0
     if args.command == "metrics":
         if getattr(args, "metrics_sub", None) == "mark":
@@ -1806,6 +1934,9 @@ def main(argv: list[str] | None = None) -> int:
         "rename": handlers._handle_rename,
         "wiki": handlers._handle_wiki,
         "pr-triage": handlers._handle_pr_triage,
+        "acp": handlers._handle_acp,
+        "stack": handlers._handle_stack,
+        "integrations": handlers._handle_integrations,
     }
     handler = dispatch_table.get(args.command)
     if handler is not None:

@@ -139,6 +139,7 @@ python -m stead context unmount --repo ID [--json]
 python -m stead context mounts [--json]
 python -m stead context timeline [--since YYYY-MM-DD] [--repo ID] [--repos R1,R2] [--kind TYPE] [--limit N] [--global] [--json]
 python -m stead context compact --quarter YYYY-QN [--apply] [--include-private] [--generate] [--json]
+python -m stead context bench [--path FILE] [--json]
 ```
 
 `context search` is read-only: when `state.db` exists, it ranks matches via
@@ -227,7 +228,7 @@ Scheduling is under [Capture, rules, backups & schedule](#capture-rules-backups-
 
 ```bash
 python -m stead model show
-python -m stead model set --provider openai|anthropic|grok|openrouter|ollama|custom --name NAME \
+python -m stead model set --provider openai|anthropic|gemini|grok|openrouter|ollama|lmstudio|custom --name NAME \
     [--base-url URL] [--key KEY] [--key-env ENV] [--review] \
     [--input-price X --output-price Y] [--call-timeout S] [--context TOKENS] \
     [--max-tokens TOKENS] [--prompt-caching|--no-prompt-caching]
@@ -287,7 +288,7 @@ token/USD caps, and cumulative daily/monthly USD spend caps across all roles.
 
 | Field | Effect |
 |---|---|
-| `checks_isolation: docker\|vm` + `checks_image` | Run checks in a container (`docker`) or gVisor runtime (`vm` + `checks_runtime: runsc`) with no network |
+| `checks_isolation: docker\|vm\|podman\|devcontainer` + `checks_image` | Run checks in Docker, gVisor (`vm` + `checks_runtime: runsc`), rootless Podman, or hardened `.devcontainer/devcontainer.json` with no network |
 | `worktree_setup:` / `checks_cache_volumes:` | Bootstrap dependencies in build worktrees and mount container cache volumes |
 | `forge:` | Forge adapter (`github`, `gitlab`, `forgejo`, or air-gapped `local`) |
 | `tracker:` / `tracker_project:` / `tracker_url:` | Read-only external issue tracker (`linear`, `jira`, or `none`) for `stead sync tracker` |
@@ -318,53 +319,64 @@ python -m stead improve accept NAME
 python -m stead improve edit NAME --change TEXT
 python -m stead improve reject NAME [--reason R]
 
-python -m stead slop check (--contribution ID | --path FILE) [--json]
+python -m stead slop (--contribution ID | --path FILE | --diff RANGE | --staged) [--github-annotations] [--format text|json|sarif] [--json]
+python -m stead slop check (--contribution ID | --path FILE | --diff RANGE | --staged) [--github-annotations] [--format text|json|sarif] [--json]
 python -m stead slop rules [--repo ID] [--json]
 python -m stead slop add --id ID --pattern REGEX --message MSG [--ext .py,.js] [--advisory] [--json]
 python -m stead slop remove --id ID [--json]
-python -m stead test-quality [--path FILE | --contribution ID] [--json]
+python -m stead test-quality [--path FILE | --contribution ID] [--format text|json|sarif] [--json]
+python -m stead doctor [--fix] [--dry-run] [--drift] [--repo ID] [--format text|json|sarif] [--json]
 
 python -m stead hook set
 python -m stead hook show
 python -m stead hook revoke
 
-python -m stead backup [--out PATH] [--no-private] [--json]
-python -m stead restore ARCHIVE [--force] [--json]
+python -m stead backup [--out PATH] [--no-private] [--encrypt] [--passphrase-env ENV] [--include-private-config] [--json]
+python -m stead restore ARCHIVE [--force] [--passphrase-env ENV] [--include-private-config] [--json]
 
 python -m stead schedule show [--project P] [--watch] [--merge]
 python -m stead schedule show --interval hourly|daily [--watch] [--merge]
 python -m stead schedule install [--project P] [--watch] [--merge]
 python -m stead schedule install --interval hourly|daily [--watch] [--merge]
+python -m stead schedule uninstall [--job all|weekly|monitor] [--json]
+python -m stead schedule --uninstall [--job all|weekly|monitor] [--json]
 python -m stead schedule status [--limit N] [--json]
 python -m stead schedule record --job weekly|monitor (--ok|--failed) [--summary S] [--error E]
+
+python -m stead integrations raycast [--kind capture|search|all] [--json]
+python -m stead integrations bookmarklet [--origin URL] [--json]
 ```
 
-`inbox import` copies a local `.eml`, `.ics`, `.md`, or `.txt` file into
-`inbox/`. `inbox capture` writes a note directly; `inbox list` is read-only;
+`inbox import` copies a local `.eml`, `.ics`, `.md`, `.txt`, `.vtt`, or `.srt` file into
+`inbox/` (WebVTT/SRT meeting transcripts are converted to timestamped speaker Markdown).
+`inbox capture` writes a note directly; `inbox list` is read-only;
 `inbox triage` files a note into `context/` as a typed object; `inbox delete`
 removes one. `improve` lists, edits, accepts, or rejects model-proposed
-improvements (eval cases, prompt edits, or code tasks). `slop` checks diff hunks
-or files and manages custom rules in `context/slop-rules.json`; `test-quality`
-checks test files or branch diffs for hollow or tautological assertions.
+improvements (eval cases, prompt edits, or code tasks). `slop` checks diff hunks,
+git diff ranges (`--diff` / `--staged`), or files, emits optional GitHub Actions
+annotations (`--github-annotations`) or SARIF 2.1.0 (`--format sarif`), and manages
+custom rules in `context/slop-rules.json`; `test-quality` and `doctor` also support
+`--format sarif`. `context bench` evaluates golden retrieval cases in
+`context/retrieval-evals.json`.
 
 `hook set` prints a token once and `hook revoke` disables it. `POST /hook`
-accepts `X-Stead-Hook`, GitHub `X-Hub-Signature-256` HMAC signatures, or GitLab
-`X-Gitlab-Token` (with replay protection), captures one inbox note, and never
+accepts `X-Stead-Hook`, GitHub `X-Hub-Signature-256` HMAC signatures, GitLab
+`X-Gitlab-Token`, or Linear `Linear-Signature` HMAC-SHA256 (with replay protection),
+captures one inbox note, ingests Linear/Jira issue updates when configured, and never
 runs a factory. The hook is off until a token exists.
 
 `backup` creates a checksum-verified zip archive containing Markdown plus an
-online SQLite snapshot (`--no-private` excludes `private/`); `restore` verifies
-checksums before extracting (`--force` overwrites existing files).
+online SQLite snapshot (`--no-private` excludes `private/`, and `--encrypt`
+encrypts the archive with Scrypt + AES-256-GCM using the passphrase in
+`--passphrase-env`, requiring `stead[security]`); `restore` verifies checksums
+(and decrypts `.zip.enc` archives via `--passphrase-env`) before extracting
+(`--force` overwrites existing files).
 
-`schedule show` prints the Friday command for cron or Task Scheduler.
-`schedule install` creates the current user's Windows task. It writes
-`private/run-weekly.cmd` and registers that short path, because Task Scheduler
-rejects a command over 261 characters. The job runs a read-only sync, a local
-digest if the cache changed, a maintenance draft, and the status of
-`--project` when you pass one. It does not push or merge. The generated command
-changes into the Stead code folder and passes `--root "<store>"` to each
-`stead` call, so the store and the code can be different folders — as they must
-be for a dogfood run.
+`schedule show` prints the Friday command for cron, launchd, systemd, or Task Scheduler.
+`schedule install` registers local weekly or monitor jobs natively on Windows
+(Task Scheduler), macOS (`launchd`), and Linux (`systemd --user` or user `crontab`),
+and `schedule uninstall` (or `schedule --uninstall`) removes them cleanly. `integrations`
+prints copy-pasteable Raycast quick-capture/search scripts and a browser Web Clipper bookmarklet.
 
 `schedule show --interval hourly|daily` prints the shorter monitor cadence — a
 read-only sync followed by `factory watch --build --publish` for enabled specs.
@@ -383,7 +395,9 @@ python -m stead spec approve --contribution ID [--build [--publish] [--merge] [-
     [--max-tokens N] [--max-cost USD] [--include-proof]]
 python -m stead spec acceptance --contribution ID [--path DIR] [--json]
 python -m stead spec reject --contribution ID --reason TEXT [--json]
-python -m stead spec split --contribution ID [--max-slices N] [--deterministic] [--json]
+python -m stead spec split --contribution ID [--max-slices N] [--deterministic] [--dag] [--stack] [--json]
+python -m stead stack status [--repo ID] [--json]
+python -m stead stack restack --repo ID [--dry-run] [--json]
 
 python -m stead build --contribution ID [--publish] [--merge] [--resume] [--retry] \
     [--wait] [--wait-minutes N] [--steps N] [--repair-rounds N] [--max-minutes N] \
@@ -402,9 +416,12 @@ python -m stead factory publish --contribution ID [--include-proof]
 python -m stead factory merge --contribution ID [--cleanup]
 python -m stead factory comment --contribution ID [--pr-url URL]
 
-python -m stead mcp [serve] [--public-only] [--allow-writes]
+python -m stead mcp serve [--public-only] [--allow-writes]
 python -m stead mcp config --client claude-code|cursor|codex|windsurf|antigravity [--public-only] [--allow-writes] [--json]
 python -m stead mcp check [--public-only] [--allow-writes] [--json]
+python -m stead mcp export --target agents|skill|claude|gemini|cursor|copilot|windsurf|all [--repo ID] [--out PATH] [--check-drift] [--json]
+python -m stead acp serve [--public-only] [--use-model]
+python -m stead acp check [--public-only] [--json]
 ```
 
 `spec draft` turns a raw issue into a buildable spec: a new

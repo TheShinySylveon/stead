@@ -27,6 +27,7 @@ import difflib
 import json
 import os
 import re
+import subprocess
 import tempfile
 from pathlib import Path
 
@@ -148,10 +149,12 @@ def _find(text: str, rules: list[_Rule], *, ext: str = "") -> list[dict]:
     for name, pattern, message, hard in rules:
         if name == "commented-out-code" and ext in _DOC_EXTS:
             continue
-        count = len(pattern.findall(scan_text))
+        matches = list(pattern.finditer(scan_text))
+        count = len(matches)
         if count >= _MIN_COUNTS.get(name, 1):
+            first_line = scan_text.count("\n", 0, matches[0].start()) + 1
             findings.append({"rule": name, "message": message,
-                             "count": count, "hard": hard})
+                             "count": count, "hard": hard, "line": first_line})
     return findings
 
 
@@ -376,17 +379,21 @@ def added_blocks_from_diff(old_text: str, new_text: str) -> str:
     return ("\n\n".join(blocks) + "\n") if blocks else ""
 
 
-def _parse_diff_added_blocks(diff_text: str) -> dict[str, list[str]]:
-    """Extract contiguous added ``+`` line blocks per target file from a unified diff."""
-    per_file: dict[str, list[str]] = {}
+_HUNK_HEADER_RE = re.compile(r"^@@\s+-\d+(?:,\d+)?\s+\+(\d+)(?:,\d+)?\s+@@")
+
+
+def _parse_diff_added_blocks_with_lines(diff_text: str) -> dict[str, list[list[tuple[int, str]]]]:
+    """Extract contiguous added ``+`` line blocks with 1-based target line numbers per file."""
+    per_file: dict[str, list[list[tuple[int, str]]]] = {}
     cur_file = ""
     in_hunk = False
-    cur_block: list[str] = []
+    cur_new_line = 1
+    cur_block: list[tuple[int, str]] = []
 
     def _flush() -> None:
         nonlocal cur_block
         if cur_file and cur_block:
-            per_file.setdefault(cur_file, []).append("\n".join(cur_block))
+            per_file.setdefault(cur_file, []).append(cur_block)
         cur_block = []
 
     for raw_line in (diff_text or "").splitlines():
@@ -416,13 +423,17 @@ def _parse_diff_added_blocks(diff_text: str) -> dict[str, list[str]]:
         if raw_line.startswith("@@ "):
             _flush()
             in_hunk = True
+            m = _HUNK_HEADER_RE.match(raw_line)
+            cur_new_line = int(m.group(1)) if m else 1
             continue
         if not in_hunk or not cur_file:
             continue
         if raw_line.startswith("+"):
-            cur_block.append(raw_line[1:].rstrip("\r\n"))
+            cur_block.append((cur_new_line, raw_line[1:].rstrip("\r\n")))
+            cur_new_line += 1
         elif raw_line.startswith(" "):
             _flush()
+            cur_new_line += 1
         elif raw_line.startswith("-") or raw_line.startswith("\\"):
             continue
         else:
@@ -430,6 +441,14 @@ def _parse_diff_added_blocks(diff_text: str) -> dict[str, list[str]]:
             in_hunk = False
     _flush()
     return per_file
+
+
+def _parse_diff_added_blocks(diff_text: str) -> dict[str, list[str]]:
+    """Extract contiguous added ``+`` line blocks per target file from a unified diff."""
+    return {
+        rel_path: ["\n".join(text for _ln, text in block) for block in blocks]
+        for rel_path, blocks in _parse_diff_added_blocks_with_lines(diff_text).items()
+    }
 
 
 def slop_flags_for_diff(
@@ -440,18 +459,45 @@ def slop_flags_for_diff(
 ) -> list[dict]:
     """Run anti-slop checks over each file's added ``+`` blocks in a unified diff."""
     findings: list[dict] = []
-    for rel_path, blocks in _parse_diff_added_blocks(diff_text).items():
+    for rel_path, blocks in _parse_diff_added_blocks_with_lines(diff_text).items():
         if not blocks:
             continue
-        added_text = "\n\n".join(blocks) + "\n"
+        text_lines: list[str] = []
+        line_map: list[int] = []
+        for idx, block in enumerate(blocks):
+            if idx > 0:
+                text_lines.append("")
+                line_map.append(block[0][0])
+            for ln, txt in block:
+                text_lines.append(txt)
+                line_map.append(ln)
+        added_text = "\n".join(text_lines) + "\n"
         flags = (
             hard_flags(rel_path, added_text, custom_rules=custom_rules)
             if hard_only
             else slop_flags(rel_path, added_text, custom_rules=custom_rules)
         )
         for flag in flags:
-            findings.append({"path": rel_path, **flag})
+            raw_ln = int(flag.get("line") or 1)
+            mapped_ln = line_map[raw_ln - 1] if 1 <= raw_ln <= len(line_map) else 1
+            findings.append({"path": rel_path, **flag, "line": mapped_ln})
     return findings
+
+
+def format_github_annotations(findings: list[dict]) -> str:
+    """Format anti-slop findings as GitHub Actions workflow annotation lines."""
+    lines: list[str] = []
+    for finding in findings:
+        level = "error" if finding.get("hard") else "warning"
+        path = str(finding.get("path") or "").replace("\r", " ").replace("\n", " ")
+        try:
+            line = max(1, int(finding.get("line") or 1))
+        except (TypeError, ValueError):
+            line = 1
+        rule = str(finding.get("rule") or "slop")
+        message = str(finding.get("message") or "").replace("\r", " ").replace("\n", " ")
+        lines.append(f"::{level} file={path},line={line}::[{rule}] {message}")
+    return "\n".join(lines)
 
 
 def parse_extensions(raw) -> list[str]:
@@ -538,6 +584,15 @@ def _allowed_path_anchors(root: Path) -> list[Path]:
     return anchors
 
 
+def _validate_git_diff_range(git_diff: str) -> str:
+    diff_ref = str(git_diff or "").strip()
+    if not diff_ref:
+        return ""
+    if diff_ref.startswith("-") or "\x00" in diff_ref or "\n" in diff_ref or "\r" in diff_ref:
+        raise ValueError(f"invalid git diff range: {git_diff!r}")
+    return diff_ref
+
+
 def check_target(
     root: Path,
     *,
@@ -546,12 +601,52 @@ def check_target(
     text: str | None = None,
     rel_path: str = "snippet.py",
     allow_arbitrary_path: bool = True,
+    git_diff: str = "",
+    staged: bool = False,
+    cwd: Path | None = None,
 ) -> dict:
     """Shared helper for ``stead slop check`` and ``POST /api/slop/check``."""
     from ctx import agent_git, objects
 
     contrib_ref = str(contribution or "").strip()
     file_ref = str(path or "").strip()
+    diff_ref = _validate_git_diff_range(git_diff)
+    if diff_ref and staged:
+        raise ValueError("specify either --diff or --staged, not both")
+    if diff_ref or staged:
+        run_cwd = Path(cwd) if cwd is not None else Path.cwd()
+        cmd = (
+            ["git", "diff", "--cached", "--unified=3"]
+            if staged
+            else ["git", "diff", "--unified=3", diff_ref]
+        )
+        try:
+            proc = subprocess.run(
+                cmd,
+                cwd=str(run_cwd),
+                capture_output=True,
+                text=True,
+                shell=False,
+                timeout=30,
+            )
+        except FileNotFoundError as exc:
+            raise ValueError("git is not installed") from exc
+        except subprocess.TimeoutExpired as exc:
+            raise ValueError("git diff timed out") from exc
+        if proc.returncode != 0:
+            detail = (proc.stderr or proc.stdout or "").strip()
+            raise ValueError(f"git diff failed: {detail or proc.returncode}")
+        custom_rules = load_custom_rules(root, code_path=run_cwd if run_cwd.is_dir() else None)
+        findings = slop_flags_for_diff(proc.stdout or "", custom_rules=custom_rules)
+        hard_count = sum(1 for f in findings if f["hard"])
+        return {
+            "ok": hard_count == 0,
+            "mode": "git_diff",
+            "diff_range": diff_ref or "--staged",
+            "findings": findings,
+            "hard_count": hard_count,
+            "advisory_count": len(findings) - hard_count,
+        }
     if contrib_ref:
         from ctx import agent
 
@@ -627,4 +722,4 @@ def check_target(
             "hard_count": hard_count,
             "advisory_count": len(findings) - hard_count,
         }
-    raise ValueError("specify --contribution or --path (or snippet text)")
+    raise ValueError("specify --contribution, --path, --diff, --staged, or snippet text")

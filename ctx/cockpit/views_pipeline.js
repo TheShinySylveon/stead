@@ -110,7 +110,7 @@ function repoSafetyFields(repo) {
   return `<div class="settings-grid">
     ${input("checks", "Checks command")}
     ${input("worktree_setup", "Worktree setup command", repo.worktree_setup || "", "e.g. uv sync --frozen")}
-    ${select("checks_isolation", "Checks isolation", ["host", "docker", "vm", "podman"], repo.checks_isolation || "host")}
+    ${select("checks_isolation", "Checks isolation", ["host", "docker", "vm", "podman", "devcontainer"], repo.checks_isolation || "host")}
     ${input("checks_runtime", "VM runtime", repo.checks_runtime || "", "runsc (for vm)")}
     ${input("checks_image", "Checks Docker image")}
     ${input("checks_cache_volumes", "Container cache volumes (comma-separated)", Array.isArray(repo.checks_cache_volumes) ? repo.checks_cache_volumes.join(", ") : (repo.checks_cache_volumes || ""), "e.g. stead-uv:/root/.cache/uv")}
@@ -261,7 +261,7 @@ function renderRepos() {
             <button type="button" class="quiet" data-pr-triage="${esc(r.id)}">Triage PRs</button>
             <button type="button" class="quiet" data-repo-settings="${esc(r.id)}">Configure</button>
             <button type="button" class="quiet" data-open data-type="repo" data-id="${esc(r.id)}">Notes</button>
-            ${r.code_path && !state.snap.shared_server ? `<a class="quiet" style="text-decoration:none;display:inline-flex;align-items:center;padding:4px 10px;border:var(--rule-hair) solid var(--color-edge);border-radius:var(--radius-control);font-size:var(--text-xs)" href="vscode://file/${encodeURI(String(r.code_path).replace(/\\/g, "/"))}">VS Code</a><a class="quiet" style="text-decoration:none;display:inline-flex;align-items:center;padding:4px 10px;border:var(--rule-hair) solid var(--color-edge);border-radius:var(--radius-control);font-size:var(--text-xs)" href="cursor://file/${encodeURI(String(r.code_path).replace(/\\/g, "/"))}">Cursor</a><button type="button" class="quiet" data-copy="${esc(r.code_path)}" data-copy-label="Repo path">Copy path</button>` : ""}
+            ${r.code_path && !state.snap.shared_server ? `<a class="quiet" style="text-decoration:none;display:inline-flex;align-items:center;padding:4px 10px;border:var(--rule-hair) solid var(--color-edge);border-radius:var(--radius-control);font-size:var(--text-xs)" href="vscode://file/${encodeURI(String(r.code_path).replace(/\\/g, "/"))}">VS Code</a><a class="quiet" style="text-decoration:none;display:inline-flex;align-items:center;padding:4px 10px;border:var(--rule-hair) solid var(--color-edge);border-radius:var(--radius-control);font-size:var(--text-xs)" href="cursor://file/${encodeURI(String(r.code_path).replace(/\\/g, "/"))}">Cursor</a><a class="quiet" style="text-decoration:none;display:inline-flex;align-items:center;padding:4px 10px;border:var(--rule-hair) solid var(--color-edge);border-radius:var(--radius-control);font-size:var(--text-xs)" href="zed://file/${encodeURI(String(r.code_path).replace(/\\/g, "/"))}">Zed</a><button type="button" class="quiet" data-copy="${esc(r.code_path)}" data-copy-label="Repo path">Copy path</button>` : ""}
           </div>
         </div>`).join("") || `<div class="empty">No repos yet. Add one below or sync GitHub from the Build pipeline tab.</div>`}</div>
       ${disclose("Add a repo manually", `
@@ -740,7 +740,15 @@ function renderDiffLines(lines, filePath, cid, canAnnotate) {
     const triggerBtn = (canAnnotate && filePath && targetLine != null && (cls === "diff-add" || cls === "diff-ctx"))
       ? `<button type="button" class="diff-note-trigger" data-add-diff-note="${esc(cid)}" data-path="${esc(filePath)}" data-line="${esc(targetLine)}" title="Add local review note at ${esc(filePath)}:${esc(targetLine)}" aria-label="Add review note at ${esc(filePath)} line ${esc(targetLine)}">+</button>`
       : "";
-    return `<span class="diff-line ${cls}">${triggerBtn}<span class="diff-ln" aria-hidden="true">${esc(lnLabel)}</span>${esc(line)}</span>`;
+    let lineHtml;
+    if ((cls === "diff-add" || cls === "diff-del" || cls === "diff-ctx") && line.length > 0 && (line[0] === "+" || line[0] === "-" || line[0] === " ")) {
+      lineHtml = esc(line[0]) + highlightCodeLine(line.slice(1), filePath);
+    } else if (cls === "diff-ctx") {
+      lineHtml = highlightCodeLine(line, filePath);
+    } else {
+      lineHtml = esc(line);
+    }
+    return `<span class="diff-line ${cls}">${triggerBtn}<span class="diff-ln" aria-hidden="true">${esc(lnLabel)}</span>${lineHtml}</span>`;
   }).join("");
 }
 function renderPipelineDag(items) {
@@ -748,18 +756,74 @@ function renderPipelineDag(items) {
   const withDeps = list.filter(c => Array.isArray(c.depends_on) && c.depends_on.length > 0);
   if (!withDeps.length) return "";
   const idSet = new Set();
+  const depMap = new Map();
   for (const c of withDeps) {
-    idSet.add(c.id || c.act_id);
-    for (const d of c.depends_on) idSet.add(d);
+    const cid = c.id || c.act_id;
+    idSet.add(cid);
+    const deps = [];
+    for (const d of c.depends_on) {
+      idSet.add(d);
+      deps.push(d);
+    }
+    depMap.set(cid, deps);
   }
-  const nodes = Array.from(idSet).map((id, idx) => {
-    const obj = list.find(c => (c.id || c.act_id) === id);
-    const title = (obj && obj.title ? obj.title : id).slice(0, 26);
-    const done = obj && (obj.stage === "merged" || obj.stage === "closed");
-    const blocked = obj && Array.isArray(obj.blocked_by) && obj.blocked_by.length > 0;
-    const stroke = done ? "var(--color-ok)" : (blocked ? "var(--color-accent)" : "var(--color-cool)");
-    return { id, title, x: 16 + (idx % 3) * 210, y: 16 + Math.floor(idx / 3) * 66, stroke };
-  });
+  // Topological depth rank computation (cycle-safe)
+  const rankById = new Map();
+  const computeRank = (id, visiting) => {
+    if (rankById.has(id)) return rankById.get(id);
+    if (visiting.has(id)) return 0;
+    visiting.add(id);
+    const deps = depMap.get(id) || [];
+    let rank = 0;
+    for (const d of deps) {
+      rank = Math.max(rank, computeRank(d, visiting) + 1);
+    }
+    visiting.delete(id);
+    rankById.set(id, rank);
+    return rank;
+  };
+  for (const id of idSet) computeRank(id, new Set());
+
+  const columns = new Map();
+  let maxRank = 0;
+  for (const id of idSet) {
+    const r = rankById.get(id) || 0;
+    if (r > maxRank) maxRank = r;
+    if (!columns.has(r)) columns.set(r, []);
+    columns.get(r).push(id);
+  }
+  const nodeW = 184;
+  const nodeH = 40;
+  const colGap = 44;
+  const rowGap = 24;
+  const padX = 16;
+  const padY = 16;
+  let maxRows = 1;
+  for (const ids of columns.values()) {
+    if (ids.length > maxRows) maxRows = ids.length;
+  }
+  const totalContentH = maxRows * nodeH + Math.max(0, maxRows - 1) * rowGap;
+  const nodes = [];
+  for (let r = 0; r <= maxRank; r += 1) {
+    const colIds = columns.get(r) || [];
+    const colH = colIds.length * nodeH + Math.max(0, colIds.length - 1) * rowGap;
+    const offsetY = padY + Math.floor((totalContentH - colH) / 2);
+    colIds.forEach((id, rowIdx) => {
+      const obj = list.find(c => (c.id || c.act_id) === id);
+      const title = (obj && obj.title ? obj.title : id).slice(0, 26);
+      const done = obj && (obj.stage === "merged" || obj.stage === "closed");
+      const blocked = obj && Array.isArray(obj.blocked_by) && obj.blocked_by.length > 0;
+      const stroke = done ? "var(--color-ok)" : (blocked ? "var(--color-accent)" : "var(--color-cool)");
+      nodes.push({
+        id,
+        title,
+        rank: r,
+        x: padX + r * (nodeW + colGap),
+        y: offsetY + rowIdx * (nodeH + rowGap),
+        stroke,
+      });
+    });
+  }
   const byId = new Map(nodes.map(n => [n.id, n]));
   const edges = [];
   for (const c of withDeps) {
@@ -770,16 +834,23 @@ function renderPipelineDag(items) {
       if (from) edges.push([from, to]);
     }
   }
-  const height = Math.max(82, (Math.floor((nodes.length - 1) / 3) + 1) * 66 + 22);
-  const width = Math.min(3, nodes.length) * 210 + 24;
-  const edgeSvg = edges.map(([a, b]) =>
-    `<line x1="${a.x + 184}" y1="${a.y + 20}" x2="${b.x}" y2="${b.y + 20}" stroke="var(--color-rule-2)" stroke-width="1.5" marker-end="url(#dag-arrow)" />`
-  ).join("");
+  const height = Math.max(82, totalContentH + padY * 2 + 8);
+  const width = Math.max(240, (maxRank + 1) * nodeW + maxRank * colGap + padX * 2 + 8);
+  const edgeSvg = edges.map(([a, b]) => {
+    const x1 = a.x + nodeW;
+    const y1 = a.y + nodeH / 2;
+    const x2 = b.x;
+    const y2 = b.y + nodeH / 2;
+    const dx = Math.max(24, Math.abs(x2 - x1) * 0.5);
+    const cx1 = x1 + dx;
+    const cx2 = x2 - dx;
+    return `<path d="M ${x1} ${y1} C ${cx1} ${y1}, ${cx2} ${y2}, ${x2} ${y2}" fill="none" stroke="var(--color-rule-2)" stroke-width="1.5" marker-end="url(#dag-arrow)" />`;
+  }).join("");
   const nodeSvg = nodes.map(n =>
-    `<g><rect x="${n.x}" y="${n.y}" width="184" height="40" rx="6" fill="var(--color-paper-3)" stroke="${n.stroke}" stroke-width="1.5" /><text x="${n.x + 10}" y="${n.y + 24}" fill="var(--color-ink)" font-size="11" font-family="var(--font-display)">${esc(n.title)}</text></g>`
+    `<g data-toggle-contrib="${esc(n.id)}" role="button" tabindex="0" style="cursor:pointer"><rect x="${n.x}" y="${n.y}" width="${nodeW}" height="${nodeH}" rx="6" fill="var(--color-paper-3)" stroke="${n.stroke}" stroke-width="1.5" /><text x="${n.x + 10}" y="${n.y + 24}" fill="var(--color-ink)" font-size="11" font-family="var(--font-display)">${esc(n.title)}</text></g>`
   ).join("");
   return `<div class="dag-panel" id="pipeline-dag" aria-label="Spec dependency graph">
-    <div class="meta" style="margin-bottom:6px"><strong>Spec dependency DAG</strong> (${nodes.length} slices, ${edges.length} link${edges.length === 1 ? "" : "s"})</div>
+    <div class="meta" style="margin-bottom:6px"><strong>Spec dependency DAG</strong> (${nodes.length} slices, ${edges.length} link${edges.length === 1 ? "" : "s"}, ${maxRank + 1} rank${maxRank === 0 ? "" : "s"})</div>
     <svg width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" role="img" aria-label="Spec dependency graph">
       <defs><marker id="dag-arrow" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 z" fill="var(--color-rule-2)" /></marker></defs>
       ${edgeSvg}${nodeSvg}
@@ -788,29 +859,146 @@ function renderPipelineDag(items) {
 }
 function highlightCodeLine(line, filePath) {
   const ext = String(filePath || "").split(".").pop().toLowerCase();
-  const safe = esc(line);
+  const raw = String(line || "");
   if (!["py", "js", "ts", "mjs", "jsx", "tsx", "go", "rs", "sh", "json", "yml", "yaml"].includes(ext)) {
-    return safe;
+    return esc(raw);
   }
-  const kwRe = /\b(def|class|return|import|from|if|elif|else|for|while|try|except|with|as|async|await|const|let|var|function|export|true|false|null|None|True|False|fn|pub|struct|func)\b/g;
-  return safe
-    .replace(/(&quot;[^&]*?&quot;|&#39;[^&]*?&#39;)/g, '<span class="syn-str">$1</span>')
-    .replace(/(#.*$|\/\/.*$)/g, '<span class="syn-com">$1</span>')
-    .replace(kwRe, '<span class="syn-kw">$1</span>')
-    .replace(/\b(\d+(?:\.\d+)?)\b/g, '<span class="syn-num">$1</span>');
+  const tokenRe = /("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')|(#.*$|\/\/.*$)|\b(def|class|return|import|from|if|elif|else|for|while|try|except|with|as|async|await|const|let|var|function|export|true|false|null|None|True|False|fn|pub|struct|func)\b|\b(\d+(?:\.\d+)?)\b/g;
+  let out = "";
+  let last = 0;
+  let m;
+  while ((m = tokenRe.exec(raw)) !== null) {
+    if (m.index > last) out += esc(raw.slice(last, m.index));
+    if (m[1] !== undefined) out += `<span class="syn-str">${esc(m[1])}</span>`;
+    else if (m[2] !== undefined) out += `<span class="syn-com">${esc(m[2])}</span>`;
+    else if (m[3] !== undefined) out += `<span class="syn-kw">${esc(m[3])}</span>`;
+    else if (m[4] !== undefined) out += `<span class="syn-num">${esc(m[4])}</span>`;
+    last = tokenRe.lastIndex;
+  }
+  if (last < raw.length) out += esc(raw.slice(last));
+  return out;
 }
-function renderDiffSplit(lines, filePath) {
+function highlightIntraLinePair(delText, addText, filePath) {
+  const aStr = String(delText ?? "");
+  const bStr = String(addText ?? "");
+  if (aStr === bStr) {
+    const hi = highlightCodeLine(aStr, filePath);
+    return { delHtml: hi, addHtml: hi };
+  }
+  const tokRe = /[A-Za-z0-9_]+|\s+|[^\sA-Za-z0-9_]/g;
+  const aToks = aStr.match(tokRe) || [];
+  const bToks = bStr.match(tokRe) || [];
+  const aChanged = new Array(aToks.length).fill(true);
+  const bChanged = new Array(bToks.length).fill(true);
+
+  let pre = 0;
+  while (pre < aToks.length && pre < bToks.length && aToks[pre] === bToks[pre]) {
+    aChanged[pre] = false;
+    bChanged[pre] = false;
+    pre += 1;
+  }
+  let suf = 0;
+  while (
+    suf < aToks.length - pre &&
+    suf < bToks.length - pre &&
+    aToks[aToks.length - 1 - suf] === bToks[bToks.length - 1 - suf]
+  ) {
+    aChanged[aToks.length - 1 - suf] = false;
+    bChanged[bToks.length - 1 - suf] = false;
+    suf += 1;
+  }
+
+  const aMidLen = aToks.length - pre - suf;
+  const bMidLen = bToks.length - pre - suf;
+  if (aMidLen > 0 && bMidLen > 0 && aMidLen <= 160 && bMidLen <= 160) {
+    const cols = bMidLen + 1;
+    const dp = new Uint16Array((aMidLen + 1) * cols);
+    for (let i = aMidLen - 1; i >= 0; i--) {
+      const aVal = aToks[pre + i];
+      const row = i * cols;
+      const nextRow = (i + 1) * cols;
+      for (let j = bMidLen - 1; j >= 0; j--) {
+        if (aVal === bToks[pre + j]) {
+          dp[row + j] = dp[nextRow + j + 1] + 1;
+        } else {
+          const down = dp[nextRow + j];
+          const right = dp[row + j + 1];
+          dp[row + j] = down >= right ? down : right;
+        }
+      }
+    }
+    let i = 0;
+    let j = 0;
+    while (i < aMidLen && j < bMidLen) {
+      if (aToks[pre + i] === bToks[pre + j]) {
+        aChanged[pre + i] = false;
+        bChanged[pre + j] = false;
+        i += 1;
+        j += 1;
+      } else if (dp[(i + 1) * cols + j] >= dp[i * cols + j + 1]) {
+        i += 1;
+      } else {
+        j += 1;
+      }
+    }
+  }
+
+  const renderRuns = (toks, flags) => {
+    let html = "";
+    let idx = 0;
+    while (idx < toks.length) {
+      const changed = flags[idx];
+      let run = toks[idx];
+      idx += 1;
+      while (idx < toks.length && flags[idx] === changed) {
+        run += toks[idx];
+        idx += 1;
+      }
+      const hi = highlightCodeLine(run, filePath);
+      html += changed ? `<mark class="diff-word">${hi}</mark>` : hi;
+    }
+    return html;
+  };
+
+  return {
+    delHtml: renderRuns(aToks, aChanged),
+    addHtml: renderRuns(bToks, bChanged),
+  };
+}
+function diffRepoCodePath(data, cid) {
+  if (data && data.code_path) return String(data.code_path);
+  const snap = state.snap || {};
+  const contribs = [...(snap.pipeline || []), ...(snap.contributions || [])];
+  const item = contribs.find(c => c && (c.act_id === cid || c.id === cid));
+  const repoId = (data && data.repo) || (item && item.repo) || "";
+  if (!repoId) return "";
+  const repo = (snap.repos || []).find(r => r && r.id === repoId);
+  return (repo && repo.code_path) ? String(repo.code_path) : "";
+}
+function renderDiffSplit(lines, filePath, cid = "", canAnnotate = false) {
   const rows = [];
   let oldLn = 0;
   let newLn = 0;
   const dels = [];
   const adds = [];
+  const noteBtn = (ln) => (canAnnotate && filePath && ln)
+    ? `<button type="button" class="diff-note-trigger" data-add-diff-note="${esc(cid)}" data-path="${esc(filePath)}" data-line="${esc(ln)}" title="Add local review note at ${esc(filePath)}:${esc(ln)}" aria-label="Add review note at ${esc(filePath)} line ${esc(ln)}">+</button>`
+    : "";
   const flush = () => {
     const n = Math.max(dels.length, adds.length);
+    const pairedBlock = dels.length > 0 && dels.length === adds.length;
     for (let i = 0; i < n; i++) {
       const d = dels[i];
       const a = adds[i];
-      rows.push(`<tr><td class="diff-ln-cell">${d ? esc(String(d.ln)) : ""}</td><td class="${d ? "diff-del" : ""}">${d ? highlightCodeLine(d.text, filePath) : ""}</td><td class="diff-ln-cell">${a ? esc(String(a.ln)) : ""}</td><td class="${a ? "diff-add" : ""}">${a ? highlightCodeLine(a.text, filePath) : ""}</td></tr>`);
+      let dHtml = d ? highlightCodeLine(d.text, filePath) : "";
+      let aHtml = a ? highlightCodeLine(a.text, filePath) : "";
+      if (pairedBlock && d && a) {
+        const pair = highlightIntraLinePair(d.text, a.text, filePath);
+        dHtml = pair.delHtml;
+        aHtml = pair.addHtml;
+      }
+      const trigger = a ? noteBtn(a.ln) : "";
+      rows.push(`<tr><td class="diff-ln-cell">${d ? esc(String(d.ln)) : ""}</td><td class="${d ? "diff-del" : ""}">${dHtml}</td><td class="diff-ln-cell">${a ? esc(String(a.ln)) : ""}</td><td class="${a ? "diff-add" : ""}">${trigger}${aHtml}</td></tr>`);
     }
     dels.length = 0;
     adds.length = 0;
@@ -834,7 +1022,8 @@ function renderDiffSplit(lines, filePath) {
       flush();
       const txt = line.startsWith(" ") ? line.slice(1) : line;
       const hi = highlightCodeLine(txt, filePath);
-      rows.push(`<tr><td class="diff-ln-cell">${oldLn || ""}</td><td>${hi}</td><td class="diff-ln-cell">${newLn || ""}</td><td>${hi}</td></tr>`);
+      const trigger = noteBtn(newLn);
+      rows.push(`<tr><td class="diff-ln-cell">${oldLn || ""}</td><td>${hi}</td><td class="diff-ln-cell">${newLn || ""}</td><td>${trigger}${hi}</td></tr>`);
       if (oldLn) oldLn += 1;
       if (newLn) newLn += 1;
     }
@@ -889,9 +1078,11 @@ function renderDiffPanel(el, data, cid = "") {
   const topNotesHtml = topNotes.length
     ? `<div class="diff-notes-list diff-notes-top" data-diff-notes-top>${topNotes.map(n => renderDiffNoteItem(n, cid, canAnnotate)).join("")}</div>`
     : "";
+  const sharedServer = Boolean(state.snap && state.snap.shared_server);
+  const repoCodePath = sharedServer ? "" : diffRepoCodePath(data, cid);
   const filesHtml = sections.map(sec => {
     const bodyHtml = splitMode
-      ? renderDiffSplit(sec.lines, sec.filePath)
+      ? renderDiffSplit(sec.lines, sec.filePath, cid, canAnnotate)
       : `<pre class="diff-code"><code>${renderDiffLines(sec.lines, sec.filePath, cid, canAnnotate)}</code></pre>`;
     if (!sec.filePath) {
       return bodyHtml;
@@ -905,10 +1096,16 @@ function renderDiffPanel(el, data, cid = "") {
       ? `<div class="diff-notes-list">${fNotes.map(n => renderDiffNoteItem(n, cid, canAnnotate)).join("")}</div>`
       : "";
     const isViewed = state.diffViewed.has(sec.filePath);
+    const absFile = (!sharedServer && repoCodePath)
+      ? `${repoCodePath.replace(/\\/g, "/").replace(/\/+$/, "")}/${String(sec.filePath).replace(/^\/+/, "")}`
+      : "";
+    const ideLinks = absFile
+      ? `<a class="quiet diff-ide-link" href="vscode://file/${encodeURI(absFile)}" title="Open in VS Code">VS Code</a><a class="quiet diff-ide-link" href="cursor://file/${encodeURI(absFile)}" title="Open in Cursor">Cursor</a><a class="quiet diff-ide-link" href="zed://file/${encodeURI(absFile)}" title="Open in Zed">Zed</a>`
+      : "";
     return `<details class="diff-file-group"${isViewed ? "" : " open"} data-diff-file="${esc(sec.filePath)}">
       <summary class="diff-file-head">
         <span><code>${esc(sec.filePath)}</code></span>
-        <span class="chips" style="display:inline-flex;align-items:center;gap:6px"><label class="meta" style="display:inline-flex;gap:4px;align-items:center"><input type="checkbox" data-diff-viewed="${esc(sec.filePath)}" data-diff-cid="${esc(cid)}"${isViewed ? " checked" : ""}> Viewed</label><span class="meta">+${sec.adds}/-${sec.dels}</span>${badge}</span>
+        <span class="chips" style="display:inline-flex;align-items:center;gap:6px">${ideLinks}<label class="meta" style="display:inline-flex;gap:4px;align-items:center"><input type="checkbox" data-diff-viewed="${esc(sec.filePath)}" data-diff-cid="${esc(cid)}"${isViewed ? " checked" : ""}> Viewed</label><span class="meta">+${sec.adds}/-${sec.dels}</span>${badge}</span>
       </summary>
       ${bodyHtml}
       ${notesHtml}

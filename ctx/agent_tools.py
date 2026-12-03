@@ -163,10 +163,15 @@ def tool_context_search(root: Path, action: dict, repo_meta: dict,
     query = str(action.get("query") or "").strip()
     if len(query) < 2:
         return "context_search: query must be at least two characters", None
-    from ctx import search as ctx_search
+    from ctx import search as ctx_search, semantic as ctx_semantic
     repo_id_ctx = str(repo_meta.get("id") or spec.get("repo") or "").strip() or None
     allow_priv = str(repo_meta.get("kind") or "oss").lower() == "own"
-    hits = ctx_search.fts_search(root, query, repo=repo_id_ctx, limit=5)
+    if ctx_semantic.load_embeddings_config(root).get("enabled"):
+        hits = ctx_semantic.hybrid_search(
+            root, query, repo=repo_id_ctx, limit=5, include_private=allow_priv,
+        )
+    else:
+        hits = ctx_search.fts_search(root, query, repo=repo_id_ctx, limit=5)
     lines_out: list[str] = []
     hit_ids: list[str] = []
     for h in hits:
@@ -174,7 +179,9 @@ def tool_context_search(root: Path, action: dict, repo_meta: dict,
         if vis != "public" and not allow_priv:
             continue
         hit_ids.append(str(h.get("id") or ""))
-        lines_out.append(f"- [{h['type']}] {h['id']} ({h['path']}): {h['title']}")
+        sec = str(h.get("matched_section") or "").strip()
+        sec_suffix = f" [§ {sec}]" if sec else ""
+        lines_out.append(f"- [{h['type']}] {h['id']} ({h['path']}): {h['title']}{sec_suffix}")
     record = {"action": "context_search", "query": query, "hits": len(lines_out), "ids": hit_ids}
     return f"context_search {query!r}:\n" + ("\n".join(lines_out) or "no matches"), record
 

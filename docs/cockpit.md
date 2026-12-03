@@ -16,7 +16,7 @@ On this computer the server refuses any address except loopback
 `stead ui --deploy`. It starts if a person account exists, or if
 `STEAD_ACCESS_TOKEN` is set and no account exists yet. See [Deploy](deploy.md).
 
-The page has no external fonts or scripts. It works offline.
+The page has no external fonts or scripts. It works offline and serves a Web App Manifest (`/manifest.webmanifest`) for installable offline PWA use.
 
 Each section has a `#hash` route (for example `#repos`, `#tasks`, or `#wiki/<repo>/<page>`), so the back
 button, browser history, and shared URLs land on the right view or wiki page.
@@ -68,13 +68,15 @@ auto-detect checks or (3) configure a model profile. See [First run](first-run.m
 | Library | Add and edit documents and meetings. Rename them. The id does not change. |
 | Pipeline & Repos | Add a repo. Sync GitHub or configured Linear/Jira trackers read-only (`Sync Tracker`), or re-index offline. Change kind, status, trigger, `worktree_setup`, `tracker`/`tracker_url`/`tracker_project`, and the factory ceiling. Add a local issue or feature spec (`standard` or `micro` profile), split large specs into `depends_on` slices, inspect branch diffs with local pre-PR review notes, queue live mid-build steering notes, and run `Review` walkthroughs with proof-of-work. On a shared server, trigger, reach, code_path, and the checks/protected-path/tracker fields are read-only. |
 | Wiki | A Confluence-style space per repo: home, page tree, child pages, labels, metadata, on-page table of contents, and wiki search (with `Global (.stead/ mounts)` toggle). Arrange reorders and pins; Request a change files a request document instead of editing generated pages. |
-| Inbox | Drop a note, or import a local `.eml`, `.ics`, `.md`, or `.txt` file. File it as a document, meeting, or task, or delete it. |
+| Inbox | Drop a note, or import a local `.eml`, `.ics`, `.md`, `.txt`, `.vtt`, or `.srt` file (meeting transcripts convert automatically to timestamped speaker Markdown). File it as a document, meeting, or task, or delete it. |
 | Factories | What a factory is and what each one reads, in plain language. Assemble a shadow run; check Draft with model to write `output.md`. Watch now assembles; Watch and build plans, edits, checks, and commits locally. Guided New factory (a custom factory reads a project). Delete a factory (shipped factories and run logs need force). Check evals shows pass rates for the selected prompt version; set Runs beside a case before clicking Judge. Promote prompt uses that version’s recorded evidence. feature-builder's Draft → Approve → Build → Publish lives on Repos. A shared server refuses any build. |
 | Improvements | Review, edit, accept, or reject proposed changes to evals, prompts, and code tasks. |
 | Settings | This computer or a shared server (accounts, roles `viewer`/`editor`/`admin`, enable/disable/delete, per-repo ACLs, self-service password change, active SQLite sessions list & revoke/revoke-all, and admin-only mutation audit log). Theme (`system`/`dark`/`light`) and view mode (`simplified`/`advanced`). IDE & MCP Server config generator and self-test. The rented model, named profiles, role bindings, bench, and call timeout. The install factory default (including build minutes and spend caps). The build kill switch. The build ledger (metrics) with Correct/Incorrect marking. The weekly job and the hourly/daily monitor cadence. Doctor (with drift check & safe fixes), Context git sync, External `.stead/` Mounts, custom anti-slop rules, GC (with orphaned private sidecar sweep toggle), verified zip backups, quarterly compaction, and bundled factory upgrades. |
 
 Opening a project, task, document, or meeting shows the note, an editor, and a
-**Related graph** panel traversing incoming and outgoing cross-repo relations.
+**Related graph** panel traversing incoming and outgoing cross-repo relations
+with an interactive inline SVG Knowledge Graph node-link diagram. Pipeline specs
+with `depends_on` links render a topological Bézier SVG DAG with clickable nodes.
 Saving updates the body and the `updated` date, and uses optimistic concurrency
 (`expected_updated` / `409 Conflict`) so concurrent edits in another tab or by
 another user do not silently overwrite each other. It does not change `created`

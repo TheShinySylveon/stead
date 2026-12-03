@@ -305,8 +305,8 @@ def runner_warnings(code: Path, repo_meta: dict) -> list[str]:
 
 
 def checks_trusted(repo_meta: dict) -> bool:
-    """True when the checks run is isolated (docker/vm/podman), or the repo says trust the host."""
-    return (str(repo_meta.get("checks_isolation") or "").strip().lower() in {"docker", "vm", "podman"}
+    """True when the checks run is isolated (docker/vm/podman/devcontainer), or the repo says trust the host."""
+    return (str(repo_meta.get("checks_isolation") or "").strip().lower() in {"docker", "vm", "podman", "devcontainer"}
             or str(repo_meta.get("trust_checks") or "").strip().lower() == "host")
 
 

@@ -9,6 +9,7 @@ id, a date that is not a date.
 from __future__ import annotations
 
 from datetime import date
+import importlib.util
 from pathlib import Path
 import re
 import sqlite3
@@ -26,6 +27,25 @@ STATUSES = {
 }
 REQUIRED_RELATIONS = {"task": ("project",), "contribution": ("repo",)}
 OPTIONAL_RELATIONS = {"document": ("project",), "meeting": ("project",)}
+_OPTIONAL_EXTRAS: dict[str, tuple[str, ...]] = {
+    "rag": ("sqlite_vec", "fastembed"),
+    "code": ("tree_sitter", "tree_sitter_language_pack"),
+    "security": ("cryptography",),
+    "live": ("websockets", "watchfiles"),
+}
+
+
+def optional_capabilities() -> dict[str, dict]:
+    """Check which optional ``stead[...]`` capability extras are installed."""
+    caps: dict[str, dict] = {}
+    for extra, modules in _OPTIONAL_EXTRAS.items():
+        packages = {mod: importlib.util.find_spec(mod) is not None for mod in modules}
+        caps[extra] = {
+            "available": all(packages.values()),
+            "packages": packages,
+            "install": f"pip install 'stead[{extra}]'",
+        }
+    return caps
 
 
 def run(root: Path, *, drift: bool = False, repo: str | None = None) -> dict:
@@ -152,7 +172,12 @@ def run(root: Path, *, drift: bool = False, repo: str | None = None) -> dict:
             for k, v in remaining_edges.items()
             if k not in cycle_nodes
         }
-    report: dict = {"checked": checked, "errors": errors, "warnings": warnings}
+    report: dict = {
+        "checked": checked,
+        "errors": errors,
+        "warnings": warnings,
+        "optional_capabilities": optional_capabilities(),
+    }
     if drift:
         from ctx import drift as drift_mod
         drift_items = drift_mod.check_drift(root, repo_id=repo)

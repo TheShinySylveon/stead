@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import secrets
 import sys
 from pathlib import Path
@@ -352,6 +353,32 @@ def _handle_context(args, root: Path) -> int:
         for edge in res["edges"]:
             print(f"  {edge['src']} --[{edge['rel_type']}]--> {edge['dst']}")
         return 0
+    if args.sub == "bench":
+        from ctx.context_bench import ContextBenchError, run_bench
+        raw_path = str(getattr(args, "path", "") or "").strip()
+        try:
+            res = run_bench(root, path=Path(raw_path) if raw_path else None)
+        except ContextBenchError as exc:
+            raise SystemExit(str(exc)) from exc
+        if getattr(args, "json", False):
+            print(json.dumps(res, indent=2))
+            return 0 if res["passed"] else 1
+        print(
+            f"context bench: {res['passed_count']}/{res['total']} passed "
+            f"(recall={res['recall']:.2f}, leak_free={res['leak_free']}, "
+            f"efficiency={res['token_efficiency']:.2f})"
+        )
+        for c in res.get("cases") or []:
+            mark = "PASS" if c["passed"] else "FAIL"
+            print(
+                f"  [{mark}] {c['id']} ({c['contribution']}) "
+                f"recall={c['recall']:.2f} used={c['used_chars']}/{c['budget']}"
+            )
+            if c.get("missing_include"):
+                print(f"         missing: {', '.join(c['missing_include'])}")
+            if c.get("leaked_exclude"):
+                print(f"         leaked: {', '.join(c['leaked_exclude'])}")
+        return 0 if res["passed"] else 1
     raise SystemExit(f"unhandled context subcommand: {args.sub}")
 
 
@@ -551,17 +578,41 @@ def _handle_slop(args, root: Path) -> int:
                 return 0
             print(f"removed {res['id']} from {res['rules_path']}")
             return 0
-        if args.sub == "check":
+        if args.sub in ("check", None):
+            contribution = getattr(args, "contribution", "") or ""
+            path = getattr(args, "path", "") or ""
+            git_diff = getattr(args, "git_diff", "") or ""
+            staged = bool(getattr(args, "staged", False))
+            selected = sum(bool(x) for x in (contribution, path, git_diff, staged))
+            if args.sub is None and selected == 0:
+                raise ValueError(
+                    "specify a subcommand (check, rules, add, remove) or "
+                    "--diff / --staged / --path / --contribution"
+                )
+            if selected > 1:
+                raise ValueError("specify only one of --contribution, --path, --diff, or --staged")
             res = slop.check_target(
                 root,
-                contribution=getattr(args, "contribution", "") or "",
-                path=getattr(args, "path", "") or "",
+                contribution=contribution,
+                path=path,
+                git_diff=git_diff,
+                staged=staged,
                 allow_arbitrary_path=True,
             )
-            if getattr(args, "json", False):
+            fmt = str(getattr(args, "format", "text") or "text").strip().lower()
+            if fmt == "sarif":
+                from ctx import sarif
+                print(sarif.to_sarif_json("stead-slop", res["findings"]), end="")
+                return 0 if res["ok"] else 1
+            if getattr(args, "json", False) or fmt == "json":
                 print(json.dumps(res, indent=2))
                 return 0 if res["ok"] else 1
             findings = res["findings"]
+            if getattr(args, "github_annotations", False):
+                ann = slop.format_github_annotations(findings)
+                if ann:
+                    print(ann)
+                return 0 if res["ok"] else 1
             if not findings:
                 print(f"clean ({res['mode']})")
                 return 0
@@ -613,6 +664,8 @@ def _handle_spec(args, root: Path) -> int:
                 args.contribution,
                 max_slices=args.max_slices,
                 deterministic=bool(args.deterministic),
+                dag=bool(getattr(args, "dag", False)),
+                stack=bool(getattr(args, "stack", False)),
             )
         except ValueError as exc:
             raise SystemExit(str(exc)) from exc
@@ -622,7 +675,8 @@ def _handle_spec(args, root: Path) -> int:
         print(f"split {res['parent']} into {len(res['slices'])} slice(s):")
         for item in res["slices"]:
             deps = f" (depends_on: {', '.join(item['depends_on'])})" if item.get("depends_on") else ""
-            print(f"  - {item['id']}: {item['title']}{deps}")
+            base = f" [base_slice: {item['base_slice']}]" if item.get("base_slice") else ""
+            print(f"  - {item['id']}: {item['title']}{deps}{base}")
         return 0
     if args.sub == "approve":
         from ctx.spec import SpecError, approve, source_changed_note
@@ -745,7 +799,12 @@ def _handle_test_quality(args, root: Path) -> int:
         )
     except TestQualityError as exc:
         raise SystemExit(str(exc)) from exc
-    if getattr(args, "json", False):
+    fmt = str(getattr(args, "format", "text") or "text").strip().lower()
+    if fmt == "sarif":
+        from ctx import sarif
+        print(sarif.to_sarif_json("stead-test-quality", result["findings"]), end="")
+        return 0 if result["ok"] else 1
+    if getattr(args, "json", False) or fmt == "json":
         print(json.dumps(result, indent=2))
         return 0 if result["ok"] else 1
     target = result.get("path") or result.get("contribution") or ""
@@ -1026,7 +1085,24 @@ def _handle_schedule(args, root: Path) -> int:
         monitor_show,
         record_job_run,
         show,
+        uninstall,
     )
+    if args.sub == "uninstall" or (args.sub is None and getattr(args, "uninstall", False)):
+        job = getattr(args, "job", "all") or "all"
+        try:
+            res = uninstall(root, job=job)
+        except ScheduleError as exc:
+            raise SystemExit(str(exc)) from exc
+        if getattr(args, "json", False):
+            print(json.dumps(res, indent=2))
+            return 0
+        if res["removed"]:
+            print(f"uninstalled {', '.join(res['removed'])} ({res['platform']})")
+        else:
+            print(f"no installed {job} schedules found ({res['platform']})")
+        return 0
+    if args.sub is None:
+        raise SystemExit("specify a subcommand (show, install, uninstall, status, record) or --uninstall")
     if args.sub == "record":
         ok = bool(getattr(args, "ok", False)) and not bool(getattr(args, "failed", False))
         try:
@@ -1118,11 +1194,22 @@ def _handle_gc(args, root: Path) -> int:
 def _handle_backup(args, root: Path) -> int:
     from ctx.backup import BackupError, create_backup
     out_raw = str(getattr(args, "out", "") or "").strip()
+    encrypt = bool(getattr(args, "encrypt", False))
+    passphrase = ""
+    if encrypt:
+        env_name = str(getattr(args, "passphrase_env", "STEAD_BACKUP_PASSPHRASE") or "STEAD_BACKUP_PASSPHRASE").strip()
+        passphrase = os.environ.get(env_name, "")
+        if not passphrase:
+            raise SystemExit(
+                f"--encrypt requires environment variable {env_name} to hold a non-empty passphrase"
+            )
     try:
         result = create_backup(
             root,
             out_path=Path(out_raw) if out_raw else None,
             include_private=not bool(getattr(args, "no_private", False)),
+            passphrase=passphrase,
+            include_private_config=bool(getattr(args, "include_private_config", False)),
         )
     except BackupError as exc:
         raise SystemExit(str(exc)) from exc
@@ -1130,24 +1217,30 @@ def _handle_backup(args, root: Path) -> int:
         print(json.dumps(result, indent=2))
         return 0
     kb = result["bytes"] / 1024.0
-    print(f"backup created: {result['path']} ({result['file_count']} file(s), {kb:.1f} KiB)")
+    enc_tag = " [encrypted]" if result.get("encrypted") else ""
+    print(f"backup created: {result['path']}{enc_tag} ({result['file_count']} file(s), {kb:.1f} KiB)")
     return 0
 
 
 def _handle_restore(args, root: Path) -> int:
     from ctx.backup import BackupError, restore_backup
+    env_name = str(getattr(args, "passphrase_env", "STEAD_BACKUP_PASSPHRASE") or "STEAD_BACKUP_PASSPHRASE").strip()
+    passphrase = os.environ.get(env_name, "")
     try:
         result = restore_backup(
             root,
             Path(str(args.archive)),
             force=bool(getattr(args, "force", False)),
+            passphrase=passphrase,
+            include_private_config=bool(getattr(args, "include_private_config", False)),
         )
     except BackupError as exc:
         raise SystemExit(str(exc)) from exc
     if getattr(args, "json", False):
         print(json.dumps(result, indent=2))
         return 0
-    print(f"restored {result['restored_files']} file(s) into {result['root']} "
+    enc_tag = " [decrypted]" if result.get("encrypted") else ""
+    print(f"restored {result['restored_files']} file(s){enc_tag} into {result['root']} "
           f"(db integrity: {'ok' if result['db_integrity'] else 'rebuilt'})")
     return 0
 
@@ -1825,18 +1918,62 @@ def _handle_mcp(args, root: Path) -> int:
             print(res["snippet"], end="" if res["snippet"].endswith("\n") else "\n")
         return 0
     if sub == "export":
-        from ctx.agent_exports import render_agents_md, render_skill_md
-        kind = str(getattr(args, "kind", "agents") or "agents").strip().lower()
+        from ctx.agent_exports import check_export_drift, export_to_directory, render_target
+        target = str(getattr(args, "target", "") or getattr(args, "kind", "") or "agents").strip().lower()
         repo_id = str(getattr(args, "repo", "") or "").strip()
-        content = render_skill_md(root, repo_id) if kind == "skill" else render_agents_md(root, repo_id)
         out_raw = str(getattr(args, "out", "") or "").strip()
+        if getattr(args, "check_drift", False):
+            dest_dir = Path(out_raw).expanduser().resolve() if out_raw else Path.cwd()
+            try:
+                drifted = check_export_drift(root, dest_dir, repo_id=repo_id, target=target)
+            except ValueError as exc:
+                raise SystemExit(str(exc)) from exc
+            if getattr(args, "json", False):
+                print(json.dumps({"ok": not drifted, "target": target, "drifted": drifted}, indent=2))
+                return 0 if not drifted else 1
+            if not drifted:
+                print(f"no export drift ({target})")
+                return 0
+            for item in drifted:
+                print(f"  [{item['status']}] {item['path']}: {item['reason']}")
+            return 1
+        try:
+            rendered = render_target(root, target, repo_id=repo_id)
+        except ValueError as exc:
+            raise SystemExit(str(exc)) from exc
         if out_raw:
             out_path = Path(out_raw).expanduser().resolve()
+            if len(rendered) > 1 or out_path.is_dir() or target in ("all", "cursor"):
+                try:
+                    res = export_to_directory(root, out_path, repo_id=repo_id, target=target)
+                except ValueError as exc:
+                    raise SystemExit(str(exc)) from exc
+                if getattr(args, "json", False):
+                    print(json.dumps(res, indent=2))
+                else:
+                    print(f"exported {len(res['written'])} file(s) to {res['dest_dir']} (target={target})")
+                    for rel in res["written"]:
+                        print(f"  - {rel}")
+                return 0
+            content = next(iter(rendered.values()))
             out_path.parent.mkdir(parents=True, exist_ok=True)
             out_path.write_text(content, encoding="utf-8")
-            print(f"wrote {out_path}")
-        else:
+            if getattr(args, "json", False):
+                print(json.dumps({"ok": True, "target": target, "path": str(out_path)}, indent=2))
+            else:
+                print(f"wrote {out_path}")
+            return 0
+        if getattr(args, "json", False):
+            print(json.dumps({"ok": True, "target": target, "repo": repo_id, "files": rendered}, indent=2))
+            return 0
+        if len(rendered) == 1:
+            content = next(iter(rendered.values()))
             print(content, end="" if content.endswith("\n") else "\n")
+        else:
+            for rel, content in rendered.items():
+                print(f"<!-- {rel} -->")
+                print(content, end="" if content.endswith("\n") else "\n")
+                print()
         return 0
     if sub == "check":
         res = run_self_test(root, public_only=public_only, allow_writes=allow_writes)
@@ -1865,4 +2002,138 @@ def _handle_pr_triage(args, root: Path) -> int:
         print(json.dumps(report, indent=2))
     else:
         print(format_triage_markdown(report))
+    return 0
+
+
+def _handle_acp(args, root: Path) -> int:
+    from ctx.acp_server import run_acp_self_test, serve_stdio
+
+    sub = getattr(args, "acp_sub", None)
+    public_only = bool(getattr(args, "public_only", False))
+    use_model = bool(getattr(args, "use_model", False))
+
+    if sub in (None, "serve"):
+        return serve_stdio(root, public_only=public_only, use_model=use_model)
+    if sub == "check":
+        res = run_acp_self_test(root, public_only=public_only)
+        if getattr(args, "json", False):
+            print(json.dumps(res, indent=2))
+        else:
+            status = "ok" if res.get("ok") else "failed"
+            print(
+                f"ACP self-test {status}: protocol={res.get('protocol_version', '')} "
+                f"session={res.get('session_id', '')} "
+                f"updates={res.get('notification_count', 0)} "
+                f"public_only={res.get('public_only', public_only)}"
+            )
+        return 0 if res.get("ok") else 1
+    raise SystemExit(f"unhandled acp subcommand: {sub}")
+
+
+def _handle_stack(args, root: Path) -> int:
+    from ctx.stack import StackError, restack_branches, stack_graph
+
+    sub = getattr(args, "stack_sub", None)
+    repo_ref = str(getattr(args, "repo", "") or "").strip()
+    want_json = bool(getattr(args, "json", False))
+
+    if sub in (None, "status"):
+        res = stack_graph(root, repo_ref=repo_ref)
+        if want_json:
+            print(json.dumps(res, indent=2))
+            return 0
+        chains = res.get("chains") or []
+        if not chains:
+            print("(no stacked contributions)")
+            return 0
+        for idx, chain in enumerate(chains, 1):
+            print(f"stack #{idx} ({len(chain)} slice(s)):")
+            for item in chain:
+                deps = f" <- {', '.join(item['depends_on'])}" if item.get("depends_on") else ""
+                print(
+                    f"  {item['position']}. {item['id']} [{item.get('state', 'open')}] "
+                    f"branch={item.get('branch', '')}{deps}"
+                )
+        if res.get("cycle"):
+            print(f"warning: dependency cycle detected: {' -> '.join(res['cycle'])}")
+        return 0
+    if sub == "restack":
+        try:
+            res = restack_branches(root, repo_ref, dry_run=bool(getattr(args, "dry_run", False)))
+        except StackError as exc:
+            raise SystemExit(str(exc)) from exc
+        if want_json:
+            print(json.dumps(res, indent=2))
+            return 0 if res.get("ok") else 1
+        mode = "dry-run" if res.get("dry_run") else "restack"
+        print(
+            f"stack {mode} ({res.get('repo', repo_ref)}): "
+            f"{len(res.get('rebased') or [])} rebased, "
+            f"{len(res.get('up_to_date') or [])} up-to-date, "
+            f"{len(res.get('conflicts') or [])} conflict(s), "
+            f"{len(res.get('skipped') or [])} skipped"
+        )
+        for c in res.get("conflicts") or []:
+            print(f"  CONFLICT: {c.get('id')} ({c.get('branch')}) — {c.get('reason', '')}")
+        return 0 if res.get("ok") else 1
+    raise SystemExit(f"unhandled stack subcommand: {sub}")
+
+
+def _handle_integrations(args, root: Path) -> int:
+    from ctx.integrations import (
+        render_raycast_capture_script,
+        render_raycast_search_script,
+        render_web_clipper_bookmarklet,
+        watchfiles_available,
+    )
+
+    sub = getattr(args, "int_sub", None)
+    want_json = bool(getattr(args, "json", False))
+
+    if sub == "raycast":
+        kind = str(getattr(args, "kind", "all") or "all").strip().lower()
+        cap = render_raycast_capture_script(root)
+        srch = render_raycast_search_script(root)
+        if want_json:
+            payload = {"ok": True, "kind": kind}
+            if kind in ("capture", "all"):
+                payload["capture"] = cap
+            if kind in ("search", "all"):
+                payload["search"] = srch
+            print(json.dumps(payload, indent=2))
+            return 0
+        if kind in ("capture", "all"):
+            print(cap, end="" if cap.endswith("\n") else "\n")
+        if kind == "all":
+            print()
+        if kind in ("search", "all"):
+            print(srch, end="" if srch.endswith("\n") else "\n")
+        return 0
+    if sub == "bookmarklet":
+        origin = str(getattr(args, "origin", "http://127.0.0.1:8765") or "http://127.0.0.1:8765").strip()
+        try:
+            bm = render_web_clipper_bookmarklet(origin)
+        except ValueError as exc:
+            raise SystemExit(str(exc)) from exc
+        if want_json:
+            print(json.dumps({"ok": True, "origin": origin, "bookmarklet": bm}, indent=2))
+        else:
+            print(bm)
+        return 0
+    # Default: show both Raycast & Web Clipper summary
+    cap = render_raycast_capture_script(root)
+    srch = render_raycast_search_script(root)
+    bm = render_web_clipper_bookmarklet("http://127.0.0.1:8765")
+    if want_json:
+        print(json.dumps({
+            "ok": True,
+            "raycast_capture": cap,
+            "raycast_search": srch,
+            "bookmarklet": bm,
+            "watchfiles_available": watchfiles_available(),
+        }, indent=2))
+        return 0
+    print("# Raycast Quick Capture\n" + cap)
+    print("# Raycast Context Search\n" + srch)
+    print("# Web Clipper Bookmarklet\n" + bm)
     return 0
