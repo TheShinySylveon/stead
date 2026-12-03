@@ -2492,3 +2492,479 @@ test("93. Phase 32 SVG Knowledge Graph, .vtt/.srt inbox accept, devcontainer cho
   assert.equal(await ctx.handleUiClick({ target: claudeBtn }), true);
   assert.equal(calls[3][0], "/api/mcp/export?target=claude");
 });
+
+// =========================================================================
+// Phase 33B: Cockpit Frontend Parity (9 Controls & Handlers)
+// =========================================================================
+
+test("94. Phase 33B Embeddings card exposes fastembed, key_env, and force re-index", async () => {
+  const ctx = loadCockpit();
+  ctx.state.view = "settings";
+  ctx.state.settingsTab = "maintenance";
+  ctx.state.snap = makeBaseSnap({
+    shared_server: false,
+    embeddings: {
+      enabled: true,
+      provider: "fastembed",
+      model: "BAAI/bge-small-en-v1.5",
+      base_url: "",
+      key_env: "OPENAI_API_KEY",
+      indexed_count: 7,
+    },
+  });
+  const html = ctx.renderSettings();
+  assert.match(html, /<option value="fastembed" selected>fastembed<\/option>/);
+  assert.match(html, /name="key_env"[^>]*value="OPENAI_API_KEY"/);
+  assert.match(html, /id="embeddings-force"/);
+  assert.match(html, /Force re-index/);
+
+  const calls = [];
+  ctx.api = async (url, opts) => {
+    calls.push([url, opts && opts.body ? JSON.parse(opts.body) : null]);
+    return { ok: true, indexed: 7, skipped: 0 };
+  };
+  ctx.load = async () => {};
+
+  const embForm = makeMockEl({
+    id: "embeddings-config-form",
+    _entries: { provider: "fastembed", model: "BAAI/bge-small-en-v1.5", base_url: "", key_env: "CUSTOM_EMB_KEY" },
+    children: { 'input[name="enabled"]': { checked: true } },
+  });
+  await ctx.handleSubmit({ target: embForm, preventDefault() {} });
+  assert.deepEqual(plain(calls[0]), [
+    "/api/embeddings/config",
+    { enabled: true, provider: "fastembed", model: "BAAI/bge-small-en-v1.5", base_url: "", key_env: "CUSTOM_EMB_KEY" },
+  ]);
+
+  const forceBox = makeMockEl({ id: "embeddings-force", checked: true });
+  ctx._byId.set("embeddings-force", forceBox);
+  const idxBtn = makeMockEl({ matchSelectors: ["[data-embeddings-index]"] });
+  assert.equal(await ctx.handleUiClick({ target: idxBtn }), true);
+  assert.deepEqual(plain(calls[1]), ["/api/embeddings/index", { force: true }]);
+});
+
+test("95. Phase 33B Backup & Restore card forwards encryption options and confirmation-gated restore", async () => {
+  const ctx = loadCockpit();
+  ctx.state.view = "settings";
+  ctx.state.settingsTab = "maintenance";
+  ctx.state.snap = makeBaseSnap({
+    shared_server: false,
+    backups: [
+      { path: "private/backups/stead-2026.zip.enc", name: "stead-2026.zip.enc" },
+      "private/backups/stead-plain.zip",
+    ],
+  });
+  const html = ctx.renderSettings();
+  assert.match(html, /id="backup-encrypt"/);
+  assert.match(html, /id="backup-include-config"/);
+  assert.match(html, /id="backup-passphrase-env"/);
+  assert.match(html, /id="restore-backup-form"/);
+  assert.match(html, /private\/backups\/stead-2026\.zip\.enc/);
+  assert.match(html, /private\/backups\/stead-plain\.zip/);
+
+  // Shared server disables restore form controls
+  ctx.state.snap = makeBaseSnap({ shared_server: true, backups: ["b1.zip"] });
+  const sharedHtml = ctx.renderSettings();
+  assert.match(sharedHtml, /id="restore-backup-form"[\s\S]*disabled/);
+
+  // Viewer role disables restore form controls
+  ctx.state.snap = makeBaseSnap({ shared_server: false, session_role: "viewer", backups: ["b1.zip"] });
+  const viewerHtml = ctx.renderSettings();
+  assert.match(viewerHtml, /id="restore-backup-form"[\s\S]*disabled/);
+
+  // Trigger backup create with encryption + include stead.json
+  ctx.state.snap = makeBaseSnap({ shared_server: false });
+  const calls = [];
+  ctx.api = async (url, opts) => {
+    calls.push([url, opts && opts.body ? JSON.parse(opts.body) : null]);
+    if (url === "/api/backup") return { ok: true, path: "private/backups/out.zip.enc", file_count: 5, bytes: 2048 };
+    if (url === "/api/restore") return { ok: true, restored_count: 5, archive: "private/backups/out.zip.enc" };
+    return { ok: true };
+  };
+  ctx.load = async () => {};
+
+  const outEl = makeMockEl({ id: "backup-result" });
+  ctx._byId.set("backup-private", makeMockEl({ id: "backup-private", checked: true }));
+  ctx._byId.set("backup-encrypt", makeMockEl({ id: "backup-encrypt", checked: true }));
+  ctx._byId.set("backup-include-config", makeMockEl({ id: "backup-include-config", checked: true }));
+  ctx._byId.set("backup-passphrase-env", makeMockEl({ id: "backup-passphrase-env", value: "MY_BACKUP_KEY" }));
+  ctx._byId.set("backup-result", outEl);
+
+  const backupBtn = makeMockEl({ matchSelectors: ["[data-backup-create]"] });
+  assert.equal(await ctx.handlePipelineClick({ target: backupBtn }), true);
+  assert.deepEqual(plain(calls[0]), [
+    "/api/backup",
+    { include_private: true, encrypt: true, passphrase_env: "MY_BACKUP_KEY", include_private_config: true },
+  ]);
+  assert.match(outEl.textContent, /out\.zip\.enc/);
+
+  // Restore cancelled on confirmDialog -> false
+  let confirmCalls = 0;
+  ctx.confirmDialog = async () => { confirmCalls += 1; return false; };
+  const restoreForm = makeMockEl({
+    id: "restore-backup-form",
+    _entries: { archive: "private/backups/out.zip.enc", passphrase_env: "MY_BACKUP_KEY" },
+    children: {
+      'input[name="force"]': { checked: true },
+      'input[name="include_private_config"]': { checked: true },
+    },
+  });
+  await ctx.handleSubmit({ target: restoreForm, preventDefault() {} });
+  assert.equal(confirmCalls, 1);
+  assert.equal(calls.length, 1);
+
+  // Restore confirmed -> POST /api/restore
+  ctx.confirmDialog = async () => true;
+  await ctx.handleSubmit({ target: restoreForm, preventDefault() {} });
+  assert.deepEqual(plain(calls[1]), [
+    "/api/restore",
+    {
+      archive: "private/backups/out.zip.enc",
+      passphrase_env: "MY_BACKUP_KEY",
+      force: true,
+      include_private_config: true,
+      confirm: true,
+    },
+  ]);
+});
+
+test("96. Phase 33B OpenTelemetry card renders in Models tab and submits to /api/otel/config", async () => {
+  const ctx = loadCockpit();
+  ctx.state.view = "settings";
+  ctx.state.settingsTab = "models";
+  ctx.state.snap = makeBaseSnap({
+    otel: {
+      enabled: true,
+      endpoint: "https://otel.example.com/v1/traces",
+      service_name: "stead-prod",
+      headers_env: "STEAD_OTEL_HEADERS",
+      include_prompts: true,
+    },
+  });
+  const html = ctx.renderSettings();
+  assert.match(html, /id="otel-settings-card"/);
+  assert.match(html, /id="otel-config-form"/);
+  assert.match(html, /https:\/\/otel\.example\.com\/v1\/traces/);
+  assert.match(html, /value="stead-prod"/);
+  assert.match(html, /STEAD_OTEL_HEADERS/);
+  assert.doesNotMatch(html, /http:\/\//);
+
+  const calls = [];
+  ctx.api = async (url, opts) => {
+    calls.push([url, JSON.parse(opts.body)]);
+    return { ok: true };
+  };
+  ctx.load = async () => {};
+  let lastToast = "";
+  ctx.toast = (msg) => { lastToast = msg; };
+
+  const form = makeMockEl({
+    id: "otel-config-form",
+    _entries: {
+      endpoint: "https://collector.internal/v1/traces",
+      service_name: "stead-ci",
+      headers_env: "OTEL_HDRS",
+    },
+    children: {
+      'input[name="enabled"]': { checked: true },
+      'input[name="include_prompts"]': { checked: false },
+    },
+  });
+  await ctx.handleSubmit({ target: form, preventDefault() {} });
+  assert.deepEqual(plain(calls[0]), [
+    "/api/otel/config",
+    {
+      enabled: true,
+      endpoint: "https://collector.internal/v1/traces",
+      service_name: "stead-ci",
+      headers_env: "OTEL_HDRS",
+      include_prompts: false,
+    },
+  ]);
+  assert.equal(lastToast, "Saved OpenTelemetry settings");
+});
+
+test("97. Phase 33B repoSafetyFields exposes all 10 new repo configuration fields with proper defaults", () => {
+  const ctx = loadCockpit();
+  const defHtml = ctx.repoSafetyFields({ id: "r-1" });
+  for (const key of [
+    "forge",
+    "devcontainer_path",
+    "lsp_enabled",
+    "lsp_command",
+    "allow_tracker_transition",
+    "tracker_in_progress_state",
+    "tracker_done_state",
+    "auto_publish",
+    "require_tests",
+    "slop_gate",
+  ]) {
+    assert.match(defHtml, new RegExp(`data-field="${key}"`), `missing field ${key}`);
+  }
+  assert.match(defHtml, /<option selected>github<\/option><option>gitlab<\/option><option>forgejo<\/option><option>local<\/option>/);
+  // require_tests and slop_gate default to "on" when undefined
+  assert.match(defHtml, /data-field="require_tests"><option>off<\/option><option selected>on<\/option>/);
+  assert.match(defHtml, /data-field="slop_gate"><option>off<\/option><option selected>on<\/option>/);
+  // Explicit false sets them to "off"
+  const offHtml = ctx.repoSafetyFields({ id: "r-2", forge: "gitlab", require_tests: false, slop_gate: false, lsp_enabled: true });
+  assert.match(offHtml, /data-field="forge">.*<option selected>gitlab<\/option>/);
+  assert.match(offHtml, /data-field="require_tests"><option selected>off<\/option><option>on<\/option>/);
+  assert.match(offHtml, /data-field="slop_gate"><option selected>off<\/option><option>on<\/option>/);
+  assert.match(offHtml, /data-field="lsp_enabled"><option>off<\/option><option selected>on<\/option>/);
+});
+
+test("98. Phase 33B Stacked PRs (/api/stack) buttons, inline summary, and DAG/Stack spec split", async () => {
+  const ctx = loadCockpit();
+  ctx.state.snap = makeBaseSnap({
+    shared_server: false,
+    repos: [{ id: "repo-org-stead", title: "stead", kind: "own", status: "active", code_path: "/tmp/stead" }],
+  });
+
+  // contributionDetail exposes data-split-dag and data-split-stack beside data-spec-split
+  const detailHtml = ctx.contributionDetail({
+    id: "c-big",
+    body: "# Big spec\n",
+    meta: { kind: "issue", repo: "repo-org-stead" },
+    flow: { stage: "drafted", act_id: "c-big", actions: [] },
+  }, "Big spec", "c-big");
+  assert.match(detailHtml, /data-split-dag/);
+  assert.match(detailHtml, /data-split-stack/);
+
+  // Clicking data-spec-split inside .contrib-detail forwards dag and stack booleans
+  const calls = [];
+  ctx.promptDialog = async () => "4";
+  ctx.api = async (url, opts) => {
+    calls.push([url, JSON.parse(opts.body)]);
+    if (url === "/api/spec/split") return { ok: true, slices: [{ id: "s1" }, { id: "s2" }] };
+    if (url === "/api/stack") {
+      const b = JSON.parse(opts.body);
+      if (b.action === "status") {
+        return { ok: true, count: 2, chains: [[{ id: "s1", branch: "stead/s1", effective_base: "main" }, { id: "s2", branch: "stead/s2", effective_base: "stead/s1" }]] };
+      }
+      return { ok: true, rebased: [{ id: "s2", branch: "stead/s2" }], up_to_date: [], conflicts: [], skipped: [] };
+    }
+    return { ok: true };
+  };
+  ctx.load = async () => {};
+  ctx.render = () => {};
+
+  const detailEl = makeMockEl({
+    children: {
+      "[data-split-dag]": { checked: true },
+      "[data-split-stack]": { checked: true },
+    },
+  });
+  const splitBtn = makeMockEl({
+    dataset: { specSplit: "c-big", title: "Big spec" },
+    closest: (sel) => (sel === "[data-spec-split]" ? splitBtn : sel === ".contrib-detail" ? detailEl : null),
+  });
+  assert.equal(await ctx.handlePipelineClick({ target: splitBtn }), true);
+  assert.deepEqual(plain(calls[0]), ["/api/spec/split", { contribution: "c-big", max_slices: 4, dag: true, stack: true }]);
+
+  // Repo card shows Stack status & Restack when code_path set & local mode
+  ctx.state.reposTab = "repos";
+  const reposHtml = ctx.renderRepos();
+  assert.match(reposHtml, /data-stack-status="repo-org-stead"/);
+  assert.match(reposHtml, /data-stack-restack="repo-org-stead"/);
+
+  const statusBtn = makeMockEl({ dataset: { stackStatus: "repo-org-stead" }, matchSelectors: ["[data-stack-status]"] });
+  assert.equal(await ctx.handlePipelineClick({ target: statusBtn }), true);
+  assert.deepEqual(plain(calls[1]), ["/api/stack", { action: "status", repo: "repo-org-stead" }]);
+  const withStatusHtml = ctx.renderRepos();
+  assert.match(withStatusHtml, /data-stack-summary/);
+  assert.match(withStatusHtml, /2 slice\(s\) in 1 chain\(s\)/);
+
+  ctx.confirmDialog = async () => true;
+  const restackBtn = makeMockEl({ dataset: { stackRestack: "repo-org-stead" }, matchSelectors: ["[data-stack-restack]"] });
+  assert.equal(await ctx.handlePipelineClick({ target: restackBtn }), true);
+  assert.deepEqual(plain(calls[2]), ["/api/stack", { action: "restack", repo: "repo-org-stead" }]);
+  const withRestackHtml = ctx.renderRepos();
+  assert.match(withRestackHtml, /1 rebased/);
+});
+
+test("99. Phase 33B ChatOps card renders status chips and posts to /api/chatops/config", async () => {
+  const ctx = loadCockpit();
+  ctx.state.view = "settings";
+  ctx.state.settingsTab = "factory";
+  ctx.state.snap = makeBaseSnap({
+    chatops: {
+      enabled: true,
+      tls_enabled: false,
+      slack_configured: true,
+      discord_configured: false,
+      telegram_configured: true,
+      socket_mode_configured: false,
+    },
+  });
+  const html = ctx.renderSettings();
+  assert.match(html, /id="chatops-settings-card"/);
+  assert.match(html, /id="chatops-config-form"/);
+  assert.match(html, /HTTPS required \(inactive on HTTP\)/);
+  assert.match(html, /Slack: configured/);
+  assert.match(html, /Telegram: configured/);
+  assert.match(html, /Socket Mode: not set/);
+
+  const calls = [];
+  ctx.api = async (url, opts) => {
+    calls.push([url, JSON.parse(opts.body)]);
+    return { ok: true };
+  };
+  ctx.load = async () => {};
+
+  const form = makeMockEl({
+    id: "chatops-config-form",
+    children: { 'input[name="enabled"]': { checked: false } },
+  });
+  await ctx.handleSubmit({ target: form, preventDefault() {} });
+  assert.deepEqual(plain(calls[0]), ["/api/chatops/config", { enabled: false }]);
+});
+
+test("100. Phase 33B Optional Capability Packs & Environment Probe card in Server tab", async () => {
+  const ctx = loadCockpit();
+  ctx.state.view = "settings";
+  ctx.state.settingsTab = "server";
+  ctx.state.snap = makeBaseSnap({
+    shared_server: false,
+    optional_packs: {
+      rag: { installed: true, fallback: "FastEmbed active" },
+      code: { installed: false },
+      security: { installed: true },
+      live: { installed: false },
+    },
+  });
+  const html = ctx.renderSettings();
+  assert.match(html, /id="optional-packs-card"/);
+  assert.match(html, /stead\[rag\]/);
+  assert.match(html, /stead\[code\]/);
+  assert.match(html, /stead\[security\]/);
+  assert.match(html, /stead\[live\]/);
+  assert.match(html, />active</);
+  assert.match(html, />stdlib fallback</);
+  assert.match(html, /data-run-probe/);
+
+  const calls = [];
+  ctx.api = async (url) => {
+    calls.push(url);
+    return {
+      tools: { git: true, gh: true, docker: false },
+      local_models: [{ provider: "ollama", label: "Ollama", models: ["llama3.2", "nomic-embed-text"] }],
+    };
+  };
+  ctx.render = () => {};
+
+  const probeBtn = makeMockEl({ matchSelectors: ["[data-run-probe]"] });
+  assert.equal(await ctx.handleUiClick({ target: probeBtn }), true);
+  assert.equal(calls[0], "/api/onboard/probe");
+  const afterHtml = ctx.renderSettings();
+  assert.match(afterHtml, /id="probe-result"/);
+  assert.match(afterHtml, /git: ready/);
+  assert.match(afterHtml, /Ollama: llama3\.2, nomic-embed-text/);
+});
+
+test("101. Phase 33B Agent Exports write-to-repo and drift check controls in Server tab", async () => {
+  const ctx = loadCockpit();
+  ctx.state.view = "settings";
+  ctx.state.settingsTab = "server";
+  ctx.state.snap = makeBaseSnap({
+    shared_server: false,
+    repos: [{ id: "repo-org-stead", title: "stead", kind: "own", code_path: "/tmp/stead" }],
+  });
+  const html = ctx.renderSettings();
+  assert.match(html, /id="mcp-export-repo"/);
+  assert.match(html, /id="mcp-export-target"/);
+  assert.match(html, /data-mcp-export-write/);
+  assert.match(html, /data-mcp-export-drift/);
+  assert.match(html, /id="mcp-export-drift-result"/);
+
+  const calls = [];
+  ctx.api = async (url, opts) => {
+    const body = JSON.parse(opts.body);
+    calls.push([url, body]);
+    if (body.action === "write") return { ok: true, written: ["AGENTS.md", "CLAUDE.md"] };
+    return { ok: true, drifted: ["AGENTS.md"], missing: [], in_sync: ["CLAUDE.md"] };
+  };
+  ctx.render = () => {};
+
+  const driftOut = makeMockEl({ id: "mcp-export-drift-result" });
+  ctx._byId.set("mcp-export-repo", makeMockEl({ id: "mcp-export-repo", value: "repo-org-stead" }));
+  ctx._byId.set("mcp-export-target", makeMockEl({ id: "mcp-export-target", value: "all" }));
+  ctx._byId.set("mcp-export-drift-result", driftOut);
+
+  const writeBtn = makeMockEl({ matchSelectors: ["[data-mcp-export-write]"] });
+  assert.equal(await ctx.handleUiClick({ target: writeBtn }), true);
+  assert.deepEqual(plain(calls[0]), ["/api/mcp/export", { repo: "repo-org-stead", target: "all", action: "write" }]);
+  assert.match(driftOut.textContent, /Wrote 2 export file\(s\)/);
+
+  const driftBtn = makeMockEl({ matchSelectors: ["[data-mcp-export-drift]"] });
+  assert.equal(await ctx.handleUiClick({ target: driftBtn }), true);
+  assert.deepEqual(plain(calls[1]), ["/api/mcp/export", { repo: "repo-org-stead", target: "all", action: "check_drift" }]);
+  assert.match(driftOut.textContent, /1 drifted \(AGENTS\.md\)/);
+});
+
+test("102. Phase 33B SARIF 2.1.0 export (Doctor, Anti-Slop, Test Quality) and Repo Diff Slop check", async () => {
+  const copied = [];
+  const ctx = loadCockpit({
+    globals: {
+      navigator: { clipboard: { writeText: async (txt) => { copied.push(txt); } } },
+    },
+  });
+  ctx.state.snap = makeBaseSnap({
+    shared_server: false,
+    repos: [{ id: "repo-org-stead", title: "stead", kind: "own", code_path: "/tmp/stead" }],
+  });
+
+  // Maintenance tab renders doctor SARIF + slop repo/diff/staged/SARIF controls
+  ctx.state.view = "settings";
+  ctx.state.settingsTab = "maintenance";
+  const maintHtml = ctx.renderSettings();
+  assert.match(maintHtml, /data-doctor-sarif/);
+  assert.match(maintHtml, /id="slop-check-repo"/);
+  assert.match(maintHtml, /id="slop-check-diff"/);
+  assert.match(maintHtml, /id="slop-check-staged"/);
+  assert.match(maintHtml, /data-slop-sarif/);
+
+  // contributionDetail renders test-quality SARIF button
+  const detailHtml = ctx.contributionDetail({
+    id: "c-1",
+    body: "# Spec",
+    meta: { kind: "issue", repo: "repo-org-stead" },
+    flow: { stage: "built", act_id: "c-1", actions: [] },
+  }, "Spec", "c-1");
+  assert.match(detailHtml, /data-test-quality-sarif="c-1"/);
+
+  const calls = [];
+  ctx.api = async (url, opts) => {
+    calls.push([url, opts && opts.body ? JSON.parse(opts.body) : null]);
+    return { ok: true, sarif: { version: "2.1.0", runs: [{ tool: { driver: { name: "stead" } } }] }, findings: [] };
+  };
+  ctx.render = () => {};
+
+  // 1. Doctor SARIF with drift checked
+  ctx._byId.set("doctor-drift", makeMockEl({ id: "doctor-drift", checked: true }));
+  const docSarifBtn = makeMockEl({ matchSelectors: ["[data-doctor-sarif]"] });
+  assert.equal(await ctx.handleUiClick({ target: docSarifBtn }), true);
+  assert.equal(calls[0][0], "/api/doctor?format=sarif&drift=1");
+  assert.equal(ctx.state.lastSarif.version, "2.1.0");
+  assert.match(copied[0], /"version": "2\.1\.0"/);
+
+  // 2. Repo diff slop check & SARIF
+  ctx._byId.set("slop-check-contribution", makeMockEl({ value: "" }));
+  ctx._byId.set("slop-check-repo", makeMockEl({ value: "repo-org-stead" }));
+  ctx._byId.set("slop-check-diff", makeMockEl({ value: "HEAD~1..HEAD" }));
+  ctx._byId.set("slop-check-staged", makeMockEl({ checked: true }));
+
+  const slopChkBtn = makeMockEl({ matchSelectors: ["[data-slop-check]"] });
+  assert.equal(await ctx.handleUiClick({ target: slopChkBtn }), true);
+  assert.deepEqual(plain(calls[1]), ["/api/slop/check", { repo: "repo-org-stead", diff: "HEAD~1..HEAD", staged: true }]);
+
+  const slopSarifBtn = makeMockEl({ matchSelectors: ["[data-slop-sarif]"] });
+  assert.equal(await ctx.handleUiClick({ target: slopSarifBtn }), true);
+  assert.deepEqual(plain(calls[2]), ["/api/slop/check", { repo: "repo-org-stead", diff: "HEAD~1..HEAD", staged: true, format: "sarif" }]);
+  assert.equal(copied.length, 2);
+
+  // 3. Test quality SARIF
+  const tqSarifBtn = makeMockEl({ dataset: { testQualitySarif: "c-1" }, matchSelectors: ["[data-test-quality-sarif]"] });
+  assert.equal(await ctx.handlePipelineClick({ target: tqSarifBtn }), true);
+  assert.deepEqual(plain(calls[3]), ["/api/test-quality", { contribution: "c-1", format: "sarif" }]);
+  assert.equal(copied.length, 3);
+});

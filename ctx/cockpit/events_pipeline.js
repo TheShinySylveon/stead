@@ -471,9 +471,17 @@ async function handlePipelineClick(event) {
     }
     try {
       splitSpecBtn.disabled = true;
+      const detail = splitSpecBtn.closest(".contrib-detail");
+      const splitPayload = {contribution: cid, max_slices: maxSlices};
+      if (detail) {
+        const dagEl = detail.querySelector("[data-split-dag]");
+        const stackEl = detail.querySelector("[data-split-stack]");
+        splitPayload.dag = !!dagEl?.checked;
+        splitPayload.stack = !!stackEl?.checked;
+      }
       const res = await api("/api/spec/split", {
         method: "POST",
-        body: JSON.stringify({contribution: cid, max_slices: maxSlices}),
+        body: JSON.stringify(splitPayload),
       });
       const count = Array.isArray(res.slices) ? res.slices.length : 0;
       state.results[cid] = {
@@ -747,16 +755,74 @@ async function handlePipelineClick(event) {
     finally { detectChecks.disabled = false; }
     return true;
   }
+  const stackStatusBtn = event.target.closest("[data-stack-status]");
+  if (stackStatusBtn) {
+    const repoId = stackStatusBtn.dataset.stackStatus;
+    try {
+      stackStatusBtn.disabled = true;
+      const res = await api("/api/stack", {
+        method: "POST",
+        body: JSON.stringify({ action: "status", repo: repoId }),
+      });
+      if (!state.stackResult) state.stackResult = {};
+      state.stackResult[repoId] = { mode: "status", ...res };
+      const count = res.count != null ? res.count : Object.keys(res.nodes || {}).length;
+      toast(`Stack status: ${count} slice(s)`);
+      render();
+    } catch (err) { toast(err.message); }
+    finally { stackStatusBtn.disabled = false; }
+    return true;
+  }
+  const stackRestackBtn = event.target.closest("[data-stack-restack]");
+  if (stackRestackBtn) {
+    const repoId = stackRestackBtn.dataset.stackRestack;
+    if (!(await confirmDialog({
+      title: "Restack local branches?",
+      message: "Topologically rebase stacked local build branches onto their updated parent branches. Never force-pushes; aborts cleanly on conflicts.",
+      confirmLabel: "Restack branches",
+    }))) return true;
+    try {
+      stackRestackBtn.disabled = true;
+      const res = await api("/api/stack", {
+        method: "POST",
+        body: JSON.stringify({ action: "restack", repo: repoId }),
+      });
+      if (!state.stackResult) state.stackResult = {};
+      state.stackResult[repoId] = { mode: "restack", ...res };
+      const rebased = (res.rebased || []).length;
+      const conflicts = (res.conflicts || []).length;
+      toast(conflicts
+        ? `Restack finished with ${conflicts} conflict(s) (${rebased} rebased)`
+        : `Restacked ${rebased} branch(es)`);
+      render();
+    } catch (err) { toast(err.message); }
+    finally { stackRestackBtn.disabled = false; }
+    return true;
+  }
   const backupBtn = event.target.closest("[data-backup-create]");
   if (backupBtn) {
     try {
       backupBtn.disabled = true;
       const includePrivate = document.getElementById("backup-private") ? document.getElementById("backup-private").checked : true;
-      const res = await api("/api/backup", {method: "POST", body: JSON.stringify({include_private: includePrivate})});
-      const out = document.getElementById("backup-result");
+      const encrypt = Boolean(document.getElementById("backup-encrypt") && document.getElementById("backup-encrypt").checked);
+      const includePrivateConfig = Boolean(document.getElementById("backup-include-config") && document.getElementById("backup-include-config").checked);
+      const envEl = document.getElementById("backup-passphrase-env");
+      const passphraseEnv = (envEl && envEl.value ? envEl.value.trim() : "") || "STEAD_BACKUP_PASSPHRASE";
+      const res = await api("/api/backup", {
+        method: "POST",
+        body: JSON.stringify({
+          include_private: includePrivate,
+          encrypt,
+          passphrase_env: passphraseEnv,
+          include_private_config: includePrivateConfig,
+        }),
+      });
       const msg = `Backup saved: ${res.path} (${res.file_count} file(s), ${formatBytes(res.bytes)})`;
+      state.backupResult = msg;
+      const out = document.getElementById("backup-result");
       if (out) out.textContent = msg;
       toast("Backup created");
+      await load();
     } catch (err) { toast(err.message); }
     finally { backupBtn.disabled = false; }
     return true;
@@ -887,6 +953,22 @@ async function handlePipelineClick(event) {
       toast(msg);
     } catch (err) { toast(err.message); }
     finally { testQualityBtn.disabled = false; }
+    return true;
+  }
+  const testQualitySarifBtn = event.target.closest("[data-test-quality-sarif]");
+  if (testQualitySarifBtn) {
+    try {
+      testQualitySarifBtn.disabled = true;
+      const cid = testQualitySarifBtn.dataset.testQualitySarif;
+      const res = await api("/api/test-quality", {
+        method: "POST",
+        body: JSON.stringify({ contribution: cid, format: "sarif" }),
+      });
+      const sarifObj = (res && res.sarif) || res;
+      state.lastSarif = sarifObj;
+      await copyText(JSON.stringify(sarifObj, null, 2), "Test quality SARIF");
+    } catch (err) { toast(err.message); }
+    finally { testQualitySarifBtn.disabled = false; }
     return true;
   }
   const reviewBtn = event.target.closest("[data-review]");

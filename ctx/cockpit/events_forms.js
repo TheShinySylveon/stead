@@ -108,7 +108,9 @@ async function handleChange(event) {
       const labels = {
         code_path: "Code path", default_branch: "Default branch", url: "Repo URL",
         notes: "Notes", worktree_setup: "Worktree setup", checks_cache_volumes: "Cache volumes",
-        max_diff_lines: "Max diff lines",
+        max_diff_lines: "Max diff lines", devcontainer_path: "Devcontainer path",
+        lsp_command: "LSP command", tracker_in_progress_state: "Tracker in-progress state",
+        tracker_done_state: "Tracker done state",
       };
       toast((labels[repo.dataset.field] || "Repo") + " saved");
       await load();
@@ -176,6 +178,7 @@ async function handleSubmit(event) {
     || form.id === "add-spec" || form.id === "onboard" || form.id === "welcome"
     || form.id === "welcome-link-repo" || form.id === "welcome-model"
     || form.id === "notify-config-form" || form.id === "embeddings-config-form"
+    || form.id === "otel-config-form" || form.id === "chatops-config-form" || form.id === "restore-backup-form"
     || form.id === "quick-capture-form"
     || form.id === "add-actor" || form.id === "use-actor" || form.id === "add-account" || form.id === "change-password" || form.id === "set-model" || form.id === "set-factory"
     || form.id === "add-model" || form.id === "add-slop-rule"
@@ -263,15 +266,66 @@ async function handleSubmit(event) {
       await load();
       return;
     } else if (form.id === "embeddings-config-form") {
-      const fd = new FormData(form);
       const body = {
         enabled: !!form.querySelector('input[name="enabled"]')?.checked,
-        provider: String(fd.get("provider") || "ollama"),
-        model: String(fd.get("model") || "").trim(),
-        base_url: String(fd.get("base_url") || "").trim(),
+        provider: String(data.provider || "ollama"),
+        model: String(data.model || "").trim(),
+        base_url: String(data.base_url || "").trim(),
+        key_env: String(data.key_env || "").trim(),
       };
       await api("/api/embeddings/config", {method: "POST", body: JSON.stringify(body)});
       toast("Embeddings settings saved");
+      await load();
+      return;
+    } else if (form.id === "otel-config-form") {
+      const body = {
+        enabled: !!form.querySelector('input[name="enabled"]')?.checked,
+        endpoint: String(data.endpoint || "").trim(),
+        service_name: String(data.service_name || "").trim() || "stead",
+        headers_env: String(data.headers_env || "").trim(),
+        include_prompts: !!form.querySelector('input[name="include_prompts"]')?.checked,
+      };
+      await api("/api/otel/config", {method: "POST", body: JSON.stringify(body)});
+      toast("Saved OpenTelemetry settings");
+      await load();
+      return;
+    } else if (form.id === "chatops-config-form") {
+      const enabled = !!form.querySelector('input[name="enabled"]')?.checked;
+      await api("/api/chatops/config", {method: "POST", body: JSON.stringify({enabled})});
+      toast(enabled ? "ChatOps enabled" : "ChatOps disabled");
+      await load();
+      return;
+    } else if (form.id === "restore-backup-form") {
+      const archive = String(data.archive || "").trim();
+      if (!archive) {
+        toast("Archive path is required");
+        return;
+      }
+      const passphraseEnv = String(data.passphrase_env || "").trim() || "STEAD_BACKUP_PASSPHRASE";
+      const force = !!form.querySelector('input[name="force"]')?.checked;
+      const includePrivateConfig = !!form.querySelector('input[name="include_private_config"]')?.checked;
+      if (!(await confirmDialog({
+        title: "Restore workspace from backup?",
+        message: `Restore "${archive}" into this workspace?${force ? " Existing files will be overwritten." : ""}${includePrivateConfig ? " stead.json will also be restored." : ""}`,
+        confirmLabel: "Restore backup",
+        danger: true,
+      }))) return;
+      const res = await api("/api/restore", {
+        method: "POST",
+        body: JSON.stringify({
+          archive,
+          passphrase_env: passphraseEnv,
+          force,
+          include_private_config: includePrivateConfig,
+          confirm: true,
+        }),
+      });
+      const restoredCount = res.restored_count ?? res.file_count ?? 0;
+      const msg = `Restored ${restoredCount} file(s) from ${res.archive || archive}`;
+      state.restoreResult = msg;
+      const out = document.getElementById("restore-result");
+      if (out) out.textContent = msg;
+      toast("Backup restored");
       await load();
       return;
     } else if (form.id === "quick-capture-form") {
