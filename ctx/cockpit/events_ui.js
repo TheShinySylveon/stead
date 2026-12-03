@@ -959,12 +959,62 @@ async function handleUiClick(event) {
       let msg = `Connected ${provider}/${name}.`;
       try {
         const res = await api("/api/model/test", {method: "POST", body: JSON.stringify({})});
-        msg += ` Test OK (${res.latency_ms || 0} ms).`;
+        msg += ` Test OK (${res.ms ?? res.latency_ms ?? 0} ms).`;
       } catch (testErr) {
         msg += ` Saved, test error: ${testErr.message}`;
       }
       state.welcomeModelStatus = msg;
       toast("Local model connected");
+      render();
+    } catch (err) { toast(err.message); }
+    return true;
+  }
+  const harnessBtn = event.target.closest("[data-welcome-harness]");
+  if (harnessBtn) {
+    const repoId = state.welcomeRepoId || ((state.snap && state.snap.repos && state.snap.repos[0] && state.snap.repos[0].id) || "");
+    if (!repoId) {
+      toast("Create a project repo first");
+      return true;
+    }
+    try {
+      const executor = harnessBtn.dataset.welcomeHarness;
+      await api("/api/repo", {method: "POST", body: JSON.stringify({id: repoId, executor})});
+      state.welcomeModelStatus = "Bound " + repoId + " to CLI executor: " + executor + ".";
+      toast("CLI agent bound");
+      render();
+    } catch (err) { toast(err.message); }
+    return true;
+  }
+  const welcomeMcpBtn = event.target.closest("[data-welcome-mcp]");
+  if (welcomeMcpBtn) {
+    try {
+      const client = welcomeMcpBtn.dataset.welcomeMcp;
+      const res = await api("/api/mcp/config?client=" + encodeURIComponent(client));
+      state.welcomeAgentSnippet = res.snippet || "";
+      try {
+        if (state.welcomeAgentSnippet && navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+          await navigator.clipboard.writeText(state.welcomeAgentSnippet);
+        }
+      } catch {}
+      state.welcomeModelStatus = "Generated " + client + " MCP config snippet.";
+      toast("MCP snippet ready");
+      render();
+    } catch (err) { toast(err.message); }
+    return true;
+  }
+  const welcomeAcpBtn = event.target.closest("[data-welcome-acp]");
+  if (welcomeAcpBtn) {
+    try {
+      const client = welcomeAcpBtn.dataset.welcomeAcp;
+      const res = await api("/api/acp/config?client=" + encodeURIComponent(client));
+      state.welcomeAgentSnippet = res.snippet || "";
+      try {
+        if (state.welcomeAgentSnippet && navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+          await navigator.clipboard.writeText(state.welcomeAgentSnippet);
+        }
+      } catch {}
+      state.welcomeModelStatus = "Generated " + client + " ACP config snippet.";
+      toast("ACP snippet ready");
       render();
     } catch (err) { toast(err.message); }
     return true;
