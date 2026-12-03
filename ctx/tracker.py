@@ -456,8 +456,24 @@ def adapter_for(kind: str) -> TrackerAdapter | None:
     return adapter
 
 
+_SLUG_CHARS: dict[str, str] = {c: c for c in "abcdefghijklmnopqrstuvwxyz0123456789-"}
+
+
 def _key_slug(key: str) -> str:
-    return re.sub(r"[^a-z0-9-]+", "-", str(key or "").lower()).strip("-") or "issue"
+    parts: list[str] = []
+    prev_dash = True
+    for ch in str(key or "").lower():
+        mapped = _SLUG_CHARS.get(ch)
+        if mapped is None or mapped == "-":
+            if not prev_dash:
+                parts.append("-")
+                prev_dash = True
+        else:
+            parts.append(mapped)
+            prev_dash = False
+    if parts and parts[-1] == "-":
+        parts.pop()
+    return "".join(parts) or "issue"
 
 
 def _upsert_tracker_contribution(
@@ -479,14 +495,19 @@ def _upsert_tracker_contribution(
     stem = f"contribution-{safe_repo}-{safe_tracker}-{safe_ext}"
     if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,160}", stem):
         raise TrackerError(f"invalid contribution stem: {stem!r}")
-    contribs_dir = (root / "context" / "contributions").resolve()
-    cpath = (contribs_dir / f"{stem}.md").resolve()
-    if not cpath.is_relative_to(contribs_dir):
-        raise TrackerError(f"refusing path outside contributions dir: {stem!r}")
-    existed = cpath.is_file()
-    if existed:
-        old_meta, old_body = frontmatter.parse(cpath.read_text(encoding="utf-8"))
+    filename = f"{stem}.md"
+    contribs_dir = root / "context" / "contributions"
+    contribs_dir.mkdir(parents=True, exist_ok=True)
+    existing_path: Path | None = None
+    for child in contribs_dir.iterdir():
+        if child.name == filename and child.is_file():
+            existing_path = child
+            break
+    if existing_path is not None:
+        existed = True
+        old_meta, old_body = frontmatter.parse(existing_path.read_text(encoding="utf-8"))
     else:
+        existed = False
         old_meta, old_body = {}, ""
 
     contrib_id = str(old_meta.get("id") or stem)
@@ -523,8 +544,17 @@ def _upsert_tracker_contribution(
             else f"# {issue['title']}\n\nCached read-only from {tracker_kind.title()} ({ext_key}).\n"
         )
 
-    objects.atomic_write_text(cpath, frontmatter.dumps(meta, body))
-    rel_cpath = root / "context" / "contributions" / cpath.name
+    if existing_path is not None:
+        write_path = existing_path
+    else:
+        base_dir = os.path.abspath(os.fspath(contribs_dir))
+        norm_path = os.path.normpath(os.path.join(base_dir, filename))
+        if not norm_path.startswith(base_dir + os.sep):
+            raise TrackerError(f"refusing path outside contributions dir: {stem!r}")
+        write_path = Path(norm_path)
+
+    objects.atomic_write_text(write_path, frontmatter.dumps(meta, body))
+    rel_cpath = contribs_dir / filename
     return contrib_id, rel_cpath, meta, body, existed, preserve_body
 
 
@@ -721,7 +751,7 @@ def ingest_tracker_webhook(
     if db.db_path(root).is_file():
         conn = db.connect(root)
         try:
-            db.index_contribution(conn, root, cpath, meta, today)
+            db.index_contribution(conn, root, cpath, meta, today, body=body)
             conn.commit()
         finally:
             conn.close()
