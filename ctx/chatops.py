@@ -19,13 +19,14 @@ import hashlib
 import hmac
 import importlib.util
 import math
+import os
 import threading
 import time
 from collections import OrderedDict
 from pathlib import Path
 from urllib.parse import urlparse
 
-from ctx import models, objects, safety, spec, steer
+from ctx import config, models, objects, safety, spec, steer
 
 CHATOPS_PROVIDERS = ("slack", "telegram", "discord")
 ALLOWED_ACTIONS = ("steer", "approve_spec", "stop_factory", "status")
@@ -95,7 +96,52 @@ def require_https_url(url: str) -> str:
 
 def socket_mode_available() -> bool:
     """Return True when the optional ``websockets`` package is installed for Socket Mode."""
-    return importlib.util.find_spec("websockets") is not None
+    try:
+        return importlib.util.find_spec("websockets") is not None
+    except (ImportError, ValueError):
+        return False
+
+
+def _discord_crypto_available() -> bool:
+    """Return True when the optional ``cryptography`` package is importable."""
+    try:
+        return importlib.util.find_spec("cryptography") is not None
+    except (ImportError, ValueError):
+        return False
+
+
+def load_chatops_config(root: Path) -> dict:
+    """Load ChatOps enablement settings from gitignored ``stead.json``."""
+    raw = config.read_raw(root).get("chatops")
+    if not isinstance(raw, dict) or "enabled" not in raw:
+        return {"enabled": True}
+    return {"enabled": bool(raw.get("enabled"))}
+
+
+def save_chatops_config(root: Path, *, enabled: bool | None = None) -> dict:
+    """Atomically persist ``chatops`` settings in gitignored ``stead.json``."""
+    current = load_chatops_config(root)
+    if enabled is not None:
+        current["enabled"] = bool(enabled)
+    config.save_blocks(root, chatops=current)
+    return load_chatops_config(root)
+
+
+def chatops_status(root: Path, *, tls_enabled: bool = False) -> dict:
+    """Return safe ChatOps readiness status (never returns secret env values)."""
+    cfg = load_chatops_config(root)
+    return {
+        "enabled": cfg["enabled"],
+        "tls_enabled": bool(tls_enabled),
+        "slack_configured": bool(os.environ.get("STEAD_SLACK_SIGNING_SECRET", "").strip()),
+        "telegram_configured": (
+            len(os.environ.get("STEAD_TELEGRAM_SECRET_TOKEN", "").strip())
+            >= MIN_TELEGRAM_SECRET_LEN
+        ),
+        "discord_configured": bool(os.environ.get("STEAD_DISCORD_PUBLIC_KEY", "").strip()),
+        "discord_crypto_available": _discord_crypto_available(),
+        "socket_mode_available": socket_mode_available(),
+    }
 
 
 def validate_wss_endpoint(url: str) -> str:

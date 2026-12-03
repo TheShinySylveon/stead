@@ -54,6 +54,7 @@ def load_otel_config(root: Path) -> dict:
             "endpoint": "",
             "headers_env": "",
             "service_name": DEFAULT_SERVICE_NAME,
+            "include_prompts": False,
         }
     service_name = str(raw.get("service_name") or DEFAULT_SERVICE_NAME).strip() or DEFAULT_SERVICE_NAME
     return {
@@ -61,6 +62,7 @@ def load_otel_config(root: Path) -> dict:
         "endpoint": str(raw.get("endpoint") or "").strip(),
         "headers_env": str(raw.get("headers_env") or "").strip(),
         "service_name": service_name,
+        "include_prompts": bool(raw.get("include_prompts", False)),
     }
 
 
@@ -74,6 +76,7 @@ def public_otel_config(root: Path) -> dict:
         "headers_env": env_name,
         "headers_set": bool(env_name and os.environ.get(env_name, "").strip()),
         "service_name": cfg["service_name"],
+        "include_prompts": cfg["include_prompts"],
     }
 
 
@@ -84,6 +87,7 @@ def save_otel_config(
     endpoint: str | None = None,
     headers_env: str | None = None,
     service_name: str | None = None,
+    include_prompts: bool | None = None,
 ) -> dict:
     """Validate and atomically persist ``otel`` settings in ``stead.json``."""
     current = load_otel_config(root)
@@ -102,6 +106,8 @@ def save_otel_config(
         if not svc or any(ch in svc for ch in "\r\n"):
             raise OtelError("service_name must be a non-empty single-line string")
         current["service_name"] = svc
+    if include_prompts is not None:
+        current["include_prompts"] = bool(include_prompts)
 
     if current["enabled"] and current["endpoint"]:
         current["endpoint"] = _validate_endpoint(current["endpoint"])

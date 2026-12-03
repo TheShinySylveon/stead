@@ -2137,3 +2137,91 @@ def _handle_integrations(args, root: Path) -> int:
     print("# Raycast Context Search\n" + srch)
     print("# Web Clipper Bookmarklet\n" + bm)
     return 0
+
+
+def _handle_otel(args, root: Path) -> int:
+    from ctx.otel import OtelError, public_otel_config, save_otel_config
+
+    sub = getattr(args, "otel_sub", None)
+    want_json = bool(getattr(args, "json", False))
+
+    if sub in (None, "show"):
+        info = public_otel_config(root)
+        if want_json:
+            print(json.dumps(info, indent=2))
+            return 0
+        print(f"enabled:         {'on' if info['enabled'] else 'off'}")
+        print(f"endpoint:        {info['endpoint'] or '(not set)'}")
+        print(f"service_name:    {info['service_name']}")
+        hdr_state = "set" if info["headers_set"] else "not set"
+        hdr_label = f"{info['headers_env']} ({hdr_state})" if info["headers_env"] else "(not set)"
+        print(f"headers_env:     {hdr_label}")
+        print(f"include_prompts: {'on' if info['include_prompts'] else 'off'}")
+        return 0
+
+    if sub == "set":
+        en = (
+            True if getattr(args, "enable", False)
+            else (False if getattr(args, "disable", False) else None)
+        )
+        try:
+            saved = save_otel_config(
+                root,
+                enabled=en,
+                endpoint=getattr(args, "endpoint", None),
+                headers_env=getattr(args, "headers_env", None),
+                service_name=getattr(args, "service_name", None),
+                include_prompts=getattr(args, "include_prompts", None),
+            )
+        except OtelError as exc:
+            raise SystemExit(str(exc)) from exc
+        if want_json:
+            print(json.dumps(saved, indent=2))
+            return 0
+        print(
+            f"otel saved (enabled={'on' if saved['enabled'] else 'off'}, "
+            f"service={saved['service_name']}, "
+            f"endpoint={saved['endpoint'] or '(not set)'}, "
+            f"include_prompts={'on' if saved['include_prompts'] else 'off'})"
+        )
+        return 0
+    raise SystemExit(f"unhandled otel subcommand: {sub}")
+
+
+def _handle_chatops(args, root: Path) -> int:
+    from ctx.chatops import chatops_status, save_chatops_config
+
+    sub = getattr(args, "chatops_sub", None)
+    want_json = bool(getattr(args, "json", False))
+    tls_ok = bool(
+        (os.environ.get("STEAD_TLS_CERT") or "").strip()
+        and (os.environ.get("STEAD_TLS_KEY") or "").strip()
+    )
+
+    if sub in (None, "show"):
+        info = chatops_status(root, tls_enabled=tls_ok)
+        if want_json:
+            print(json.dumps(info, indent=2))
+            return 0
+        print(f"enabled:           {'on' if info['enabled'] else 'off'}")
+        print(f"tls_enabled:       {'yes' if info['tls_enabled'] else 'no'}")
+        print(f"slack_configured:  {'yes' if info['slack_configured'] else 'no'}")
+        print(f"telegram_configured: {'yes' if info['telegram_configured'] else 'no'}")
+        print(f"discord_configured:  {'yes' if info['discord_configured'] else 'no'} "
+              f"(crypto={'available' if info['discord_crypto_available'] else 'missing'})")
+        print(f"socket_mode:       {'available' if info['socket_mode_available'] else 'unavailable'}")
+        return 0
+
+    if sub == "set":
+        en = (
+            True if getattr(args, "enable", False)
+            else (False if getattr(args, "disable", False) else None)
+        )
+        save_chatops_config(root, enabled=en)
+        info = chatops_status(root, tls_enabled=tls_ok)
+        if want_json:
+            print(json.dumps(info, indent=2))
+            return 0
+        print(f"chatops saved (enabled={'on' if info['enabled'] else 'off'})")
+        return 0
+    raise SystemExit(f"unhandled chatops subcommand: {sub}")

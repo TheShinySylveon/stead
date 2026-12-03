@@ -185,6 +185,7 @@ ADMIN_ONLY_PATHS = frozenset({
     "/api/schedule",
     "/api/gc",
     "/api/backup",
+    "/api/restore",
     "/api/init",
     "/api/upgrade",
     "/api/doctor/fix",
@@ -192,16 +193,27 @@ ADMIN_ONLY_PATHS = frozenset({
     "/api/sync/context",
     "/api/sync/tracker",
     "/api/mcp/check",
+    "/api/mcp/export",
     "/api/acp/check",
     "/api/stack",
     "/api/chatops",
+    "/api/chatops/status",
+    "/api/chatops/config",
+    "/api/otel",
+    "/api/otel/config",
+})
+
+ADMIN_ONLY_GET_PATHS = frozenset({
+    "/api/audit",
+    "/api/otel",
+    "/api/chatops/status",
 })
 
 
 def check_permission(role: str, method: str, path: str) -> str | None:
     """Return an error message if ``role`` may not perform ``method`` on ``path``."""
     r = (role or "admin").strip().lower()
-    if path == "/api/audit" and r != "admin":
+    if path in ADMIN_ONLY_GET_PATHS and r != "admin":
         return "admin role required for this action"
     if method != "POST" or path in ("/api/session/end", "/api/account/password"):
         return None

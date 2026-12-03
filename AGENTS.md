@@ -178,6 +178,10 @@ python -m stead integrations bookmarklet [--origin URL] [--json]            # br
 python -m stead notify show [--json]          # show OS desktop & Slack/Discord/webhook alert settings
 python -m stead notify set [--desktop on|off] [--bell on|off] [--webhook-url URL|--clear-webhook] [--webhook-kind generic|slack|discord] [--events LIST]
 python -m stead notify test [--json]          # send a test alert
+python -m stead otel show [--json]            # show OpenTelemetry OTLP/HTTP GenAI span export settings
+python -m stead otel set [--enable|--disable] [--endpoint URL] [--service-name NAME] [--headers-env ENV] [--include-prompts|--no-include-prompts] [--json]
+python -m stead chatops show [--json]         # show HTTPS-only ChatOps readiness & provider configuration
+python -m stead chatops set [--enable|--disable] [--json]  # enable or disable inbound ChatOps actions
 python -m stead hooks github-action           # print GitHub Actions CI workflow running Stead gates
 python -m stead hooks pre-push                # print local pre-push git hook script
 python -m stead hooks install --repo ID [--force]  # install local pre-push git hook into repo checkout

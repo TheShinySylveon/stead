@@ -142,7 +142,24 @@ def _get_doctor(ctx: RequestContext) -> tuple[int, bytes, str]:
     ui = _ui()
     drift = ctx.query.get("drift", "").lower() in ("1", "true", "yes")
     repo = ctx.query.get("repo", "")
-    return _json_resp(ui, ui.doctor_report(ctx.root, drift=drift, repo=repo))
+    report = ui.doctor_report(ctx.root, drift=drift, repo=repo)
+    if (ctx.query.get("format") or "").strip().lower() == "sarif":
+        from ctx import sarif
+        findings = [
+            {"rule": "doctor.error", "severity": "error", "hard": True,
+             "path": item.get("path", "."), "message": item.get("message", "")}
+            for item in report.get("errors") or []
+        ] + [
+            {"rule": "doctor.warning", "severity": "warning",
+             "path": item.get("path", "."), "message": item.get("message", "")}
+            for item in report.get("warnings") or []
+        ] + [
+            {"rule": f"doctor.drift.{item.get('kind', 'drift')}", "severity": "warning",
+             "path": item.get("path", "."), "message": item.get("message", "")}
+            for item in report.get("drift") or []
+        ]
+        report = {**report, "sarif": sarif.to_sarif("stead-doctor", findings)}
+    return _json_resp(ui, report)
 
 
 def _get_search(ctx: RequestContext) -> tuple[int, bytes, str]:
@@ -497,6 +514,32 @@ def _get_integrations(ctx: RequestContext) -> tuple[int, bytes, str]:
     })
 
 
+def _tls_configured(ctx: RequestContext) -> bool:
+    return bool(
+        ctx.tls_enabled
+        or ((os.environ.get("STEAD_TLS_CERT") or "").strip()
+            and (os.environ.get("STEAD_TLS_KEY") or "").strip())
+    )
+
+
+def _get_otel(ctx: RequestContext) -> tuple[int, bytes, str]:
+    ui = _ui()
+    if ctx.session_role != "admin":
+        raise ui.UiError("admin role required for this action", 403)
+    from ctx import otel
+    cfg = otel.public_otel_config(ctx.root)
+    return _json_resp(ui, {"ok": True, "otel": cfg, **cfg})
+
+
+def _get_chatops_status(ctx: RequestContext) -> tuple[int, bytes, str]:
+    ui = _ui()
+    if ctx.session_role != "admin":
+        raise ui.UiError("admin role required for this action", 403)
+    from ctx import chatops
+    status = chatops.chatops_status(ctx.root, tls_enabled=_tls_configured(ctx))
+    return _json_resp(ui, {"ok": True, "chatops": status, **status})
+
+
 GET_ROUTES: dict[str, Callable[[RequestContext], tuple[int, bytes, str]]] = {
     "/": _get_index,
     "/favicon.ico": _get_favicon,
@@ -533,6 +576,8 @@ GET_ROUTES: dict[str, Callable[[RequestContext], tuple[int, bytes, str]]] = {
     "/api/hooks/snippets": _get_hooks_snippets,
     "/api/stack": _get_stack,
     "/api/integrations": _get_integrations,
+    "/api/otel": _get_otel,
+    "/api/chatops/status": _get_chatops_status,
 }
 
 
@@ -1339,7 +1384,7 @@ def _post_test_quality(ctx: RequestContext) -> dict:
     p = ctx.payload
     from ctx.test_quality import TestQualityError, inspect_target
     try:
-        return inspect_target(
+        res = inspect_target(
             ctx.root,
             path=str(p.get("path") or ""),
             contribution=str(p.get("contribution") or ""),
@@ -1347,6 +1392,10 @@ def _post_test_quality(ctx: RequestContext) -> dict:
         )
     except TestQualityError as exc:
         raise ui.UiError(str(exc)) from exc
+    if str(p.get("format") or "").strip().lower() == "sarif":
+        from ctx import sarif
+        res = {**res, "sarif": sarif.to_sarif("stead-test-quality", res.get("findings") or [])}
+    return res
 
 
 def _require_local_note_access(ui, ctx: RequestContext) -> None:
@@ -1677,6 +1726,100 @@ def _post_backup(ctx: RequestContext) -> dict:
         raise ui.UiError(str(exc)) from exc
 
 
+def _post_restore(ctx: RequestContext) -> dict:
+    ui = _ui()
+    ui.require_local_execution(ctx.root)
+    p = ctx.payload
+    from ctx.backup import BackupError, is_encrypted_backup, restore_backup
+
+    raw_archive = str(p.get("archive") or "").strip()
+    if not raw_archive:
+        raise ui.UiError("archive is required")
+
+    # Resolve archive strictly against an allowlist listing of private/backups/
+    # so client input never constructs an arbitrary filesystem path.
+    backups_dir = ctx.root / "private" / "backups"
+    archive_path: Path | None = None
+    if backups_dir.is_dir() and not backups_dir.is_symlink():
+        for child in backups_dir.iterdir():
+            if child.is_symlink() or not child.is_file():
+                continue
+            if child.name == raw_archive or str(child.resolve()) == raw_archive:
+                archive_path = child
+                break
+    if archive_path is None:
+        raise ui.UiError(f"backup archive not found in private/backups/: {raw_archive}", 404)
+
+    env_name = str(p.get("passphrase_env") or "STEAD_BACKUP_PASSPHRASE").strip() or "STEAD_BACKUP_PASSPHRASE"
+    passphrase = os.environ.get(env_name, "")
+    include_private_config = bool(p.get("include_private_config"))
+    if (is_encrypted_backup(archive_path) or include_private_config) and not passphrase:
+        raise ui.UiError(f"encrypted backup restore requires environment variable {env_name} to be set")
+
+    try:
+        return restore_backup(
+            ctx.root,
+            archive_path,
+            force=bool(p.get("force")),
+            passphrase=passphrase,
+            include_private_config=include_private_config,
+        )
+    except BackupError as exc:
+        raise ui.UiError(str(exc)) from exc
+
+
+def _post_mcp_export(ctx: RequestContext) -> dict:
+    ui = _ui()
+    ui.require_local_execution(ctx.root)
+    p = ctx.payload
+    from ctx import agent_exports
+
+    repo_ref = str(p.get("repo") or "").strip()
+    if not repo_ref:
+        raise ui.UiError("repo is required")
+    found = objects.find(ctx.root, "repo", repo_ref)
+    if found is None:
+        raise ui.UiError(f"repo not found: {repo_ref}", 404)
+    _rpath, rmeta, _rbody = found
+    rid = str(rmeta.get("id") or repo_ref)
+    if ctx.allowed_repos is not None and rid not in ctx.allowed_repos:
+        raise ui.UiError("access denied for this repository", 403)
+    raw_code = str(rmeta.get("code_path") or "").strip()
+    if not raw_code:
+        raise ui.UiError(f"repo {rid} has no code_path configured")
+    dest = Path(raw_code).expanduser()
+    if dest.is_symlink() or not dest.is_dir():
+        raise ui.UiError(f"repo code_path is not a directory: {raw_code}")
+
+    target = str(p.get("target") or "all").strip().lower() or "all"
+    if target not in agent_exports.EXPORT_TARGETS:
+        raise ui.UiError(f"target must be one of {', '.join(agent_exports.EXPORT_TARGETS)}")
+    action = str(p.get("action") or "write").strip().lower()
+    if action == "check_drift":
+        try:
+            drift = agent_exports.check_export_drift(ctx.root, dest, repo_id=rid, target=target)
+        except ValueError as exc:
+            raise ui.UiError(str(exc)) from exc
+        return {
+            "ok": True,
+            "action": "check_drift",
+            "repo": rid,
+            "target": target,
+            "drift": drift,
+            "clean": len(drift) == 0,
+        }
+    if action == "write":
+        overwrite = bool(p.get("overwrite", True))
+        try:
+            res = agent_exports.export_to_directory(
+                ctx.root, dest, repo_id=rid, target=target, overwrite=overwrite,
+            )
+        except ValueError as exc:
+            raise ui.UiError(str(exc)) from exc
+        return {"ok": True, "action": "write", "repo": rid, "target": target, **res}
+    raise ui.UiError("action must be 'write' or 'check_drift'")
+
+
 def _post_hook(ctx: RequestContext) -> dict:
     ui = _ui()
     p = ctx.payload
@@ -1751,19 +1894,50 @@ def _post_slop_check(ctx: RequestContext) -> dict:
     from ctx import slop
 
     p = ctx.payload
-    if str(p.get("contribution") or "").strip() or str(p.get("path") or "").strip():
+    contrib = str(p.get("contribution") or "").strip()
+    file_path = str(p.get("path") or "").strip()
+    repo_ref = str(p.get("repo") or "").strip()
+    diff_range = str(p.get("diff_range") or p.get("git_diff") or p.get("diff") or "").strip()
+    staged = bool(p.get("staged"))
+    if contrib or file_path or repo_ref or diff_range or staged:
         ui.require_local_execution(ctx.root)
+
+    cwd: Path | None = None
+    if repo_ref:
+        found = objects.find(ctx.root, "repo", repo_ref)
+        if found is None:
+            raise ui.UiError(f"repo not found: {repo_ref}", 404)
+        rid = str(found[1].get("id") or repo_ref)
+        if ctx.allowed_repos is not None and rid not in ctx.allowed_repos:
+            raise ui.UiError("access denied for this repository", 403)
+        raw_code = str(found[1].get("code_path") or "").strip()
+        if not raw_code:
+            raise ui.UiError(f"repo {rid} has no code_path configured")
+        code_dir = Path(raw_code).expanduser()
+        if code_dir.is_symlink() or not code_dir.is_dir():
+            raise ui.UiError(f"repo code_path is not a directory: {raw_code}")
+        cwd = code_dir
+    elif diff_range or staged:
+        cwd = ctx.root
+
     try:
-        return slop.check_target(
+        res = slop.check_target(
             ctx.root,
-            contribution=str(p.get("contribution") or ""),
-            path=str(p.get("path") or ""),
+            contribution=contrib,
+            path=file_path,
             text=p.get("text"),
             rel_path=str(p.get("rel_path") or "snippet.py"),
             allow_arbitrary_path=False,
+            git_diff=diff_range,
+            staged=staged,
+            cwd=cwd,
         )
     except ValueError as exc:
         raise ui.UiError(str(exc)) from exc
+    if str(p.get("format") or "").strip().lower() == "sarif":
+        from ctx import sarif
+        res = {**res, "sarif": sarif.to_sarif("stead-slop", res.get("findings") or [])}
+    return res
 
 
 def _post_demo_seed(ctx: RequestContext) -> dict:
@@ -1908,6 +2082,8 @@ def _post_chatops(ctx: RequestContext) -> dict:
             403,
         )
     from ctx import chatops
+    if not chatops.load_chatops_config(ctx.root)["enabled"]:
+        raise ui.UiError("ChatOps is disabled in workspace settings", 403)
     p = ctx.payload
     provider = str(p.get("provider") or "").strip().lower()
     action = str(p.get("action") or "").strip().lower()
@@ -1955,6 +2131,39 @@ def _post_chatops(ctx: RequestContext) -> dict:
         raise ui.UiError(str(exc), 403) from exc
     except chatops.ChatOpsError as exc:
         raise ui.UiError(str(exc), 400) from exc
+
+
+def _post_chatops_config(ctx: RequestContext) -> dict:
+    from ctx import chatops
+    p = ctx.payload
+    en = bool(p["enabled"]) if "enabled" in p and p["enabled"] is not None else None
+    chatops.save_chatops_config(ctx.root, enabled=en)
+    return {
+        "ok": True,
+        "chatops": chatops.chatops_status(ctx.root, tls_enabled=_tls_configured(ctx)),
+    }
+
+
+def _post_otel_config(ctx: RequestContext) -> dict:
+    ui = _ui()
+    from ctx.otel import OtelError, save_otel_config
+    p = ctx.payload
+    try:
+        saved = save_otel_config(
+            ctx.root,
+            enabled=bool(p["enabled"]) if "enabled" in p and p["enabled"] is not None else None,
+            endpoint=str(p["endpoint"]) if "endpoint" in p and p["endpoint"] is not None else None,
+            headers_env=str(p["headers_env"]) if "headers_env" in p and p["headers_env"] is not None else None,
+            service_name=str(p["service_name"]) if "service_name" in p and p["service_name"] is not None else None,
+            include_prompts=(
+                bool(p["include_prompts"])
+                if "include_prompts" in p and p["include_prompts"] is not None
+                else None
+            ),
+        )
+    except OtelError as exc:
+        raise ui.UiError(str(exc)) from exc
+    return {"ok": True, "otel": saved}
 
 
 def _post_embeddings_config(ctx: RequestContext) -> dict:
@@ -2117,13 +2326,17 @@ POST_ROUTES: dict[str, Callable[[RequestContext], dict]] = {
     "/api/doctor/fix": _post_doctor_fix,
     "/api/gc": _post_gc,
     "/api/backup": _post_backup,
+    "/api/restore": _post_restore,
     "/api/hook": _post_hook,
     "/api/schedule": _post_schedule,
     "/api/mcp/check": _post_mcp_check,
+    "/api/mcp/export": _post_mcp_export,
     "/api/acp/check": _post_acp_check,
     "/api/stack": _post_stack,
     "/api/context/bench": _post_context_bench,
     "/api/chatops": _post_chatops,
+    "/api/chatops/config": _post_chatops_config,
+    "/api/otel/config": _post_otel_config,
     "/mcp": _post_mcp_http,
     "/api/slop/rules/add": _post_slop_rules_add,
     "/api/slop/rules/remove": _post_slop_rules_remove,
