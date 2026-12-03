@@ -106,11 +106,13 @@ function repoSafetyFields(repo) {
     `<input type="text" data-set-repo-text data-id="${id}" data-field="${key}" value="${esc(value ?? repo[key] ?? "")}"${placeholder ? ` placeholder="${esc(placeholder)}"` : ""}>`);
   const select = (key, label, values, selected) => field(label,
     `<select data-set-repo data-id="${id}" data-field="${key}">${options(values, selected)}</select>`);
-  const toggle = (key, label) => select(key, label, ["off", "on"], repo[key] ? "on" : "off");
+  const toggle = (key, label, defaultOn = false) => select(key, label, ["off", "on"], (defaultOn ? repo[key] !== false : !!repo[key]) ? "on" : "off");
   return `<div class="settings-grid">
+    ${select("forge", "Git forge", ["github", "gitlab", "forgejo", "local"], repo.forge || "github")}
     ${input("checks", "Checks command")}
     ${input("worktree_setup", "Worktree setup command", repo.worktree_setup || "", "e.g. uv sync --frozen")}
     ${select("checks_isolation", "Checks isolation", ["host", "docker", "vm", "podman", "devcontainer"], repo.checks_isolation || "host")}
+    ${input("devcontainer_path", "Devcontainer config path (optional)", repo.devcontainer_path || "", ".devcontainer/devcontainer.json")}
     ${input("checks_runtime", "VM runtime", repo.checks_runtime || "", "runsc (for vm)")}
     ${input("checks_image", "Checks Docker image")}
     ${input("checks_cache_volumes", "Container cache volumes (comma-separated)", Array.isArray(repo.checks_cache_volumes) ? repo.checks_cache_volumes.join(", ") : (repo.checks_cache_volumes || ""), "e.g. stead-uv:/root/.cache/uv")}
@@ -118,11 +120,19 @@ function repoSafetyFields(repo) {
     ${select("trust_checks", "Trust host checks for merge", ["off", "host"], repo.trust_checks || "off")}
     ${select("executor", "Build executor", ["builtin", "cli", "claude-code", "codex", "gemini-cli", "opencode", "aider"], repo.executor || "builtin")}
     ${input("executor_command", "Executor CLI command (optional override for presets; e.g. codex exec --prompt-file {prompt_file})")}
+    ${toggle("lsp_enabled", "Enable stdio LSP diagnostics")}
+    ${input("lsp_command", "LSP command override (optional)", repo.lsp_command || "", "e.g. pyright-langserver --stdio")}
     ${select("tracker", "Issue tracker", ["none", "linear", "jira"], repo.tracker || "none")}
     ${input("tracker_url", "Tracker URL (Jira base)", repo.tracker_url || "", "https://acme.atlassian.net")}
     ${input("tracker_project", "Tracker project/team key", repo.tracker_project || "", "ENG")}
     ${toggle("allow_tracker_comment", "Allow Linear/Jira issue comments")}
+    ${toggle("allow_tracker_transition", "Allow Linear/Jira status transitions")}
+    ${input("tracker_in_progress_state", "Tracker in-progress state (optional)", repo.tracker_in_progress_state || "", "In Progress")}
+    ${input("tracker_done_state", "Tracker done state (optional)", repo.tracker_done_state || "", "Done")}
     ${field("Max diff lines (0 = off)", `<input type="number" min="0" step="1" data-set-repo-text data-id="${id}" data-field="max_diff_lines" value="${esc(repo.max_diff_lines ?? "")}" placeholder="0">`)}
+    ${toggle("auto_publish", "Auto-publish PR after green build")}
+    ${toggle("require_tests", "Require test changes for code specs", true)}
+    ${toggle("slop_gate", "Enforce diff-hunk anti-slop gate", true)}
     ${toggle("allow_comment", "Allow issue comments")}
     ${toggle("allow_issue_file", "Allow filing issues upstream")}
     ${toggle("allow_test_edits", "Allow test edits")}
@@ -237,6 +247,39 @@ function renderPrTriageDrawer(report) {
     ${sections}`;
 }
 
+function renderStackSummary(res) {
+  if (!res) return "";
+  if (res.mode === "restack" || Array.isArray(res.rebased)) {
+    const rebased = Array.isArray(res.rebased) ? res.rebased : [];
+    const upToDate = Array.isArray(res.up_to_date) ? res.up_to_date : [];
+    const conflicts = Array.isArray(res.conflicts) ? res.conflicts : [];
+    const skipped = Array.isArray(res.skipped) ? res.skipped : [];
+    const tone = conflicts.length ? "bad" : "ok";
+    const conflictHtml = conflicts.length
+      ? `<div class="meta" style="margin-top:4px">Conflicts: ${conflicts.map(c => `<code>${esc(c.branch || c.id || "")}</code>`).join(", ")}</div>`
+      : "";
+    return `<div class="result-note ${tone}" data-stack-summary style="margin-top:8px">
+      <strong>Restack</strong> · ${rebased.length} rebased · ${upToDate.length} up to date · ${conflicts.length} conflict(s)${skipped.length ? ` · ${skipped.length} skipped` : ""}
+      ${conflictHtml}
+    </div>`;
+  }
+  const chains = Array.isArray(res.chains) ? res.chains : [];
+  const count = res.count != null ? Number(res.count) : Object.keys(res.nodes || {}).length;
+  if (!count && !chains.length) {
+    return `<div class="meta" data-stack-summary style="margin-top:8px">Stack status: no stacked slices in this repo.</div>`;
+  }
+  const chainRows = chains.map(chain => {
+    const steps = (Array.isArray(chain) ? chain : []).map(item =>
+      `<code>${esc(item.branch || item.id)}</code> → <code>${esc(item.effective_base || item.default_branch || "main")}</code>`
+    ).join(" · ");
+    return `<div class="meta">${steps}</div>`;
+  }).join("");
+  return `<div class="result-note ok" data-stack-summary style="margin-top:8px">
+    <strong>Stack status</strong> · ${count} slice(s) in ${chains.length} chain(s)${res.cycle ? " · cycle detected" : ""}
+    ${chainRows}
+  </div>`;
+}
+
 function renderRepos() {
   const repos = state.snap.repos.filter(match);
   const allContribs = (state.snap.pipeline || []).filter(match);
@@ -248,6 +291,7 @@ function renderRepos() {
       <button type="button" role="tab" data-repos-tab="repos" aria-selected="${tab === "repos"}" ${tab === "repos" ? 'tabindex="0" focusgroupstart' : 'tabindex="-1"'}>Repos <span class="badge">${repos.length}</span></button>
     </div>`;
   if (tab === "repos") {
+    const restackRo = isViewer() ? ' disabled title="Viewer role is read-only"' : "";
     return `${tabBar}
       <div class="grid">${repos.map(r => `
         <div class="card" style="display:block">
@@ -261,8 +305,9 @@ function renderRepos() {
             <button type="button" class="quiet" data-pr-triage="${esc(r.id)}">Triage PRs</button>
             <button type="button" class="quiet" data-repo-settings="${esc(r.id)}">Configure</button>
             <button type="button" class="quiet" data-open data-type="repo" data-id="${esc(r.id)}">Notes</button>
-            ${r.code_path && !state.snap.shared_server ? `<a class="quiet" style="text-decoration:none;display:inline-flex;align-items:center;padding:4px 10px;border:var(--rule-hair) solid var(--color-edge);border-radius:var(--radius-control);font-size:var(--text-xs)" href="vscode://file/${encodeURI(String(r.code_path).replace(/\\/g, "/"))}">VS Code</a><a class="quiet" style="text-decoration:none;display:inline-flex;align-items:center;padding:4px 10px;border:var(--rule-hair) solid var(--color-edge);border-radius:var(--radius-control);font-size:var(--text-xs)" href="cursor://file/${encodeURI(String(r.code_path).replace(/\\/g, "/"))}">Cursor</a><a class="quiet" style="text-decoration:none;display:inline-flex;align-items:center;padding:4px 10px;border:var(--rule-hair) solid var(--color-edge);border-radius:var(--radius-control);font-size:var(--text-xs)" href="zed://file/${encodeURI(String(r.code_path).replace(/\\/g, "/"))}">Zed</a><button type="button" class="quiet" data-copy="${esc(r.code_path)}" data-copy-label="Repo path">Copy path</button>` : ""}
+            ${r.code_path && !state.snap.shared_server ? `<button type="button" class="quiet" data-stack-status="${esc(r.id)}">Stack status</button><button type="button" class="quiet" data-stack-restack="${esc(r.id)}"${restackRo}>Restack</button><a class="quiet" style="text-decoration:none;display:inline-flex;align-items:center;padding:4px 10px;border:var(--rule-hair) solid var(--color-edge);border-radius:var(--radius-control);font-size:var(--text-xs)" href="vscode://file/${encodeURI(String(r.code_path).replace(/\\/g, "/"))}">VS Code</a><a class="quiet" style="text-decoration:none;display:inline-flex;align-items:center;padding:4px 10px;border:var(--rule-hair) solid var(--color-edge);border-radius:var(--radius-control);font-size:var(--text-xs)" href="cursor://file/${encodeURI(String(r.code_path).replace(/\\/g, "/"))}">Cursor</a><a class="quiet" style="text-decoration:none;display:inline-flex;align-items:center;padding:4px 10px;border:var(--rule-hair) solid var(--color-edge);border-radius:var(--radius-control);font-size:var(--text-xs)" href="zed://file/${encodeURI(String(r.code_path).replace(/\\/g, "/"))}">Zed</a><button type="button" class="quiet" data-copy="${esc(r.code_path)}" data-copy-label="Repo path">Copy path</button>` : ""}
           </div>
+          ${renderStackSummary(state.stackResult && state.stackResult[r.id])}
         </div>`).join("") || `<div class="empty">No repos yet. Add one below or sync GitHub from the Build pipeline tab.</div>`}</div>
       ${disclose("Add a repo manually", `
         <form class="inline" id="add-repo" style="margin:0">
@@ -467,12 +512,12 @@ function contributionDetail(data, title, id) {
   const viewDiff = ["built", "published"].includes(stage) && !state.snap.shared_server
     ? `<button type="button" class="quiet" data-build-diff="${esc(actId)}">View diff</button>` : "";
   const testQuality = ["built", "published"].includes(stage) && !state.snap.shared_server
-    ? `<button type="button" class="quiet" data-test-quality="${esc(actId)}">Test quality</button>` : "";
+    ? `<button type="button" class="quiet" data-test-quality="${esc(actId)}">Test quality</button><button type="button" class="quiet" data-test-quality-sarif="${esc(actId)}">SARIF</button>` : "";
   const redraft = metaFields.kind === "issue" && stage && !done
     ? `<button type="button" class="quiet" data-action="redraft" data-id="${esc(sourceId)}" data-title="${esc(title)}">Redraft</button>` : "";
   const hasLargeSpec = Boolean(ss && Array.isArray(ss.gate_warnings) && ss.gate_warnings.includes("large-spec"));
   const splitSpecBtn = metaFields.kind === "issue" && !done && !isViewer()
-    ? `<button type="button" class="${hasLargeSpec ? "primary" : "quiet"}" data-spec-split="${esc(actId)}" data-title="${esc(title)}">Split into slices</button>` : "";
+    ? `<button type="button" class="${hasLargeSpec ? "primary" : "quiet"}" data-spec-split="${esc(actId)}" data-title="${esc(title)}">Split into slices</button><label class="meta" style="display:inline-flex;gap:4px;align-items:center"><input type="checkbox" data-split-dag> Fan-out DAG</label><label class="meta" style="display:inline-flex;gap:4px;align-items:center"><input type="checkbox" data-split-stack> Stacked branches</label>` : "";
   const rejectSpec = metaFields.kind === "issue" && !done && !isViewer()
     ? `<button type="button" class="danger" data-spec-reject="${esc(targetId)}" data-title="${esc(title)}">Reject &amp; remember dead-end</button>` : "";
   const fileUpstream = metaFields.kind === "issue" && !metaFields.url

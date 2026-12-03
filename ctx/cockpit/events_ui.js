@@ -407,6 +407,21 @@ async function handleUiClick(event) {
     } catch (err) { if (out) out.textContent = err.message; toast(err.message); }
     return true;
   }
+  const doctorSarifBtn = event.target.closest("[data-doctor-sarif]");
+  if (doctorSarifBtn) {
+    try {
+      doctorSarifBtn.disabled = true;
+      const driftEl = document.getElementById("doctor-drift") || document.querySelector("[data-doctor-drift]");
+      const drift = Boolean(driftEl && driftEl.checked);
+      const url = drift ? "/api/doctor?format=sarif&drift=1" : "/api/doctor?format=sarif";
+      const res = await api(url);
+      const sarifObj = (res && res.sarif) || res;
+      state.lastSarif = sarifObj;
+      await copyText(JSON.stringify(sarifObj, null, 2), "Doctor SARIF");
+    } catch (err) { toast(err.message); }
+    finally { doctorSarifBtn.disabled = false; }
+    return true;
+  }
   const doctorFixBtn = event.target.closest("[data-doctor-fix], [data-doctor-preview]");
   if (doctorFixBtn) {
     const dryRun = doctorFixBtn.hasAttribute("data-doctor-preview");
@@ -722,17 +737,42 @@ async function handleUiClick(event) {
     } catch (err) { toast(err.message); }
     return true;
   }
-  if (event.target.closest("[data-slop-check]")) {
+  const slopCheckBtn = event.target.closest("[data-slop-check]");
+  const slopSarifBtn = event.target.closest("[data-slop-sarif]");
+  if (slopCheckBtn || slopSarifBtn) {
     const cEl = document.getElementById("slop-check-contribution");
     const fEl = document.getElementById("slop-check-filename");
     const tEl = document.getElementById("slop-check-text");
+    const rEl = document.getElementById("slop-check-repo");
+    const dEl = document.getElementById("slop-check-diff");
+    const sEl = document.getElementById("slop-check-staged");
     const contribution = (cEl && cEl.value) || "";
     const relPath = (fEl && fEl.value) || "snippet.py";
     const text = (tEl && tEl.value) || "";
+    const repo = (rEl && rEl.value) || "";
+    const diff = (dEl && dEl.value ? dEl.value.trim() : "");
+    const staged = Boolean(sEl && sEl.checked);
     try {
-      const body = contribution ? {contribution} : {text, rel_path: relPath};
-      state.slopCheckResult = await api("/api/slop/check", {method: "POST", body: JSON.stringify(body)});
-      render();
+      let body;
+      if (contribution) {
+        body = {contribution};
+      } else if (repo) {
+        body = {repo};
+        if (diff) body.diff = diff;
+        if (staged) body.staged = true;
+      } else {
+        body = {text, rel_path: relPath};
+      }
+      if (slopSarifBtn) {
+        body.format = "sarif";
+        const res = await api("/api/slop/check", {method: "POST", body: JSON.stringify(body)});
+        const sarifObj = (res && res.sarif) || res;
+        state.lastSarif = sarifObj;
+        await copyText(JSON.stringify(sarifObj, null, 2), "Anti-slop SARIF");
+      } else {
+        state.slopCheckResult = await api("/api/slop/check", {method: "POST", body: JSON.stringify(body)});
+        render();
+      }
     } catch (err) { toast(err.message); }
     return true;
   }
@@ -1028,6 +1068,59 @@ async function handleUiClick(event) {
     } catch (err) { toast(err.message); }
     return true;
   }
+  const mcpExportWriteBtn = event.target.closest("[data-mcp-export-write]");
+  const mcpExportDriftBtn = event.target.closest("[data-mcp-export-drift]");
+  if (mcpExportWriteBtn || mcpExportDriftBtn) {
+    const repoEl = document.getElementById("mcp-export-repo");
+    const targetEl = document.getElementById("mcp-export-target");
+    const repo = (repoEl && repoEl.value) || "";
+    const target = (targetEl && targetEl.value) || "all";
+    if (!repo) { toast("Select a linked repository first"); return true; }
+    const action = mcpExportWriteBtn ? "write" : "check_drift";
+    const btn = mcpExportWriteBtn || mcpExportDriftBtn;
+    try {
+      btn.disabled = true;
+      const res = await api("/api/mcp/export", {
+        method: "POST",
+        body: JSON.stringify({ repo, target, action }),
+      });
+      let msg = "";
+      if (action === "write") {
+        const written = Array.isArray(res.written) ? res.written : Object.keys(res.files || {});
+        msg = `Wrote ${written.length} export file(s)${written.length ? ": " + written.join(", ") : ""}`;
+      } else {
+        const drifted = Array.isArray(res.drifted) ? res.drifted : [];
+        const missing = Array.isArray(res.missing) ? res.missing : [];
+        const inSync = Array.isArray(res.in_sync) ? res.in_sync : [];
+        if (drifted.length || missing.length) {
+          const parts = [];
+          if (drifted.length) parts.push(`${drifted.length} drifted (${drifted.join(", ")})`);
+          if (missing.length) parts.push(`${missing.length} missing (${missing.join(", ")})`);
+          msg = `Export drift detected: ${parts.join("; ")}`;
+        } else {
+          msg = `All ${inSync.length || "checked"} export file(s) are up to date.`;
+        }
+      }
+      state.mcpExportDrift = msg;
+      const out = document.getElementById("mcp-export-drift-result");
+      if (out) out.textContent = msg;
+      toast(msg);
+      render();
+    } catch (err) { toast(err.message); }
+    finally { btn.disabled = false; }
+    return true;
+  }
+  const runProbeBtn = event.target.closest("[data-run-probe]");
+  if (runProbeBtn) {
+    try {
+      runProbeBtn.disabled = true;
+      state.probeResult = await api("/api/onboard/probe");
+      toast("Local environment probe complete");
+      render();
+    } catch (err) { toast(err.message); }
+    finally { runProbeBtn.disabled = false; }
+    return true;
+  }
   if (event.target.closest("[data-acp-check]")) {
     const pubEl = document.getElementById("mcp-public-only");
     const publicOnly = Boolean(pubEl ? pubEl.checked : state.mcpPublicOnly);
@@ -1124,7 +1217,9 @@ async function handleUiClick(event) {
   }
   if (event.target.closest("[data-embeddings-index]")) {
     try {
-      const res = await api("/api/embeddings/index", {method: "POST", body: JSON.stringify({})});
+      const forceEl = document.getElementById("embeddings-force");
+      const force = Boolean(forceEl && forceEl.checked);
+      const res = await api("/api/embeddings/index", {method: "POST", body: JSON.stringify({force})});
       toast(`Indexed ${res.indexed || 0} object(s) (${res.skipped || 0} unchanged)`);
       await load();
     } catch (err) { toast(err.message); }

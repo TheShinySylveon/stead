@@ -487,6 +487,24 @@ function renderSettings() {
         ${field("API key", `<input type="password" name="api_key" placeholder="Leave blank to keep the saved key" autocomplete="off">`)}
         <div><button class="quiet" type="submit">Save profile</button></div>
       </form>
+    </div>
+    <div class="section-title">OpenTelemetry (<code>gen_ai.*</code> spans)</div>
+    <div class="panel" style="padding:14px 16px;margin-bottom:16px" id="otel-settings-card">
+      ${(() => {
+        const ot = (state.snap && state.snap.otel) || {};
+        return `<strong>OpenTelemetry (gen_ai.* spans)</strong>
+        <p class="meta">Export <code>gen_ai.*</code> OTLP/HTTP trace spans for model calls and builds. Stored in gitignored <code>stead.json</code>.</p>
+        <form class="stack" id="otel-config-form">
+          <label class="meta" style="display:inline-flex;gap:6px;align-items:center"><input type="checkbox" name="enabled"${ot.enabled ? " checked" : ""}> Enable OTLP/HTTP span export</label>
+          <div class="inline fields" style="margin:0">
+            ${field("OTLP endpoint", `<input type="text" name="endpoint" value="${esc(ot.endpoint || "")}" placeholder="https://otel.example.com/v1/traces">`)}
+            ${field("Service name", `<input type="text" name="service_name" value="${esc(ot.service_name || "stead")}" placeholder="stead">`)}
+            ${field("Headers env var", `<input type="text" name="headers_env" value="${esc(ot.headers_env || "")}" placeholder="STEAD_OTEL_HEADERS">`)}
+          </div>
+          <label class="meta" style="display:inline-flex;gap:6px;align-items:center"><input type="checkbox" name="include_prompts"${ot.include_prompts ? " checked" : ""}> Include prompt/completion text</label>
+          <div><button type="submit" class="primary">Save OpenTelemetry</button></div>
+        </form>`;
+      })()}
     </div>`;
   } else if (tab === "factory") {
     const fReach = (state.snap.factory || {}).reach || "shadow";
@@ -603,6 +621,32 @@ function renderSettings() {
           </div>
         </form>`;
       })()}
+    </div>
+    <div class="section-title">ChatOps (HTTPS Slack / Discord / Telegram)</div>
+    <div class="panel" style="padding:14px 16px;margin-bottom:16px" id="chatops-settings-card">
+      ${(() => {
+        const co = (state.snap && state.snap.chatops) || { enabled: true };
+        const coEnabled = co.enabled !== false;
+        const coSecrets = co.secrets || co.providers || {};
+        const hasSlack = Boolean(co.slack_configured ?? co.slack ?? coSecrets.slack);
+        const hasDiscord = Boolean(co.discord_configured ?? co.discord ?? coSecrets.discord);
+        const hasTelegram = Boolean(co.telegram_configured ?? co.telegram ?? coSecrets.telegram);
+        const hasSocketMode = Boolean(co.socket_mode_configured ?? co.socket_mode ?? coSecrets.socket_mode);
+        return `<strong>ChatOps (HTTPS Slack / Discord / Telegram)</strong>
+        <p class="meta">Cryptographically verified HTTPS control plane for <code>POST /api/chatops</code>. Plaintext HTTP requests are always refused.</p>
+        <div class="chips" style="margin:8px 0">
+          ${chip(coEnabled ? "Enabled" : "Disabled", coEnabled ? "done" : "blocked")}
+          ${chip(co.tls_enabled ? "HTTPS ready" : "HTTPS required (inactive on HTTP)", co.tls_enabled ? "done" : "review")}
+          ${chip("Slack: " + (hasSlack ? "configured" : "not set"), hasSlack ? "done" : "")}
+          ${chip("Discord: " + (hasDiscord ? "configured" : "not set"), hasDiscord ? "done" : "")}
+          ${chip("Telegram: " + (hasTelegram ? "configured" : "not set"), hasTelegram ? "done" : "")}
+          ${chip("Socket Mode: " + (hasSocketMode ? "configured" : "not set"), hasSocketMode ? "done" : "")}
+        </div>
+        <form class="stack" id="chatops-config-form" style="margin-top:8px">
+          <label class="meta" style="display:inline-flex;gap:6px;align-items:center"><input type="checkbox" name="enabled"${coEnabled ? " checked" : ""}> Enable POST /api/chatops endpoint</label>
+          <div><button type="submit" class="primary">Save ChatOps</button></div>
+        </form>`;
+      })()}
     </div>`;
   } else if (tab === "metrics") {
     body = `
@@ -683,6 +727,19 @@ function renderSettings() {
           <button type="button" class="quiet" data-mcp-export="all">All Targets</button>
           ${state.mcpExport && state.mcpExport.content ? `<button type="button" class="quiet" data-copy="${esc(state.mcpExport.content)}" data-copy-label="${esc(state.mcpExport.filename || "Export")}">Copy ${esc(state.mcpExport.filename || "export")}</button>` : ""}
         </div>
+        ${(() => {
+          const linkedRepos = ((state.snap && state.snap.repos) || []).filter(r => r.code_path);
+          if (!linkedRepos.length || state.snap.shared_server) return "";
+          const ro = isViewer() ? ' disabled title="Viewer role is read-only"' : "";
+          const targets = ["all", "agents", "skill", "claude", "gemini", "cursor", "copilot", "windsurf"];
+          return `<div class="inline fields" style="margin:10px 0 0">
+            ${field("Repo", `<select id="mcp-export-repo" aria-label="Repo for agent export">${linkedRepos.map(r => `<option value="${esc(r.id)}">${esc(r.title)}</option>`).join("")}</select>`)}
+            ${field("Target", `<select id="mcp-export-target" aria-label="Agent export target">${targets.map(t => `<option value="${esc(t)}">${esc(t)}</option>`).join("")}</select>`)}
+            <button type="button" class="quiet" data-mcp-export-write${ro}>Write to repo</button>
+            <button type="button" class="quiet" data-mcp-export-drift>Check export drift</button>
+          </div>
+          <div class="meta" id="mcp-export-drift-result" style="margin-top:6px">${esc(state.mcpExportDrift || "")}</div>`;
+        })()}
         <pre id="mcp-export-out" style="overflow:auto;margin-top:8px;max-height:260px"${state.mcpExport && state.mcpExport.content ? "" : " hidden"}><code>${esc((state.mcpExport && state.mcpExport.content) || "")}</code></pre>
         ${state.integrationsData ? `<div style="margin-top:10px;padding-top:10px;border-top:var(--rule-hair) solid var(--color-rule)">
           <div class="meta" style="margin-bottom:6px"><strong>Desktop Quick-Capture</strong> (Raycast + Web Clipper bookmarklet)</div>
@@ -694,6 +751,49 @@ function renderSettings() {
           <pre style="overflow:auto;max-height:140px"><code>${esc(state.integrationsData.bookmarklet || "")}</code></pre>
         </div>` : ""}
       </div>
+    </div>
+    <div class="section-title">Optional capability packs &amp; local tools</div>
+    <div class="panel" style="padding:14px 16px;margin-bottom:16px" id="optional-packs-card">
+      ${(() => {
+        const packs = (state.snap && state.snap.optional_packs) || {};
+        const PACK_META = [
+          ["rag", "stead[rag]", "Local FastEmbed ONNX embeddings (stdlib fallback: SQLite FTS5 BM25 + Ollama/OpenAI HTTP)"],
+          ["code", "stead[code]", "Tree-sitter AST symbol maps (stdlib fallback: Python ast + regex symbol extraction)"],
+          ["security", "stead[security]", "AES-256-GCM encrypted backups & Ed25519 Discord signatures (stdlib fallback: SHA-256 zip backups)"],
+          ["live", "stead[live]", "File watching via watchfiles (stdlib fallback: polling / manual reload)"],
+        ];
+        const rows = PACK_META.map(([key, label, defaultDesc]) => {
+          const info = packs[key];
+          const installed = typeof info === "boolean" ? info : Boolean(info && info.installed);
+          const desc = (info && typeof info === "object" && (info.description || info.fallback)) || defaultDesc;
+          return `<div class="row">
+            <span><strong><code>${esc(label)}</code></strong><br><small>${esc(desc)}</small></span>
+            ${chip(installed ? "active" : "stdlib fallback", installed ? "done" : "")}
+          </div>`;
+        }).join("");
+        const ro = state.snap.shared_server ? ' disabled title="Local mode only"' : "";
+        const pr = state.probeResult || null;
+        let probeHtml = "";
+        if (pr) {
+          const tools = pr.tools || {};
+          const toolChips = Object.entries(tools).map(([name, ok]) => chip(`${name}: ${ok ? "ready" : "missing"}`, ok ? "done" : "")).join("");
+          const models = Array.isArray(pr.local_models) ? pr.local_models : [];
+          const modelChips = models.map(srv => {
+            const mlist = Array.isArray(srv.models) ? srv.models : [];
+            return chip(`${srv.label || srv.provider}: ${mlist.length ? mlist.slice(0, 4).join(", ") : "reachable"}`, "doing");
+          }).join("");
+          probeHtml = `<div id="probe-result" style="margin-top:10px">
+            <div class="chips">${toolChips || `<span class="meta">No CLI tools reported.</span>`}${modelChips}</div>
+          </div>`;
+        }
+        return `<strong>Optional capability packs &amp; local environment</strong>
+        <p class="meta">Stead runs with zero required dependencies. Optional extras unlock native ONNX embeddings, tree-sitter maps, encrypted backups, and live file watching.</p>
+        <div class="list" style="margin:8px 0">${rows}</div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+          <button type="button" class="quiet" data-run-probe${ro}>Probe local tools &amp; models</button>
+        </div>
+        ${probeHtml}`;
+      })()}
     </div>
     <div class="section-title">People &amp; actors</div>
     <div class="panel" style="padding:14px 16px;margin-bottom:16px">
@@ -755,6 +855,7 @@ function renderSettings() {
         <button type="button" class="quiet" data-doctor>Run doctor</button>
         <button type="button" class="quiet" data-doctor-preview>Preview fixes</button>
         <button type="button" class="quiet" data-doctor-fix>Fix safe issues</button>
+        <button type="button" class="quiet" data-doctor-sarif>Copy SARIF</button>
         <label class="meta" style="display:inline-flex;gap:6px;align-items:center"><input type="checkbox" id="doctor-drift" data-doctor-drift> Check context drift</label>
       </div>
       <div class="meta" id="doctor-result" style="margin-top:8px"></div>
@@ -811,13 +912,40 @@ function renderSettings() {
     </div>
     <div class="section-title">Workspace backup</div>
     <div class="panel" style="padding:14px 16px;margin-bottom:16px">
-      <strong>Verified online backup</strong>
-      <p class="meta">Creates a SHA-256 checksummed zip archive of <code>context/</code>, <code>inbox/</code>, <code>history/</code>, factories, and an online snapshot of <code>state.db</code> under <code>private/backups/</code>.</p>
-      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
-        <label class="meta" style="display:inline-flex;gap:6px;align-items:center"><input type="checkbox" id="backup-private" checked> Include <code>private/</code></label>
-        <button type="button" class="quiet" data-backup-create>Create backup</button>
-      </div>
-      <div class="meta" id="backup-result" style="margin-top:8px"></div>
+      ${(() => {
+        const restoreRo = (state.snap.shared_server || isViewer()) ? ' disabled title="Local admin/editor mode only"' : "";
+        const backups = Array.isArray(state.snap.backups) ? state.snap.backups : [];
+        const backupOpts = backups.map(b => {
+          const val = typeof b === "string" ? b : (b.path || b.name || "");
+          const lbl = typeof b === "string" ? b : (b.name || b.path || "");
+          return val ? `<option value="${esc(val)}">${esc(lbl)}</option>` : "";
+        }).join("");
+        return `<strong>Verified online backup</strong>
+        <p class="meta">Creates a SHA-256 checksummed zip archive (or AES-256-GCM <code>.zip.enc</code>) of <code>context/</code>, <code>inbox/</code>, <code>history/</code>, factories, and an online snapshot of <code>state.db</code> under <code>private/backups/</code>.</p>
+        <div class="inline fields" style="margin:0 0 8px">
+          <label class="meta" style="display:inline-flex;gap:6px;align-items:center"><input type="checkbox" id="backup-private" checked> Include <code>private/</code></label>
+          <label class="meta" style="display:inline-flex;gap:6px;align-items:center"><input type="checkbox" id="backup-encrypt"> Encrypt (.zip.enc, stead[security])</label>
+          <label class="meta" style="display:inline-flex;gap:6px;align-items:center"><input type="checkbox" id="backup-include-config"> Include <code>stead.json</code></label>
+          ${field("Passphrase env var", `<input type="text" id="backup-passphrase-env" value="STEAD_BACKUP_PASSPHRASE" placeholder="STEAD_BACKUP_PASSPHRASE">`)}
+          <button type="button" class="quiet" data-backup-create${restoreRo}>Create backup</button>
+        </div>
+        <div class="meta" id="backup-result" style="margin-top:8px">${esc(state.backupResult || "")}</div>
+        <div style="margin-top:12px;padding-top:10px;border-top:var(--rule-hair) solid var(--color-rule)">
+          <strong>Restore from archive</strong>
+          <form class="stack" id="restore-backup-form" style="margin-top:8px">
+            <div class="inline fields" style="margin:0">
+              ${field("Archive path", `<input type="text" name="archive" list="restore-backup-list" placeholder="private/backups/stead-backup.zip" required style="min-width:240px"${restoreRo}><datalist id="restore-backup-list">${backupOpts}</datalist>`)}
+              ${field("Passphrase env var", `<input type="text" name="passphrase_env" value="STEAD_BACKUP_PASSPHRASE" placeholder="STEAD_BACKUP_PASSPHRASE"${restoreRo}>`)}
+            </div>
+            <div style="display:flex;gap:12px;flex-wrap:wrap;align-items:center">
+              <label class="meta" style="display:inline-flex;gap:6px;align-items:center"><input type="checkbox" name="force"${restoreRo}> Overwrite existing files</label>
+              <label class="meta" style="display:inline-flex;gap:6px;align-items:center"><input type="checkbox" name="include_private_config"${restoreRo}> Restore <code>stead.json</code></label>
+              <button type="submit" class="danger"${restoreRo}>Restore archive</button>
+            </div>
+          </form>
+          <div class="meta" id="restore-result" style="margin-top:6px">${esc(state.restoreResult || "")}</div>
+        </div>`;
+      })()}
     </div>
     <div class="section-title">Quarterly history compaction</div>
     <div class="panel" style="padding:14px 16px;margin-bottom:16px">
@@ -853,13 +981,15 @@ function renderSettings() {
         <form class="stack" id="embeddings-config-form">
           <label class="meta" style="display:inline-flex;gap:6px;align-items:center"><input type="checkbox" name="enabled"${emb.enabled ? " checked" : ""}> Enable hybrid semantic search</label>
           <div class="inline fields" style="margin:0">
-            ${field("Provider", `<select name="provider">${["ollama", "openai", "custom"].map(p => `<option value="${p}" ${(emb.provider || "ollama") === p ? "selected" : ""}>${p}</option>`).join("")}</select>`)}
+            ${field("Provider", `<select name="provider">${["ollama", "openai", "fastembed", "custom"].map(p => `<option value="${p}" ${(emb.provider || "ollama") === p ? "selected" : ""}>${p}</option>`).join("")}</select>`)}
             ${field("Model", `<input type="text" name="model" value="${esc(emb.model || "nomic-embed-text")}" placeholder="nomic-embed-text">`)}
             ${field("Base URL", `<input type="text" name="base_url" value="${esc(emb.base_url || "")}" placeholder="127.0.0.1:11434">`)}
+            ${field("API key env", `<input type="text" name="key_env" value="${esc(emb.key_env || "")}" placeholder="OPENAI_API_KEY">`)}
           </div>
-          <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
             <button type="submit" class="primary">Save embeddings</button>
             <button type="button" class="quiet" data-embeddings-index${ro}>Build / refresh index</button>
+            <label class="meta" style="display:inline-flex;gap:6px;align-items:center"><input type="checkbox" id="embeddings-force"${ro}> Force re-index</label>
           </div>
         </form>`;
       })()}
@@ -922,13 +1052,19 @@ function renderSettings() {
             </div>
           </form>
           <div style="margin-top:14px;padding-top:12px;border-top:1px solid var(--border)">
-            <strong>Quick check (snippet or contribution diff)</strong>
+            <strong>Quick check (snippet, contribution, or repo diff)</strong>
             <div class="inline fields" style="margin-top:8px">
-              ${field("Contribution", `<select id="slop-check-contribution"><option value="">Test snippet below</option>${(state.snap.contributions || []).map(c => `<option value="${esc(c.id)}">${esc(c.title || c.id)}</option>`).join("")}</select>`)}
+              ${field("Contribution", `<select id="slop-check-contribution"><option value="">Test snippet / repo below</option>${(state.snap.contributions || []).map(c => `<option value="${esc(c.id)}">${esc(c.title || c.id)}</option>`).join("")}</select>`)}
               ${field("Filename", `<input type="text" id="slop-check-filename" value="snippet.py" placeholder="snippet.py">`)}
+              ${field("Repo diff <span class=\"meta\">optional</span>", `<select id="slop-check-repo"><option value="">No repo diff</option>${((state.snap && state.snap.repos) || []).filter(r => r.code_path).map(r => `<option value="${esc(r.id)}">${esc(r.title)}</option>`).join("")}</select>`)}
+              ${field("Git diff range", `<input type="text" id="slop-check-diff" placeholder="e.g. HEAD~1..HEAD">`)}
+              <label class="meta" style="display:inline-flex;gap:4px;align-items:center"><input type="checkbox" id="slop-check-staged"> Staged</label>
             </div>
             <textarea id="slop-check-text" rows="3" placeholder="Paste code snippet to test against active rules..." aria-label="Code snippet to check" style="width:100%;margin-top:6px"></textarea>
-            <div style="margin-top:8px"><button type="button" class="quiet" data-slop-check>Check snippet / contribution</button></div>
+            <div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap">
+              <button type="button" class="quiet" data-slop-check>Check snippet / contribution</button>
+              <button type="button" class="quiet" data-slop-sarif>Copy SARIF</button>
+            </div>
             <div id="slop-check-result">${chkOut}</div>
           </div>`;
       })()}
