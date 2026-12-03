@@ -6,11 +6,15 @@ specific tool, model, or vendor.
 
 > Guiding principle: **Rent the intelligence. Own the context.**
 > All knowledge lives in plain Markdown + YAML frontmatter, versioned with git.
-> All code is Python standard library only. The core is fully offline. An
-> optional **read-only** GitHub sync uses the open-source `gh` CLI. An optional
-> factory draft calls the OpenAI-compatible endpoint the user configured.
-> No vendor SDK, no hardwired key, no SaaS account required to read or write
-> context.
+> Base `stead` is Python standard library only (`dependencies = []`) with
+> optional, gracefully-degrading capability extras (`stead[rag]`, `stead[code]`,
+> `stead[security]`, `stead[live]`). The core is fully offline. External CLI
+> executors (`claude-code`, `codex`, `gemini-cli`, `opencode`, `aider`), MCP
+> 2.0, and ACP (`stead acp`) are first-class peers to `builtin`. Optional
+> **read-only** forge/tracker sync uses `gh`, `glab`, `tea`, or env-keyed APIs;
+> optional factory runs call the model endpoint or CLI harness the user
+> configured. No vendor SDK, no hardwired key, no SaaS account required to read
+> or write context.
 
 ## Tool preference
 
@@ -83,7 +87,7 @@ ctx/                 <- Python stdlib-only package (python -m stead)
   schema.sql         <- SQLite schema; state.db is rebuilt from this
   sync.py            <- read-only GitHub sync via gh subprocess
   deliver.py         <- file an approved run as a document
-  schedule.py        <- the Friday local jobs
+  schedule.py        <- cross-OS local job scheduling (Windows, macOS launchd, Linux systemd/cron)
 stead/               <- the `python -m stead` package entry
 private/             <- GITIGNORED; shared-server account hashes
 state.db             <- GITIGNORED, rebuildable operational index (stead init)
@@ -131,60 +135,81 @@ state.db             <- GITIGNORED, rebuildable operational index (stead init)
 - Do not edit `PLAN.md`. Do not delete run logs under `factories/*/runs/`.
 - Commit meaningful changes with git; the history is the audit trail.
 
-## CLI reference (run from the repo root, Python 3.11+, stdlib only)
+## CLI reference (run from the repo root, Python 3.11+, zero-dep base)
 
 ```
 python -m stead version                       # print 0.1.1
-python -m stead doctor [--fix] [--drift]      # lint frontmatter, relations, and context drift
+python -m stead probe [--no-models] [--json]  # detect local tools (git/gh/docker) and Ollama/LM Studio
+python -m stead demo [--clear] [--json]       # seed or clear the self-contained offline demo workspace
+python -m stead workspace show [--json]       # show active workspace root and source
+python -m stead workspace use [PATH]          # save default workspace root (avoiding --root)
+python -m stead workspace list [--json]       # list saved and recent workspaces
+python -m stead workspace clear               # clear saved default workspace root
+python -m stead completion bash|zsh|fish|powershell  # print shell completion script
+python -m stead doctor [--fix] [--dry-run] [--drift] [--repo ID] [--format text|json|sarif] [--json]  # lint frontmatter, relations & drift
 python -m stead model show                    # configured endpoint; never prints the key
-python -m stead model set --provider openai|anthropic|grok|openrouter|ollama|custom --name NAME [--review] [--input-price X --output-price Y]
-python -m stead model add PROFILE --provider P --name NAME [--base-url U] [--key-env E] [--call-timeout S]  # save a named provider connection
+python -m stead model set --provider openai|anthropic|gemini|grok|openrouter|ollama|lmstudio|custom --name NAME [--review] [--input-price X --output-price Y] [--prompt-caching|--no-prompt-caching]
+python -m stead model add PROFILE --provider P --name NAME [--base-url U] [--key-env E] [--call-timeout S] [--prompt-caching|--no-prompt-caching]  # save a named provider connection
 python -m stead model profiles                 # list saved profiles and role bindings
 python -m stead model role ROLE PROFILE        # bind build|draft|review|address|judge to a profile (PROFILE "-" = unbind)
 python -m stead model remove PROFILE
-python -m stead model bench [--role R] [--history|--compare] [--json]  # readiness self-test & comparison ledger
+python -m stead model bench [--role R] [--suite core|role|all] [--history|--compare] [--json]  # readiness self-test & comparison ledger
 python -m stead eval run [--factory F]        # structural check, no model
 python -m stead eval replay [--factory feature-builder] [--case ID] [--live --role R] [--json]  # code-pipeline replay evals
 python -m stead repo set ID --trigger on-demand|watch --reach observe|spec|build|deliver|ghost|shadow|draft-pr|pr|merge [--detect-checks]
-python -m stead repo set ID --set checks_isolation=docker|vm --set checks_image=python:3.12-slim [--set checks_runtime=runsc]
+python -m stead repo set ID --set checks_isolation=docker|podman|vm|devcontainer --set checks_image=python:3.12-slim [--set checks_runtime=runsc]
 python -m stead repo set ID --set forge=github|gitlab|forgejo|local
-python -m stead repo set ID --set tracker=linear|jira|none --set tracker_project=KEY [--set tracker_url=URL]
-python -m stead repo set ID --set executor=cli --set executor_command="codex exec --prompt-file {prompt_file}"
+python -m stead repo set ID --set tracker=linear|jira|none --set tracker_project=KEY [--set tracker_url=URL] [--set allow_tracker_comment=true] [--set allow_tracker_transition=true]
+python -m stead repo set ID --set executor=cli --set executor_preset=claude-code|codex|gemini-cli|opencode|aider [--set executor_command="..."]
 python -m stead factory stop                  # .stead-stop: halt builds between steps
 python -m stead factory start                 # remove the stop file
 python -m stead factory defaults --max-builds-per-day N --build-minutes N [--max-tokens-per-build N] [--max-cost-per-build USD] [--max-spend-per-day USD] [--max-spend-per-month USD]
 python -m stead factory watch [--build] [--workers N]  # watched feature specs; no push without --publish
-python -m stead factory new [--name NAME --title T] [--input project|repo|workspace] [--template NAME]
+python -m stead factory new [--name NAME --title T] [--input project|contribution|repo|none] [--template inbound-pr-triage]
 python -m stead factory delete --name NAME [--force]  # refuses shipped factories + run logs without --force
-python -m stead inbox import PATH             # local .eml .ics .md .txt into inbox/
+python -m stead capture TEXT [--title T] [--kind K]   # quick-capture a note into inbox/ from anywhere
+python -m stead inbox import PATH             # local .eml .ics .md .txt .vtt .srt into inbox/
 python -m stead inbox list [--kind KIND]      # read-only: what is waiting in inbox/
 python -m stead inbox capture --title T [--body B]
 python -m stead inbox triage NAME --type T [--project P] [--title T]
 python -m stead inbox delete NAME
+python -m stead integrations raycast [--kind capture|search|all] [--json]   # Raycast quick-capture/search scripts
+python -m stead integrations bookmarklet [--origin URL] [--json]            # browser Web Clipper bookmarklet
+python -m stead notify show [--json]          # show OS desktop & Slack/Discord/webhook alert settings
+python -m stead notify set [--desktop on|off] [--bell on|off] [--webhook-url URL|--clear-webhook] [--webhook-kind generic|slack|discord] [--events LIST]
+python -m stead notify test [--json]          # send a test alert
+python -m stead hooks github-action           # print GitHub Actions CI workflow running Stead gates
+python -m stead hooks pre-push                # print local pre-push git hook script
+python -m stead hooks install --repo ID [--force]  # install local pre-push git hook into repo checkout
 python -m stead improve list                  # model-proposed improvements (eval-case/prompt/code)
 python -m stead improve accept NAME           # apply one: eval-case/prompt write data, code files a task
 python -m stead improve edit NAME --change C  # edit the ## Change section of a proposal
 python -m stead improve reject NAME [--reason R]  # dismiss one
-python -m stead hook set|show|revoke          # capture webhook token (supports GitHub HMAC & GitLab signed tokens)
-python -m stead backup [--out PATH] [--no-private] [--json]   # verified zip backup (markdown + online SQLite snapshot)
-python -m stead restore ARCHIVE [--force] [--json]            # checksum-verified restore
+python -m stead hook set|show|revoke          # capture webhook token (GitHub HMAC, GitLab, Linear-Signature & Jira webhooks)
+python -m stead backup [--out PATH] [--no-private] [--encrypt] [--passphrase-env ENV] [--include-private-config] [--json]  # verified zip backup (+ optional AES-256-GCM)
+python -m stead restore ARCHIVE [--force] [--passphrase-env ENV] [--include-private-config] [--json]  # checksum-verified restore (+ decrypt)
 python -m stead factory publish --contribution ID [--include-proof]  # isolated branch + pull request. Never merges.
 python -m stead build --contribution ID [--publish] [--merge] [--resume] [--wait] [--steps N] [--max-tokens N] [--max-cost USD] [--include-proof] [--steer TEXT]
 python -m stead steer --contribution ID --note TEXT [--resume]  # queue operator steering for a running/paused build
 python -m stead diff --contribution ID [--stat] [--file PATH] [--notes] [--json]   # inspect committed local git diff on a build branch
 python -m stead review --contribution ID [--require-independent] [--walkthrough|--no-walkthrough]  # static diff checks + independent reviewer pass
-python -m stead test-quality [--path FILE | --contribution ID] [--json]  # check tests for hollow or tautological assertions
+python -m stead test-quality [--path FILE | --contribution ID] [--format text|json|sarif] [--json]  # multi-language AST hollow-test check
 python -m stead review-note add|list|clear --contribution ID ...  # local pre-PR inline review notes
-python -m stead address --contribution ID [--local] [--no-push] [--json]  # fix PR or local review comments
+python -m stead address --contribution ID [--local] [--no-push] [--json]  # fix PR (incl. AI review bots) or local review comments
 python -m stead repair --contribution ID [--no-push] [--flaky-retries N]  # fetch failing CI logs and run a resumable repair build
 python -m stead spec draft --contribution ID [--all] [--redraft] [--profile standard|micro]  # issue -> spec (model)
 python -m stead spec approve --contribution ID [--build [--publish --merge --wait ...]]  # bind approval to spec body + acceptance hash
 python -m stead spec reject --contribution ID --reason TEXT  # clear approval & record private dead-end rejection memory
-python -m stead spec split --contribution ID [--max-slices N] [--deterministic]  # split large spec into dependency slices
+python -m stead spec split --contribution ID [--max-slices N] [--deterministic] [--dag] [--stack]  # split large spec into dependency/stacked slices
 python -m stead spec acceptance --contribution ID [--path DIR]    # run approved per-spec acceptance command
-python -m stead slop check --contribution ID|--path FILE  # run built-in + custom diff-hunk anti-slop rules
+python -m stead stack status [--repo ID] [--json]                 # inspect stacked PR branches & readiness
+python -m stead stack restack --repo ID [--dry-run] [--json]      # rebase stacked child branches onto updated parents
+python -m stead slop check (--contribution ID|--path FILE|--diff RANGE|--staged) [--format text|json|sarif] [--github-annotations]  # diff-hunk anti-slop gate
 python -m stead slop rules|add|remove ...                 # manage active anti-slop rules
 python -m stead factory merge --contribution ID [--cleanup]    # green checks + independent reviewer. Repo must explicitly allow Deliver.
+python -m stead actor add --title T [--kind human|agent]       # register a human or agent writer
+python -m stead actor list                                     # list actors in context/actors/
+python -m stead actor use ID                                   # stamp subsequent local writes with this actor
 python -m stead account add --name NAME --actor ACTOR [--role viewer|editor|admin]  # shared-server sign-in. Hash only.
 python -m stead account role --name NAME --role viewer|editor|admin  # update a shared-server account role
 python -m stead account disable --name NAME [--enable]        # disable or re-enable a shared-server account
@@ -193,14 +218,18 @@ python -m stead account password --name NAME                  # self-service pas
 python -m stead account repos --name NAME [--repos R1,R2|--all]  # per-repo ACL scoping
 python -m stead account sessions [--revoke ID|--revoke-all]   # list or revoke persisted sessions
 python -m stead audit list [--limit N] [--account NAME]       # inspect shared-server mutation audit log
-python -m stead init [--reset] [--update-factories]           # rebuild markdown index (preserves runs unless --reset)
+python -m stead init [--reset] [--update-factories] [--demo]  # rebuild markdown index (preserves runs unless --reset)
 python -m stead upgrade [--dry-run] [--json]                  # safely pull newly shipped factory prompts & evals
-python -m stead mcp [serve|config|check] [--public-only] [--allow-writes]  # MCP stdio server, IDE config & self-test
+python -m stead mcp [serve|config|check] [--public-only] [--allow-writes]  # MCP 2.0 stdio server, IDE config & self-test
+python -m stead mcp export --target agents|skill|claude|gemini|cursor|copilot|windsurf|all [--repo ID] [--out PATH] [--check-drift] [--json]  # multi-harness instruction sync
+python -m stead acp serve [--public-only] [--use-model]       # zero-dep ACP stdio agent server (Zed/JetBrains/Neovim)
+python -m stead acp check [--public-only] [--json]            # in-memory ACP JSON-RPC self-test
 python -m stead gc [--factory F] [--older-than DAYS] [--keep-last N] [--no-orphans] [--apply]  # prune old run artifacts & orphaned sidecars (dry-run default)
 python -m stead lock --contribution ID [--clear] [--force]  # inspect or clear a checkout build lock
 python -m stead settings deployment --mode single|multi     # switch deployment mode
 python -m stead settings ui --mode simplified|advanced      # switch cockpit Simplified vs Advanced mode
 python -m stead settings theme --mode system|dark|light     # switch cockpit color theme (system/dark/light)
+python -m stead settings onboarding [--dismiss|--show]      # show or hide Cockpit Getting Started checklist
 python -m stead settings rotate                             # rotate shared-server access token
 python -m stead project add|set|list ...                    # manage projects
 python -m stead document add|list ...                       # manage private/public documents
@@ -212,9 +241,13 @@ python -m stead task add --title T --project P [--status to-do]
 python -m stead task list [--project P] [--status S] [--sort] [--json]
 python -m stead task set ID --status S
 python -m stead status PROJECT                # task rollup + recent factory runs
-python -m stead context search QUERY [--repo ID] [--repos R1,R2] [--global] [--json]  # FTS5 BM25 + federated/mounted search
+python -m stead embeddings show [--json]      # inspect hybrid semantic search status
+python -m stead embeddings set [--enable|--disable] [--provider ollama|openai|custom] [--model M] [--base-url U] [--key-env E]
+python -m stead embeddings index [--force] [--json]  # chunk & embed markdown store into state.db
+python -m stead context search QUERY [--repo ID] [--repos R1,R2] [--global] [--json]  # FTS5 BM25 + hybrid & mounted search
 python -m stead context graph ID [--depth N] [--json]         # traverse cross-repo relation graph
-python -m stead context bundle --contribution ID [--budget N] [--include-private] [--json]  # budgeted two-tier context bundle
+python -m stead context bundle --contribution ID [--budget N] [--include-private] [--json]  # budgeted two-tier + GraphRAG bundle
+python -m stead context bench [--path FILE] [--json]          # evaluate golden retrieval benchmark cases
 python -m stead context publish --repo ID [--dir PATH] [--dry-run]  # export public specs, docs, repo.md, glossary.md & events to .stead/
 python -m stead context hydrate [--repo ID] [--json]          # offline import of .stead/ specs, docs & decisions
 python -m stead context timeline [--since YYYY-MM-DD] [--repo ID] [--repos R1,R2] [--kind TYPE] [--limit N] [--global] [--json]  # chronological timeline
@@ -237,10 +270,11 @@ python -m stead sync github --digest                     # assemble only if the 
 python -m stead pr-triage --repo REPO [--json]           # deterministic triage of cached inbound PRs
 python -m stead sync gitlab [--offline] [--repo G/N]     # READ-ONLY refresh via glab
 python -m stead sync tracker [--repo ID] [--limit N] [--json]  # READ-ONLY refresh from Linear/Jira
+python -m stead tracker comment --repo ID --issue KEY --body TEXT [--dry-run] [--json]  # opt-in Linear/Jira comment (requires allow_tracker_comment: true)
 python -m stead sync context [--push] [--message TEXT]   # git commit + pull --rebase (+ optional push) for context/
-python -m stead schedule show                            # the Friday local jobs
-python -m stead schedule install                         # Windows current user
-python -m stead schedule show --project P                # add a status draft
+python -m stead schedule show [--project P] [--interval hourly|daily]   # print weekly or monitor job command
+python -m stead schedule install [--project P] [--interval hourly|daily]  # install natively (Windows Task Scheduler, macOS launchd, Linux systemd/cron)
+python -m stead schedule uninstall [--job all|weekly|monitor] [--json]  # remove installed scheduled jobs
 python -m stead schedule status [--json]                 # offline scheduled-job health log
 
 python -m stead run log --factory F --task REF --prompt-version V [--output TEXT] [--verdict V]
@@ -259,7 +293,7 @@ python -m stead metrics [--json] [--repo R] [--since YYYY-MM-DD]  # dogfood numb
 python -m stead metrics mark ID --correct true|false  # record the hand-checked rubric verdict
 python -m stead onboard --title T [--kind own|oss] [--url URL] [--path DIR] [--method spec-kit|builtin] [--no-specify]
 python -m stead welcome --title T [--url URL] # first run: one project, no Spec Kit
-python -m stead ui [--tls-cert CERT --tls-key KEY]  # local cockpit (or shared server with --deploy)
+python -m stead ui [--demo] [--tls-cert CERT --tls-key KEY]  # local cockpit (or shared server with --deploy)
 python3 -m unittest discover -s tests -b     # run the test suite (buffered)
 ```
 
@@ -378,8 +412,11 @@ PR for a person to review and merge.
 **Containment (what the build may touch):** tests and CI config are protected
 paths by default; a repo opts in with `allow_test_edits` / `allow_ci_edits`.
 `checks:` runs with a scrubbed environment (no model key, no `GH_TOKEN`).
-`checks_isolation: docker` + `checks_image` runs it in a container with no
-network. Merge requires isolation or an explicit `trust_checks: host`, and the
+`checks_isolation: docker|podman|vm|devcontainer` runs checks in a networkless
+container (with `checks_image` for `docker`/`podman`/`vm`, optional
+`checks_runtime: runsc` for gVisor, or hardened `.devcontainer/devcontainer.json`
+parsing for `devcontainer`, plus an optional loopback egress allowlist proxy).
+Merge requires isolation or an explicit `trust_checks: host`, and the
 default branch must have required status checks (or an explicit
 `merge_without_required_checks: true`). Merge also runs an independent reviewer
 pass unless the repo sets `merge_without_review: true`. A build has a wall-clock
@@ -394,13 +431,15 @@ the body; a build refuses an unapproved spec or one whose body changed. The
 `author` role and `feature-spec` tag are labels, not permissions. Bundle text
 that is not the approved spec is marked untrusted.
 
-**Write-back.** A successful build writes a versioned `build-record` document,
-updates contribution/task status on merge, and prior records feed the next
-bundle. Interpretive notes (decisions, glossary) are only proposed to `inbox/`
-for a person to triage. On a shared server the cockpit makes execution fields
-(checks, protected_paths, reach, trigger, code_path, author role, spec
-approval) read-only, so an account cannot reach a shell through a later
-scheduled build.
+**Write-back & shared server.** A successful build writes a versioned
+`build-record` document, updates contribution/task status on merge, and prior
+records feed the next bundle. Interpretive notes (decisions, glossary) are only
+proposed to `inbox/` for a person to triage. On a shared server the cockpit
+makes execution fields (checks, protected_paths, reach, trigger, code_path,
+author role, spec approval) read-only, so an account cannot reach a shell
+through a later scheduled build. Inbound ChatOps (`POST /api/chatops`) requires
+both HTTPS and cryptographic provider signature verification — plaintext HTTP
+is unconditionally refused.
 
 **Hard rules (every mode):** never push to main/default branch; merge only
 when the repo explicitly allows Deliver and the merge gates pass; no `--admin`; vague or

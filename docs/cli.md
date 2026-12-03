@@ -1,6 +1,6 @@
 # CLI
 
-Run from the repository root. Python standard library only.
+Run from the repository root (or any directory when installed as a wheel). Base `stead` is Python standard library only (`dependencies = []`) with optional, gracefully-degrading capability extras (`stead[rag]`, `stead[code]`, `stead[security]`, `stead[live]`, `stead[all]`).
 
 ```bash
 python -m stead
@@ -9,31 +9,47 @@ python -m stead --help
 python -m stead <command> --help
 ```
 
-Run the Python module from the app checkout. `--root` is the data folder,
+Run the Python module from the app checkout (or `stead` when installed). `--root` is the data folder,
 not the location of the app. For a new local setup, [create a separate
 workspace](getting-started.md#install) and pass its absolute path before the
-subcommand, for example `python3 -m stead --root "$HOME/Stead Workspace" ui`.
-Use that same root for other commands such as `init` and `task list`. If you
-omit `--root`, the current directory is used, as before. The commands below
-omit the flag for brevity.
+subcommand, for example `python3 -m stead --root "$HOME/Stead Workspace" ui`,
+or save it once with `python -m stead workspace use "$HOME/Stead Workspace"`
+(or set `STEAD_ROOT`) so subsequent commands discover it automatically. If no
+root is passed, set, or saved, the current directory is used. The commands below
+omit `--root` for brevity.
 
-## First run and setup
+## First run, workspace discovery & setup
 
 ```bash
-python -m stead ui [--no-browser] [--port N] [--host HOST] [--deploy] [--tls-cert CERT --tls-key KEY]
+python -m stead ui [--no-browser] [--port N] [--host HOST] [--deploy] [--demo] [--tls-cert CERT --tls-key KEY]
 python -m stead welcome --title "My Project" [--url URL] [--deployment single|multi]
-python -m stead init [--reset] [--update-factories]
+python -m stead demo [--clear] [--json]
+python -m stead probe [--no-models] [--json]
+python -m stead workspace show [--json]
+python -m stead workspace use [PATH]
+python -m stead workspace list [--json]
+python -m stead workspace clear
+python -m stead completion bash|zsh|fish|powershell
+python -m stead init [--reset] [--update-factories] [--demo]
 python -m stead upgrade [--dry-run] [--json]
 ```
 
 `ui` opens the cockpit at **http://127.0.0.1:8765/** — port **8765** by
 default, printed at startup. `--port N` changes it; `stead.json` can also
-set `port`. On an empty checkout it shows Welcome. Without
+set `port`. Pass `--demo` to seed and open the self-contained offline demo
+workspace immediately (or manage it standalone via `stead demo [--clear]`).
+On an empty checkout it shows Welcome. Without
 `--deploy` it stays on loopback, even if `stead.json` says multi.
 `--deploy` is the shared server. It refuses to start unless an account
 exists, or `STEAD_ACCESS_TOKEN` is set for a server that has no accounts yet.
 `--tls-cert` / `--tls-key` (or `STEAD_TLS_CERT` / `STEAD_TLS_KEY`) enables
 native HTTPS. Prefer Docker. See [Deploy](deploy.md).
+
+`probe` checks local tools (`git`, `gh`, `glab`, `tea`, `docker`, `podman`, CLI
+executors) and loopback model servers (Ollama, LM Studio; skip model checks with
+`--no-models`). `workspace` shows, sets, lists, or clears your saved default
+workspace root (and recent workspaces). `completion` prints a shell completion
+script for `bash`, `zsh`, `fish`, or `powershell`.
 
 `welcome` creates one project and a repo record. It does not run Spec Kit.
 `--deployment multi` prints an access token once and tells you how to start
@@ -41,7 +57,8 @@ the container. It does not open the port on this computer.
 
 `init` rebuilds the Markdown index in `state.db` while preserving the runs
 ledger and prompt promotions unless `--reset` is passed. `--update-factories`
-also pulls newly shipped factory prompts and evals into `factories/`.
+also pulls newly shipped factory prompts and evals into `factories/`, and
+`--demo` seeds the offline demo workspace during initialization.
 `upgrade` performs that safe factory prompt/eval update standalone (`--dry-run`
 previews added/updated files without writing). If there are no projects, `init`
 prints the welcome commands.
@@ -126,9 +143,12 @@ contributions — deleting a contribution also removes the spec drafted from it.
 A project with linked objects, or a repo with cached contributions, is refused
 unless `--force`.
 
-## Context search, bundles, publish, hydrate, mounts, timeline & compaction
+## Context search, embeddings, bundles, publish, hydrate, mounts, timeline & compaction
 
 ```bash
+python -m stead embeddings show [--json]
+python -m stead embeddings set [--enable|--disable] [--provider ollama|openai|custom] [--model M] [--base-url URL] [--key-env ENV]
+python -m stead embeddings index [--force] [--json]
 python -m stead context search QUERY [--repo ID] [--repos R1,R2] [--global] [--json]
 python -m stead context graph ID [--depth N] [--json]
 python -m stead context bundle --contribution ID [--budget CHARS] [--include-private] [--json]
@@ -142,9 +162,16 @@ python -m stead context compact --quarter YYYY-QN [--apply] [--include-private] 
 python -m stead context bench [--path FILE] [--json]
 ```
 
+`embeddings` configures and indexes optional Hybrid GraphRAG semantic search:
+Markdown documents are split into heading-aware chunks, packed as IEEE 754
+`float32` BLOBs in `state.db` (accelerated with `sqlite-vec` / `fastembed` when
+`stead[rag]` is installed), and fused with BM25 and 1-hop relation graph boosts
+via Reciprocal Rank Fusion (RRF).
+
 `context search` is read-only: when `state.db` exists, it ranks matches via
-SQLite FTS5 BM25 (kept incrementally up to date on writes) and merges exact
-substring matches; without `state.db` it falls back to a markdown scan. Pass
+SQLite FTS5 BM25 (and RRF hybrid semantic + graph ranking when embeddings are
+enabled) and merges exact substring matches; without `state.db` it falls back
+to a markdown scan. Pass
 `--repos` for federated multi-repo queries and `--global` to include mounted
 peer `.stead/` directories (`context mount` / `unmount` / `mounts`).
 `context graph` traverses incoming and outgoing cross-repo relations up to
@@ -186,6 +213,7 @@ python -m stead sync github --offline
 python -m stead pr-triage --repo REPO [--json]
 python -m stead sync gitlab [--offline] [--repo GROUP/NAME ...] [--json]
 python -m stead sync tracker [--repo ID] [--limit N] [--json]
+python -m stead tracker comment --repo ID --issue KEY --body TEXT [--dry-run] [--json]
 python -m stead sync context [--push] [--message TEXT] [--json]
 ```
 
@@ -195,8 +223,11 @@ already on disk. `--digest` assembles the digest only when the cache changed.
 so `stead pr-triage --repo REPO` can triage them deterministically offline.
 `sync gitlab` caches your GitLab MRs and issues read-only via `glab`.
 `sync tracker` performs read-only issue sync for repos configured with
-`tracker: linear` or `tracker: jira` (reading credentials from env vars
-`STEAD_LINEAR_API_KEY` / `STEAD_JIRA_TOKEN`, never from config).
+`tracker: linear` or `tracker: jira` (using Jira `/rest/api/3/search/jql` and
+reading credentials from env vars `STEAD_LINEAR_API_KEY` / `STEAD_JIRA_TOKEN`,
+never from config). `tracker comment` posts a comment to a Linear or Jira issue
+when the repo explicitly opts in via `allow_tracker_comment: true` (`--dry-run`
+previews without sending).
 `sync context` commits local `context/` + `inbox/` changes, runs `git pull --rebase`,
 and pushes only when `--push` is passed.
 
@@ -222,7 +253,7 @@ never printed by `account list`. `audit list` inspects recent sanitized
 shared-server `POST` mutations in `private/audit.jsonl`. This computer does not
 ask for a password.
 
-Scheduling is under [Capture, rules, backups & schedule](#capture-rules-backups-and-schedule).
+Scheduling is under [Capture, rules, hooks, notifications, backups and schedule](#capture-rules-hooks-notifications-backups-and-schedule).
 
 ## Factories and models
 
@@ -247,7 +278,7 @@ python -m stead factory run --factory weekly-project-status --project P [--shado
 python -m stead factory run --factory context-maintenance [--shadow|--live] [--generate]
 python -m stead factory run --factory feature-builder --contribution ID [--shadow|--live] [--generate] [--reach REACH]
 python -m stead digest [--shadow|--live] [--generate]
-python -m stead factory new [--name NAME] [--title "What it drafts"] [--input project|repo|workspace] [--template NAME]
+python -m stead factory new [--name NAME] [--title "What it drafts"] [--input project|contribution|repo|none] [--template inbound-pr-triage]
 python -m stead factory delete --name NAME [--force]
 python -m stead factory watch [--build] [--publish] [--merge] [--workers N]
 python -m stead factory defaults [--trigger on-demand|watch] [--reach observe|spec|build|ghost|shadow|draft-pr|pr] \
@@ -291,8 +322,8 @@ token/USD caps, and cumulative daily/monthly USD spend caps across all roles.
 | `checks_isolation: docker\|vm\|podman\|devcontainer` + `checks_image` | Run checks in Docker, gVisor (`vm` + `checks_runtime: runsc`), rootless Podman, or hardened `.devcontainer/devcontainer.json` with no network |
 | `worktree_setup:` / `checks_cache_volumes:` | Bootstrap dependencies in build worktrees and mount container cache volumes |
 | `forge:` | Forge adapter (`github`, `gitlab`, `forgejo`, or air-gapped `local`) |
-| `tracker:` / `tracker_project:` / `tracker_url:` | Read-only external issue tracker (`linear`, `jira`, or `none`) for `stead sync tracker` |
-| `executor: cli` + `executor_command:` | Pluggable sandboxed CLI executor behind container/host-trust containment |
+| `tracker:` / `tracker_project:` / `tracker_url:` | External issue tracker (`linear`, `jira`, or `none`) for read-only `stead sync tracker` + signed webhook ingestion; add `allow_tracker_comment: true`, `allow_tracker_transition: true`, and `tracker_state_map:` for opt-in comments and status transitions |
+| `executor: cli` + `executor_preset:` / `executor_command:` | Pluggable sandboxed CLI executor (`claude-code`, `codex`, `gemini-cli`, `opencode`, `aider`, or custom template) with live NDJSON telemetry, MCP injection, and `stead steer` parity |
 | `trust_checks: host` | Accept host checks for merge (explicit) |
 | `require_independent_reviewer: true` | Require a reviewer model distinct from the builder model |
 | `allow_test_edits: true` | Let the agent write test paths |
@@ -305,9 +336,10 @@ token/USD caps, and cumulative daily/monthly USD spend caps across all roles.
 
 See [Trust](trust.md) for the full set.
 
-## Capture, rules, backups and schedule
+## Capture, rules, hooks, notifications, backups and schedule
 
 ```bash
+python -m stead capture TEXT [--title T] [--kind K]
 python -m stead inbox import PATH
 python -m stead inbox list [--kind decision|glossary|rule|note]
 python -m stead inbox capture --title T [--body B]
@@ -326,6 +358,14 @@ python -m stead slop add --id ID --pattern REGEX --message MSG [--ext .py,.js] [
 python -m stead slop remove --id ID [--json]
 python -m stead test-quality [--path FILE | --contribution ID] [--format text|json|sarif] [--json]
 python -m stead doctor [--fix] [--dry-run] [--drift] [--repo ID] [--format text|json|sarif] [--json]
+
+python -m stead hooks github-action
+python -m stead hooks pre-push
+python -m stead hooks install --repo ID [--force]
+
+python -m stead notify show [--json]
+python -m stead notify set [--desktop on|off] [--bell on|off] [--webhook-url URL | --clear-webhook] [--webhook-kind generic|slack|discord] [--events LIST]
+python -m stead notify test [--json]
 
 python -m stead hook set
 python -m stead hook show
@@ -347,6 +387,7 @@ python -m stead integrations raycast [--kind capture|search|all] [--json]
 python -m stead integrations bookmarklet [--origin URL] [--json]
 ```
 
+`capture` drops a quick one-liner note straight into `inbox/` from any shell.
 `inbox import` copies a local `.eml`, `.ics`, `.md`, `.txt`, `.vtt`, or `.srt` file into
 `inbox/` (WebVTT/SRT meeting transcripts are converted to timestamped speaker Markdown).
 `inbox capture` writes a note directly; `inbox list` is read-only;
@@ -358,6 +399,13 @@ annotations (`--github-annotations`) or SARIF 2.1.0 (`--format sarif`), and mana
 custom rules in `context/slop-rules.json`; `test-quality` and `doctor` also support
 `--format sarif`. `context bench` evaluates golden retrieval cases in
 `context/retrieval-evals.json`.
+
+`hooks` prints a ready-to-commit GitHub Actions workflow (`github-action`),
+prints a local `pre-push` git hook running Stead's deterministic gates
+(`pre-push`), or installs that pre-push hook directly into a repo's checkout
+(`install --repo ID`). `notify` configures and tests outbound OS desktop
+notifications, terminal bell, and Slack/Discord/generic webhook alerts for
+build/task/spend events.
 
 `hook set` prints a token once and `hook revoke` disables it. `POST /hook`
 accepts `X-Stead-Hook`, GitHub `X-Hub-Signature-256` HMAC signatures, GitLab
@@ -459,7 +507,7 @@ This command does not merge.
 
 `factory merge` is separate. The repo file must set `reach: deliver` or `reach: merge` explicitly. The pull
 request must be open, and the checks must be green. The checks run must be
-isolated (`checks_isolation: docker`) or explicitly trusted
+isolated (`checks_isolation: docker|podman|vm|devcontainer`) or explicitly trusted
 (`trust_checks: host`), and the default branch must have required status
 checks unless the repo says `merge_without_required_checks: true`. An
 independent reviewer pass must approve the diff unless
@@ -554,6 +602,7 @@ python -m stead settings deployment --mode single|multi
 python -m stead settings rotate
 python -m stead settings ui [--mode simplified|advanced]
 python -m stead settings theme [--mode system|dark|light]
+python -m stead settings onboarding [--dismiss|--show]
 ```
 
 `run verdict` records a human `approved`/`rejected` verdict (with `--remember`
@@ -566,8 +615,9 @@ prunes old `factories/*/runs/` artifacts plus orphaned
 unless `--no-orphans` is set (dry-run by default; never touches `context/`,
 active sidecars, or `stead metrics`). `settings` switches deployment mode
 (`single`/`multi`), rotates the shared-server bootstrap token, toggles cockpit
-`simplified`/`advanced` mode, and switches cockpit color theme
-(`system`/`dark`/`light`).
+`simplified`/`advanced` mode, switches cockpit color theme
+(`system`/`dark`/`light`), and shows or dismisses the Cockpit Getting Started
+checklist (`onboarding`).
 
 `run file` writes an approved digest or project status into
 `context/documents/` as a private document. It refuses a pending or rejected
