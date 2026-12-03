@@ -1410,6 +1410,38 @@ def build_parser() -> argparse.ArgumentParser:
                         help="Stead cockpit origin URL (default: http://127.0.0.1:8765)")
     int_bm.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="emit JSON")
 
+    otel_p = sub.add_parser("otel", help="configure OpenTelemetry (gen_ai.*) OTLP/HTTP span export")
+    otel_p.add_argument("--json", action="store_true", help="emit JSON")
+    otel_sub = otel_p.add_subparsers(dest="otel_sub")
+    otel_show = otel_sub.add_parser("show", help="show current OTel exporter configuration (default)")
+    otel_show.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="emit JSON")
+    otel_set = otel_sub.add_parser("set", help="update OTel exporter configuration in stead.json")
+    otel_en = otel_set.add_mutually_exclusive_group()
+    otel_en.add_argument("--enable", action="store_true", help="enable OTLP span export")
+    otel_en.add_argument("--disable", action="store_true", help="disable OTLP span export")
+    otel_set.add_argument("--endpoint", default=None, help="HTTPS OTLP/HTTP endpoint URL (empty clears)")
+    otel_set.add_argument("--service-name", dest="service_name", default=None,
+                          help="OTel service.name resource attribute")
+    otel_set.add_argument("--headers-env", dest="headers_env", default=None,
+                          help="environment variable name holding OTLP headers (empty clears)")
+    otel_prompts = otel_set.add_mutually_exclusive_group()
+    otel_prompts.add_argument("--include-prompts", dest="include_prompts", action="store_true", default=None,
+                              help="opt in to exporting prompt content in spans")
+    otel_prompts.add_argument("--no-include-prompts", dest="include_prompts", action="store_false",
+                              help="exclude prompt content from spans (default)")
+    otel_set.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="emit JSON")
+
+    chatops_p = sub.add_parser("chatops", help="inspect or toggle HTTPS-only ChatOps action ingestion")
+    chatops_p.add_argument("--json", action="store_true", help="emit JSON")
+    chatops_sub = chatops_p.add_subparsers(dest="chatops_sub")
+    chatops_show = chatops_sub.add_parser("show", help="show ChatOps readiness status (default)")
+    chatops_show.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="emit JSON")
+    chatops_set = chatops_sub.add_parser("set", help="enable or disable inbound ChatOps actions")
+    chatops_en = chatops_set.add_mutually_exclusive_group()
+    chatops_en.add_argument("--enable", action="store_true", help="enable inbound ChatOps actions")
+    chatops_en.add_argument("--disable", action="store_true", help="disable inbound ChatOps actions")
+    chatops_set.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="emit JSON")
+
     return p
 
 
@@ -1568,7 +1600,7 @@ def main(argv: list[str] | None = None) -> int:
         except NotifyError as exc:
             raise SystemExit(str(exc)) from exc
     if args.command == "completion":
-        cmds = "version init demo probe workspace notify completion upgrade doctor metrics task sync digest status prompt ui model repo contribution actor eval context run inbox improve slop spec review test-quality review-note address repair build steer diff schedule gc backup restore factory account audit lock settings delete hook welcome onboard project document meeting show rename wiki pr-triage mcp acp stack integrations"
+        cmds = "version init demo probe workspace notify completion upgrade doctor metrics task sync digest status prompt ui model repo contribution actor eval context run inbox improve slop spec review test-quality review-note address repair build steer diff schedule gc backup restore factory account audit lock settings delete hook welcome onboard project document meeting show rename wiki pr-triage mcp acp stack integrations otel chatops"
         if args.shell == "bash":
             print(f'_stead_completions() {{ COMPREPLY=($(compgen -W "{cmds}" -- "${{COMP_WORDS[COMP_CWORD]}}")); }}\ncomplete -F _stead_completions stead')
         elif args.shell == "zsh":
@@ -1937,6 +1969,8 @@ def main(argv: list[str] | None = None) -> int:
         "acp": handlers._handle_acp,
         "stack": handlers._handle_stack,
         "integrations": handlers._handle_integrations,
+        "otel": handlers._handle_otel,
+        "chatops": handlers._handle_chatops,
     }
     handler = dispatch_table.get(args.command)
     if handler is not None:

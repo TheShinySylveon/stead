@@ -367,6 +367,12 @@ python -m stead notify show [--json]
 python -m stead notify set [--desktop on|off] [--bell on|off] [--webhook-url URL | --clear-webhook] [--webhook-kind generic|slack|discord] [--events LIST]
 python -m stead notify test [--json]
 
+python -m stead otel show [--json]
+python -m stead otel set [--enable|--disable] [--endpoint URL] [--service-name NAME] [--headers-env ENV] [--include-prompts|--no-include-prompts] [--json]
+
+python -m stead chatops show [--json]
+python -m stead chatops set [--enable|--disable] [--json]
+
 python -m stead hook set
 python -m stead hook show
 python -m stead hook revoke
@@ -405,7 +411,11 @@ prints a local `pre-push` git hook running Stead's deterministic gates
 (`pre-push`), or installs that pre-push hook directly into a repo's checkout
 (`install --repo ID`). `notify` configures and tests outbound OS desktop
 notifications, terminal bell, and Slack/Discord/generic webhook alerts for
-build/task/spend events.
+build/task/spend events. `otel` inspects or configures OpenTelemetry (`gen_ai.*`)
+OTLP/HTTP span export in gitignored `stead.json` (with SSRF-validated HTTPS
+endpoints, env-referenced headers, and opt-in `--include-prompts`). `chatops`
+inspects HTTPS/provider readiness and enables or disables inbound ChatOps
+actions (`POST /api/chatops`).
 
 `hook set` prints a token once and `hook revoke` disables it. `POST /hook`
 accepts `X-Stead-Hook`, GitHub `X-Hub-Signature-256` HMAC signatures, GitLab

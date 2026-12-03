@@ -82,8 +82,16 @@ def _summary(root: Path, otype: str, path: Path, meta: dict) -> dict:
     if otype == "repo":
         if not ui.shared_server(root):
             from ctx.safety import truthy
+            default_true = getattr(ui, "REPO_DEFAULT_TRUE_BOOLEANS", ("require_tests", "slop_gate"))
             item.update({key: meta[key] for key in ui.REPO_SAFETY_FIELDS if key in meta})
-            item.update({key: truthy(meta.get(key)) for key in ui.REPO_SAFETY_BOOLEANS})
+            item.update({
+                key: (
+                    True
+                    if key in default_true and meta.get(key) in (None, "")
+                    else truthy(meta.get(key))
+                )
+                for key in ui.REPO_SAFETY_BOOLEANS
+            })
         from ctx.autonomy import effective
         policy = effective(root, meta)
         item["factory_trigger"] = policy["trigger"]
@@ -867,11 +875,16 @@ def snapshot(root: Path, port: int | None = None, session_actor: str = "", *,
             if str(e.get("repo") or "") in allowed_repos
         ]
 
-    from ctx import federation
+    from ctx import chatops, federation, onboard, otel
     mounts = [] if shared else federation.list_mounts(root)
     attention = _attention(tasks, contribs, inbox)
     open_tasks = sum(1 for t in tasks if t.get("status") != "done")
     pending = sum(1 for r in runs if r["verdict"] == "pending")
+    tls_configured = bool(
+        tls_enabled
+        or ((os.environ.get("STEAD_TLS_CERT") or "").strip()
+            and (os.environ.get("STEAD_TLS_KEY") or "").strip())
+    )
     return {
         "today": date.today().isoformat(),
         "version": _version(),
@@ -884,11 +897,7 @@ def snapshot(root: Path, port: int | None = None, session_actor: str = "", *,
         "factory": _factory_defaults(root),
         "spend": __import__("ctx.spend", fromlist=["summarize_spend"]).summarize_spend(root),
         "factory_stopped": safety.stopped(root),
-        "tls_configured": bool(
-            tls_enabled
-            or ((os.environ.get("STEAD_TLS_CERT") or "").strip()
-                and (os.environ.get("STEAD_TLS_KEY") or "").strip())
-        ),
+        "tls_configured": tls_configured,
         "trusted_proxies": [
             p.strip() for p in (os.environ.get("STEAD_TRUSTED_PROXIES") or "").split(",") if p.strip()
         ],
@@ -932,6 +941,10 @@ def snapshot(root: Path, port: int | None = None, session_actor: str = "", *,
         "workspace": _workspace_info(root, shared=shared),
         "notify": __import__("ctx.notify", fromlist=["public_notify_config"]).public_notify_config(root),
         "embeddings": __import__("ctx.semantic", fromlist=["public_embeddings_config"]).public_embeddings_config(root),
+        "otel": otel.public_otel_config(root),
+        "chatops": chatops.chatops_status(root, tls_enabled=tls_configured),
+        "optional_packs": onboard.probe_optional_packs(),
+        "backups": _list_backups(root, shared=shared, role=role),
         "choices": {
             "task_status": list(commands.TASK_STATUSES),
             "contrib_state": list(commands.CONTRIB_STATES),
@@ -944,6 +957,7 @@ def snapshot(root: Path, port: int | None = None, session_actor: str = "", *,
             "project_status": list(ui.PROJECT_STATUSES),
             "repo_kind": list(commands.REPO_KINDS),
             "repo_status": list(commands.REPO_STATUSES),
+            "forge": list(__import__("ctx.forge", fromlist=["FORGES"]).FORGES),
             "factory_trigger": ["on-demand", "watch"],
             "factory_reach": list(autonomy.REACHES),
             "factory_reach_install": list(autonomy.INSTALL_REACHES),
@@ -953,6 +967,41 @@ def snapshot(root: Path, port: int | None = None, session_actor: str = "", *,
             "model_provider": _model_providers(),
         },
     }
+
+
+def _list_backups(root: Path, *, shared: bool = False, role: str = "admin", limit: int = 20) -> list[dict]:
+    """List verified backup archives in ``private/backups/`` newest-first (local/admin only)."""
+    if shared or role != "admin":
+        return []
+    folder = root / "private" / "backups"
+    if not folder.is_dir() or folder.is_symlink():
+        return []
+    try:
+        children = list(folder.iterdir())
+    except OSError:
+        return []
+    entries: list[tuple[float, dict]] = []
+    for child in children:
+        if child.is_symlink() or not child.is_file():
+            continue
+        name = child.name
+        if not (name.endswith(".zip") or name.endswith(".zip.enc")):
+            continue
+        try:
+            st = child.stat()
+        except OSError:
+            continue
+        entries.append((
+            st.st_mtime,
+            {
+                "name": name,
+                "bytes": st.st_size,
+                "encrypted": name.endswith(".zip.enc"),
+                "modified": date.fromtimestamp(st.st_mtime).isoformat(),
+            },
+        ))
+    entries.sort(key=lambda item: (item[0], item[1]["name"]), reverse=True)
+    return [item[1] for item in entries[:limit]]
 
 
 def _ui_mode(root: Path) -> str:

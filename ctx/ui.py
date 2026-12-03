@@ -60,11 +60,16 @@ REPO_SAFETY_BOOLEANS = (
     "allow_protected", "allow_smoke_only_tests",
     "merge_without_required_checks", "merge_without_review",
     "require_independent_reviewer",
+    "allow_tracker_comment", "allow_tracker_transition",
+    "lsp_enabled", "auto_publish", "require_tests", "slop_gate",
 )
+REPO_DEFAULT_TRUE_BOOLEANS = ("require_tests", "slop_gate")
 REPO_SAFETY_TEXT = (
     "checks", "worktree_setup", "checks_isolation", "checks_image", "checks_runtime",
     "trust_checks", "forge", "executor", "executor_command",
     "tracker", "tracker_url", "tracker_project",
+    "tracker_in_progress_state", "tracker_done_state",
+    "devcontainer_path", "lsp_command",
 )
 REPO_SAFETY_NUMBERS = ("max_diff_lines",)
 REPO_SAFETY_FIELDS = (*REPO_SAFETY_BOOLEANS, *REPO_SAFETY_TEXT, *REPO_SAFETY_NUMBERS, "protected_paths", "checks_cache_volumes")
@@ -550,23 +555,6 @@ def set_repo(root: Path, repo_id: str, payload: dict) -> dict:
             raise UiError(f"invalid reach {payload['reach']!r}")
         meta["reach"] = canonical_reach
         changed = True
-    if "auto_publish" in payload:
-        from ctx import safety
-        if safety.truthy(payload.get("auto_publish")):
-            meta["auto_publish"] = "true"
-        else:
-            meta.pop("auto_publish", None)
-        changed = True
-    for field in ("require_tests", "slop_gate"):
-        # Build-quality booleans, default on. Only a stored "false"/"off" turns
-        # them off; anything else stores "true". Mirror the CLI `--set`.
-        if field in payload:
-            from ctx import safety
-            if safety.truthy(payload.get(field)):
-                meta[field] = "true"
-            else:
-                meta[field] = "false"
-            changed = True
     if "notes" in payload:
         notes = (payload.get("notes") or "").strip()
         if len(notes) > 400:
@@ -609,6 +597,8 @@ def set_repo(root: Path, repo_id: str, payload: dict) -> dict:
             from ctx import safety
             if safety.truthy(payload.get(bool_field)):
                 meta[bool_field] = "true"
+            elif bool_field in REPO_DEFAULT_TRUE_BOOLEANS:
+                meta[bool_field] = "false"
             else:
                 meta.pop(bool_field, None)
             changed = True

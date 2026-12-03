@@ -300,6 +300,51 @@ def _probe_loopback_json(url: str, timeout: float = 0.4) -> dict | None:
         return None
 
 
+def probe_optional_packs() -> dict:
+    """Return deterministic status for all 4 optional capability packs in pyproject.toml."""
+    import importlib.util
+
+    def _has(mod: str) -> bool:
+        try:
+            return importlib.util.find_spec(mod) is not None
+        except (ImportError, ValueError):
+            return False
+
+    fastembed_ok = _has("fastembed")
+    sqlite_vec_ok = _has("sqlite_vec")
+    ts_ok = _has("tree_sitter")
+    tslp_ok = _has("tree_sitter_language_pack")
+    crypto_ok = _has("cryptography")
+    wf_ok = _has("watchfiles")
+    ws_ok = _has("websockets")
+    return {
+        "rag": {
+            "extra": "stead[rag]",
+            "installed": fastembed_ok and sqlite_vec_ok,
+            "packages": {"fastembed": fastembed_ok, "sqlite_vec": sqlite_vec_ok},
+            "fallback": "FTS5 BM25 + Ollama/OpenAI HTTP & pure-Python float32 cosine",
+        },
+        "code": {
+            "extra": "stead[code]",
+            "installed": ts_ok,
+            "packages": {"tree_sitter": ts_ok, "tree_sitter_language_pack": tslp_ok},
+            "fallback": "Python stdlib ast + structural multi-language extractors",
+        },
+        "security": {
+            "extra": "stead[security]",
+            "installed": crypto_ok,
+            "packages": {"cryptography": crypto_ok},
+            "fallback": "Unencrypted SHA-256 .zip backups; Slack HMAC & Telegram ChatOps",
+        },
+        "live": {
+            "extra": "stead[live]",
+            "installed": wf_ok and ws_ok,
+            "packages": {"watchfiles": wf_ok, "websockets": ws_ok},
+            "fallback": "Stdlib mtime/size snapshot polling; inbound HTTPS POST /api/chatops",
+        },
+    }
+
+
 def probe_environment(*, probe_local_models: bool = True, timeout: float = 0.4) -> dict:
     """Detect local developer tools and loopback model servers (zero external network).
 
@@ -341,4 +386,5 @@ def probe_environment(*, probe_local_models: bool = True, timeout: float = 0.4) 
     return {
         "tools": tools,
         "local_models": local_models,
+        "optional_packs": probe_optional_packs(),
     }
