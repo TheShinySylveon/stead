@@ -15,6 +15,7 @@ commands.
 
 from __future__ import annotations
 
+import html
 import io
 import json
 import sys
@@ -24,7 +25,22 @@ from typing import BinaryIO
 from ctx import __version__, bundle, doctor, frontmatter, graph, objects, wiki
 
 PROTOCOL_VERSION = "2024-11-05"
+SUPPORTED_PROTOCOL_VERSIONS = ("2024-11-05", "2025-03-26", "2025-06-18", "2026-07-28")
 SUPPORTED_CLIENTS = ("claude-code", "cursor", "codex", "windsurf", "antigravity")
+
+READ_ONLY_ANNOTATIONS: dict[str, bool] = {
+    "readOnlyHint": True,
+    "destructiveHint": False,
+    "idempotentHint": True,
+    "openWorldHint": False,
+}
+SAFE_WRITE_ANNOTATIONS: dict[str, bool] = {
+    "readOnlyHint": False,
+    "destructiveHint": False,
+    "idempotentHint": False,
+    "openWorldHint": False,
+}
+OBJECT_OUTPUT_SCHEMA: dict[str, str] = {"type": "object"}
 
 TOOLS_SPEC: list[dict] = [
     {
@@ -48,6 +64,8 @@ TOOLS_SPEC: list[dict] = [
             },
             "required": ["query"],
         },
+        "annotations": dict(READ_ONLY_ANNOTATIONS),
+        "outputSchema": dict(OBJECT_OUTPUT_SCHEMA),
     },
     {
         "name": "context_bundle",
@@ -61,6 +79,8 @@ TOOLS_SPEC: list[dict] = [
             },
             "required": ["contribution"],
         },
+        "annotations": dict(READ_ONLY_ANNOTATIONS),
+        "outputSchema": dict(OBJECT_OUTPUT_SCHEMA),
     },
     {
         "name": "context_timeline",
@@ -83,6 +103,8 @@ TOOLS_SPEC: list[dict] = [
                 "limit": {"type": "integer", "description": "Max entries (default 30)."},
             },
         },
+        "annotations": dict(READ_ONLY_ANNOTATIONS),
+        "outputSchema": dict(OBJECT_OUTPUT_SCHEMA),
     },
     {
         "name": "context_read",
@@ -95,6 +117,8 @@ TOOLS_SPEC: list[dict] = [
                 "path": {"type": "string", "description": "Optional repo-relative path under context/."},
             },
         },
+        "annotations": dict(READ_ONLY_ANNOTATIONS),
+        "outputSchema": dict(OBJECT_OUTPUT_SCHEMA),
     },
     {
         "name": "context_graph",
@@ -107,6 +131,8 @@ TOOLS_SPEC: list[dict] = [
             },
             "required": ["id"],
         },
+        "annotations": dict(READ_ONLY_ANNOTATIONS),
+        "outputSchema": dict(OBJECT_OUTPUT_SCHEMA),
     },
     {
         "name": "status",
@@ -118,6 +144,8 @@ TOOLS_SPEC: list[dict] = [
             },
             "required": ["project"],
         },
+        "annotations": dict(READ_ONLY_ANNOTATIONS),
+        "outputSchema": dict(OBJECT_OUTPUT_SCHEMA),
     },
     {
         "name": "doctor",
@@ -135,6 +163,66 @@ TOOLS_SPEC: list[dict] = [
                 },
             },
         },
+        "annotations": dict(READ_ONLY_ANNOTATIONS),
+        "outputSchema": dict(OBJECT_OUTPUT_SCHEMA),
+    },
+]
+
+VERIFICATION_TOOLS_SPEC: list[dict] = [
+    {
+        "name": "slop_check",
+        "description": "Run deterministic anti-slop checks on a contribution build diff, a workspace/repo-anchored file path, or inline snippet text.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "contribution": {"type": "string", "description": "Optional contribution id or slug whose build branch diff should be checked."},
+                "path": {"type": "string", "description": "Optional file path inside the Stead workspace or a registered repo checkout (disabled in --public-only mode)."},
+                "text": {"type": "string", "description": "Optional inline source text snippet to scan without reading disk."},
+                "rel_path": {"type": "string", "description": "Optional relative filename hint when scanning inline text (default snippet.py)."},
+            },
+        },
+        "annotations": dict(READ_ONLY_ANNOTATIONS),
+        "outputSchema": dict(OBJECT_OUTPUT_SCHEMA),
+    },
+    {
+        "name": "test_quality_check",
+        "description": "Run deterministic hollow-test and tautological-assertion checks on a contribution branch diff, a workspace/repo-anchored test file, or a unified diff.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "contribution": {"type": "string", "description": "Optional contribution id or slug whose build branch diff should be checked."},
+                "path": {"type": "string", "description": "Optional test file path inside the Stead workspace or a registered repo checkout (disabled in --public-only mode)."},
+                "diff": {"type": "string", "description": "Optional inline unified git diff text to inspect."},
+            },
+        },
+        "annotations": dict(READ_ONLY_ANNOTATIONS),
+        "outputSchema": dict(OBJECT_OUTPUT_SCHEMA),
+    },
+    {
+        "name": "spec_validate",
+        "description": "Validate a contribution spec's acceptance criteria, deterministic gate flags, and SHA-256 body approval state.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "contribution": {"type": "string", "description": "Contribution/spec id or slug."},
+            },
+            "required": ["contribution"],
+        },
+        "annotations": dict(READ_ONLY_ANNOTATIONS),
+        "outputSchema": dict(OBJECT_OUTPUT_SCHEMA),
+    },
+    {
+        "name": "metrics_summary",
+        "description": "Collect deterministic dogfood build, review, failure, and spend metrics from durable build records.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "repo": {"type": "string", "description": "Optional repo id/slug filter."},
+                "since": {"type": "string", "description": "Optional YYYY-MM-DD lower bound."},
+            },
+        },
+        "annotations": dict(READ_ONLY_ANNOTATIONS),
+        "outputSchema": dict(OBJECT_OUTPUT_SCHEMA),
     },
 ]
 
@@ -151,6 +239,8 @@ WRITE_TOOLS_SPEC: list[dict] = [
             },
             "required": ["title"],
         },
+        "annotations": dict(SAFE_WRITE_ANNOTATIONS),
+        "outputSchema": dict(OBJECT_OUTPUT_SCHEMA),
     },
     {
         "name": "propose_decision",
@@ -165,6 +255,8 @@ WRITE_TOOLS_SPEC: list[dict] = [
             },
             "required": ["title", "summary"],
         },
+        "annotations": dict(SAFE_WRITE_ANNOTATIONS),
+        "outputSchema": dict(OBJECT_OUTPUT_SCHEMA),
     },
     {
         "name": "task_set_status",
@@ -181,17 +273,22 @@ WRITE_TOOLS_SPEC: list[dict] = [
             },
             "required": ["id", "status"],
         },
+        "annotations": dict(SAFE_WRITE_ANNOTATIONS),
+        "outputSchema": dict(OBJECT_OUTPUT_SCHEMA),
     },
 ]
 
 WRITE_TOOL_NAMES = frozenset(t["name"] for t in WRITE_TOOLS_SPEC)
 
 
-def list_tools(*, allow_writes: bool = False) -> list[dict]:
+def list_tools(*, allow_writes: bool = False, include_v2: bool = True) -> list[dict]:
     """Return MCP tool definitions, including write tools only when ``allow_writes=True``."""
+    tools = list(TOOLS_SPEC)
+    if include_v2:
+        tools.extend(VERIFICATION_TOOLS_SPEC)
     if allow_writes:
-        return list(TOOLS_SPEC) + list(WRITE_TOOLS_SPEC)
-    return list(TOOLS_SPEC)
+        tools.extend(WRITE_TOOLS_SPEC)
+    return tools
 
 
 def _object_visibility(otype: str, meta: dict) -> str:
@@ -207,6 +304,56 @@ def _visible_repos(root: Path, *, public_only: bool) -> list[tuple[Path, dict, s
         repos.append((path, meta, body))
     repos.sort(key=lambda item: str(item[1].get("id") or item[0].stem))
     return repos
+
+
+def _check_contribution_public_only(root: Path, meta: dict, *, label: str = "private contributions") -> None:
+    if _object_visibility("contribution", meta) != "public":
+        raise PermissionError(f"{label} are hidden in --public-only mode")
+    repo_id = str(meta.get("repo") or "").strip()
+    if repo_id:
+        rfound = objects.find(root, "repo", repo_id)
+        if rfound is not None and _object_visibility("repo", rfound[1]) != "public":
+            raise PermissionError(f"{label} are hidden in --public-only mode")
+
+
+def _visible_contributions(root: Path, *, public_only: bool) -> list[tuple[Path, dict, str]]:
+    items: list[tuple[Path, dict, str]] = []
+    for path, meta, body in objects.iter_objects(root, "contribution"):
+        if public_only:
+            try:
+                _check_contribution_public_only(root, meta)
+            except PermissionError:
+                continue
+        items.append((path, meta, body))
+    items.sort(key=lambda item: str(item[1].get("id") or item[0].stem))
+    return items
+
+
+RESOURCE_TEMPLATES: list[dict] = [
+    {
+        "uriTemplate": "stead://repo/{repo}",
+        "name": "Stead Repository",
+        "description": "Markdown metadata and notes for a repository by repo ID.",
+        "mimeType": "text/markdown",
+    },
+    {
+        "uriTemplate": "stead://wiki/{repo}/{+page}",
+        "name": "Stead Wiki Page",
+        "description": "Generated repository wiki page (e.g. home, overview, specs/<id>, decisions/<id>).",
+        "mimeType": "text/markdown",
+    },
+    {
+        "uriTemplate": "stead://ui/spec/{contribution}",
+        "name": "Spec Review Card (MCP App)",
+        "description": "Self-contained offline interactive HTML card rendering a contribution spec, criteria checklist, gate flags, and approval state.",
+        "mimeType": "text/html",
+    },
+]
+
+
+def list_resource_templates() -> list[dict]:
+    """Return MCP resource URI template descriptors."""
+    return [dict(tpl) for tpl in RESOURCE_TEMPLATES]
 
 
 def list_resources(root: Path, *, public_only: bool = False) -> list[dict]:
@@ -421,7 +568,175 @@ def read_resource(root: Path, uri: str, *, public_only: bool = False) -> dict:
             "text": "\n".join(lines).strip() + "\n",
         }
 
+    if raw_uri.startswith("stead://ui/spec/"):
+        contrib_ref = raw_uri[len("stead://ui/spec/"):].strip("/")
+        if not contrib_ref or "/" in contrib_ref:
+            raise ValueError(f"invalid spec UI resource URI: {raw_uri}")
+        found_c = objects.find(root, "contribution", contrib_ref)
+        if found_c is None:
+            raise ValueError(f"contribution not found: {contrib_ref}")
+        cpath, cmeta, cbody = found_c
+        if public_only:
+            _check_contribution_public_only(root, cmeta, label="private spec UI resources")
+        return {
+            "uri": raw_uri,
+            "mimeType": "text/html",
+            "text": _render_spec_card_html(cpath, cmeta, cbody),
+        }
+
     raise ValueError(f"unknown resource URI: {raw_uri}")
+
+
+def _evaluate_spec(path: Path, meta: dict, body: str) -> dict:
+    from ctx import factory
+    from ctx import spec as spec_mod
+
+    cid = str(meta.get("id") or path.stem)
+    profile = str(meta.get("profile") or "standard").strip().lower()
+    if profile not in factory.SPEC_PROFILES:
+        profile = "standard"
+    description, criteria = factory.split_spec(body)
+    plan = factory.spec_plan(body)
+    flags = factory.spec_flags(description, criteria, plan=plan, profile=profile)
+    problems = spec_mod.readiness_problems(body, profile=profile)
+    approved = False
+    approval_error = ""
+    try:
+        spec_mod.require_approval(meta, body)
+        approved = True
+    except spec_mod.SpecError as exc:
+        approval_error = str(exc)
+    if approved:
+        approval_state = "approved"
+    elif meta.get(spec_mod.APPROVAL_KEY):
+        approval_state = "stale"
+    else:
+        approval_state = "unapproved"
+    stage = str(meta.get("stage") or meta.get("status") or "open")
+    return {
+        "ok": (not flags) and approved,
+        "ready_to_approve": not flags,
+        "id": cid,
+        "title": str(meta.get("title") or path.stem),
+        "repo": str(meta.get("repo") or ""),
+        "kind": str(meta.get("kind") or ""),
+        "stage": stage,
+        "profile": profile,
+        "description": description,
+        "criteria_count": len(criteria),
+        "criteria": [{"done": done, "text": text} for done, text in criteria],
+        "flags": flags,
+        "problems": problems,
+        "approved": approved,
+        "approval_state": approval_state,
+        "approval_note": spec_mod.approval_note(meta, body),
+        "approval_error": approval_error,
+        "spec_approved": str(meta.get(spec_mod.APPROVED_KEY) or ""),
+    }
+
+
+def _render_spec_card_html(path: Path, meta: dict, body: str) -> str:
+    """Render a self-contained, offline interactive HTML spec review card."""
+    info = _evaluate_spec(path, meta, body)
+    esc = html.escape
+    title = esc(info["title"], quote=True)
+    cid = esc(info["id"], quote=True)
+    repo = esc(info["repo"] or "unassigned", quote=True)
+    stage = esc(info["stage"], quote=True)
+    profile = esc(info["profile"], quote=True)
+    approval_state = esc(info["approval_state"], quote=True)
+    approval_note = esc(info["approval_note"], quote=True)
+    desc_preview = esc((info["description"] or "").strip()[:800], quote=True)
+
+    criteria_items = info["criteria"]
+    done_count = sum(1 for item in criteria_items if item["done"])
+    total_count = len(criteria_items)
+    if criteria_items:
+        criteria_html = "\n".join(
+            f'      <li class="crit-item">'
+            f'<label><input type="checkbox" class="crit-box"'
+            f'{" checked" if item["done"] else ""}> '
+            f'<span>{esc(item["text"], quote=True)}</span></label></li>'
+            for item in criteria_items
+        )
+    else:
+        criteria_html = '      <li class="empty">No acceptance criteria defined yet.</li>'
+
+    if info["flags"]:
+        flags_html = "\n".join(
+            f'      <span class="pill flag">{esc(flag, quote=True)}</span>'
+            for flag in info["flags"]
+        )
+        problems_html = (
+            '<ul class="problems">\n'
+            + "\n".join(f"      <li>{esc(p, quote=True)}</li>" for p in info["problems"])
+            + "\n    </ul>"
+        )
+    else:
+        flags_html = '      <span class="pill ok">all-gates-clear</span>'
+        problems_html = '<p class="muted">All deterministic spec readiness gates passed.</p>'
+
+    return (
+        "<!doctype html>\n"
+        '<html lang="en">\n'
+        "<head>\n"
+        '  <meta charset="utf-8">\n'
+        '  <meta name="viewport" content="width=device-width, initial-scale=1">\n'
+        f"  <title>{title} — Stead Spec Card</title>\n"
+        "  <style>\n"
+        "    :root { color-scheme: light dark; font-family: system-ui, -apple-system, sans-serif; }\n"
+        "    body { margin: 0; padding: 16px; background: Canvas; color: CanvasText; }\n"
+        "    .card { max-width: 720px; margin: 0 auto; border: 1px solid color-mix(in srgb, CanvasText 18%, transparent); border-radius: 12px; padding: 20px; }\n"
+        "    .meta { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 14px; font-size: 12px; }\n"
+        "    .pill { display: inline-block; padding: 3px 9px; border-radius: 999px; font-weight: 600; border: 1px solid color-mix(in srgb, CanvasText 22%, transparent); }\n"
+        "    .pill.approved, .pill.ok { border-color: #1f883d; color: #1f883d; }\n"
+        "    .pill.stale, .pill.unapproved, .pill.flag { border-color: #cf222e; color: #cf222e; }\n"
+        "    h1 { margin: 0; font-size: 20px; }\n"
+        "    h2 { margin: 18px 0 8px; font-size: 14px; text-transform: uppercase; letter-spacing: 0.04em; opacity: 0.8; }\n"
+        "    ul.criteria { list-style: none; padding: 0; margin: 0; display: grid; gap: 6px; }\n"
+        "    li.crit-item label { display: flex; gap: 8px; align-items: flex-start; cursor: pointer; }\n"
+        "    .muted { opacity: 0.78; font-size: 13px; }\n"
+        "    .desc { white-space: pre-wrap; font-size: 14px; line-height: 1.45; margin: 8px 0 0; }\n"
+        "    .problems { margin: 8px 0 0; padding-left: 18px; font-size: 13px; }\n"
+        "  </style>\n"
+        "</head>\n"
+        "<body>\n"
+        f'  <article class="card" data-contribution="{cid}" data-stage="{stage}" data-approval="{approval_state}">\n'
+        f"    <h1>{title}</h1>\n"
+        '    <div class="meta">\n'
+        f'      <span class="pill">id: {cid}</span>\n'
+        f'      <span class="pill">repo: {repo}</span>\n'
+        f'      <span class="pill">stage: {stage}</span>\n'
+        f'      <span class="pill">profile: {profile}</span>\n'
+        f'      <span class="pill {approval_state}">approval: {approval_state}</span>\n'
+        "    </div>\n"
+        f'    <p class="muted">{approval_note}</p>\n'
+        + (f'    <div class="desc">{desc_preview}</div>\n' if desc_preview else "")
+        + f'    <h2>Acceptance Criteria (<span id="crit-progress">{done_count}/{total_count}</span>)</h2>\n'
+        '    <ul class="criteria">\n'
+        f"{criteria_html}\n"
+        "    </ul>\n"
+        "    <h2>Gate Flags</h2>\n"
+        '    <div class="meta">\n'
+        f"{flags_html}\n"
+        "    </div>\n"
+        f"    {problems_html}\n"
+        "  </article>\n"
+        "  <script>\n"
+        "    (function () {\n"
+        "      var boxes = document.querySelectorAll('.crit-box');\n"
+        "      var counter = document.getElementById('crit-progress');\n"
+        "      function update() {\n"
+        "        var checked = 0;\n"
+        "        for (var i = 0; i < boxes.length; i++) { if (boxes[i].checked) checked++; }\n"
+        "        if (counter) counter.textContent = checked + '/' + boxes.length;\n"
+        "      }\n"
+        "      for (var j = 0; j < boxes.length; j++) { boxes[j].addEventListener('change', update); }\n"
+        "    })();\n"
+        "  </script>\n"
+        "</body>\n"
+        "</html>\n"
+    )
 
 
 def _read_context_object(root: Path, args: dict, *, public_only: bool) -> dict:
@@ -643,7 +958,156 @@ def call_tool(
         repo_filter = str(args.get("repo") or "").strip() or None
         return doctor.run(root, drift=drift_flag, repo=repo_filter)
 
+    if name == "slop_check":
+        return _slop_check(root, args, public_only=public_only)
+
+    if name == "test_quality_check":
+        return _test_quality_check(root, args, public_only=public_only)
+
+    if name == "spec_validate":
+        return _spec_validate(root, args, public_only=public_only)
+
+    if name == "metrics_summary":
+        return _metrics_summary(root, args, public_only=public_only)
+
     raise KeyError(f"unknown tool: {name}")
+
+
+def _slop_check(root: Path, args: dict, *, public_only: bool) -> dict:
+    from ctx import slop
+
+    contribution = str(args.get("contribution") or "").strip()
+    file_path = str(args.get("path") or "").strip()
+    raw_text = args.get("text")
+    text = str(raw_text) if raw_text is not None else None
+    rel_path = str(args.get("rel_path") or "snippet.py").strip() or "snippet.py"
+
+    if file_path and public_only:
+        raise PermissionError("file path slop checks are disabled in --public-only mode")
+    if contribution and public_only:
+        found = objects.find(root, "contribution", contribution)
+        if found is not None:
+            _check_contribution_public_only(root, found[1], label="private contribution slop checks")
+
+    return slop.check_target(
+        root,
+        contribution=contribution,
+        path=file_path,
+        text=text,
+        rel_path=rel_path,
+        allow_arbitrary_path=False,
+    )
+
+
+def _test_quality_check(root: Path, args: dict, *, public_only: bool) -> dict:
+    from ctx import agent, agent_git, test_quality
+
+    contribution = str(args.get("contribution") or "").strip()
+    file_path = str(args.get("path") or "").strip()
+    raw_diff = args.get("diff")
+
+    if contribution:
+        found = objects.find(root, "contribution", contribution)
+        if found is None:
+            raise ValueError(f"contribution not found: {contribution}")
+        cpath, cmeta, _cbody = found
+        if public_only:
+            _check_contribution_public_only(root, cmeta, label="private contribution test checks")
+        cid = str(cmeta.get("id") or cpath.stem)
+        check_fn = getattr(test_quality, "check_contribution_tests", None)
+        if callable(check_fn):
+            res = check_fn(root, cid)
+            if isinstance(res, dict):
+                return res
+            findings = list(res)
+            return {
+                "ok": not findings,
+                "mode": "contribution",
+                "contribution": cid,
+                "findings": findings,
+                "finding_count": len(findings),
+            }
+        try:
+            diff_res = agent_git.build_diff(root, cid)
+        except agent.BuildError as exc:
+            raise ValueError(str(exc)) from exc
+        findings = test_quality.check_diff_tests(diff_res["diff"])
+        return {
+            "ok": not findings,
+            "mode": "contribution",
+            "contribution": cid,
+            "branch": diff_res["branch"],
+            "base": diff_res["base"],
+            "findings": findings,
+            "finding_count": len(findings),
+        }
+
+    if file_path:
+        if public_only:
+            raise PermissionError("file path test-quality checks are disabled in --public-only mode")
+        try:
+            res = test_quality.inspect_target(root, path=file_path, allow_arbitrary_path=False)
+        except test_quality.TestQualityError as exc:
+            raise ValueError(str(exc)) from exc
+        return {**res, "finding_count": len(res.get("findings") or [])}
+
+    if raw_diff is not None:
+        findings = test_quality.check_diff_tests(str(raw_diff))
+        return {
+            "ok": not findings,
+            "mode": "diff",
+            "findings": findings,
+            "finding_count": len(findings),
+        }
+
+    raise ValueError("specify contribution, path, or diff")
+
+
+def _spec_validate(root: Path, args: dict, *, public_only: bool) -> dict:
+    contrib_ref = str(args.get("contribution") or "").strip()
+    if not contrib_ref:
+        raise ValueError("contribution is required")
+    found = objects.find(root, "contribution", contrib_ref)
+    if found is None:
+        raise ValueError(f"contribution not found: {contrib_ref}")
+    path, meta, body = found
+    if public_only:
+        _check_contribution_public_only(root, meta, label="private spec validation")
+    info = _evaluate_spec(path, meta, body)
+    info.pop("description", None)
+    return info
+
+
+def _metrics_summary(root: Path, args: dict, *, public_only: bool) -> dict:
+    from ctx import metrics
+    from ctx.writeback import RECORD_TAG, REVIEW_TAG
+
+    repo_filter = str(args.get("repo") or "").strip() or None
+    since_filter = str(args.get("since") or "").strip() or None
+
+    if public_only:
+        if repo_filter:
+            rfound = objects.find(root, "repo", repo_filter)
+            if rfound is not None and _object_visibility("repo", rfound[1]) != "public":
+                raise PermissionError("private repo metrics are hidden in --public-only mode")
+        for _path, meta, _body in objects.iter_objects(root, "document"):
+            raw_tags = meta.get("tags")
+            if isinstance(raw_tags, list):
+                tags = {str(t).lower() for t in raw_tags}
+            elif isinstance(raw_tags, str) and raw_tags.strip():
+                tags = {raw_tags.strip().lower()}
+            else:
+                tags = set()
+            if RECORD_TAG not in tags and REVIEW_TAG not in tags:
+                continue
+            if repo_filter and f"repo:{repo_filter}".lower() not in tags:
+                continue
+            if _object_visibility("document", meta) != "public":
+                raise PermissionError(
+                    "metrics_summary is disabled in --public-only mode when private build records exist"
+                )
+
+    return metrics.collect(root, repo=repo_filter, since=since_filter)
 
 
 MCP_PROMPTS: list[dict] = [
@@ -737,12 +1201,176 @@ def get_prompt(
     raise KeyError(f"unknown prompt: {name}")
 
 
+def complete_argument(
+    root: Path,
+    ref: dict,
+    argument: dict,
+    *,
+    public_only: bool = False,
+) -> dict:
+    """Autocomplete ``repo`` and ``contribution`` IDs for ``ref/prompt`` and ``ref/resource``."""
+    if not isinstance(ref, dict):
+        raise ValueError("ref must be an object")
+    if not isinstance(argument, dict):
+        raise ValueError("argument must be an object")
+
+    ref_type = str(ref.get("type") or "").strip()
+    if ref_type not in ("ref/prompt", "ref/resource"):
+        raise ValueError(f"unsupported completion ref type: {ref_type!r}")
+    if ref_type == "ref/prompt":
+        prompt_name = str(ref.get("name") or "").strip()
+        if not prompt_name:
+            raise ValueError("ref.name is required for ref/prompt")
+    else:
+        res_uri = str(ref.get("uri") or "").strip()
+        if not res_uri:
+            raise ValueError("ref.uri is required for ref/resource")
+
+    arg_name = str(argument.get("name") or "").strip().lower()
+    if not arg_name:
+        raise ValueError("argument.name is required")
+    prefix = str(argument.get("value") or "").strip().lower()
+
+    candidates: list[str] = []
+    if arg_name == "repo":
+        candidates = [
+            str(meta.get("id") or path.stem)
+            for path, meta, _body in _visible_repos(root, public_only=public_only)
+        ]
+    elif arg_name == "contribution":
+        candidates = [
+            str(meta.get("id") or path.stem)
+            for path, meta, _body in _visible_contributions(root, public_only=public_only)
+        ]
+    elif arg_name == "page" and ref_type == "ref/resource":
+        candidates = ["home", "specs", "decisions", "glossary"] if public_only else [
+            "home", "overview", "specs", "decisions", "glossary",
+        ]
+
+    if prefix:
+        starts = [c for c in candidates if c.lower().startswith(prefix)]
+        contains = [c for c in candidates if prefix in c.lower() and not c.lower().startswith(prefix)]
+        matched = starts + contains
+    else:
+        matched = list(candidates)
+
+    values = matched[:100]
+    return {
+        "completion": {
+            "values": values,
+            "total": len(matched),
+            "hasMore": len(matched) > len(values),
+        }
+    }
+
+
+def build_spec_elicitation(
+    root: Path,
+    contribution_ref: str,
+    *,
+    request_id: str | int | None = None,
+    public_only: bool = False,
+) -> dict:
+    """Build a standards-compliant MCP ``elicitation/create`` form request for spec approval."""
+    from ctx import autonomy
+
+    ref = str(contribution_ref or "").strip()
+    if not ref:
+        raise ValueError("contribution_ref is required")
+    found = objects.find(root, "contribution", ref)
+    if found is None:
+        raise ValueError(f"contribution not found: {ref}")
+    path, meta, body = found
+    if public_only:
+        _check_contribution_public_only(root, meta, label="private spec elicitations")
+
+    info = _evaluate_spec(path, meta, body)
+    cid = info["id"]
+    defaults = autonomy.factory_defaults(root)
+    default_reach = str(defaults.get("reach") or "shadow")
+    if default_reach not in autonomy.INSTALL_REACHES:
+        default_reach = "shadow"
+
+    flag_note = (
+        f" Gate flags to review: {', '.join(info['flags'])}."
+        if info["flags"]
+        else " All deterministic spec gates passed."
+    )
+    message = (
+        f"Review spec '{info['title']}' ({cid}) with {info['criteria_count']} "
+        f"acceptance criteria (status: {info['approval_state']}).{flag_note} "
+        "Confirm approval, choose a reach ceiling, and add any optional steering note."
+    )
+    req_id = request_id if request_id is not None else f"elicit-spec-{cid}"
+    return {
+        "jsonrpc": "2.0",
+        "id": req_id,
+        "method": "elicitation/create",
+        "params": {
+            "mode": "form",
+            "message": message,
+            "requestedSchema": {
+                "type": "object",
+                "properties": {
+                    "approve": {
+                        "type": "boolean",
+                        "title": "Approve spec",
+                        "description": "Approve this exact spec body (SHA-256 bound) for building.",
+                        "default": False,
+                    },
+                    "reach": {
+                        "type": "string",
+                        "title": "Execution reach",
+                        "description": "Maximum execution reach ceiling for this contribution.",
+                        "enum": list(autonomy.INSTALL_REACHES),
+                        "default": default_reach,
+                    },
+                    "steer_note": {
+                        "type": "string",
+                        "title": "Steering note",
+                        "description": "Optional human steering guidance or revision note (non-sensitive text only).",
+                        "default": "",
+                    },
+                },
+                "required": ["approve"],
+            },
+        },
+    }
+
+
+def _negotiate_protocol_version(params: dict) -> str:
+    requested = str(params.get("protocolVersion") or "").strip()
+    if requested in SUPPORTED_PROTOCOL_VERSIONS:
+        return requested
+    return PROTOCOL_VERSION
+
+
+def _check_subscribe_uri(root: Path, uri: str, *, public_only: bool) -> None:
+    if not uri:
+        raise ValueError("resource uri is required")
+    if not uri.startswith("stead://"):
+        raise ValueError(f"unsupported resource URI: {uri}")
+    if not public_only:
+        return
+    if uri.startswith("stead://repo/"):
+        repo_ref = uri[len("stead://repo/"):].strip("/")
+        found = objects.find(root, "repo", repo_ref) if repo_ref and "/" not in repo_ref else None
+        if found is not None and _object_visibility("repo", found[1]) != "public":
+            raise PermissionError("private repo resources are hidden in --public-only mode")
+    elif uri.startswith("stead://ui/spec/"):
+        cid = uri[len("stead://ui/spec/"):].strip("/")
+        found = objects.find(root, "contribution", cid) if cid and "/" not in cid else None
+        if found is not None:
+            _check_contribution_public_only(root, found[1], label="private spec UI resources")
+
+
 def handle_rpc(
     root: Path,
     request: dict,
     *,
     public_only: bool = False,
     allow_writes: bool = False,
+    protocol_version: str | None = None,
 ) -> dict | None:
     """Handle one JSON-RPC 2.0 request dict; returns response dict or None for notifications."""
     method = request.get("method")
@@ -760,15 +1388,22 @@ def handle_rpc(
         return {"jsonrpc": "2.0", "id": req_id, "error": {"code": code, "message": message}}
 
     if method == "initialize":
+        negotiated = _negotiate_protocol_version(params)
         return _ok({
-            "protocolVersion": PROTOCOL_VERSION,
-            "capabilities": {"tools": {}, "resources": {}, "prompts": {}},
+            "protocolVersion": negotiated,
+            "capabilities": {
+                "tools": {},
+                "resources": {"subscribe": True, "listChanged": False},
+                "prompts": {},
+                "completions": {},
+            },
             "serverInfo": {"name": "stead", "version": __version__},
         })
     if method == "ping":
         return _ok({})
     if method == "tools/list":
-        return _ok({"tools": list_tools(allow_writes=allow_writes)})
+        include_v2 = protocol_version != PROTOCOL_VERSION
+        return _ok({"tools": list_tools(allow_writes=allow_writes, include_v2=include_v2)})
     if method == "tools/call":
         tool_name = str(params.get("name") or "")
         tool_args = params.get("arguments") if isinstance(params.get("arguments"), dict) else {}
@@ -794,6 +1429,8 @@ def handle_rpc(
             })
     if method == "resources/list":
         return _ok({"resources": list_resources(root, public_only=public_only)})
+    if method == "resources/templates/list":
+        return _ok({"resourceTemplates": list_resource_templates()})
     if method == "resources/read":
         uri = str(params.get("uri") or "")
         try:
@@ -803,6 +1440,22 @@ def handle_rpc(
             return _err(-32001, str(exc))
         except ValueError as exc:
             return _err(-32602, str(exc))
+    if method == "resources/subscribe":
+        uri = str(params.get("uri") or "").strip()
+        try:
+            _check_subscribe_uri(root, uri, public_only=public_only)
+            return _ok({"subscribed": uri})
+        except PermissionError as exc:
+            return _err(-32001, str(exc))
+        except ValueError as exc:
+            return _err(-32602, str(exc))
+    if method == "resources/unsubscribe":
+        uri = str(params.get("uri") or "").strip()
+        if not uri:
+            return _err(-32602, "resource uri is required")
+        if not uri.startswith("stead://"):
+            return _err(-32602, f"unsupported resource URI: {uri}")
+        return _ok({"unsubscribed": uri})
     if method == "prompts/list":
         return _ok({"prompts": list_prompts()})
     if method == "prompts/get":
@@ -812,7 +1465,141 @@ def handle_rpc(
             return _ok(get_prompt(root, pname, pargs, public_only=public_only))
         except (KeyError, ValueError) as exc:
             return _err(-32602, str(exc))
+    if method == "completion/complete":
+        ref = params.get("ref") if isinstance(params.get("ref"), dict) else {}
+        argument = params.get("argument") if isinstance(params.get("argument"), dict) else {}
+        try:
+            return _ok(complete_argument(root, ref, argument, public_only=public_only))
+        except ValueError as exc:
+            return _err(-32602, str(exc))
     return _err(-32601, f"method not found: {method}")
+
+
+def handle_stateless_http(
+    root: Path,
+    body: dict | bytes,
+    headers: dict[str, str] | None = None,
+    *,
+    public_only: bool = False,
+    allow_writes: bool = False,
+) -> dict:
+    """Handle one MCP 2.0 (``2026-07-28``) stateless HTTP request without prior handshake.
+
+    Supports both standard JSON-RPC 2.0 request envelopes and header-routed stateless
+    requests using ``Mcp-Method`` and ``Mcp-Name`` HTTP headers.
+    """
+    if isinstance(body, bytes | bytearray):
+        raw_text = body.decode("utf-8", errors="replace").strip()
+        if not raw_text:
+            payload: dict = {}
+        else:
+            try:
+                parsed = json.loads(raw_text)
+            except json.JSONDecodeError as exc:
+                return {
+                    "jsonrpc": "2.0",
+                    "id": None,
+                    "error": {"code": -32700, "message": f"parse error: {exc}"},
+                }
+            if not isinstance(parsed, dict):
+                return {
+                    "jsonrpc": "2.0",
+                    "id": None,
+                    "error": {"code": -32600, "message": "invalid request: body must be a JSON object"},
+                }
+            payload = parsed
+    elif isinstance(body, dict):
+        payload = dict(body)
+    else:
+        return {
+            "jsonrpc": "2.0",
+            "id": None,
+            "error": {"code": -32600, "message": "invalid request: body must be a dict or JSON bytes"},
+        }
+
+    norm_headers = {str(k).strip().lower(): str(v).strip() for k, v in (headers or {}).items()}
+    mcp_method = norm_headers.get("mcp-method", "")
+    mcp_name = norm_headers.get("mcp-name", "")
+    mcp_protocol = norm_headers.get("mcp-protocol-version", "")
+
+    if "method" in payload and payload.get("method"):
+        body_method = str(payload["method"])
+        if mcp_method and body_method != mcp_method:
+            return {
+                "jsonrpc": "2.0",
+                "id": payload.get("id"),
+                "error": {
+                    "code": -32600,
+                    "message": f"Mcp-Method header ({mcp_method!r}) does not match body method ({body_method!r})",
+                },
+            }
+        req = dict(payload)
+        req_params = dict(req["params"]) if isinstance(req.get("params"), dict) else {}
+        if body_method in ("tools/call", "prompts/get") and mcp_name and not req_params.get("name"):
+            req_params["name"] = mcp_name
+        elif body_method in ("resources/read", "resources/subscribe", "resources/unsubscribe") and mcp_name and not req_params.get("uri"):
+            req_params["uri"] = mcp_name
+        elif body_method == "initialize" and mcp_protocol and not req_params.get("protocolVersion"):
+            req_params["protocolVersion"] = mcp_protocol
+        req["params"] = req_params
+    elif mcp_method:
+        req_id = payload.get("id")
+        if mcp_method in ("tools/call", "prompts/get"):
+            if isinstance(payload.get("params"), dict):
+                req_params = dict(payload["params"])
+            elif isinstance(payload.get("arguments"), dict):
+                req_params = {
+                    "name": mcp_name or str(payload.get("name") or ""),
+                    "arguments": dict(payload["arguments"]),
+                }
+            else:
+                direct_args = {
+                    k: v for k, v in payload.items()
+                    if k not in ("jsonrpc", "id", "name")
+                }
+                req_params = {
+                    "name": mcp_name or str(payload.get("name") or ""),
+                    "arguments": direct_args,
+                }
+            if mcp_name and not req_params.get("name"):
+                req_params["name"] = mcp_name
+        elif mcp_method in ("resources/read", "resources/subscribe", "resources/unsubscribe"):
+            if isinstance(payload.get("params"), dict):
+                req_params = dict(payload["params"])
+            else:
+                req_params = {k: v for k, v in payload.items() if k not in ("jsonrpc", "id")}
+            if mcp_name and not req_params.get("uri"):
+                req_params["uri"] = mcp_name
+        else:
+            if isinstance(payload.get("params"), dict):
+                req_params = dict(payload["params"])
+            else:
+                req_params = {k: v for k, v in payload.items() if k not in ("jsonrpc", "id")}
+            if mcp_method == "initialize" and mcp_protocol and not req_params.get("protocolVersion"):
+                req_params["protocolVersion"] = mcp_protocol
+        req = {
+            "jsonrpc": "2.0",
+            "id": req_id,
+            "method": mcp_method,
+            "params": req_params,
+        }
+    else:
+        return {
+            "jsonrpc": "2.0",
+            "id": payload.get("id"),
+            "error": {
+                "code": -32600,
+                "message": "missing method: provide JSON-RPC method or Mcp-Method header",
+            },
+        }
+
+    resp = handle_rpc(
+        root,
+        req,
+        public_only=public_only,
+        allow_writes=allow_writes,
+    )
+    return resp if resp is not None else {"jsonrpc": "2.0", "result": {"ok": True}}
 
 
 def _read_message(stream: BinaryIO) -> tuple[dict | None, str]:
@@ -865,6 +1652,7 @@ def serve_stdio(
     """Run the Stead MCP JSON-RPC 2.0 server loop over stdio."""
     in_stream = stdin if stdin is not None else sys.stdin.buffer
     out_stream = stdout if stdout is not None else sys.stdout.buffer
+    session_protocol: str | None = None
     while True:
         try:
             msg, framing = _read_message(in_stream)
@@ -882,7 +1670,17 @@ def serve_stdio(
                 "error": {"code": -32600, "message": "invalid request"},
             }, framing)
             continue
-        reply = handle_rpc(root, msg, public_only=public_only, allow_writes=allow_writes)
+        reply = handle_rpc(
+            root,
+            msg,
+            public_only=public_only,
+            allow_writes=allow_writes,
+            protocol_version=session_protocol,
+        )
+        if msg.get("method") == "initialize" and isinstance(reply, dict):
+            res = reply.get("result")
+            if isinstance(res, dict) and res.get("protocolVersion"):
+                session_protocol = str(res["protocolVersion"])
         if reply is not None:
             _write_message(out_stream, reply, framing)
     return 0
