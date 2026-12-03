@@ -29,7 +29,8 @@ def ledger_path(root: Path) -> Path:
 
 def compute_cost_usd(prompt_tokens: int, completion_tokens: int,
                      settings: dict | None = None,
-                     provider_cost_usd: float | None = None) -> float:
+                     provider_cost_usd: float | None = None,
+                     *, cached_tokens: int = 0) -> float:
     """Return USD cost, preferring provider-reported cost when present."""
     if provider_cost_usd is not None and provider_cost_usd >= 0:
         return round(float(provider_cost_usd), 6)
@@ -38,13 +39,20 @@ def compute_cost_usd(prompt_tokens: int, completion_tokens: int,
     out_price = float(s.get("output_price_per_mtok", s.get("output_price", 0.0)) or 0.0)
     if in_price <= 0 and out_price <= 0:
         return 0.0
-    usd = (max(0, int(prompt_tokens)) / 1_000_000.0) * in_price + (
-        max(0, int(completion_tokens)) / 1_000_000.0) * out_price
+    total_in = max(0, int(prompt_tokens))
+    cached = min(max(0, int(cached_tokens)), total_in) if cached_tokens > 0 else 0
+    uncached = total_in - cached
+    usd = (
+        (uncached / 1_000_000.0) * in_price
+        + (cached / 1_000_000.0) * (0.1 * in_price)
+        + (max(0, int(completion_tokens)) / 1_000_000.0) * out_price
+    )
     return round(usd, 6)
 
 
 def record_spend(root: Path, *, provider: str = "", model: str = "",
                  prompt_tokens: int = 0, completion_tokens: int = 0,
+                 cached_tokens: int = 0,
                  cost_usd: float = 0.0, provider_reported: bool = False,
                  estimated: bool = False, role: str = "build",
                  contribution: str = "", now: datetime | None = None) -> dict:
@@ -60,6 +68,7 @@ def record_spend(root: Path, *, provider: str = "", model: str = "",
         "contribution": str(contribution or ""),
         "prompt_tokens": max(0, int(prompt_tokens)),
         "completion_tokens": max(0, int(completion_tokens)),
+        "cached_tokens": max(0, int(cached_tokens)),
         "cost_usd": round(max(0.0, float(cost_usd)), 6),
         "provider_reported": bool(provider_reported),
         "estimated": bool(estimated),
@@ -98,6 +107,7 @@ def summarize_spend(root: Path, *, now: datetime | None = None) -> dict:
     day_tokens = 0
     month_tokens = 0
     total_tokens = 0
+    cached_tokens = 0
     entries = 0
     provider_reported = 0
     by_role: dict[str, dict[str, float | int]] = {}
@@ -117,6 +127,7 @@ def summarize_spend(root: Path, *, now: datetime | None = None) -> dict:
                 provider_reported += 1
             usd = float(item.get("cost_usd") or 0.0)
             toks = int(item.get("prompt_tokens") or 0) + int(item.get("completion_tokens") or 0)
+            cached_tokens += max(0, int(item.get("cached_tokens") or 0))
             role = str(item.get("role") or "build")
             bucket = by_role.setdefault(role, {"usd": 0.0, "tokens": 0, "entries": 0})
             bucket["usd"] = round(float(bucket["usd"]) + usd, 6)
@@ -139,6 +150,7 @@ def summarize_spend(root: Path, *, now: datetime | None = None) -> dict:
         "day_tokens": day_tokens,
         "month_tokens": month_tokens,
         "total_tokens": total_tokens,
+        "cached_tokens": cached_tokens,
         "entries": entries,
         "provider_reported_entries": provider_reported,
         "by_role": by_role,

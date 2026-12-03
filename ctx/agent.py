@@ -56,6 +56,12 @@ _EDIT_WARN_AT = 5
 # same file is editing against a stale view. Refuse further edits on that file
 # until it reads it fresh, so it stops churning on dead `old` snippets.
 _EDIT_FAIL_AT = 3
+# Read-only actions that may be batched (up to 6 per turn) in {"actions": [...]}.
+_BATCHABLE_READ_ACTIONS = frozenset({
+    "list", "read", "search",
+    "context_search", "context_read", "context_timeline",
+})
+_MAX_BATCH_READ_ACTIONS = 6
 
 # Structured output for the model call: pin the reply to one action object.
 # JSON-schema form (not `json_object`): LM Studio enforces `json_schema`/`text`,
@@ -592,6 +598,7 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
     _reclaim_stale_started(run, anchor, root, spec, body)
 
     replies: list[str] = []
+    turn_cuts: list[int] = []
     transcript: list[str] = []
     if repair_context and repair_context.strip():
         transcript.append(
@@ -621,6 +628,7 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
     build_cost_usd = 0.0
     recorded_in = 0
     recorded_out = 0
+    recorded_cached = 0
     recorded_provider_cost = 0.0
     cli_ran = False
     progress_log = _Progress(root, spec, echo=progress)
@@ -729,22 +737,26 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
                         raise BuildModelTimeout(call_timeout, model_profile) from None
                     raise
 
-            def responder(prompt_text, *, system: str = ""):
-                if responder._plain:
-                    return complete(prompt_text, system=system)
+            def _default_responder(prompt_text, *, system: str = "",
+                                   messages: list[dict] | None = None):
+                if _default_responder._plain:
+                    return complete(prompt_text, system=system, messages=messages)
                 try:
-                    return complete(prompt_text, system=system, response_format=_ACTION_RESPONSE_FORMAT)
+                    return complete(prompt_text, system=system, messages=messages,
+                                    response_format=_ACTION_RESPONSE_FORMAT)
                 except models.ModelError as exc:
                     # A server that does not support structured output rejects
                     # it with a 400 naming `response_format`. Retry once without
                     # it and remember to skip it for the rest of the build.
                     if "response_format" in str(exc):
-                        responder._plain = True
-                        return complete(prompt_text, system=system)
+                        _default_responder._plain = True
+                        return complete(prompt_text, system=system, messages=messages)
                     raise
 
-            responder._plain = False
-            responder._split_system = True
+            _default_responder._plain = False
+            _default_responder._split_system = True
+            _default_responder._multi_turn = True
+            responder = _default_responder
             model_prices = (settings.get("input_price_per_mtok") or 0.0,
                             settings.get("output_price_per_mtok") or 0.0)
             if model_prices[0] or model_prices[1]:
@@ -1025,11 +1037,19 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
                         transcript.append(message)
                         nudged.add(threshold)
                         break
-            turn_text = "\n\n".join(_fit_budget(prompt, transcript, budget=prompt_budget))
+            budgeted = _fit_budget(prompt, transcript, budget=prompt_budget)
+            turn_text = "\n\n".join(budgeted)
             full_prompt = prompt + "\n\n" + turn_text
             chars_sent += len(full_prompt)
             _step_start = time.monotonic()
-            if getattr(responder, "_split_system", False):
+            if getattr(responder, "_multi_turn", False):
+                turn_messages = _build_turn_messages(budgeted, replies, turn_cuts)
+                reply = responder(
+                    turn_text or "Begin with your plan action.",
+                    system=prompt,
+                    messages=turn_messages,
+                )
+            elif getattr(responder, "_split_system", False):
                 reply = responder(turn_text or "Begin with your plan action.", system=prompt)
             else:
                 reply = responder(full_prompt)
@@ -1041,6 +1061,7 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
                 "reply_chars": len(reply) if isinstance(reply, str) else len(str(reply)),
                 "latency_ms": _step_latency,
             })
+            turn_cuts.append(len(transcript))
             replies.append(reply if isinstance(reply, str) else str(reply))
             if custom_responder:
                 usage["prompt_tokens"] += max(1, len(full_prompt) // 4)
@@ -1053,17 +1074,24 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
                     "Raise --max-tokens, or split the spec.", reason="budget")
             delta_in = max(0, usage["prompt_tokens"] - recorded_in)
             delta_out = max(0, usage["completion_tokens"] - recorded_out)
+            delta_cached = max(0, int(usage.get("cached_tokens", 0)) - recorded_cached)
             cur_provider_cost = float(usage.get("provider_cost_usd") or 0.0)
             delta_provider = cur_provider_cost - recorded_provider_cost
             if delta_provider > 0:
                 step_cost = delta_provider
                 step_provider_reported = True
             else:
-                step_cost = delta_in / 1e6 * prices[0] + delta_out / 1e6 * prices[1]
+                step_cost = spend_ledger.compute_cost_usd(
+                    delta_in,
+                    delta_out,
+                    {"input_price_per_mtok": prices[0], "output_price_per_mtok": prices[1]},
+                    cached_tokens=delta_cached,
+                )
                 step_provider_reported = False
             build_cost_usd += step_cost
             recorded_in = usage["prompt_tokens"]
             recorded_out = usage["completion_tokens"]
+            recorded_cached = int(usage.get("cached_tokens", 0))
             recorded_provider_cost = cur_provider_cost
             if delta_in or delta_out:
                 try:
@@ -1071,6 +1099,7 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
                         root,
                         prompt_tokens=delta_in,
                         completion_tokens=delta_out,
+                        cached_tokens=delta_cached,
                         cost_usd=step_cost,
                         provider_reported=step_provider_reported,
                         estimated=bool(usage.get("estimated")),
@@ -1106,60 +1135,84 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
             if action is None:
                 transcript.append("Your last reply was not one JSON object. Reply with JSON only.")
                 continue
+            from ctx import agent_tools
+
+            def _run_read_action(item: dict) -> None:
+                subkind = item.get("action")
+                if subkind == "list":
+                    line, rel = agent_tools.tool_list(code, item)
+                    transcript.append(line)
+                    if rel is not None:
+                        actions.append({"action": "list", "path": rel})
+                elif subkind == "read":
+                    line, rel = agent_tools.tool_read(
+                        code, item, fresh_reads=fresh_reads, edit_fails=edit_fails)
+                    transcript.append(line)
+                    if rel is not None:
+                        actions.append({"action": "read", "path": rel})
+                        read_counts[rel] = read_counts.get(rel, 0) + 1
+                        if read_counts[rel] >= _REPEAT_WARN_AT and rel not in read_warned:
+                            transcript.append(
+                                f"Note: you have read {rel} {read_counts[rel]} times already. "
+                                "Stop re-reading it. Edit a file now, or finish if the spec is met.")
+                            read_warned.add(rel)
+                elif subkind == "context_search":
+                    line, rec = agent_tools.tool_context_search(root, item, repo_meta, spec)
+                    transcript.append(line)
+                    if rec is not None:
+                        actions.append(rec)
+                elif subkind == "context_read":
+                    line, rec = agent_tools.tool_context_read(root, item, repo_meta)
+                    transcript.append(line)
+                    if rec is not None:
+                        actions.append(rec)
+                elif subkind == "context_timeline":
+                    line, rec = agent_tools.tool_context_timeline(root, item, repo_meta, spec)
+                    transcript.append(line)
+                    actions.append(rec)
+                elif subkind == "search":
+                    line, query = agent_tools.tool_search(code, item)
+                    transcript.append(line)
+                    if query is not None:
+                        actions.append({"action": "search", "query": query})
+                        search_counts[query] = search_counts.get(query, 0) + 1
+                        if search_counts[query] >= _REPEAT_WARN_AT and query not in search_warned:
+                            transcript.append(
+                                f"Note: you have searched {query!r} {search_counts[query]} times already. "
+                                "Stop re-searching. Edit a file now, or finish if the spec is met.")
+                            search_warned.add(query)
+
             kind = action.get("action")
             if kind is None and isinstance(action.get("actions"), list):
-                transcript.append(
-                    'Send exactly one action object per reply, not an {"actions": [...]} '
-                    "array. Pick the single next action and send it alone.")
+                batch = action["actions"]
+                if (
+                    1 <= len(batch) <= _MAX_BATCH_READ_ACTIONS
+                    and all(
+                        isinstance(item, dict) and item.get("action") in _BATCHABLE_READ_ACTIONS
+                        for item in batch
+                    )
+                ):
+                    for item in batch:
+                        _run_read_action(item)
+                    continue
+                if not batch:
+                    transcript.append(
+                        'Empty {"actions": []} batch. Send one action object, or batch 1-6 '
+                        "read-only actions (list, read, search, context_search, context_read, "
+                        "context_timeline).")
+                elif len(batch) > _MAX_BATCH_READ_ACTIONS:
+                    transcript.append(
+                        f'Batch has {len(batch)} actions (max {_MAX_BATCH_READ_ACTIONS}). '
+                        "Send at most 6 read-only actions per batch, or one action alone.")
+                else:
+                    transcript.append(
+                        'Only read-only actions (list, read, search, context_search, '
+                        'context_read, context_timeline) may be batched in {"actions": [...]}. '
+                        "Send mutating or control actions (plan, write, edit, patch, delete, "
+                        "check, propose, finish) one at a time.")
                 continue
-            from ctx import agent_tools
-            if kind == "list":
-                line, rel = agent_tools.tool_list(code, action)
-                transcript.append(line)
-                if rel is not None:
-                    actions.append({"action": "list", "path": rel})
-                continue
-            if kind == "read":
-                line, rel = agent_tools.tool_read(
-                    code, action, fresh_reads=fresh_reads, edit_fails=edit_fails)
-                transcript.append(line)
-                if rel is not None:
-                    actions.append({"action": "read", "path": rel})
-                    read_counts[rel] = read_counts.get(rel, 0) + 1
-                    if read_counts[rel] >= _REPEAT_WARN_AT and rel not in read_warned:
-                        transcript.append(
-                            f"Note: you have read {rel} {read_counts[rel]} times already. "
-                            "Stop re-reading it. Edit a file now, or finish if the spec is met.")
-                        read_warned.add(rel)
-                continue
-            if kind == "context_search":
-                line, rec = agent_tools.tool_context_search(root, action, repo_meta, spec)
-                transcript.append(line)
-                if rec is not None:
-                    actions.append(rec)
-                continue
-            if kind == "context_read":
-                line, rec = agent_tools.tool_context_read(root, action, repo_meta)
-                transcript.append(line)
-                if rec is not None:
-                    actions.append(rec)
-                continue
-            if kind == "context_timeline":
-                line, rec = agent_tools.tool_context_timeline(root, action, repo_meta, spec)
-                transcript.append(line)
-                actions.append(rec)
-                continue
-            if kind == "search":
-                line, query = agent_tools.tool_search(code, action)
-                transcript.append(line)
-                if query is not None:
-                    actions.append({"action": "search", "query": query})
-                    search_counts[query] = search_counts.get(query, 0) + 1
-                    if search_counts[query] >= _REPEAT_WARN_AT and query not in search_warned:
-                        transcript.append(
-                            f"Note: you have searched {query!r} {search_counts[query]} times already. "
-                            "Stop re-searching. Edit a file now, or finish if the spec is met.")
-                        search_warned.add(query)
+            if kind in _BATCHABLE_READ_ACTIONS:
+                _run_read_action(action)
                 continue
             if kind == "plan":
                 summary = str(action.get("summary") or "").strip()
@@ -1581,6 +1634,7 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
                     "step_logs": step_logs,
                     "tokens_in": usage["prompt_tokens"],
                     "tokens_out": usage["completion_tokens"],
+                    "cached_tokens": int(usage.get("cached_tokens", 0)),
                     "cost_usd": round(build_cost_usd, 4),
                     "estimated_usage": bool(usage.get("estimated")),
                     "steer_count": len(applied_steers),
@@ -1735,6 +1789,8 @@ def _describe(action: dict | None) -> str:
     if not isinstance(action, dict):
         return "unparseable reply"
     kind = str(action.get("action") or "?")
+    if kind == "?" and isinstance(action.get("actions"), list):
+        return f"batch({len(action['actions'])})"
     path = str(action.get("path") or "")
     if kind == "read":
         start, end = action.get("start"), action.get("end")
@@ -1862,6 +1918,38 @@ def _fit_budget(prompt: str, transcript: list[str],
             break
         entries[i] = "[earlier step trimmed to stay within the prompt budget]"
     return entries
+
+
+def _build_turn_messages(
+    entries: list[str],
+    replies: list[str],
+    turn_cuts: list[int],
+) -> list[dict]:
+    """Build alternating user/assistant messages from budgeted transcript slices
+    and prior replies so multi-turn prompt prefixes remain byte-stable for caching."""
+    messages: list[dict] = []
+    for idx, reply_text in enumerate(replies):
+        start = 0 if idx == 0 else turn_cuts[idx - 1]
+        end = turn_cuts[idx] if idx < len(turn_cuts) else len(entries)
+        user_chunk = "\n\n".join(entries[start:end])
+        if not user_chunk:
+            user_chunk = (
+                "Begin with your plan action."
+                if idx == 0 else "Continue with your next action."
+            )
+        messages.append({"role": "user", "content": user_chunk})
+        messages.append({"role": "assistant", "content": reply_text or "(empty)"})
+    cur_start = 0 if not replies else (
+        turn_cuts[len(replies) - 1] if len(replies) - 1 < len(turn_cuts) else len(entries)
+    )
+    cur_chunk = "\n\n".join(entries[cur_start:])
+    if not cur_chunk:
+        cur_chunk = (
+            "Begin with your plan action."
+            if not replies else "Continue with your next action."
+        )
+    messages.append({"role": "user", "content": cur_chunk})
+    return messages
 
 
 def _failure_reason(exc) -> str:

@@ -28,17 +28,21 @@ ENV_KEY = "STEAD_MODEL_API_KEY"
 PROVIDERS = {
     "openai": "https://api.openai.com/v1",
     "anthropic": "https://api.anthropic.com/v1",
+    "gemini": "https://generativelanguage.googleapis.com/v1beta/openai",
     "grok": "https://api.x.ai/v1",
     "openrouter": "https://openrouter.ai/api/v1",
     "ollama": "http://127.0.0.1:11434/v1",
+    "lmstudio": "http://127.0.0.1:1234/v1",
     "custom": "",
 }
 PROVIDER_LABELS = {
     "openai": "OpenAI",
     "anthropic": "Anthropic",
+    "gemini": "Google Gemini",
     "grok": "Grok",
     "openrouter": "OpenRouter",
     "ollama": "Ollama, this computer",
+    "lmstudio": "LM Studio, this computer",
     "custom": "Custom",
 }
 ANTHROPIC_VERSION = "2023-06-01"
@@ -414,7 +418,8 @@ def complete(prompt: str, settings: dict, *, transport=None,
              usage: dict | None = None,
              response_format: dict | None = None,
              record_spend: bool = True,
-             system: str = "") -> str:
+             system: str = "",
+             messages: list[dict] | None = None) -> str:
     raw_root = settings.get("_root") if record_spend else None
     spend_root = Path(raw_root) if isinstance(raw_root, str | Path) and str(raw_root) else None
     if spend_root is not None:
@@ -424,7 +429,8 @@ def complete(prompt: str, settings: dict, *, transport=None,
         except spend_ledger.SpendCapError as exc:
             raise ModelError(str(exc)) from exc
     url, headers, body = _request(settings, prompt, temperature,
-                                  response_format=response_format, system=system)
+                                  response_format=response_format, system=system,
+                                  messages=messages)
     key = settings.get("api_key") or ""
     if transport is None:
         raw = _post(url, body, headers, key, timeout)
@@ -437,7 +443,12 @@ def complete(prompt: str, settings: dict, *, transport=None,
         # Record reported usage/cost even when _content() rejects an empty answer.
         if text or (isinstance(raw, dict) and isinstance(raw.get("usage"), dict)):
             call_usage: dict = {}
-            _add_usage(call_usage, raw, prompt, text)
+            usage_prompt = (
+                ((system + "\n") if system else "")
+                + "\n".join(str(m.get("content") or "") for m in messages)
+                if messages else prompt
+            )
+            _add_usage(call_usage, raw, usage_prompt, text)
             if usage is not None:
                 if "provider_cost_usd" in call_usage:
                     usage["provider_cost_usd"] = (
@@ -445,16 +456,20 @@ def complete(prompt: str, settings: dict, *, transport=None,
                     )
                 usage["prompt_tokens"] = int(usage.get("prompt_tokens", 0)) + int(call_usage.get("prompt_tokens", 0))
                 usage["completion_tokens"] = int(usage.get("completion_tokens", 0)) + int(call_usage.get("completion_tokens", 0))
+                if "cached_tokens" in call_usage:
+                    usage["cached_tokens"] = int(usage.get("cached_tokens", 0)) + int(call_usage["cached_tokens"])
                 if call_usage.get("estimated"):
                     usage["estimated"] = True
             if spend_root is not None:
                 from ctx import spend as spend_ledger
                 prov_cost = call_usage.get("provider_cost_usd")
+                cached_toks = int(call_usage.get("cached_tokens", 0))
                 cost_usd = spend_ledger.compute_cost_usd(
                     int(call_usage.get("prompt_tokens", 0)),
                     int(call_usage.get("completion_tokens", 0)),
                     settings,
                     provider_cost_usd=prov_cost if isinstance(prov_cost, int | float) else None,
+                    cached_tokens=cached_toks,
                 )
                 try:
                     spend_ledger.record_spend(
@@ -463,6 +478,7 @@ def complete(prompt: str, settings: dict, *, transport=None,
                         model=str(settings.get("name") or ""),
                         prompt_tokens=int(call_usage.get("prompt_tokens", 0)),
                         completion_tokens=int(call_usage.get("completion_tokens", 0)),
+                        cached_tokens=cached_toks,
                         cost_usd=cost_usd,
                         provider_reported=prov_cost is not None,
                         estimated=bool(call_usage.get("estimated")),
@@ -485,6 +501,14 @@ def _add_usage(usage: dict, data: dict, prompt: str, text: str) -> None:
         if (isinstance(raw_cost, int | float) and not isinstance(raw_cost, bool)
                 and math.isfinite(raw_cost) and raw_cost >= 0):
             usage["provider_cost_usd"] = float(usage.get("provider_cost_usd", 0.0)) + float(raw_cost)
+        raw_cached = block.get("cache_read_input_tokens")
+        if raw_cached is None:
+            details = block.get("prompt_tokens_details")
+            if isinstance(details, dict):
+                raw_cached = details.get("cached_tokens")
+        if (isinstance(raw_cached, int | float) and not isinstance(raw_cached, bool)
+                and math.isfinite(raw_cached) and raw_cached >= 0):
+            usage["cached_tokens"] = int(usage.get("cached_tokens", 0)) + int(raw_cached)
         inp = block.get("prompt_tokens", block.get("input_tokens"))
         out = block.get("completion_tokens", block.get("output_tokens"))
         if (isinstance(inp, int | float) and not isinstance(inp, bool)
@@ -618,7 +642,7 @@ def _check_url(url: str, *, allow_private: bool | None = None) -> str:
 
 
 def _needs_key(settings: dict) -> bool:
-    if settings.get("provider") == "ollama":
+    if settings.get("provider") in {"ollama", "lmstudio"}:
         return False
     host = (urlparse(settings["base_url"]).hostname or "").strip("[]")
     return host not in _LOOPBACK
@@ -626,7 +650,8 @@ def _needs_key(settings: dict) -> bool:
 
 def _request(settings: dict, prompt: str, temperature: float,
              response_format: dict | None = None,
-             system: str = "") -> tuple[str, dict, dict]:
+             system: str = "",
+             messages: list[dict] | None = None) -> tuple[str, dict, dict]:
     """URL, headers, and body for one call. Headers may contain the key."""
     base = _check_url(settings["base_url"])
     key = settings.get("api_key") or ""
@@ -648,7 +673,30 @@ def _request(settings: dict, prompt: str, temperature: float,
             "max_tokens": max_tokens,
             "temperature": temperature,
         }
-        if sys_text:
+        if messages:
+            if sys_text:
+                body["system"] = (
+                    [{"type": "text", "text": sys_text, "cache_control": {"type": "ephemeral"}}]
+                    if caching else sys_text
+                )
+            anth_messages = [
+                {"role": str(m.get("role") or "user"), "content": m.get("content", "")}
+                for m in messages
+            ]
+            if caching and len(anth_messages) >= 2:
+                bp = anth_messages[-2]
+                content = bp["content"]
+                if isinstance(content, str):
+                    bp["content"] = [
+                        {"type": "text", "text": content, "cache_control": {"type": "ephemeral"}}
+                    ]
+                elif isinstance(content, list) and content and isinstance(content[-1], dict):
+                    bp["content"] = [
+                        *content[:-1],
+                        {**content[-1], "cache_control": {"type": "ephemeral"}},
+                    ]
+            body["messages"] = anth_messages
+        elif sys_text:
             body["system"] = (
                 [{"type": "text", "text": sys_text, "cache_control": {"type": "ephemeral"}}]
                 if caching else sys_text
@@ -664,13 +712,20 @@ def _request(settings: dict, prompt: str, temperature: float,
     headers = {"Content-Type": "application/json", "Accept": "application/json"}
     if key:
         headers["Authorization"] = "Bearer " + key
-    messages: list[dict] = []
+    out_messages: list[dict] = []
     if sys_text:
-        messages.append({"role": "system", "content": sys_text})
-    messages.append({"role": "user", "content": prompt})
+        out_messages.append({"role": "system", "content": sys_text})
+    if messages:
+        for m in messages:
+            out_messages.append({
+                "role": str(m.get("role") or "user"),
+                "content": m.get("content", ""),
+            })
+    else:
+        out_messages.append({"role": "user", "content": prompt})
     body = {
         "model": settings["name"],
-        "messages": messages,
+        "messages": out_messages,
         "temperature": temperature,
     }
     # OpenAI-compatible structured output (LM Studio, Ollama, vLLM, ...):
