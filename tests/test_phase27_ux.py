@@ -7,9 +7,9 @@ import json
 import os
 import tempfile
 import unittest
+import unittest.mock
 from contextlib import redirect_stdout
 from pathlib import Path
-from unittest import mock
 
 from ctx import ci_hooks, cli, config, db, objects, ui_routes
 
@@ -79,7 +79,7 @@ class CiHooksAndQuickCaptureTests(unittest.TestCase):
     def test_quick_capture_and_recent_workspaces_cli(self) -> None:
         ws2 = Path(self.tmp.name) / "ws2"
         ws2.mkdir()
-        with mock.patch.dict(os.environ, {"STEAD_CONFIG_DIR": str(self.cfg_dir)}):
+        with unittest.mock.patch.dict(os.environ, {"STEAD_CONFIG_DIR": str(self.cfg_dir)}):
             buf = io.StringIO()
             with redirect_stdout(buf):
                 rc = cli.main(["--root", str(self.root), "capture", "Remember to add rate-limit metrics"])

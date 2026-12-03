@@ -86,9 +86,9 @@ def install_pre_push_hook(root: Path, repo_id: str, *, force: bool = False) -> d
             )
     hook_path.write_text(render_pre_push_hook(), encoding="utf-8", newline="\n")
     try:
-        os.chmod(hook_path, 0o755)
+        os.chmod(hook_path, 0o700)
     except OSError:
-        pass
+        pass  # chmod is best-effort on platforms without POSIX permission bits
     return {
         "ok": True,
         "repo": repo_id,

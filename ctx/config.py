@@ -364,7 +364,7 @@ def clear_default_workspace() -> bool:
         try:
             path.unlink()
         except OSError:
-            pass
+            pass  # best-effort cleanup if the file was already removed
     return True
 
 
