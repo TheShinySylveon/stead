@@ -20,7 +20,9 @@ import socket
 import subprocess
 import tempfile
 import threading
+import time
 import uuid
+from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Protocol
@@ -127,7 +129,8 @@ class IsolationAdapter(Protocol):
 
     def run(self, code: Path, command: str, repo_meta: dict, *,
             timeout: int, env: dict[str, str],
-            extra_env: dict[str, str] | None = None) -> tuple[bool, str, str]:
+            extra_env: dict[str, str] | None = None,
+            on_line: Callable[[str], None] | None = None) -> tuple[bool, str, str]:
         """Execute ``command`` against ``code``. Returns ``(ok, output, mode)``."""
 
 
@@ -149,6 +152,70 @@ def _kill_process_tree(proc: subprocess.Popen) -> None:
             pass  # process may have already exited
 
 
+def _run_popen_streaming(
+    proc: subprocess.Popen,
+    *,
+    timeout: int,
+    on_line: Callable[[str], None],
+    on_timeout: Callable[[subprocess.Popen], None],
+) -> tuple[bool, str]:
+    """Drain stdout/stderr lines live via reader threads while enforcing ``timeout``."""
+    stdout_chunks: list[str] = []
+    stderr_chunks: list[str] = []
+    cb_lock = threading.Lock()
+    deadline = time.monotonic() + timeout
+
+    def _drain(stream, bucket: list[str]) -> None:
+        if stream is None:
+            return
+        try:
+            for raw_line in stream:
+                bucket.append(raw_line)
+                text = raw_line.rstrip("\r\n")
+                with cb_lock:
+                    try:
+                        on_line(text)
+                    except Exception:
+                        pass  # callback errors must not stall pipe draining
+        except (OSError, ValueError):
+            pass
+        finally:
+            close_fn = getattr(stream, "close", None)
+            if callable(close_fn):
+                try:
+                    close_fn()
+                except OSError:
+                    pass
+
+    t_out = threading.Thread(target=_drain, args=(proc.stdout, stdout_chunks), daemon=True)
+    t_err = threading.Thread(target=_drain, args=(proc.stderr, stderr_chunks), daemon=True)
+    t_out.start()
+    t_err.start()
+    try:
+        proc.wait(timeout=timeout)
+    except subprocess.TimeoutExpired as exc:
+        on_timeout(proc)
+        try:
+            proc.wait(timeout=5)
+        except (OSError, subprocess.SubprocessError):
+            pass  # wait best-effort after force kill
+        for stream in (proc.stdout, proc.stderr):
+            close_fn = getattr(stream, "close", None)
+            if callable(close_fn):
+                try:
+                    close_fn()
+                except OSError:
+                    pass
+        t_out.join(timeout=2)
+        t_err.join(timeout=2)
+        raise IsolationError(f"checks timed out after {timeout}s") from exc
+    for thread in (t_out, t_err):
+        remaining = max(0.5, deadline - time.monotonic())
+        thread.join(timeout=min(remaining, 5.0))
+    output = ("".join(stdout_chunks) + "".join(stderr_chunks)).strip()
+    return proc.returncode == 0, output
+
+
 class HostIsolationAdapter:
     kind = "host"
 
@@ -163,7 +230,8 @@ class HostIsolationAdapter:
 
     def run(self, code: Path, command: str, repo_meta: dict, *,
             timeout: int, env: dict[str, str],
-            extra_env: dict[str, str] | None = None) -> tuple[bool, str, str]:
+            extra_env: dict[str, str] | None = None,
+            on_line: Callable[[str], None] | None = None) -> tuple[bool, str, str]:
         effective_timeout = max(30, int(timeout))
         run_env = dict(env)
         if extra_env:
@@ -179,6 +247,8 @@ class HostIsolationAdapter:
             "errors": "replace",
             "env": run_env,
         }
+        if on_line is not None:
+            popen_kwargs["bufsize"] = 1
         if os.name == "nt":
             popen_kwargs["creationflags"] = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
         else:
@@ -187,6 +257,14 @@ class HostIsolationAdapter:
             proc = subprocess.Popen(command, **popen_kwargs)
         except (OSError, subprocess.SubprocessError) as exc:
             raise IsolationError(f"could not run checks: {exc}") from exc
+        if on_line is not None:
+            ok, output = _run_popen_streaming(
+                proc,
+                timeout=effective_timeout,
+                on_line=on_line,
+                on_timeout=_kill_process_tree,
+            )
+            return ok, output, "host"
         try:
             stdout, stderr = proc.communicate(timeout=effective_timeout)
         except subprocess.TimeoutExpired as exc:
@@ -319,7 +397,8 @@ class ContainerIsolationAdapter:
 
     def run(self, code: Path, command: str, repo_meta: dict, *,
             timeout: int, env: dict[str, str],
-            extra_env: dict[str, str] | None = None) -> tuple[bool, str, str]:
+            extra_env: dict[str, str] | None = None,
+            on_line: Callable[[str], None] | None = None) -> tuple[bool, str, str]:
         image = str(repo_meta.get("checks_image") or "").strip()
         if not image:
             raise IsolationError(
@@ -337,6 +416,34 @@ class ContainerIsolationAdapter:
                 run_env[key] = os.environ[key]
         effective_timeout = max(30, int(timeout))
         try:
+            if on_line is not None:
+                proc = subprocess.Popen(
+                    argv, cwd=code, shell=False,
+                    stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                    text=True, encoding="utf-8", errors="replace",
+                    bufsize=1, env=run_env,
+                )
+
+                def _kill_container(p: subprocess.Popen) -> None:
+                    try:
+                        subprocess.run(
+                            [self.binary, "kill", name],
+                            capture_output=True, timeout=30, check=False,
+                        )
+                    except (OSError, subprocess.SubprocessError):
+                        pass  # container may already have exited
+                    try:
+                        p.kill()
+                    except OSError:
+                        pass
+
+                ok, output = _run_popen_streaming(
+                    proc,
+                    timeout=effective_timeout,
+                    on_line=on_line,
+                    on_timeout=_kill_container,
+                )
+                return ok, output, self.kind
             done = subprocess.run(
                 argv, cwd=code, shell=False,
                 capture_output=True, text=True, encoding="utf-8", errors="replace",
@@ -348,6 +455,8 @@ class ContainerIsolationAdapter:
             except (OSError, subprocess.SubprocessError):
                 pass  # container may already have exited
             raise IsolationError(f"checks timed out after {effective_timeout}s") from exc
+        except IsolationError:
+            raise
         except (OSError, subprocess.SubprocessError) as exc:
             raise IsolationError(f"could not run checks: {exc}") from exc
         finally:
@@ -392,6 +501,39 @@ def adapter_for_repo(repo_meta: dict) -> IsolationAdapter:
     """Resolve the ``IsolationAdapter`` configured on ``repo_meta``."""
     mode = str((repo_meta or {}).get("checks_isolation") or "host").strip().lower()
     return adapter_for_isolation(mode)
+
+
+def run_streaming(
+    code: Path,
+    command: str,
+    repo_meta: dict,
+    *,
+    timeout: int = 900,
+    env: dict[str, str] | None = None,
+    extra_env: dict[str, str] | None = None,
+    on_line: Callable[[str], None] | None = None,
+) -> tuple[bool, str, str]:
+    """Run ``command`` via the repo's configured IsolationAdapter with optional live line streaming."""
+    adapter = adapter_for_repo(repo_meta)
+    if env is None:
+        from ctx import safety
+        run_env = safety.environment(repo_meta)
+        merged_extra = safety._env_pairs(repo_meta.get("checks_env"))
+        if extra_env:
+            for key, value in extra_env.items():
+                merged_extra[str(key)] = str(value)
+    else:
+        run_env = env
+        merged_extra = extra_env
+    return adapter.run(
+        code,
+        command,
+        repo_meta,
+        timeout=timeout,
+        env=run_env,
+        extra_env=merged_extra,
+        on_line=on_line,
+    )
 
 
 class LocalEgressProxy:
