@@ -197,7 +197,10 @@ async function handleSubmit(event) {
       toast("Task added");
     } else if (form.id === "welcome") {
       const result = await api("/api/welcome", {method: "POST", body: JSON.stringify({
-        title: data.title, url: data.url, deployment: data.deployment || "single",
+        title: data.title,
+        url: data.url,
+        deployment: data.deployment || "single",
+        save_default: !!form.querySelector('input[name="save_default"]')?.checked,
       })});
       if (result.access_token) {
         state.welcomeInWizard = false;
@@ -215,6 +218,7 @@ async function handleSubmit(event) {
       state.welcomeProject = data.title || "";
       state.welcomeRepoId = result.repo || "";
       state.welcomeRepoStatus = "";
+      state.welcomeAgentSnippet = "";
       state.welcomeStep = 2;
       render();
       return;
@@ -225,8 +229,10 @@ async function handleSubmit(event) {
         toast("Enter a local repo path, or click Next to skip");
         return;
       }
-      await api("/api/repo", {method: "POST", body: JSON.stringify({id: repoId, code_path: codePath})});
+      const repoRes = await api("/api/repo", {method: "POST", body: JSON.stringify({id: repoId, code_path: codePath})});
       let msg = `Linked ${codePath}.`;
+      if (repoRes && repoRes.detected_url) msg += ` Remote: ${repoRes.detected_url}.`;
+      if (repoRes && repoRes.detected_branch) msg += ` Branch: ${repoRes.detected_branch}.`;
       try {
         const det = await api("/api/repo/detect-checks", {method: "POST", body: JSON.stringify({repo: repoId, apply: true})});
         msg += det.command ? ` Detected checks: ${det.command}` : " No standard test command detected — you can set checks later in Repos.";
@@ -239,11 +245,13 @@ async function handleSubmit(event) {
       return;
     } else if (form.id === "welcome-model") {
       const body = {provider: data.provider, name: data.name, base_url: data.base_url || ""};
+      if ((data.api_key || "").trim()) body.api_key = data.api_key.trim();
+      if ((data.api_key_env || "").trim()) body.api_key_env = data.api_key_env.trim();
       await api("/api/model", {method: "POST", body: JSON.stringify(body)});
       let msg = `Saved ${data.provider}/${data.name}.`;
       try {
         const res = await api("/api/model/test", {method: "POST", body: JSON.stringify({})});
-        msg += ` Connection OK (${res.latency_ms || 0} ms).`;
+        msg += ` Connection OK (${res.ms ?? res.latency_ms ?? 0} ms).`;
       } catch (testErr) {
         msg += ` Saved, but live test failed: ${testErr.message}`;
       }

@@ -2968,3 +2968,260 @@ test("102. Phase 33B SARIF 2.1.0 export (Doctor, Anti-Slop, Test Quality) and Re
   assert.deepEqual(plain(calls[3]), ["/api/test-quality", { contribution: "c-1", format: "sarif" }]);
   assert.equal(copied.length, 3);
 });
+
+test("103. Phase 34B Welcome Step 1 save_default checkbox, source-checkout warning, and harness env pills", async () => {
+  const ctx = loadCockpit();
+  ctx.state.snap = makeBaseSnap({
+    first_run: true,
+    shared_server: false,
+    workspace: { root: "/tmp/my-ws", default_root: "", is_default: false, recent_roots: [], is_source_checkout: false },
+  });
+  ctx.state.welcomeProbe = {
+    tools: { git: true, gh: true, podman: true, docker: false },
+    harnesses: [
+      { binary: "claude", executor: "claude-code", label: "Claude Code", installed: true },
+      { binary: "codex", executor: "codex", label: "Codex CLI", installed: false },
+    ],
+    local_models: [],
+  };
+
+  // Normal folder: save_default checked by default, no source-checkout warning
+  const normalHtml = ctx.renderWelcome();
+  assert.doesNotMatch(normalHtml, /id="welcome-source-warning"/);
+  assert.match(normalHtml, /<input type="checkbox" name="save_default" checked>/);
+  assert.match(normalHtml, /podman ready/);
+  assert.match(normalHtml, /Claude Code ready/);
+  assert.doesNotMatch(normalHtml, /Codex CLI ready/);
+
+  // Source checkout: warning banner shown, save_default unchecked by default
+  ctx.state.snap.workspace.is_source_checkout = true;
+  const srcHtml = ctx.renderWelcome();
+  assert.match(srcHtml, /id="welcome-source-warning"/);
+  assert.match(srcHtml, /stead --root ~\/stead-workspace ui/);
+  assert.match(srcHtml, /<input type="checkbox" name="save_default">/);
+
+  // Submitting #welcome includes save_default boolean in POST /api/welcome
+  const calls = [];
+  ctx.api = async (url, opts) => {
+    calls.push([url, JSON.parse(opts.body)]);
+    return { project: "project-app", repo: "repo-app", deployment: "single", saved_default: true };
+  };
+  ctx.render = () => {};
+
+  const formChecked = makeMockEl({
+    id: "welcome",
+    _entries: { title: "My App", url: "https://github.com/org/app", deployment: "single" },
+    children: { 'input[name="save_default"]': { checked: true } },
+  });
+  await ctx.handleSubmit({ target: formChecked, preventDefault() {} });
+  assert.deepEqual(plain(calls[0]), ["/api/welcome", {
+    title: "My App",
+    url: "https://github.com/org/app",
+    deployment: "single",
+    save_default: true,
+  }]);
+  assert.equal(ctx.state.welcomeStep, 2);
+
+  const formUnchecked = makeMockEl({
+    id: "welcome",
+    _entries: { title: "Local Test", url: "", deployment: "single" },
+    children: { 'input[name="save_default"]': { checked: false } },
+  });
+  await ctx.handleSubmit({ target: formUnchecked, preventDefault() {} });
+  assert.deepEqual(plain(calls[1]), ["/api/welcome", {
+    title: "Local Test",
+    url: "",
+    deployment: "single",
+    save_default: false,
+  }]);
+});
+
+test("104. Phase 34B Welcome Step 2 displays auto-detected remote URL and default branch from POST /api/repo", async () => {
+  const ctx = loadCockpit();
+  ctx.state.snap = makeBaseSnap({ first_run: true, shared_server: false });
+  ctx.state.welcomeStep = 2;
+  ctx.state.welcomeProject = "My App";
+  ctx.state.welcomeRepoId = "repo-my-app";
+
+  const step2Html = ctx.renderWelcome();
+  assert.match(step2Html, /Next: Agent &amp; model setup →/);
+
+  const calls = [];
+  ctx.api = async (url, opts) => {
+    const body = JSON.parse(opts.body);
+    calls.push([url, body]);
+    if (url === "/api/repo") {
+      return { ok: true, id: body.id, detected_url: "https://github.com/acme/my-app", detected_branch: "main" };
+    }
+    if (url === "/api/repo/detect-checks") {
+      return { ok: true, command: "pytest" };
+    }
+    return { ok: true };
+  };
+  ctx.render = () => {};
+
+  const form = makeMockEl({
+    id: "welcome-link-repo",
+    _entries: { repo_id: "repo-my-app", code_path: "/Users/dev/my-app" },
+  });
+  await ctx.handleSubmit({ target: form, preventDefault() {} });
+  assert.deepEqual(plain(calls[0]), ["/api/repo", { id: "repo-my-app", code_path: "/Users/dev/my-app" }]);
+  assert.match(ctx.state.welcomeRepoStatus, /Linked \/Users\/dev\/my-app\./);
+  assert.match(ctx.state.welcomeRepoStatus, /Remote: https:\/\/github\.com\/acme\/my-app\./);
+  assert.match(ctx.state.welcomeRepoStatus, /Branch: main\./);
+  assert.match(ctx.state.welcomeRepoStatus, /Detected checks: pytest/);
+
+  const updatedHtml = ctx.renderWelcome();
+  assert.match(updatedHtml, /Remote: https:\/\/github\.com\/acme\/my-app\./);
+  assert.match(updatedHtml, /Branch: main\./);
+});
+
+test("105. Phase 34B Welcome Step 3 providers, API keys, CLI harness binding, and MCP/ACP config snippets", async () => {
+  const copied = [];
+  const ctx = loadCockpit({
+    globals: {
+      navigator: { clipboard: { writeText: async (txt) => { copied.push(txt); } } },
+    },
+  });
+  ctx.state.snap = makeBaseSnap({ first_run: true, shared_server: false, choices: undefined });
+  ctx.state.welcomeStep = 3;
+  ctx.state.welcomeRepoId = "repo-my-app";
+  ctx.state.welcomeProbe = {
+    tools: { git: true },
+    harnesses: [
+      { binary: "claude", executor: "claude-code", label: "Claude Code", installed: true },
+      { binary: "gemini", executor: "gemini-cli", label: "Gemini CLI", installed: true },
+      { binary: "aider", executor: "aider", label: "Aider", installed: false },
+    ],
+    local_models: [{ provider: "lmstudio", label: "LM Studio", base_url: "127.0.0.1:1234/v1", models: ["qwen2.5"] }],
+  };
+
+  // Fallback 8-item provider list includes gemini and lmstudio; harness & IDE buttons render
+  const step3Fallback = ctx.renderWelcome();
+  assert.match(step3Fallback, /3\. Connect agent or model/);
+  assert.match(step3Fallback, /<h2>Connect an agent or model/);
+  assert.match(step3Fallback, /<option value="ollama">ollama \(local\)<\/option>/);
+  assert.match(step3Fallback, /<option value="lmstudio">lmstudio \(local\)<\/option>/);
+  assert.match(step3Fallback, /<option value="gemini">gemini<\/option>/);
+  assert.match(step3Fallback, /name="api_key"/);
+  assert.match(step3Fallback, /name="api_key_env"/);
+  assert.match(step3Fallback, /id="welcome-harnesses"/);
+  assert.match(step3Fallback, /data-welcome-harness="claude-code"/);
+  assert.match(step3Fallback, /data-welcome-harness="gemini-cli"/);
+  assert.doesNotMatch(step3Fallback, /data-welcome-harness="aider"/);
+  assert.match(step3Fallback, /id="welcome-ide-snippets"/);
+  assert.match(step3Fallback, /data-welcome-mcp="claude-code"/);
+  assert.match(step3Fallback, /data-welcome-mcp="cursor"/);
+  assert.match(step3Fallback, /data-welcome-mcp="codex"/);
+  assert.match(step3Fallback, /data-welcome-acp="zed"/);
+
+  // Also supports object-shaped state.snap.choices.model_provider from backend snapshot
+  ctx.state.snap.choices = {
+    model_provider: [
+      { id: "gemini", label: "Google Gemini" },
+      { id: "lmstudio", label: "LM Studio, this computer" },
+    ],
+  };
+  const step3ObjChoices = ctx.renderWelcome();
+  assert.match(step3ObjChoices, /<option value="gemini">Google Gemini<\/option>/);
+  assert.match(step3ObjChoices, /<option value="lmstudio">LM Studio, this computer<\/option>/);
+
+  const calls = [];
+  ctx.api = async (url, opts) => {
+    calls.push([url, opts && opts.body ? JSON.parse(opts.body) : null]);
+    if (url === "/api/model/test") return { ok: true, ms: 42 };
+    if (url.startsWith("/api/mcp/config")) return { ok: true, client: "cursor", format: "json", snippet: '{"mcpServers":{"stead":{}}}' };
+    if (url.startsWith("/api/acp/config")) return { ok: true, client: "zed", format: "json", snippet: '{"agent_servers":{"stead":{}}}' };
+    return { ok: true };
+  };
+  ctx.render = () => {};
+
+  // 1. Submit #welcome-model with api_key and api_key_env
+  const modelForm = makeMockEl({
+    id: "welcome-model",
+    _entries: {
+      provider: "gemini",
+      name: "gemini-2.5-flash",
+      base_url: "",
+      api_key: "  sk-test-123  ",
+      api_key_env: "  GEMINI_API_KEY ",
+    },
+  });
+  await ctx.handleSubmit({ target: modelForm, preventDefault() {} });
+  assert.deepEqual(plain(calls[0]), ["/api/model", {
+    provider: "gemini",
+    name: "gemini-2.5-flash",
+    base_url: "",
+    api_key: "sk-test-123",
+    api_key_env: "GEMINI_API_KEY",
+  }]);
+  assert.equal(calls[1][0], "/api/model/test");
+  assert.match(ctx.state.welcomeModelStatus, /Connection OK \(42 ms\)\./);
+
+  // 2. Click [data-welcome-harness] binds repo executor
+  const harnessBtn = makeMockEl({ dataset: { welcomeHarness: "claude-code" }, matchSelectors: ["[data-welcome-harness]"] });
+  assert.equal(await ctx.handleUiClick({ target: harnessBtn }), true);
+  assert.deepEqual(plain(calls[2]), ["/api/repo", { id: "repo-my-app", executor: "claude-code" }]);
+  assert.match(ctx.state.welcomeModelStatus, /Bound repo-my-app to CLI executor: claude-code\./);
+
+  // 3. Click [data-welcome-mcp] fetches snippet, copies, renders #welcome-agent-snippet
+  const mcpBtn = makeMockEl({ dataset: { welcomeMcp: "cursor" }, matchSelectors: ["[data-welcome-mcp]"] });
+  assert.equal(await ctx.handleUiClick({ target: mcpBtn }), true);
+  assert.equal(calls[3][0], "/api/mcp/config?client=cursor");
+  assert.equal(copied[0], '{"mcpServers":{"stead":{}}}');
+  const afterMcp = ctx.renderWelcome();
+  assert.match(afterMcp, /id="welcome-agent-snippet"/);
+  assert.match(afterMcp, /mcpServers/);
+
+  // 4. Click [data-welcome-acp] fetches ACP snippet, copies, renders #welcome-agent-snippet
+  const acpBtn = makeMockEl({ dataset: { welcomeAcp: "zed" }, matchSelectors: ["[data-welcome-acp]"] });
+  assert.equal(await ctx.handleUiClick({ target: acpBtn }), true);
+  assert.equal(calls[4][0], "/api/acp/config?client=zed");
+  assert.equal(copied[1], '{"agent_servers":{"stead":{}}}');
+  const afterAcp = ctx.renderWelcome();
+  assert.match(afterAcp, /id="welcome-agent-snippet"/);
+  assert.match(afterAcp, /agent_servers/);
+});
+
+test("106. Phase 34B Web Clipper ?capture=1 auto-opens Quick Capture prefilled and strips query params", () => {
+  const replaced = [];
+  const ctx = loadCockpit({
+    globals: {
+      location: {
+        pathname: "/",
+        search: "?keep=yes&capture=1&title=Clipped%20Article&url=https%3A%2F%2Fexample.com%2Fpost&body=Key%20takeaway",
+        hash: "#inbox",
+        protocol: "https:",
+      },
+      history: {
+        replaceState: (_st, _title, url) => { replaced.push(url); },
+      },
+    },
+  });
+  ctx.state.snap = makeBaseSnap();
+
+  ctx.consumeCaptureQuery();
+  const modal = ctx._byId.get("modal");
+  assert.equal(ctx.state._captureQueryConsumed, true);
+  assert.equal(modal.open, true);
+  assert.match(modal.innerHTML, /value="Clipped Article"/);
+  assert.match(modal.innerHTML, /https:\/\/example\.com\/post\n\nKey takeaway/);
+  assert.deepEqual(replaced, ["/?keep=yes#inbox"]);
+
+  // Idempotent: calling again does not reopen or rewrite history
+  modal.open = false;
+  ctx.consumeCaptureQuery();
+  assert.equal(modal.open, false);
+  assert.equal(replaced.length, 1);
+
+  // Prefill helper handles body already containing URL and valid dest selection
+  ctx.openQuickCapture({
+    title: "Ship task",
+    url: "https://example.com/issue/7",
+    body: "See https://example.com/issue/7 for context",
+    dest: "task",
+  });
+  assert.equal(modal.open, true);
+  assert.match(modal.innerHTML, /<option value="task" selected>Task<\/option>/);
+  assert.match(modal.innerHTML, />See https:\/\/example\.com\/issue\/7 for context<\/textarea>/);
+});
