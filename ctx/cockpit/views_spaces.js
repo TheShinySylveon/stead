@@ -630,6 +630,10 @@ function renderSettings() {
         const dismissed = !!(state.snap && state.snap.onboarding_dismissed);
         const demoOn = !!(state.snap && state.snap.demo_mode);
         const ro = state.snap.shared_server ? ' disabled title="Local mode only"' : "";
+        const recents = Array.isArray(ws.recent_roots) ? ws.recent_roots : [];
+        const recentsHtml = recents.length
+          ? `<div class="meta" style="margin-top:10px">Recent workspaces: ${recents.map(r => `<button type="button" class="quiet" data-copy="${esc(r)}" data-copy-label="Workspace path" style="min-height:22px;padding:1px 7px;font-size:var(--text-xs);margin:2px 4px 0 0"><code>${esc(r)}</code></button>`).join("")}</div>`
+          : "";
         return `<strong>Default workspace &amp; first-run tools</strong>
         <p class="meta">${ws.root ? `Active workspace: <code>${esc(ws.root)}</code>` : "Shared server workspace."}${ws.is_default ? " · <strong>Saved as default</strong> (CLI commands auto-discover this folder without <code>--root</code>)." : (ws.default_root ? ` · Current default: <code>${esc(ws.default_root)}</code>` : " · Not saved as default yet.")}</p>
         <div style="display:flex;gap:8px;flex-wrap:wrap">
@@ -637,7 +641,7 @@ function renderSettings() {
           ${ws.default_root ? `<button type="button" class="quiet" data-workspace-default="clear"${ro}>Clear default</button>` : ""}
           <button type="button" class="quiet" data-onboarding-toggle="${dismissed ? "show" : "dismiss"}">${dismissed ? "Show Getting Started checklist" : "Hide Getting Started checklist"}</button>
           ${demoOn ? `<button type="button" class="danger" data-demo-clear${ro}>Clear demo data</button>` : `<button type="button" class="quiet" data-demo-seed${ro}>Seed demo workspace</button>`}
-        </div>`;
+        </div>${recentsHtml}`;
       })()}
     </div>
     <div class="section-title">IDE &amp; MCP Server</div>
@@ -833,6 +837,24 @@ function renderSettings() {
         </form>`;
       })()}
     </div>
+    <div class="section-title">CI &amp; Git Hooks</div>
+    <div class="panel" style="padding:14px 16px;margin-bottom:16px" id="ci-hooks-card">
+      ${(() => {
+        const repos = (state.snap && state.snap.repos) || [];
+        const linked = repos.filter(r => r.code_path);
+        const ro = state.snap.shared_server ? ' disabled title="Local mode only"' : "";
+        const snip = state.hooksSnippets ? (state.hooksSnippets[state.hooksActiveKind] || "") : "";
+        return `<strong>Automate <code>stead doctor --drift</code> &amp; <code>stead slop</code> in CI and Git</strong>
+        <p class="meta">Generate a ready-to-commit GitHub Actions workflow (<code>.github/workflows/stead-check.yml</code>) or install a local <code>pre-push</code> hook into a linked repository.</p>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+          <button type="button" class="quiet" data-hooks-preview="github_action">GitHub Actions YAML</button>
+          <button type="button" class="quiet" data-hooks-preview="pre_push">Pre-push Git Hook</button>
+          ${snip ? `<button type="button" class="quiet" data-copy="${esc(snip)}" data-copy-label="Hook snippet">Copy snippet</button>` : ""}
+          ${linked.length ? `<select id="hooks-install-repo" aria-label="Repo for pre-push hook">${linked.map(r => `<option value="${esc(r.id)}">${esc(r.title)}</option>`).join("")}</select><button type="button" class="primary" data-hooks-install${ro}>Install pre-push hook</button>` : `<span class="meta">Link a local repo with <code>code_path</code> to install a pre-push hook.</span>`}
+        </div>
+        <pre id="ci-hooks-out" style="overflow:auto;margin-top:8px;max-height:240px"${snip ? "" : " hidden"}><code>${esc(snip)}</code></pre>`;
+      })()}
+    </div>
     <div class="section-title">Anti-slop rules</div>
     <div class="panel" style="padding:14px 16px;margin-bottom:16px" id="slop-rules-card">
       ${(() => {
@@ -983,12 +1005,15 @@ function renderReaderObject() {
       ${field("Title", `<input type="text" name="title" value="${esc(title)}" required>`)}
       <div class="tablist" role="tablist" aria-label="Editor view" style="margin-bottom:4px">
         <button type="button" role="tab" data-reader-tab="write" aria-selected="true" tabindex="0">Write</button>
+        <button type="button" role="tab" data-reader-tab="split" aria-selected="false" tabindex="-1">Split</button>
         <button type="button" role="tab" data-reader-tab="preview" aria-selected="false" tabindex="-1">Preview</button>
       </div>
-      <div data-editor-write>
-        ${field("Markdown body", `<textarea name="body" rows="14">${esc(data.body || "")}</textarea>`)}
+      <div data-editor-panes>
+        <div data-editor-write>
+          ${field("Markdown body", `<textarea name="body" rows="14">${esc(data.body || "")}</textarea>`)}
+        </div>
+        <div data-editor-preview class="panel reader-body" hidden style="padding:12px 14px;min-height:220px"></div>
       </div>
-      <div data-editor-preview class="panel reader-body" hidden style="padding:12px 14px;min-height:220px"></div>
       <div class="inline" style="margin-top:4px;justify-content:space-between;align-items:center">
         <span class="meta"><kbd>Ctrl</kbd>+<kbd>Enter</kbd> to save</span>
         <div style="display:flex;gap:8px">
@@ -1008,6 +1033,7 @@ function renderReaderObject() {
         ${path}
       </div>
       <div class="drawer-actions">
+        ${!editing && body ? `<button type="button" class="quiet" data-copy="${esc(body)}" data-copy-label="Markdown">Copy .md</button><button type="button" class="quiet" data-download-md="${esc((data.id || id || "note") + ".md")}">Download .md</button><button type="button" class="quiet" data-print-page>Print / PDF</button>` : ""}
         ${editable && !editing ? `<button type="button" class="quiet" data-reader-edit${ro}>Edit</button>` : ""}
         ${type === "repo" ? `<button type="button" class="quiet" data-repo-settings="${esc(data.id || id)}">Configure</button>` : ""}
         <button type="button" class="quiet" id="close-reader">Close</button>

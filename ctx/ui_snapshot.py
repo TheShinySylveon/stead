@@ -976,14 +976,15 @@ def _onboarding_dismissed(root: Path) -> bool:
 
 def _workspace_info(root: Path, *, shared: bool = False) -> dict:
     if shared:
-        return {"root": "", "default_root": "", "is_default": False}
-    from ctx.config import default_workspace_path
+        return {"root": "", "default_root": "", "is_default": False, "recent_roots": []}
+    from ctx.config import default_workspace_path, recent_workspaces
     resolved = root.resolve()
     saved = default_workspace_path()
     return {
         "root": str(resolved),
         "default_root": str(saved) if saved else "",
         "is_default": bool(saved and saved == resolved),
+        "recent_roots": recent_workspaces(),
     }
 
 

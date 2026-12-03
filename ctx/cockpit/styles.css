@@ -220,6 +220,20 @@
     position: absolute; top: 6px; right: 6px;
     min-height: 24px; padding: 1px 8px; font-size: var(--text-xs);
   }
+  .md-split {
+    display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: var(--space-sm); align-items: stretch;
+  }
+  @media (max-width: 780px) {
+    .md-split { grid-template-columns: 1fr; }
+  }
+  @media print {
+    aside.nav, .top, .demo-banner, .onboarding-card, .trust-strip,
+    .drawer-actions, .danger-zone, button, #toast, #palette { display: none !important; }
+    body { display: block; background: #fff; color: #111; }
+    main { padding: 0; }
+    dialog#reader { position: static; width: 100%; max-width: none; border: 0; box-shadow: none; background: #fff; color: #111; }
+  }
   main { min-width: 0; padding: var(--space-lg) var(--space-xl) var(--space-2xl); }
   .top {
     display: flex; justify-content: space-between; align-items: flex-end;

@@ -403,6 +403,15 @@ def _get_mcp_export(ctx: RequestContext) -> tuple[int, bytes, str]:
     return _json_resp(ui, {"kind": kind, "filename": filename, "repo": repo_id, "content": content})
 
 
+def _get_hooks_snippets(ctx: RequestContext) -> tuple[int, bytes, str]:
+    ui = _ui()
+    from ctx.ci_hooks import render_github_action, render_pre_push_hook
+    return _json_resp(ui, {
+        "github_action": render_github_action(),
+        "pre_push": render_pre_push_hook(),
+    })
+
+
 GET_ROUTES: dict[str, Callable[[RequestContext], tuple[int, bytes, str]]] = {
     "/": _get_index,
     "/favicon.ico": _get_favicon,
@@ -434,6 +443,7 @@ GET_ROUTES: dict[str, Callable[[RequestContext], tuple[int, bytes, str]]] = {
     "/api/pr-triage": _get_pr_triage,
     "/api/onboard/probe": _get_onboard_probe,
     "/api/mcp/export": _get_mcp_export,
+    "/api/hooks/snippets": _get_hooks_snippets,
 }
 
 
@@ -1785,6 +1795,18 @@ def _post_tracker_comment(ctx: RequestContext) -> dict:
         raise ui.UiError(str(exc)) from exc
 
 
+def _post_hooks_install(ctx: RequestContext) -> dict:
+    ui = _ui()
+    if ui.shared_server(ctx.root):
+        raise ui.UiError("installing local git hooks is refused on a shared server", 403)
+    from ctx.ci_hooks import HookError, install_pre_push_hook
+    p = ctx.payload
+    try:
+        return install_pre_push_hook(ctx.root, str(p.get("repo") or ""), force=bool(p.get("force")))
+    except HookError as exc:
+        raise ui.UiError(str(exc)) from exc
+
+
 POST_ROUTES: dict[str, Callable[[RequestContext], dict]] = {
     "/api/task": _post_task,
     "/api/task/status": _post_task_status,
@@ -1870,6 +1892,7 @@ POST_ROUTES: dict[str, Callable[[RequestContext], dict]] = {
     "/api/embeddings/config": _post_embeddings_config,
     "/api/embeddings/index": _post_embeddings_index,
     "/api/tracker/comment": _post_tracker_comment,
+    "/api/hooks/install": _post_hooks_install,
     "/api/actor": _post_actor,
     "/api/actor/use": _post_actor_use,
     "/api/account": _post_account,

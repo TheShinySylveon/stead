@@ -51,12 +51,14 @@ async function handleUiClick(event) {
         b.setAttribute("aria-selected", String(sel));
         b.tabIndex = sel ? 0 : -1;
       });
+      const panesEl = form.querySelector("[data-editor-panes]");
       const writeEl = form.querySelector("[data-editor-write]");
       const prevEl = form.querySelector("[data-editor-preview]");
-      if (writeEl) writeEl.hidden = tab !== "write";
+      if (panesEl) panesEl.classList.toggle("md-split", tab === "split");
+      if (writeEl) writeEl.hidden = tab === "preview";
       if (prevEl) {
-        prevEl.hidden = tab !== "preview";
-        if (tab === "preview") {
+        prevEl.hidden = tab === "write";
+        if (tab === "preview" || tab === "split") {
           const ta = form.querySelector('textarea[name="body"]');
           prevEl.innerHTML = renderMarkdown((ta && ta.value) || "_Nothing to preview._");
         }
@@ -996,6 +998,67 @@ async function handleUiClick(event) {
       state.mcpExport = await api(`/api/mcp/export?kind=${encodeURIComponent(kind)}`);
       toast(`Generated ${state.mcpExport.filename || kind}`);
       render();
+    } catch (err) { toast(err.message); }
+    return true;
+  }
+  if (event.target.id === "quick-capture-open") {
+    openQuickCapture();
+    return true;
+  }
+  if (event.target.id === "qc-cancel") {
+    const dlg = document.getElementById("modal");
+    if (dlg && dlg.open) dlg.close();
+    return true;
+  }
+  const tagBtn = event.target.closest("[data-tag-filter]");
+  if (tagBtn) {
+    event.stopPropagation();
+    state.activeTag = tagBtn.dataset.tagFilter || "";
+    render();
+    return true;
+  }
+  if (event.target.closest("[data-tag-clear]")) {
+    state.activeTag = "";
+    render();
+    return true;
+  }
+  const dlBtn = event.target.closest("[data-download-md]");
+  if (dlBtn && state.readerObj && state.readerObj.data) {
+    const filename = dlBtn.dataset.downloadMd || "note.md";
+    const text = String(state.readerObj.data.body || "");
+    const blob = new Blob([text], { type: "text/markdown;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    toast(`Downloaded ${filename}`);
+    return true;
+  }
+  if (event.target.closest("[data-print-page]")) {
+    if (typeof window !== "undefined" && typeof window.print === "function") window.print();
+    return true;
+  }
+  const hooksPrevBtn = event.target.closest("[data-hooks-preview]");
+  if (hooksPrevBtn) {
+    try {
+      const kind = hooksPrevBtn.dataset.hooksPreview || "github_action";
+      if (!state.hooksSnippets) state.hooksSnippets = await api("/api/hooks/snippets");
+      state.hooksActiveKind = kind;
+      render();
+    } catch (err) { toast(err.message); }
+    return true;
+  }
+  if (event.target.closest("[data-hooks-install]")) {
+    try {
+      const sel = document.getElementById("hooks-install-repo");
+      const repo = sel ? sel.value : "";
+      if (!repo) { toast("Select a linked repository first"); return true; }
+      const res = await api("/api/hooks/install", {method: "POST", body: JSON.stringify({repo})});
+      toast(`Installed pre-push hook -> ${res.hook_path}`);
     } catch (err) { toast(err.message); }
     return true;
   }

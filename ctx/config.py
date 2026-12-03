@@ -272,17 +272,32 @@ def user_config_dir() -> Path:
     return base / "stead"
 
 
-def default_workspace_path() -> Path | None:
-    """Read the saved default workspace directory, or None if unset/missing."""
+def _read_user_workspace_data() -> dict:
     path = user_config_dir() / USER_WORKSPACE_FILE
     if not path.is_file():
-        return None
+        return {}
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
     except (OSError, json.JSONDecodeError):
-        return None
-    if not isinstance(data, dict):
-        return None
+        return {}
+
+
+def _write_user_workspace_data(data: dict) -> None:
+    cfg_dir = user_config_dir()
+    cfg_dir.mkdir(parents=True, exist_ok=True)
+    from ctx.util import atomic_write_json
+    atomic_write_json(
+        cfg_dir / USER_WORKSPACE_FILE,
+        data,
+        mode=0o600,
+        prefix=".stead-ws-",
+    )
+
+
+def default_workspace_path() -> Path | None:
+    """Read the saved default workspace directory, or None if unset/missing."""
+    data = _read_user_workspace_data()
     raw = str(data.get("default_root") or "").strip()
     if not raw:
         return None
@@ -290,33 +305,67 @@ def default_workspace_path() -> Path | None:
     return candidate.resolve() if candidate.is_dir() else None
 
 
+def recent_workspaces() -> list[str]:
+    """Return up to 6 recently used existing workspace directories."""
+    data = _read_user_workspace_data()
+    raw = data.get("recent_roots")
+    if not isinstance(raw, list):
+        return []
+    out: list[str] = []
+    for item in raw:
+        s = str(item or "").strip()
+        if not s:
+            continue
+        p = Path(s).expanduser()
+        if p.is_dir():
+            rp = str(p.resolve())
+            if rp not in out:
+                out.append(rp)
+    return out[:6]
+
+
+def record_recent_workspace(workspace: Path) -> list[str]:
+    """Prepend ``workspace`` to the user's recent workspaces list (capped at 6)."""
+    resolved = Path(workspace).expanduser().resolve()
+    if not resolved.is_dir():
+        return recent_workspaces()
+    data = _read_user_workspace_data()
+    recents = [r for r in recent_workspaces() if r != str(resolved)]
+    recents.insert(0, str(resolved))
+    data["recent_roots"] = recents[:6]
+    _write_user_workspace_data(data)
+    return data["recent_roots"]
+
+
 def save_default_workspace(workspace: Path) -> Path:
     """Persist a default workspace root in the user's config directory."""
     resolved = Path(workspace).expanduser().resolve()
     if not resolved.is_dir():
         raise ConfigError(f"workspace path is not a directory: {resolved}")
-    cfg_dir = user_config_dir()
-    cfg_dir.mkdir(parents=True, exist_ok=True)
-    from ctx.util import atomic_write_json
-    atomic_write_json(
-        cfg_dir / USER_WORKSPACE_FILE,
-        {"default_root": str(resolved)},
-        mode=0o600,
-        prefix=".stead-ws-",
-    )
+    data = _read_user_workspace_data()
+    recents = [r for r in recent_workspaces() if r != str(resolved)]
+    recents.insert(0, str(resolved))
+    data["default_root"] = str(resolved)
+    data["recent_roots"] = recents[:6]
+    _write_user_workspace_data(data)
     return resolved
 
 
 def clear_default_workspace() -> bool:
-    """Remove the saved default workspace root, returning True if one existed."""
-    path = user_config_dir() / USER_WORKSPACE_FILE
-    if not path.is_file():
+    """Clear the saved default workspace root (preserving recent workspaces)."""
+    data = _read_user_workspace_data()
+    had = bool(data.pop("default_root", ""))
+    if not had:
         return False
-    try:
-        path.unlink()
-        return True
-    except OSError:
-        return False
+    if data.get("recent_roots"):
+        _write_user_workspace_data(data)
+    else:
+        path = user_config_dir() / USER_WORKSPACE_FILE
+        try:
+            path.unlink()
+        except OSError:
+            pass
+    return True
 
 
 def _looks_like_workspace(directory: Path) -> bool:

@@ -299,14 +299,28 @@ function renderProjects() {
     ${disclose("Onboard a project · or add one without a repo", onboardForm)}`;
 }
 function renderLibrary() {
-  const docs = state.snap.documents.filter(match);
-  const meetings = state.snap.meetings.filter(match);
+  const activeTag = (state.activeTag || "").trim().toLowerCase();
+  const tagMatch = (item) => {
+    if (!activeTag) return true;
+    const tags = Array.isArray(item.tags) ? item.tags : (item.tags ? [item.tags] : []);
+    return tags.some(t => String(t).toLowerCase() === activeTag);
+  };
+  const docs = state.snap.documents.filter(item => match(item) && tagMatch(item));
+  const meetings = state.snap.meetings.filter(item => match(item) && tagMatch(item));
+  const tagBar = activeTag
+    ? `<div class="banner" id="active-tag-bar" style="margin-bottom:12px"><span>Filtered by tag <code>#${esc(activeTag)}</code></span><button type="button" class="quiet" data-tag-clear>Clear tag</button></div>`
+    : "";
+  const tagChips = (item) => {
+    const tags = Array.isArray(item.tags) ? item.tags : (item.tags ? [item.tags] : []);
+    return tags.slice(0, 4).map(t => `<button type="button" class="quiet" data-tag-filter="${esc(t)}" style="min-height:22px;padding:1px 7px;font-size:var(--text-xs)">#${esc(t)}</button>`).join(" ");
+  };
   const block = (title, items, type) => `
     <div class="section-title">${title}</div>
     ${items.length ? `<div class="list">${items.map(item => `
-      <button type="button" class="row" data-open data-type="${type}" data-id="${esc(item.id)}">
+      <div class="row" data-open data-type="${type}" data-id="${esc(item.id)}">
         <span><strong>${esc(item.title)}</strong><br><small>${esc(projectName(item.project))} · ${esc(item.updated || "")}</small></span>
-      </button>`).join("")}</div>` : `<div class="empty">None.</div>`}`;
+        <span class="chips" style="display:inline-flex;gap:4px;flex-wrap:wrap">${tagChips(item)}</span>
+      </div>`).join("")}</div>` : `<div class="empty">None.</div>`}`;
   const add = (id, label, placeholder) => `
     <form class="stack" id="${id}" style="margin-bottom:8px">
       <div class="section-title">${label}</div>
@@ -315,7 +329,8 @@ function renderLibrary() {
       <textarea name="body" placeholder="Optional note" aria-label="${label} body"></textarea>
       <div><button class="primary" type="submit">Add ${label.toLowerCase()}</button></div>
     </form>`;
-  return block("Documents", docs, "document")
+  return tagBar
+    + block("Documents", docs, "document")
     + block("Meetings", meetings, "meeting")
     + disclose("Add a document or meeting",
       add("add-document", "Document", "New document") + add("add-meeting", "Meeting", "New meeting"));
@@ -503,7 +518,8 @@ function headingId(text) {
 function renderMarkdown(src) {
   const fences = [];
   const text = String(src || "").replace(/```[\w-]*\n?([\s\S]*?)```/g, (_, code) => {
-    fences.push("<pre><code>" + esc(code.replace(/^\n|\n$/g, "")) + "</code></pre>");
+    const clean = code.replace(/^\n|\n$/g, "");
+    fences.push(`<div class="code-block-wrap"><button type="button" class="quiet code-copy-btn" data-copy="${esc(clean)}" data-copy-label="Code">Copy</button><pre><code>${esc(clean)}</code></pre></div>`);
     return "\u0000" + (fences.length - 1) + "\u0000";
   });
   let html = "";

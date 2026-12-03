@@ -445,6 +445,18 @@ def build_parser() -> argparse.ArgumentParser:
     ws_use.add_argument("path", nargs="?", default="",
                         help="workspace directory (default: current resolved root)")
     ws_p.add_parser("clear", help="clear the saved default workspace root")
+    ws_list = ws_p.add_parser("list", help="list recently used Stead workspaces")
+    ws_list.add_argument("--json", action="store_true", help="emit JSON")
+    cap_p = sub.add_parser("capture", help="quickly drop a note into inbox/ from anywhere")
+    cap_p.add_argument("text", help="note text to capture")
+    cap_p.add_argument("--title", default="", help="optional short title")
+    cap_p.add_argument("--kind", default="", help="optional inbox kind (note, decision, idea, link)")
+    hk_p = sub.add_parser("hooks", help="generate GitHub Actions workflow or install local pre-push git hook").add_subparsers(dest="sub", required=True)
+    hk_p.add_parser("github-action", help="print .github/workflows/stead-check.yml workflow")
+    hk_p.add_parser("pre-push", help="print local pre-push git hook script")
+    hk_inst = hk_p.add_parser("install", help="install Stead pre-push hook into a registered repo")
+    hk_inst.add_argument("--repo", required=True, help="repo id with code_path configured")
+    hk_inst.add_argument("--force", action="store_true", help="overwrite an existing non-Stead pre-push hook")
     not_p = sub.add_parser("notify", help="configure or test OS desktop and Slack/Discord/webhook notifications").add_subparsers(dest="sub", required=True)
     not_show = not_p.add_parser("show", help="show current notification settings (webhook URL redacted)")
     not_show.add_argument("--json", action="store_true", help="emit JSON")
@@ -1385,8 +1397,44 @@ def main(argv: list[str] | None = None) -> int:
                 raise SystemExit(str(exc)) from exc
             print(f"default workspace saved: {saved}")
             return 0
+        if args.sub == "list":
+            from ctx.config import recent_workspaces
+            recents = recent_workspaces()
+            if getattr(args, "json", False):
+                print(_json.dumps({"recent_roots": recents}, indent=2))
+            elif not recents:
+                print("(no recent workspaces recorded)")
+            else:
+                for p_str in recents:
+                    print(p_str)
+            return 0
         cleared = clear_default_workspace()
         print("default workspace cleared" if cleared else "no default workspace was set")
+        return 0
+    if args.command == "capture":
+        from ctx import ui as cockpit
+        title = (getattr(args, "title", "") or "").strip() or args.text.strip().splitlines()[0][:60]
+        try:
+            res = cockpit.capture(root, title, args.text)
+        except cockpit.UiError as exc:
+            raise SystemExit(str(exc)) from exc
+        print(f"captured -> inbox/{res.get('name', '')}")
+        return 0
+    if args.command == "hooks":
+        from ctx.ci_hooks import (
+            HookError, install_pre_push_hook, render_github_action, render_pre_push_hook,
+        )
+        if args.sub == "github-action":
+            print(render_github_action(), end="")
+            return 0
+        if args.sub == "pre-push":
+            print(render_pre_push_hook(), end="")
+            return 0
+        try:
+            res = install_pre_push_hook(root, args.repo, force=bool(getattr(args, "force", False)))
+        except HookError as exc:
+            raise SystemExit(str(exc)) from exc
+        print(f"installed pre-push hook -> {res['hook_path']}")
         return 0
     if args.command == "notify":
         import json as _json
