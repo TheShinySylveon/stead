@@ -512,10 +512,7 @@ def save_public_body(root: Path, ref: str, body: str, *,
     }
 
 
-from ctx.onboard import (
-    _normalize_git_remote_url as _normalize_git_remote_url,
-    detect_git_remote_metadata as detect_git_remote_metadata,
-)
+from ctx.onboard import detect_git_remote_metadata
 
 
 def set_repo(root: Path, repo_id: str, payload: dict) -> dict:
@@ -1676,6 +1673,7 @@ _COMPAT_EXPORTS: dict[str, str] = {
     "search_objects": "ctx.ui_snapshot",
     "snapshot": "ctx.ui_snapshot",
     "wiki_view": "ctx.ui_snapshot",
+    "_normalize_git_remote_url": "ctx.onboard",
 }
 
 

@@ -380,6 +380,19 @@ def _looks_like_workspace(directory: Path) -> bool:
     return (directory / CONFIG_NAME).is_file() or (directory / "state.db").is_file()
 
 
+def _is_empty_source_checkout(directory: Path) -> bool:
+    """True if directory is the Stead source repo itself with no user projects."""
+    is_src = (
+        (directory / "ctx" / "cli.py").is_file()
+        and (directory / "pyproject.toml").is_file()
+        and (directory / "stead" / "__main__.py").is_file()
+    )
+    if not is_src:
+        return False
+    projects_dir = directory / "context" / "projects"
+    return not projects_dir.is_dir() or not any(projects_dir.glob("*.md"))
+
+
 def resolve_root(explicit: str | None = None, *, cwd: Path | None = None) -> tuple[Path, str]:
     """Resolve the active Stead workspace root and its provenance.
 
@@ -399,10 +412,8 @@ def resolve_root(explicit: str | None = None, *, cwd: Path | None = None) -> tup
     saved = default_workspace_path()
     for candidate in (start, *start.parents):
         if _looks_like_workspace(candidate):
-            if saved is not None and saved != candidate:
-                from ctx.onboard import is_stead_source_checkout, needs_welcome
-                if is_stead_source_checkout(candidate) and needs_welcome(candidate):
-                    continue
+            if saved is not None and saved != candidate and _is_empty_source_checkout(candidate):
+                continue
             return candidate, "walk"
     if saved is not None:
         return saved, "default"
