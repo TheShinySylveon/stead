@@ -97,6 +97,18 @@ def _get_wiki(ctx: RequestContext) -> tuple[int, bytes, str]:
     ))
 
 
+def _get_wiki_sync_status(ctx: RequestContext) -> tuple[int, bytes, str]:
+    ui = _ui()
+    from ctx import wiki_sync
+    st = wiki_sync.wiki_sync_status(ctx.root)
+    if ui.shared_server(ctx.root):
+        st["abs_wiki_dir"] = ""
+        st["config"] = {**st["config"], "obsidian_vault": ""}
+        for sp in st.get("spaces") or []:
+            sp["abs_home_path"] = ""
+    return _json_resp(ui, st)
+
+
 def _get_run(ctx: RequestContext) -> tuple[int, bytes, str]:
     ui = _ui()
     return _json_resp(ui, ui.run_detail(ctx.root, ctx.query.get("id", "")))
@@ -565,6 +577,7 @@ GET_ROUTES: dict[str, Callable[[RequestContext], tuple[int, bytes, str]]] = {
     "/api/model/bench/history": _get_bench_history,
     "/api/snapshot": _get_snapshot,
     "/api/wiki": _get_wiki,
+    "/api/wiki/sync/status": _get_wiki_sync_status,
     "/api/run": _get_run,
     "/api/object": _get_object,
     "/api/inbox": _get_inbox,
@@ -734,6 +747,131 @@ def _post_wiki_action(ctx: RequestContext) -> dict:
     return _ui().wiki_action(ctx.root, ctx.payload.get("action") or "", ctx.payload)
 
 
+def _post_wiki_sync(ctx: RequestContext) -> dict:
+    ui = _ui()
+    p = ctx.payload
+    from ctx import wiki_sync
+    shared = ui.shared_server(ctx.root)
+    inc_arch = None if "include_architecture" not in p else bool(p.get("include_architecture"))
+    try:
+        if p.get("project") or p.get("repo"):
+            return wiki_sync.sync_space(
+                ctx.root,
+                project_ref=str(p.get("project") or ""),
+                repo_ref=str(p.get("repo") or ""),
+                include_architecture=inc_arch,
+                dry_run=bool(p.get("dry_run")),
+                mirror=not shared,
+            )
+        return wiki_sync.sync_all(
+            ctx.root,
+            include_architecture=inc_arch,
+            dry_run=bool(p.get("dry_run")),
+            mirror=not shared,
+        )
+    except wiki_sync.WikiSyncError as exc:
+        raise ui.UiError(str(exc)) from exc
+
+
+def _post_wiki_auto(ctx: RequestContext) -> dict:
+    ui = _ui()
+    p = ctx.payload
+    shared = ui.shared_server(ctx.root)
+    if shared and ("obsidian_vault" in p or p.get("clear_obsidian_vault")):
+        raise ui.UiError("Obsidian vault mirroring is only configurable in local mode", 403)
+    from ctx import config as _cfg, wiki_sync
+    try:
+        saved = _cfg.save_wiki_config(
+            ctx.root,
+            auto_sync=bool(p["auto_sync"]) if "auto_sync" in p else None,
+            obsidian_vault=str(p["obsidian_vault"]) if ("obsidian_vault" in p and not shared) else None,
+            clear_obsidian_vault=bool(p.get("clear_obsidian_vault")) and not shared,
+            obsidian_vault_name=str(p["obsidian_vault_name"]) if "obsidian_vault_name" in p else None,
+            architecture_map=bool(p["architecture_map"]) if "architecture_map" in p else None,
+        )
+    except _cfg.ConfigError as exc:
+        raise ui.UiError(str(exc)) from exc
+    sync_res = None
+    if bool(p.get("sync_now")) or (p.get("auto_sync") is True) or (not shared and str(p.get("obsidian_vault") or "").strip()):
+        sync_res = wiki_sync.sync_all(ctx.root, mirror=not shared)
+    st = wiki_sync.wiki_sync_status(ctx.root)
+    if shared:
+        st["abs_wiki_dir"] = ""
+        st["config"] = {**saved, "obsidian_vault": ""}
+        for sp in st.get("spaces") or []:
+            sp["abs_home_path"] = ""
+    if sync_res is not None:
+        st["sync"] = sync_res
+    return st
+
+
+def _post_wiki_enrich(ctx: RequestContext) -> dict:
+    ui = _ui()
+    if ui.shared_server(ctx.root):
+        raise ui.UiError("wiki enrichment is only available in local mode", 403)
+    p = ctx.payload
+    proj = str(p.get("project") or "").strip()
+    repo = str(p.get("repo") or "").strip()
+    if not proj and not repo:
+        raise ui.UiError("wiki enrich requires project or repo")
+    from ctx import wiki_sync
+    try:
+        return wiki_sync.enrich_space(ctx.root, project_ref=proj, repo_ref=repo)
+    except wiki_sync.WikiSyncError as exc:
+        raise ui.UiError(str(exc)) from exc
+
+
+def _post_wiki_import(ctx: RequestContext) -> dict:
+    ui = _ui()
+    p = ctx.payload
+    shared = ui.shared_server(ctx.root)
+    source = str(p.get("source") or "").strip()
+    if shared:
+        raise ui.UiError("importing local wiki files is only available in local mode", 403)
+    proj = str(p.get("project") or "").strip()
+    repo = str(p.get("repo") or "").strip()
+    if not proj and not repo:
+        raise ui.UiError("wiki import requires project or repo")
+    from ctx import wiki_sync
+    try:
+        return wiki_sync.import_wiki(
+            ctx.root,
+            project_ref=proj,
+            repo_ref=repo,
+            source=source or None,
+            overwrite=bool(p.get("overwrite")),
+            max_files=int(p.get("max_files") or 100),
+            dry_run=bool(p.get("dry_run")),
+            mirror=True,
+        )
+    except (wiki_sync.WikiSyncError, ValueError) as exc:
+        raise ui.UiError(str(exc)) from exc
+
+
+def _post_wiki_create(ctx: RequestContext) -> dict:
+    ui = _ui()
+    p = ctx.payload
+    shared = ui.shared_server(ctx.root)
+    source = str(p.get("source") or "").strip()
+    if shared and source:
+        raise ui.UiError("importing local wiki files is only available in local mode", 403)
+    from ctx import wiki_sync
+    try:
+        return wiki_sync.create_or_import_wiki(
+            ctx.root,
+            title=str(p.get("title") or ""),
+            project_ref=str(p.get("project") or ""),
+            repo_ref=str(p.get("repo") or ""),
+            source=source or None,
+            overwrite=bool(p.get("overwrite")),
+            max_files=int(p.get("max_files") or 100),
+            dry_run=bool(p.get("dry_run")),
+            mirror=not shared,
+        )
+    except (wiki_sync.WikiSyncError, ValueError) as exc:
+        raise ui.UiError(str(exc)) from exc
+
+
 # ---------------------------------------------------------------------------
 # POST handlers — Onboarding, Sync, Models, Evals
 # ---------------------------------------------------------------------------
@@ -792,6 +930,11 @@ def _post_onboard(ctx: RequestContext) -> dict:
         if "no_specify" in p
         else (p.get("run_specify", True) is not False)
     )
+    import_docs = (
+        (not bool(p.get("no_import_docs")))
+        if "no_import_docs" in p
+        else (p.get("import_docs", True) is not False)
+    )
     try:
         return onboard(
             ctx.root, p.get("title") or "",
@@ -801,6 +944,7 @@ def _post_onboard(ctx: RequestContext) -> dict:
             method=p.get("method") or "spec-kit",
             integration=p.get("integration") or "claude",
             run_specify_init=run_specify,
+            import_docs=import_docs,
         )
     except OnboardError as exc:
         raise ui.UiError(str(exc)) from exc
@@ -2275,6 +2419,11 @@ POST_ROUTES: dict[str, Callable[[RequestContext], dict]] = {
     "/api/improve/reject": _post_improve_reject,
     "/api/improve/edit": _post_improve_edit,
     "/api/wiki/action": _post_wiki_action,
+    "/api/wiki/sync": _post_wiki_sync,
+    "/api/wiki/auto": _post_wiki_auto,
+    "/api/wiki/enrich": _post_wiki_enrich,
+    "/api/wiki/import": _post_wiki_import,
+    "/api/wiki/create": _post_wiki_create,
     "/api/welcome": _post_welcome,
     "/api/demo/seed": _post_demo_seed,
     "/api/demo/clear": _post_demo_clear,

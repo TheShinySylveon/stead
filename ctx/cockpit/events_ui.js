@@ -41,6 +41,92 @@ async function handleUiClick(event) {
     render();
     return true;
   }
+  if (event.target.closest("[data-wiki-sync]")) {
+    try {
+      const res = await api("/api/wiki/sync", {method: "POST", body: JSON.stringify({})});
+      const mir = res.obsidian_mirror && res.obsidian_mirror.mirrored ? ` · mirrored to Obsidian` : "";
+      toast(`Wiki synced (${res.created_count || 0} created, ${res.updated_count || 0} updated${mir})`);
+      await load();
+    } catch (err) { toast(err.message); }
+    return true;
+  }
+  const wikiSyncRepo = event.target.closest("[data-wiki-sync-repo]");
+  if (wikiSyncRepo) {
+    try {
+      const res = await api("/api/wiki/sync", {method: "POST", body: JSON.stringify({repo: wikiSyncRepo.dataset.wikiSyncRepo})});
+      toast(`Wiki synced (${res.created_count || 0} created, ${res.updated_count || 0} updated)`);
+      await load();
+    } catch (err) { toast(err.message); }
+    return true;
+  }
+  const wikiSyncProj = event.target.closest("[data-wiki-sync-project]");
+  if (wikiSyncProj) {
+    try {
+      const res = await api("/api/wiki/sync", {method: "POST", body: JSON.stringify({project: wikiSyncProj.dataset.wikiSyncProject})});
+      toast(`Project wiki synced (${res.created_count || 0} created, ${res.updated_count || 0} updated)`);
+      await load();
+    } catch (err) { toast(err.message); }
+    return true;
+  }
+  const wikiAutoToggle = event.target.closest("[data-wiki-auto-toggle]");
+  if (wikiAutoToggle) {
+    try {
+      const enable = wikiAutoToggle.dataset.wikiAutoToggle === "1";
+      await api("/api/wiki/auto", {method: "POST", body: JSON.stringify({auto_sync: enable})});
+      toast(enable ? "Auto-wiki sync enabled" : "Auto-wiki sync paused");
+      await load();
+    } catch (err) { toast(err.message); }
+    return true;
+  }
+  if (event.target.closest("[data-wiki-clear-vault]")) {
+    try {
+      await api("/api/wiki/auto", {method: "POST", body: JSON.stringify({clear_obsidian_vault: true})});
+      toast("Cleared external Obsidian vault mirror");
+      await load();
+    } catch (err) { toast(err.message); }
+    return true;
+  }
+  const wikiImportRepo = event.target.closest("[data-wiki-import-repo]");
+  if (wikiImportRepo) {
+    const repoId = wikiImportRepo.dataset.wikiImportRepo;
+    const source = await promptDialog({
+      title: "Import existing wiki or docs",
+      message: "Enter a local Markdown folder or .md file path, or leave blank to auto-import docs/ and wiki/ from the linked repo checkout:",
+      placeholder: "Leave blank to auto-detect repo docs/ or wiki/",
+      confirmLabel: "Import",
+      allowEmpty: true,
+    });
+    if (source === null) return true;
+    try {
+      const res = await api("/api/wiki/import", {
+        method: "POST",
+        body: JSON.stringify({repo: repoId, source: String(source || "").trim()}),
+      });
+      toast(`Imported ${res.imported_count || 0} doc(s) (${res.updated_count || 0} updated, ${res.unchanged_count || 0} unchanged)`);
+      await load();
+    } catch (err) { toast(err.message); }
+    return true;
+  }
+  const wikiEnrichRepo = event.target.closest("[data-wiki-enrich-repo]");
+  if (wikiEnrichRepo) {
+    try {
+      toast("Drafting Narrative.md with model…");
+      const res = await api("/api/wiki/enrich", {method: "POST", body: JSON.stringify({repo: wikiEnrichRepo.dataset.wikiEnrichRepo})});
+      toast(`Enriched wiki → ${res.path || "Narrative.md"}`);
+      await load();
+    } catch (err) { toast(err.message); }
+    return true;
+  }
+  const wikiEnrichProj = event.target.closest("[data-wiki-enrich-project]");
+  if (wikiEnrichProj) {
+    try {
+      toast("Drafting Narrative.md with model…");
+      const res = await api("/api/wiki/enrich", {method: "POST", body: JSON.stringify({project: wikiEnrichProj.dataset.wikiEnrichProject})});
+      toast(`Enriched wiki → ${res.path || "Narrative.md"}`);
+      await load();
+    } catch (err) { toast(err.message); }
+    return true;
+  }
   const readerTab = event.target.closest("[data-reader-tab]");
   if (readerTab) {
     const tab = readerTab.dataset.readerTab;

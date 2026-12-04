@@ -178,7 +178,7 @@ def welcome(root: Path, title: str, url: str | None = None) -> dict:
 def onboard(root: Path, title: str, *, kind: str = "own", url: str | None = None,
             code_path: str | None = None, method: str = "spec-kit",
             integration: str = DEFAULT_INTEGRATION, run_specify_init: bool = True,
-            specify_runner=None) -> dict:
+            specify_runner=None, import_docs: bool = True) -> dict:
     """Create the project, the repo record, and the initial constitution.
 
     Returns a result dict. Raises OnboardError for bad input. A missing or
@@ -286,8 +286,21 @@ def onboard(root: Path, title: str, *, kind: str = "own", url: str | None = None
         conn.commit()
     finally:
         conn.close()
+    from ctx import objects as _objects
+    imported_docs = 0
+    if target is not None and import_docs:
+        import importlib
+        try:
+            ws_mod = importlib.import_module("ctx.wiki_sync")
+            if ws_mod.discover_repo_docs(target, max_files=1):
+                imp_res = ws_mod.import_wiki(root, project_ref=project_id, repo_ref=repo_id)
+                imported_docs = int(imp_res.get("imported_count") or 0)
+        except (ImportError, OSError, ValueError):
+            imported_docs = 0
+    if not imported_docs:
+        _objects._trigger_wiki_sync(root, "project", {"id": project_id})
 
-    return {
+    res = {
         "ok": True,
         "project": project_id,
         "repo": repo_id,
@@ -298,7 +311,9 @@ def onboard(root: Path, title: str, *, kind: str = "own", url: str | None = None
         "specify": specify_result["status"],
         "specify_command": specify_result.get("command") or "",
         "specify_detail": specify_result.get("detail") or "",
+        "imported_docs": imported_docs,
     }
+    return res
 
 
 def _probe_loopback_json(url: str, timeout: float = 0.4) -> dict | None:

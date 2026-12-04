@@ -106,6 +106,11 @@ python -m stead wiki show --repo ID [--page SLUG] [--json]
 python -m stead wiki pin --repo ID --page SLUG [--unpin]
 python -m stead wiki move --repo ID --page SLUG --direction up|down
 python -m stead wiki request --repo ID --text TEXT [--title T] [--page SLUG]
+python -m stead wiki sync [--project P | --repo R] [--no-architecture] [--dry-run] [--json]
+python -m stead wiki auto [--enable | --disable] [--obsidian-vault DIR | --clear-obsidian-vault] [--vault-name NAME] [--architecture-map | --no-architecture-map] [--json]
+python -m stead wiki enrich (--project P | --repo R) [--json]
+python -m stead wiki import (--project P | --repo R) [--source PATH] [--overwrite] [--max-files N] [--dry-run] [--json]
+python -m stead wiki create (--title T | --project P | --repo R) [--source PATH] [--overwrite] [--max-files N] [--dry-run] [--json]
 
 python -m stead repo add --title T [--url URL] [--kind own|oss] \
     [--status active|paused|archived] [--default-branch B] [--contributing URL] [--notes TEXT]

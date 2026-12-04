@@ -27,23 +27,114 @@ function wikiToc(markdown) {
   return `<div class="wiki-toc"><div class="section-title">On this page</div>${rows.map(row =>
     `<button type="button" class="linkish meta" data-wiki-heading="${esc(headingId(row.text))}" style="display:block;text-align:left;padding-left:${(row.level - 2) * 12}px">${esc(row.text)}</button>`).join("")}</div>`;
 }
+function obsidianUri(absPath) {
+  const clean = String(absPath || "").trim();
+  if (!clean) return "";
+  return "obsidian://open?path=" + encodeURIComponent(clean);
+}
+function renderWikiAutoCard() {
+  const ws = (state.snap && state.snap.wiki_sync) || {};
+  const cfg = ws.config || { auto_sync: true, obsidian_vault: "", obsidian_vault_name: "", architecture_map: true };
+  const shared = !!(state.snap && state.snap.shared_server);
+  const ro = isViewer() ? ' disabled title="Viewer role is read-only"' : "";
+  const adminRo = (isViewer() || (shared && state.snap.session_role !== "admin")) ? ' disabled title="Admin role required"' : "";
+  const autoOn = cfg.auto_sync !== false;
+  const totalPages = Number(ws.total_pages || 0);
+  const spaceCount = Number(ws.space_count || 0);
+  const mirrorNote = cfg.obsidian_vault
+    ? ` · Obsidian mirror: <code>${esc(cfg.obsidian_vault)}</code>`
+    : "";
+  const vaultForm = shared ? "" : disclose(
+    "Obsidian vault mirror & auto-wiki settings",
+    `<form class="stack" id="wiki-auto-form" style="margin-top:8px">
+      <div class="meta">Markdown wiki files auto-update in <code>${esc(ws.wiki_dir || "context/wiki")}</code> with Obsidian <code>[[wikilinks]]</code>. Notes you add outside <code>&lt;!-- stead:wiki:start/end --&gt;</code> markers are preserved.</div>
+      ${field("External Obsidian vault folder <span class=\"meta\">optional mirror into Stead Wiki/</span>", `<input type="text" name="obsidian_vault" value="${esc(cfg.obsidian_vault || "")}" placeholder="/path/to/your/ObsidianVault"${adminRo}>`)}
+      <label class="meta" style="display:inline-flex;gap:6px;align-items:center"><input type="checkbox" name="architecture_map"${cfg.architecture_map !== false ? " checked" : ""}${adminRo}> Generate <code>Architecture.md</code> from linked repo code maps</label>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button type="submit" class="primary"${adminRo}>Save &amp; sync wiki</button>
+        ${cfg.obsidian_vault ? `<button type="button" class="quiet" data-wiki-clear-vault${adminRo}>Clear Obsidian mirror</button>` : ""}
+      </div>
+    </form>`,
+  );
+  const projectOpts = (state.snap.projects || []).map(p => `<option value="project:${esc(p.id)}">Project: ${esc(p.title)}</option>`).join("");
+  const repoOpts = (state.snap.repos || []).map(r => `<option value="repo:${esc(r.id)}">Repo: ${esc(r.title)}</option>`).join("");
+  const createImportForm = disclose(
+    "Create or import an existing wiki",
+    `<form class="stack" id="wiki-create-import-form" style="margin-top:8px">
+      <div class="meta">Create a brand-new project wiki, or import an existing Markdown wiki / Obsidian folder / repo <code>docs/</code> into a new or existing space.</div>
+      <div class="inline fields" style="margin:0">
+        ${field("Target space <span class=\"meta\">or create new</span>", `<select name="target"${ro}><option value="">+ Create new project wiki</option>${projectOpts}${repoOpts}</select>`)}
+        ${field("New project title <span class=\"meta\">when creating new</span>", `<input type="text" name="title" placeholder="e.g. Payments Platform"${ro}>`)}
+      </div>
+      ${shared ? "" : field("Existing wiki or docs path <span class=\"meta\">optional — folder or .md file (blank on a linked repo auto-imports docs/ &amp; wiki/)</span>", `<input type="text" name="source" placeholder="/path/to/repo.wiki or /path/to/Obsidian/Project"${adminRo}>`)}
+      ${shared ? "" : `<label class="meta" style="display:inline-flex;gap:6px;align-items:center"><input type="checkbox" name="overwrite" value="1"${adminRo}> Overwrite locally edited Stead copies when source changed</label>`}
+      <div><button type="submit" class="primary"${ro}>Create / Import wiki</button></div>
+    </form>`,
+  );
+  return `<div class="panel" id="wiki-auto-card" style="padding:12px 14px;margin-bottom:14px">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+      <div>
+        <strong>Auto-updating Markdown Wiki</strong>
+        ${chip(autoOn ? "Auto-sync ON" : "Auto-sync OFF", autoOn ? "done" : "")}
+        <div class="meta" style="margin-top:4px">${totalPages} page${totalPages === 1 ? "" : "s"} across ${spaceCount} space${spaceCount === 1 ? "" : "s"} in <code>${esc(ws.wiki_dir || "context/wiki")}</code>${mirrorNote}</div>
+      </div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap">
+        <button type="button" class="primary" data-wiki-sync${ro}>Sync wiki now</button>
+        <button type="button" class="quiet" data-wiki-auto-toggle="${autoOn ? "0" : "1"}"${adminRo}>${autoOn ? "Pause auto-sync" : "Enable auto-sync"}</button>
+      </div>
+    </div>
+    ${createImportForm}
+    ${vaultForm}
+  </div>`;
+}
 function renderWiki() {
   const repos = (state.snap.repos || []).filter(match);
+  const ws = (state.snap && state.snap.wiki_sync) || {};
+  const spaces = ws.spaces || [];
+  const shared = !!(state.snap && state.snap.shared_server);
+  const ro = isViewer() ? ' disabled title="Viewer role is read-only"' : "";
   if (!state.wikiRepo) {
-    return `<p class="meta">Choose a repo. Each repo is a space: a home page, a page tree, and the detail behind it.</p>
-      <div class="grid">${repos.map(repo => `<button type="button" class="card" data-wiki-open="${esc(repo.id)}" style="display:block;text-align:left">
-        <strong>${esc(repo.title)}</strong>
-        <div class="meta">${esc(repo.kind)} · ${esc(repo.status)}${repo.url ? " · " + esc(repo.url) : ""}</div>
-      </button>`).join("") || `<div class="empty">${state.q ? "No repos match the filter." : "No repos yet. Add one on Repos."}</div>`}</div>`;
+    const projectOnlySpaces = spaces.filter(sp => sp.kind === "project" && (!sp.repo_ids || !sp.repo_ids.length)).filter(match);
+    const spaceForRepo = (rid) => spaces.find(sp => (sp.repo_ids || []).includes(rid));
+    return `${renderWikiAutoCard()}<p class="meta">Choose a repo or project space. Each space auto-generates Obsidian-compatible Markdown pages as docs, specs, decisions, tasks, and code maps become relevant.</p>
+      <div class="grid">${repos.map(repo => {
+        const sp = spaceForRepo(repo.id);
+        const obs = (!shared && sp && sp.abs_home_path) ? `<a class="quiet" href="${esc(obsidianUri(sp.abs_home_path))}" style="font-size:var(--text-xs);padding:2px 7px;text-decoration:none" title="Open in Obsidian">Obsidian</a>` : "";
+        return `<div class="card" style="display:block;text-align:left">
+          <button type="button" class="linkish" data-wiki-open="${esc(repo.id)}" style="font-weight:600;padding:0">${esc(repo.title)}</button>
+          <div class="meta">${esc(repo.kind)} · ${esc(repo.status)}${repo.url ? " · " + esc(repo.url) : ""}</div>
+          ${sp ? `<div class="meta" style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap;align-items:center"><code>${esc(sp.home_path)}</code><span>(${sp.page_count} page${sp.page_count === 1 ? "" : "s"})</span>${obs}</div>` : ""}
+        </div>`;
+      }).join("") || (projectOnlySpaces.length ? "" : `<div class="empty">${state.q ? "No repos match the filter." : "No repos or projects yet. Add one on Projects or Repos."}</div>`)}</div>
+      ${projectOnlySpaces.length ? `<div class="section-title" style="margin-top:16px">Project wikis (no repo linked yet)</div>
+        <div class="grid" id="wiki-project-spaces">${projectOnlySpaces.map(sp => {
+          const obs = (!shared && sp.abs_home_path) ? `<a class="quiet" href="${esc(obsidianUri(sp.abs_home_path))}" style="font-size:var(--text-xs);padding:2px 7px;text-decoration:none">Open in Obsidian</a>` : "";
+          return `<div class="card" style="display:block;text-align:left">
+            <button type="button" class="linkish" data-open data-type="project" data-id="${esc(sp.project_id)}" style="font-weight:600;padding:0">${esc(sp.title)}</button>
+            <div class="meta"><code>${esc(sp.home_path)}</code> · ${sp.page_count} page${sp.page_count === 1 ? "" : "s"}</div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">
+              <button type="button" class="quiet" data-wiki-sync-project="${esc(sp.project_id)}"${ro}>Sync</button>
+              ${shared ? "" : `<button type="button" class="quiet" data-wiki-enrich-project="${esc(sp.project_id)}"${ro}>Enrich with model</button>`}
+              ${obs}
+            </div>
+          </div>`;
+        }).join("")}</div>` : ""}`;
   }
   if (!state.wiki) return `<p class="meta">Loading ${esc(state.wikiRepo)}…</p>`;
   const data = state.wiki;
   const page = state.wikiPageData && state.wikiPageData.page;
-  const ro = isViewer() ? ' disabled title="Viewer role is read-only"' : "";
+  const activeSpace = spaces.find(sp => (sp.repo_ids || []).includes(data.repo.id));
+  const obsBtn = (!shared && activeSpace && activeSpace.abs_home_path)
+    ? `<a class="quiet" href="${esc(obsidianUri(activeSpace.abs_home_path))}" style="text-decoration:none;display:inline-flex;align-items:center" title="Open ${esc(activeSpace.home_path)} in Obsidian">Open in Obsidian</a>`
+    : "";
   const header = `
     <div class="inline" style="justify-content:space-between;margin-bottom:0">
-      <div class="meta">${esc(data.repo.kind)} · ${esc(data.repo.status)}${data.repo.url ? " · " + esc(data.repo.url) : ""}</div>
+      <div class="meta">${esc(data.repo.kind)} · ${esc(data.repo.status)}${data.repo.url ? " · " + esc(data.repo.url) : ""}${activeSpace ? ` · <code>${esc(activeSpace.home_path)}</code>` : ""}</div>
       <div style="display:flex;gap:6px;flex-wrap:wrap">
+        <button type="button" class="quiet" data-wiki-sync-repo="${esc(data.repo.id)}"${ro}>Sync wiki</button>
+        ${shared ? "" : `<button type="button" class="quiet" data-wiki-import-repo="${esc(data.repo.id)}"${ro}>Import docs</button>`}
+        ${shared ? "" : `<button type="button" class="quiet" data-wiki-enrich-repo="${esc(data.repo.id)}"${ro}>Enrich with model</button>`}
+        ${obsBtn}
         <button type="button" class="quiet" data-wiki-focus aria-pressed="${state.wikiFocus}">${state.wikiFocus ? "Show tree" : "Focus"}</button>
         <button type="button" class="quiet" data-wiki-arrange${ro}>${state.wikiArrange ? "Done arranging" : "Arrange"}</button>
         <button type="button" class="quiet" data-wiki-request-open${ro}>Request a change</button>

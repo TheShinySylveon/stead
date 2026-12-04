@@ -240,7 +240,7 @@ python -m stead document add|list ...                       # manage private/pub
 python -m stead meeting add|list ...                        # manage meeting notes
 python -m stead show TYPE ID [--json]                       # inspect any context object
 python -m stead rename TYPE ID --title T                    # rename without changing id
-python -m stead wiki show|pin|move|request --repo ID ...    # inspect or organize a repo wiki space
+python -m stead wiki show|pin|move|request|sync|auto|enrich|import|create ...  # inspect, organize, create/import, auto-sync, Obsidian-mirror, or enrich wiki spaces
 python -m stead task add --title T --project P [--status to-do]
 python -m stead task list [--project P] [--status S] [--sort] [--json]
 python -m stead task set ID --status S

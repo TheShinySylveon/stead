@@ -3225,3 +3225,103 @@ test("106. Phase 34B Web Clipper ?capture=1 auto-opens Quick Capture prefilled a
   assert.match(modal.innerHTML, /<option value="task" selected>Task<\/option>/);
   assert.match(modal.innerHTML, />See https:\/\/example\.com\/issue\/7 for context<\/textarea>/);
 });
+
+test("107. Auto-updating Markdown Wiki card, Obsidian deep-links, project spaces, and sync/auto/enrich handlers", async () => {
+  const ctx = loadCockpit();
+  ctx.state.snap = makeBaseSnap({
+    shared_server: false,
+    repos: [{ id: "repo-acme", title: "Acme", kind: "own", status: "active" }],
+    wiki_sync: {
+      ok: true,
+      config: { auto_sync: true, obsidian_vault: "/vaults/work", obsidian_vault_name: "work", architecture_map: true },
+      wiki_dir: "context/wiki",
+      total_pages: 5,
+      space_count: 2,
+      spaces: [
+        {
+          kind: "project",
+          id: "project-acme",
+          slug: "acme",
+          title: "Acme",
+          project_id: "project-acme",
+          repo_ids: ["repo-acme"],
+          home_path: "context/wiki/acme/Home.md",
+          abs_home_path: "/ws/context/wiki/acme/Home.md",
+          exists: true,
+          page_count: 3,
+          pages: ["Home.md", "Overview.md", "Tasks.md"],
+        },
+        {
+          kind: "project",
+          id: "project-solo",
+          slug: "solo",
+          title: "Solo Project",
+          project_id: "project-solo",
+          repo_ids: [],
+          home_path: "context/wiki/solo/Home.md",
+          abs_home_path: "/ws/context/wiki/solo/Home.md",
+          exists: true,
+          page_count: 2,
+          pages: ["Home.md", "Overview.md"],
+        },
+      ],
+    },
+  });
+
+  // Top-level wiki picker shows auto-wiki card, Obsidian links, and project-only wiki spaces
+  ctx.state.wikiRepo = "";
+  const pickerHtml = ctx.renderWiki();
+  assert.match(pickerHtml, /id="wiki-auto-card"/);
+  assert.match(pickerHtml, /Auto-sync ON/);
+  assert.match(pickerHtml, /data-wiki-sync/);
+  assert.match(pickerHtml, /obsidian:\/\/open\?path=%2Fws%2Fcontext%2Fwiki%2Facme%2FHome\.md/);
+  assert.match(pickerHtml, /id="wiki-project-spaces"/);
+  assert.match(pickerHtml, /Solo Project/);
+  assert.match(pickerHtml, /data-wiki-enrich-project="project-solo"/);
+
+  // Handlers post to /api/wiki/sync, /api/wiki/auto, and /api/wiki/enrich
+  const calls = [];
+  ctx.api = async (url, opts) => {
+    calls.push([url, opts && opts.body ? JSON.parse(opts.body) : null]);
+    return { ok: true, created_count: 1, updated_count: 0, path: "context/wiki/solo/Narrative.md" };
+  };
+  ctx.load = async () => {};
+
+  const syncBtn = makeMockEl({ matchSelectors: ["[data-wiki-sync]"] });
+  assert.equal(await ctx.handleUiClick({ target: syncBtn }), true);
+  assert.deepEqual(plain(calls[0]), ["/api/wiki/sync", {}]);
+
+  const toggleBtn = makeMockEl({ dataset: { wikiAutoToggle: "0" }, matchSelectors: ["[data-wiki-auto-toggle]"] });
+  assert.equal(await ctx.handleUiClick({ target: toggleBtn }), true);
+  assert.deepEqual(plain(calls[1]), ["/api/wiki/auto", { auto_sync: false }]);
+
+  const enrichBtn = makeMockEl({ dataset: { wikiEnrichProject: "project-solo" }, matchSelectors: ["[data-wiki-enrich-project]"] });
+  assert.equal(await ctx.handleUiClick({ target: enrichBtn }), true);
+  assert.deepEqual(plain(calls[2]), ["/api/wiki/enrich", { project: "project-solo" }]);
+
+  const autoForm = makeMockEl({
+    id: "wiki-auto-form",
+    _entries: { obsidian_vault: "/vaults/new" },
+    querySelector: (sel) => (sel === 'input[name="architecture_map"]' ? { checked: true } : null),
+  });
+  await ctx.handleSubmit({ target: autoForm, preventDefault() {} });
+  assert.deepEqual(plain(calls[3]), ["/api/wiki/auto", { obsidian_vault: "/vaults/new", architecture_map: true, sync_now: true }]);
+
+  // Create-or-import form renders and handles both new wiki creation and importing into an existing repo
+  assert.match(pickerHtml, /id="wiki-create-import-form"/);
+  const createForm = makeMockEl({
+    id: "wiki-create-import-form",
+    _entries: { target: "", title: "Payments", source: "/vault/payments", overwrite: "" },
+    reset() {},
+  });
+  await ctx.handleSubmit({ target: createForm, preventDefault() {} });
+  assert.deepEqual(plain(calls[4]), ["/api/wiki/create", { title: "Payments", source: "/vault/payments", overwrite: false }]);
+
+  const importForm = makeMockEl({
+    id: "wiki-create-import-form",
+    _entries: { target: "repo:repo-acme", title: "", source: "", overwrite: "1" },
+    reset() {},
+  });
+  await ctx.handleSubmit({ target: importForm, preventDefault() {} });
+  assert.deepEqual(plain(calls[5]), ["/api/wiki/import", { project: "", repo: "repo-acme", source: "", overwrite: true }]);
+});

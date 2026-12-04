@@ -286,6 +286,7 @@ function renderProjects() {
       <input type="text" name="url" placeholder="https://github.com/owner/name (optional)" aria-label="Repo URL">
       <input type="text" name="path" placeholder="Existing code directory (optional)" aria-label="Code directory">
       <label class="meta" style="display:inline-flex;gap:6px;align-items:center"><input type="checkbox" name="no_specify" value="1"> Skip specify init (<code>--no-specify</code>)</label>
+      <label class="meta" style="display:inline-flex;gap:6px;align-items:center"><input type="checkbox" name="no_import_docs" value="1"> Skip importing existing repo <code>docs/</code> or <code>wiki/</code></label>
       <div><button class="primary" type="submit"${isViewer() ? ' disabled title="Viewer role is read-only"' : ""}>Onboard project</button></div>
     </form>
     <form class="inline" id="add-project">

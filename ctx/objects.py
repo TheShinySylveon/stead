@@ -91,16 +91,33 @@ def _ensure_index_hooks(root: Path) -> bool:
     return _INDEX_UPSERT is not None and _INDEX_DELETE is not None
 
 
+_DIR_TO_TYPE = {folder: otype for otype, folder in TYPE_DIRS.items()}
+
+
+def _trigger_wiki_sync(root: Path, otype: str, meta: dict | None = None, *, deleted: bool = False) -> None:
+    if otype not in ("project", "repo", "document", "task", "meeting", "contribution"):
+        return
+    try:
+        importlib.import_module("ctx.wiki_sync").sync_for_object(
+            root, otype, meta, deleted=deleted,
+        )
+    except (ImportError, OSError, ValueError):
+        return  # best-effort auto-wiki sync must never interrupt object writes
+
+
 def write_object(root: Path, otype: str, path: Path, meta: dict, body: str) -> None:
     """Atomically write a markdown object and update the incremental SQLite/FTS5 index."""
     atomic_write_text(path, frontmatter.dumps(meta, body))
     if _ensure_index_hooks(root) and _INDEX_UPSERT is not None:
         _INDEX_UPSERT(root, otype, path, meta, body)
+    _trigger_wiki_sync(root, otype, meta)
 
 
 def remove_object(root: Path, path: Path) -> None:
     """Delete a markdown object and remove its row from the SQLite/FTS5/relations index."""
     rel = path.relative_to(root).as_posix()
+    parts = rel.split("/")
+    otype = _DIR_TO_TYPE.get(parts[1], "") if len(parts) >= 3 and parts[0] == "context" else ""
     path.unlink(missing_ok=True)
     if _ensure_index_hooks(root) and _INDEX_DELETE is not None:
         _INDEX_DELETE(root, rel)
@@ -109,3 +126,5 @@ def remove_object(root: Path, path: Path) -> None:
             importlib.import_module("ctx.semantic").remove_embeddings_for_path(root, rel)
         except Exception:
             pass  # best-effort cleanup of optional semantic embeddings
+    if otype:
+        _trigger_wiki_sync(root, otype, None, deleted=True)
