@@ -1245,8 +1245,6 @@ def _post_spec_approve(ctx: RequestContext) -> dict:
             ui._opt_int(p, "wait_minutes"),
             ui._opt_int(p, "repair_rounds"),
         )
-    else:
-        build_opts = (None, None, None, None, None, None)
     result = ui.approve_spec(ctx.root, contribution)
     if want_build:
         pub_opt = p["publish"] if "publish" in p else None
