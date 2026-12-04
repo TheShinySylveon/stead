@@ -6,10 +6,10 @@ import io
 import json
 import tempfile
 import unittest
+import unittest.mock as mock
 import urllib.error
 from contextlib import redirect_stdout
 from pathlib import Path
-from unittest import mock
 
 from ctx import cli, config, db, factory, frontmatter, models
 

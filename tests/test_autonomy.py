@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import tempfile
 import unittest
+import unittest.mock as mock
 from pathlib import Path
-from unittest import mock
 
 from ctx import autonomy, cli, config, factory, frontmatter
 from tests.test_feature_builder import SPEC_BODY, SPEC_ID, FeatureBuilderTestCase

@@ -306,6 +306,7 @@ class Phase22BTrackersMountsDocsTests(unittest.TestCase):
             with self.assertRaises(federation.FederationError):
                 federation.mount_stead(self.root, "repo-evil", bad_checkout)
         except OSError:
+            # Windows without Developer Mode may forbid directory symlinks.
             pass
 
     def test_cli_and_cockpit_api_parity(self) -> None:

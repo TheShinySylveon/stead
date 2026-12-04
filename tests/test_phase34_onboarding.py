@@ -12,12 +12,12 @@ import sys
 import tempfile
 import tomllib
 import unittest
+import unittest.mock as mock
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
-from unittest import mock
 
-import ctx
 from ctx import (
+    __version__,
     acp_server,
     chatops,
     cli,
@@ -501,8 +501,8 @@ class HomebrewFormulaAndDemoSubactionsTests(unittest.TestCase):
     def test_package_version_matches_ctx_version(self) -> None:
         repo_root = Path(__file__).resolve().parents[1]
         pkg_version = tomllib.loads((repo_root / "pyproject.toml").read_text("utf-8"))["project"]["version"]
-        self.assertEqual(pkg_version, ctx.__version__)
-        self.assertEqual(ctx.__version__, "0.5.0")
+        self.assertEqual(pkg_version, __version__)
+        self.assertEqual(__version__, "0.5.0")
 
     def test_release_workflow_hardening_and_node24_actions(self) -> None:
         repo_root = Path(__file__).resolve().parents[1]
