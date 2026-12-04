@@ -504,6 +504,51 @@ class HomebrewFormulaAndDemoSubactionsTests(unittest.TestCase):
         self.assertEqual(pkg_version, ctx.__version__)
         self.assertEqual(ctx.__version__, "0.5.0")
 
+    def test_release_workflow_hardening_and_node24_actions(self) -> None:
+        repo_root = Path(__file__).resolve().parents[1]
+        wf = (repo_root / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+
+        self.assertIn("workflow_dispatch:", wf)
+        self.assertIn("actions/upload-artifact@v7", wf)
+        self.assertIn("actions/download-artifact@v8", wf)
+        self.assertIn("docker/setup-qemu-action@v4", wf)
+        self.assertIn("docker/setup-buildx-action@v4", wf)
+        self.assertNotIn("@v3", wf)
+        self.assertNotIn("artifact@v4", wf)
+
+        self.assertIn("https://pypi.org/_/oidc/mint-token", wf)
+        self.assertIn("gh release upload", wf)
+        self.assertIn("--clobber", wf)
+
+        # CodeQL actions/script-injection guard: never interpolate `${{ inputs.* }}` inside any `run:` block.
+        in_run = False
+        run_indent = 0
+        for lineno, line in enumerate(wf.splitlines(), start=1):
+            stripped = line.lstrip(" ")
+            indent = len(line) - len(stripped)
+            if in_run:
+                if stripped and indent <= run_indent:
+                    in_run = False
+                else:
+                    self.assertNotRegex(
+                        line,
+                        r"\$\{\{\s*inputs\.",
+                        f"release.yml:{lineno} interpolates inputs inside a run: block",
+                    )
+                    continue
+            m_run = re.match(r"^\s*(?:-\s+)?run:\s*(.*)$", line)
+            if m_run:
+                val = m_run.group(1).strip()
+                if val in ("|", "|-", "|+", ">", ">-", ">+"):
+                    in_run = True
+                    run_indent = line.index("run:")
+                else:
+                    self.assertNotRegex(
+                        val,
+                        r"\$\{\{\s*inputs\.",
+                        f"release.yml:{lineno} interpolates inputs inside a run: block",
+                    )
+
     def test_demo_seed_status_clear_positional_and_flag(self) -> None:
         # Initially off
         st0 = demo.demo_status(self.root)
