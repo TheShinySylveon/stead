@@ -24,6 +24,7 @@ specific language shape rather than a vibe.
 from __future__ import annotations
 
 import difflib
+import importlib
 import json
 import os
 import re
@@ -606,7 +607,8 @@ def check_target(
     cwd: Path | None = None,
 ) -> dict:
     """Shared helper for ``stead slop check`` and ``POST /api/slop/check``."""
-    from ctx import agent_git, objects
+    from ctx import objects
+    agent_git = importlib.import_module("ctx.agent_git")
 
     contrib_ref = str(contribution or "").strip()
     file_ref = str(path or "").strip()
@@ -648,7 +650,7 @@ def check_target(
             "advisory_count": len(findings) - hard_count,
         }
     if contrib_ref:
-        from ctx import agent
+        agent = importlib.import_module("ctx.agent")
 
         try:
             diff_res = agent_git.build_diff(root, contrib_ref)

@@ -12,6 +12,7 @@ executors can contact explicitly allowlisted LLM API hosts without broad egress.
 
 from __future__ import annotations
 
+import importlib
 import os
 import re
 import select
@@ -526,8 +527,8 @@ def adapter_for_isolation(mode: str) -> IsolationAdapter:
     if norm == "devcontainer":
         cached = _ADAPTERS.get("devcontainer")
         if cached is None:
-            from ctx.devcontainer import DevcontainerIsolationAdapter
-            cached = DevcontainerIsolationAdapter()
+            devcontainer = importlib.import_module("ctx.devcontainer")
+            cached = devcontainer.DevcontainerIsolationAdapter()
             _ADAPTERS["devcontainer"] = cached
         return cached
     adapter = _ADAPTERS.get(norm)

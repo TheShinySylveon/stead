@@ -14,6 +14,7 @@ Design rules (locked):
 from __future__ import annotations
 
 import hashlib
+import importlib
 import json
 import re
 import shutil
@@ -411,6 +412,7 @@ def sync_github(root: Path, author: str = "@me", limit: int = 30,
         try:
             login = (_run_gh(["api", "user", "--jq", ".login"]).stdout or "").strip() or None
         except SystemExit:
+            # gh api user can fail in unauthenticated or restricted environments; sync continues without login.
             pass
         # Label intake, scoped to repos you own or watch.
         by_key = {(i["repo_full"].lower(), i["kind"], i["number"]): i for i in items}
@@ -439,7 +441,7 @@ def sync_github(root: Path, author: str = "@me", limit: int = 30,
 
     inbound_synced = 0
     if inbound_prs and not offline:
-        from ctx import pr_triage
+        pr_triage = importlib.import_module("ctx.pr_triage")
 
         targets: list[str] = []
         if repos:

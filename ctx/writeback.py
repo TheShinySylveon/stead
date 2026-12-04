@@ -183,8 +183,12 @@ def _record_body(contrib: dict, result: dict, outcome: str) -> str:
         lines.append(f"- amended_spec_sha: `{result['amended_spec_sha']}`")
     if result.get("summary"):
         lines += ["", "## Summary (model)", "", str(result["summary"]).strip()]
-    lines += ["", "Factual record written by Stead on delivery. Interpretive notes "
-              "(decisions, glossary) are proposed to the inbox for a person to triage.", ""]
+    lines += [
+        "",
+        "Factual record written by Stead on delivery. Interpretive notes "
+        + "(decisions, glossary) are proposed to the inbox for a person to triage.",
+        "",
+    ]
     return "\n".join(lines)
 
 

@@ -1233,7 +1233,6 @@ def _post_spec_approve(ctx: RequestContext) -> dict:
     p = ctx.payload
     contribution = p.get("contribution") or ""
     want_build = bool(p.get("build"))
-    build_opts = (None, None, None, None, None, None)
     if want_build:
         if p.get("publish") or p.get("merge"):
             ui._require_confirm(p, "build publish/merge")
@@ -1246,6 +1245,8 @@ def _post_spec_approve(ctx: RequestContext) -> dict:
             ui._opt_int(p, "wait_minutes"),
             ui._opt_int(p, "repair_rounds"),
         )
+    else:
+        build_opts = (None, None, None, None, None, None)
     result = ui.approve_spec(ctx.root, contribution)
     if want_build:
         pub_opt = p["publish"] if "publish" in p else None
