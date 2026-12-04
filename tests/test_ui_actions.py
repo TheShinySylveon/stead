@@ -227,7 +227,6 @@ class CockpitActionsTest(unittest.TestCase):
         self.assertFalse((self.root / "context/contributions/issue-9-spec.md").exists())
 
     def test_delete_contribution_refuses_while_a_task_runs(self) -> None:
-        import threading
         from ctx.tasks import TaskRunner
         (self.root / "context/contributions").mkdir(parents=True)
         issue = {"id": "contribution-me-app-issue-9", "type": "contribution",

@@ -6,7 +6,7 @@ import json
 import subprocess
 import tempfile
 import unittest
-from unittest import mock
+import unittest.mock as mock
 from pathlib import Path
 
 from ctx import agent, db, frontmatter
@@ -208,7 +208,6 @@ class BuildTest(BuildFixture):
         self.assertTrue(result["ok"])
 
     def test_publish_then_merge_when_reach_allows(self) -> None:
-        import unittest.mock as mock
         from ctx import merge as merge_mod, publish as publish_mod
         repo_path = self.root / "context/repos/app.md"
         meta, _body = frontmatter.parse(repo_path.read_text(encoding="utf-8"))
@@ -801,7 +800,6 @@ class BuildTest(BuildFixture):
 
     def test_checks_get_a_scrubbed_environment(self) -> None:
         import os
-        import unittest.mock as mock
         from ctx import safety
         command = ('python -c "import os,sys; '
                    "sys.exit(1 if os.environ.get('GH_TOKEN') or "
@@ -984,7 +982,6 @@ class AttemptGateTest(BuildFixture):
                            for b in branches), branches)
 
     def test_reclaim_removes_a_stale_worktree_from_a_killed_build(self) -> None:
-        import json
         import socket
         from ctx import agent as agent_mod
         # A killed build left the branch checked out in a registered worktree

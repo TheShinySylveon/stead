@@ -7,6 +7,7 @@ and callable from any scheduler or agent without a shell.
 from __future__ import annotations
 
 import argparse
+import importlib
 import sys
 from pathlib import Path
 
@@ -16,11 +17,6 @@ from ctx.commands import (
     CONTRIB_STATES, REPO_KINDS, REPO_STATUSES, SPEC_PROFILES, TASK_STATUSES,
     _info, _maybe_draft, _print_draft, cmd_digest, cmd_prompt_promote,
     cmd_sync_github, cmd_task_add, cmd_task_set, log_run as _log_run,
-)
-from ctx.commands import (  # noqa: F401
-    cmd_contribution_add,
-    cmd_contribution_set,
-    cmd_repo_add,
 )
 
 
@@ -1963,8 +1959,13 @@ def main(argv: list[str] | None = None) -> int:
         print(f"provider: {shown['provider'] or '(none)'}")
         print(f"model: {shown['name'] or '(none)'}")
         print(f"base_url: {shown['base_url'] or '(none)'}")
-        print(f"key: {'set (' + shown['key_from'] + ')' if shown['key_set'] else 'not set'} "
-              f"via {shown['key_env']}")
+        origin_raw = str(shown.get("key_from") or "")
+        origin = "environment" if origin_raw == "environment" else ("file" if origin_raw == "file" else "")
+        status_text = f"set ({origin})" if bool(shown.get("key_set")) else "not set"
+        allowed_chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_"
+        raw_var = str(shown.get("key_env") or "")
+        env_var_label = "".join(allowed_chars[allowed_chars.index(ch)] for ch in raw_var if ch in allowed_chars)
+        print(f"key: {status_text} via {env_var_label}")
         print(f"call timeout: {shown['call_timeout']}s")
         return 0
     dispatch_table = {
@@ -2016,3 +2017,21 @@ def main(argv: list[str] | None = None) -> int:
     if handler is not None:
         return handler(args, root)
     raise SystemExit(f"unhandled command: {args.command}")
+
+
+_COMPAT_EXPORTS: dict[str, str] = {
+    "cmd_contribution_add": "ctx.commands",
+    "cmd_contribution_set": "ctx.commands",
+    "cmd_repo_add": "ctx.commands",
+}
+
+
+def __getattr__(name: str):
+    mod_name = _COMPAT_EXPORTS.get(name)
+    if mod_name is not None:
+        return getattr(importlib.import_module(mod_name), name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def __dir__() -> list[str]:
+    return sorted(set(globals()) | set(_COMPAT_EXPORTS))

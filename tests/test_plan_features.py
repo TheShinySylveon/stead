@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import json
 import tempfile
 import threading
@@ -9,6 +10,7 @@ import unittest
 import unittest.mock
 import urllib.error
 import urllib.request
+from contextlib import redirect_stdout
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -123,15 +125,13 @@ class ScaffoldAndImportTest(unittest.TestCase):
             delete_factory(root, "tidy-notes")
 
     def test_cli_force_delete_shipped_factory_is_not_reseeded(self) -> None:
-        import contextlib
-        import io
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         root = Path(tmp.name)
         cli.main(["--root", str(root), "init"])
         self.assertTrue((root / "factories/feature-builder").is_dir())
         buf = io.StringIO()
-        with contextlib.redirect_stdout(buf):
+        with redirect_stdout(buf):
             rc = cli.main(["--root", str(root), "factory", "delete",
                            "--name", "feature-builder", "--force"])
         self.assertEqual(rc, 0)
@@ -313,9 +313,6 @@ class ScheduleAndSyncTest(unittest.TestCase):
         self.assertIn(f'cd "{code}"', posix)
 
     def test_interval_implies_watch_in_the_cli(self) -> None:
-        import io
-        from contextlib import redirect_stdout
-        from ctx import cli
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         root = Path(tmp.name)

@@ -12,6 +12,7 @@ written into context markdown, a factory bundle, or a run file.
 from __future__ import annotations
 
 import http.client
+import importlib
 import json
 import math
 import os
@@ -48,7 +49,6 @@ PROVIDER_LABELS = {
 ANTHROPIC_VERSION = "2023-06-01"
 ANTHROPIC_MAX_TOKENS = 8192
 _LOOPBACK = {"127.0.0.1", "localhost", "::1"}
-_REQUIRED = ("id", "title", "input", "pass_criteria")
 
 # The jobs a model can be bound to. build runs the implementation loop;
 # draft writes specs/plans; review is the independent reviewer; address fixes
@@ -423,7 +423,7 @@ def complete(prompt: str, settings: dict, *, transport=None,
     raw_root = settings.get("_root") if record_spend else None
     spend_root = Path(raw_root) if isinstance(raw_root, str | Path) and str(raw_root) else None
     if spend_root is not None:
-        from ctx import spend as spend_ledger
+        spend_ledger = importlib.import_module("ctx.spend")
         try:
             spend_ledger.check_spend_caps(spend_root)
         except spend_ledger.SpendCapError as exc:
@@ -462,7 +462,7 @@ def complete(prompt: str, settings: dict, *, transport=None,
                 if call_usage.get("estimated"):
                     usage["estimated"] = True
             if spend_root is not None:
-                from ctx import spend as spend_ledger
+                spend_ledger = importlib.import_module("ctx.spend")
                 prov_cost = call_usage.get("provider_cost_usd")
                 cached_toks = int(call_usage.get("cached_tokens", 0))
                 cost_usd = spend_ledger.compute_cost_usd(
@@ -488,7 +488,7 @@ def complete(prompt: str, settings: dict, *, transport=None,
                 except OSError:
                     pass  # ledger write failure must not abort a completed model call
                 try:
-                    from ctx import otel
+                    otel = importlib.import_module("ctx.otel")
                     otel_cfg = otel.load_otel_config(spend_root)
                     if otel_cfg.get("enabled"):
                         span = otel.build_genai_span(
@@ -603,7 +603,7 @@ def _is_shared_server_process() -> bool:
     if os.environ.get("STEAD_DEPLOYMENT", "").strip() == "multi":
         return True
     try:
-        from ctx import ui
+        ui = importlib.import_module("ctx.ui")
         return ui._SERVER_DEPLOYMENT.get() == "multi"
     except Exception:
         return False
@@ -927,27 +927,38 @@ def _content(data: dict, provider: str = "") -> str:
 
 
 # Backward-compatible re-exports of eval/judge helpers split into ctx/model_evals.py.
-from ctx.model_evals import (  # noqa: E402, F401
-    MAX_JUDGE_RUNS,
-    _JUDGE_PROMPT_VERSION,
-    _JUDGE_TEMPLATE,
-    _SAFE_NAME,
-    _compare_case,
-    _complete_judge,
-    _eval_summary,
-    _factory_dir,
-    _load_case,
-    _production_version,
-    _raw_eval_cases,
-    _read_eval_json,
-    _safe_segment,
-    check_eval_files,
-    eval_status,
-    judge,
-    latest_draft,
-    parse_verdict,
-    promotion_blockers,
-    promotion_comparison,
-    record_promotion_comparison,
-    run_eval_checks,
-)
+_COMPAT_EXPORTS: dict[str, str] = {
+    "MAX_JUDGE_RUNS": "ctx.model_evals",
+    "_JUDGE_PROMPT_VERSION": "ctx.model_evals",
+    "_JUDGE_TEMPLATE": "ctx.model_evals",
+    "_SAFE_NAME": "ctx.model_evals",
+    "_compare_case": "ctx.model_evals",
+    "_complete_judge": "ctx.model_evals",
+    "_eval_summary": "ctx.model_evals",
+    "_factory_dir": "ctx.model_evals",
+    "_load_case": "ctx.model_evals",
+    "_production_version": "ctx.model_evals",
+    "_raw_eval_cases": "ctx.model_evals",
+    "_read_eval_json": "ctx.model_evals",
+    "_safe_segment": "ctx.model_evals",
+    "check_eval_files": "ctx.model_evals",
+    "eval_status": "ctx.model_evals",
+    "judge": "ctx.model_evals",
+    "latest_draft": "ctx.model_evals",
+    "parse_verdict": "ctx.model_evals",
+    "promotion_blockers": "ctx.model_evals",
+    "promotion_comparison": "ctx.model_evals",
+    "record_promotion_comparison": "ctx.model_evals",
+    "run_eval_checks": "ctx.model_evals",
+}
+
+
+def __getattr__(name: str):
+    mod_name = _COMPAT_EXPORTS.get(name)
+    if mod_name is not None:
+        return getattr(importlib.import_module(mod_name), name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def __dir__() -> list[str]:
+    return sorted(set(globals()) | set(_COMPAT_EXPORTS))

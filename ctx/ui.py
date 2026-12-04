@@ -11,6 +11,7 @@ from __future__ import annotations
 import contextlib
 import contextvars
 import hashlib
+import importlib
 import io
 import json
 import os
@@ -1585,7 +1586,7 @@ def set_run_verdict(root: Path, run_id: object, verdict: str,
         raise UiError("state.db not found — run stead init first", 404)
     conn = db.connect(root)
     try:
-        _ensure_note_column(conn)
+        importlib.import_module("ctx.ui_snapshot")._ensure_note_column(conn)
         run_row = conn.execute(
             "SELECT factory, task_ref, project FROM runs WHERE id = ?", (rid,)
         ).fetchone()
@@ -1685,13 +1686,13 @@ def dispatch(root: Path, method: str, path: str, query: dict,
              headers: dict[str, str] | None = None,
              raw_body: bytes | None = None) -> tuple[int, bytes, str]:
     """Handle one cockpit request. Returns (status, body, content-type)."""
-    from ctx.ui_routes import dispatch_request
-    return dispatch_request(
+    ui_routes = importlib.import_module("ctx.ui_routes")
+    return ui_routes.dispatch_request(
         root, method, path, query, payload,
         token_ok=token_ok, port=port, session_actor=session_actor,
         session_role=session_role, session_account=session_account,
-        allowed_repos=allowed_repos, tasks=tasks, tls_enabled=tls_enabled,
-        headers=headers, raw_body=raw_body,
+        allowed_repos=allowed_repos, tasks=tasks if tasks is not None else _RUNNER,
+        tls_enabled=tls_enabled, headers=headers, raw_body=raw_body,
     )
 
 
@@ -1700,62 +1701,71 @@ def _json(payload: dict) -> bytes:
 
 
 # Backward-compatible re-exports for callers and tests importing from ctx.ui.
-from ctx.ui_server import (  # noqa: E402, F401
-    ADMIN_ONLY_PATHS,
-    CockpitHandler,
-    CockpitServer,
-    LOOPBACK,
-    MAX_SESSIONS,
-    RateLimiter,
-    SESSION_TTL,
-    _GATE_STYLE,
-    _gate_page,
-    check_permission,
-    make_server,
-    serve,
-)
-from ctx.ui_snapshot import (  # noqa: E402, F401
-    _FLOW_ACTIONS,
-    _accounts,
-    _active_flow,
-    _attention,
-    _build_records,
-    _comment_eligible,
-    _contribution_flow,
-    _current_actor,
-    _deployment_view,
-    _ensure_note_column,
-    _factories,
-    _factory_defaults,
-    _flow,
-    _flow_for,
-    _hook_set,
-    _inbox_preview,
-    _is_authored_spec,
-    _is_commented,
-    _list,
-    _merge_eligible,
-    _model_providers,
-    _model_view,
-    _needs_welcome,
-    _pipeline_contribs,
-    _profiles_view,
-    _project_rollup,
-    _prompt_status,
-    _published_flow,
-    _repo_for,
-    _runs,
-    _spec_for_pr,
-    _summary,
-    _tags,
-    _valid_build,
-    _version,
-    doctor_report,
-    list_inbox,
-    metrics_report,
-    object_detail,
-    run_detail,
-    search_objects,
-    snapshot,
-    wiki_view,
-)
+_COMPAT_EXPORTS: dict[str, str] = {
+    "ADMIN_ONLY_PATHS": "ctx.ui_server",
+    "CockpitHandler": "ctx.ui_server",
+    "CockpitServer": "ctx.ui_server",
+    "LOOPBACK": "ctx.ui_server",
+    "MAX_SESSIONS": "ctx.ui_server",
+    "RateLimiter": "ctx.ui_server",
+    "SESSION_TTL": "ctx.ui_server",
+    "_GATE_STYLE": "ctx.ui_server",
+    "_gate_page": "ctx.ui_server",
+    "check_permission": "ctx.ui_server",
+    "make_server": "ctx.ui_server",
+    "serve": "ctx.ui_server",
+    "_FLOW_ACTIONS": "ctx.ui_snapshot",
+    "_accounts": "ctx.ui_snapshot",
+    "_active_flow": "ctx.ui_snapshot",
+    "_attention": "ctx.ui_snapshot",
+    "_build_records": "ctx.ui_snapshot",
+    "_comment_eligible": "ctx.ui_snapshot",
+    "_contribution_flow": "ctx.ui_snapshot",
+    "_current_actor": "ctx.ui_snapshot",
+    "_deployment_view": "ctx.ui_snapshot",
+    "_ensure_note_column": "ctx.ui_snapshot",
+    "_factories": "ctx.ui_snapshot",
+    "_factory_defaults": "ctx.ui_snapshot",
+    "_flow": "ctx.ui_snapshot",
+    "_flow_for": "ctx.ui_snapshot",
+    "_hook_set": "ctx.ui_snapshot",
+    "_inbox_preview": "ctx.ui_snapshot",
+    "_is_authored_spec": "ctx.ui_snapshot",
+    "_is_commented": "ctx.ui_snapshot",
+    "_list": "ctx.ui_snapshot",
+    "_merge_eligible": "ctx.ui_snapshot",
+    "_model_providers": "ctx.ui_snapshot",
+    "_model_view": "ctx.ui_snapshot",
+    "_needs_welcome": "ctx.ui_snapshot",
+    "_pipeline_contribs": "ctx.ui_snapshot",
+    "_profiles_view": "ctx.ui_snapshot",
+    "_project_rollup": "ctx.ui_snapshot",
+    "_prompt_status": "ctx.ui_snapshot",
+    "_published_flow": "ctx.ui_snapshot",
+    "_repo_for": "ctx.ui_snapshot",
+    "_runs": "ctx.ui_snapshot",
+    "_spec_for_pr": "ctx.ui_snapshot",
+    "_summary": "ctx.ui_snapshot",
+    "_tags": "ctx.ui_snapshot",
+    "_valid_build": "ctx.ui_snapshot",
+    "_version": "ctx.ui_snapshot",
+    "doctor_report": "ctx.ui_snapshot",
+    "list_inbox": "ctx.ui_snapshot",
+    "metrics_report": "ctx.ui_snapshot",
+    "object_detail": "ctx.ui_snapshot",
+    "run_detail": "ctx.ui_snapshot",
+    "search_objects": "ctx.ui_snapshot",
+    "snapshot": "ctx.ui_snapshot",
+    "wiki_view": "ctx.ui_snapshot",
+}
+
+
+def __getattr__(name: str):
+    mod_name = _COMPAT_EXPORTS.get(name)
+    if mod_name is not None:
+        return getattr(importlib.import_module(mod_name), name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def __dir__() -> list[str]:
+    return sorted(set(globals()) | set(_COMPAT_EXPORTS))

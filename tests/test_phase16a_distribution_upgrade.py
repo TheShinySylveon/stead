@@ -11,8 +11,7 @@ import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
 
-import ctx
-from ctx import cli, db, factory, ui
+from ctx import __version__, cli, db, factory, ui
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -21,7 +20,7 @@ class Phase16ADistributionTests(unittest.TestCase):
     def test_version_sync_between_pyproject_package_and_cli(self) -> None:
         pyproject = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
         pkg_ver = pyproject["project"]["version"]
-        self.assertEqual(pkg_ver, ctx.__version__)
+        self.assertEqual(pkg_ver, __version__)
         self.assertIn("Programming Language :: Python :: 3.14", pyproject["project"]["classifiers"])
 
         buf = io.StringIO()
@@ -119,7 +118,7 @@ class Phase16AFactoryUpgradeTests(unittest.TestCase):
         self.assertTrue(res["in_place"])
         self.assertEqual(res["added"], [])
         self.assertEqual(res["updated"], [])
-        self.assertTrue(re.match(r"^\d+\.\d+\.\d+", ctx.__version__))
+        self.assertTrue(re.match(r"^\d+\.\d+\.\d+", __version__))
 
 
 if __name__ == "__main__":

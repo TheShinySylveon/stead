@@ -328,7 +328,6 @@ def page(root: Path, repo_ref: str, path: str) -> dict:
     updated = ""
     author = ""
     children: list[dict] = []
-    title = group.title()
 
     source_type = ""
     source_id = ""

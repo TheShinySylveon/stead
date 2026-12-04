@@ -121,5 +121,6 @@ def _request(port: int, method: str, path: str, payload: dict | None = None,
         try:
             return status, json.loads(text), headers
         except json.JSONDecodeError:
+            # Fall back to returning the raw text body when the response is not JSON.
             pass
     return status, text, headers
