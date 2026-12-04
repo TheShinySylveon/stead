@@ -68,7 +68,7 @@ class TestInit(CtxTestCase):
         try:
             tables = {r[0] for r in conn.execute(
                 "SELECT name FROM sqlite_master WHERE type='table'")}
-            self.assertTrue({"tasks", "prompt_versions", "runs", "evals"} <= tables)
+            self.assertLessEqual({"tasks", "prompt_versions", "runs", "evals"}, tables)
             row = conn.execute("SELECT status FROM prompt_versions "
                                "WHERE factory='weekly-project-status'").fetchone()
             self.assertEqual(row["status"], "production")

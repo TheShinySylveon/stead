@@ -44,6 +44,7 @@ class TestTaskListSort(CtxTestCase):
             try:
                 parser.parse_args(["task", "list", "--help"])
             except SystemExit:
+                # argparse exits with code 0 after printing --help output.
                 pass
         self.assertIn("--sort", buf.getvalue())
         self.assertIn("sort tasks by title, then status", buf.getvalue())

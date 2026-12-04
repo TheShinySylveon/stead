@@ -106,7 +106,7 @@ class Phase16BMcpGraphThemeTests(unittest.TestCase):
         by_id = {r["id"]: r for r in replies}
         self.assertEqual(by_id[1]["result"]["serverInfo"]["name"], "stead")
         tool_names = {t["name"] for t in by_id[3]["result"]["tools"]}
-        self.assertTrue({"context_search", "context_bundle", "context_timeline", "context_read", "context_graph", "status", "doctor"} <= tool_names)
+        self.assertLessEqual({"context_search", "context_bundle", "context_timeline", "context_read", "context_graph", "status", "doctor"}, tool_names)
         self.assertGreaterEqual(by_id[4]["result"]["structuredContent"]["count"], 2)
         self.assertIn("markdown", by_id[5]["result"]["structuredContent"])
         self.assertGreaterEqual(by_id[6]["result"]["structuredContent"]["count"], 2)

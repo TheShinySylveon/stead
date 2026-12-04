@@ -7,10 +7,10 @@ import json
 import socket
 import threading
 import unittest
+import unittest.mock as mock
 import urllib.error
 import urllib.request
 from pathlib import Path
-from unittest import mock
 
 from ctx import cli, db, frontmatter, ui
 

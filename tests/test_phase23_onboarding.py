@@ -6,10 +6,11 @@ import io
 import json
 import os
 import tempfile
+import time
 import unittest
+import unittest.mock as mock
 from contextlib import redirect_stdout
 from pathlib import Path
-from unittest import mock
 
 from ctx import cli, config, db, demo, onboard, ui, ui_routes
 
@@ -315,14 +316,12 @@ class CockpitOnboardingApiAndCliParityTests(unittest.TestCase):
                 snap = runner.get(tid)
                 if snap and snap["status"] != "running":
                     break
-                import time
                 time.sleep(0.02)
             tid2 = runner.start("build", "spec-2", lambda _p: (_ for _ in ()).throw(RuntimeError("boom")))
             for _ in range(50):
                 snap = runner.get(tid2)
                 if snap and snap["status"] != "running":
                     break
-                import time
                 time.sleep(0.02)
 
             # Spend cap notification

@@ -7,9 +7,9 @@ import json
 import os
 import tempfile
 import unittest
+import unittest.mock as mock
 from contextlib import redirect_stdout
 from pathlib import Path
-from unittest import mock
 
 from ctx import cli, db, demo, graph, objects, semantic, tracker, ui_routes
 
