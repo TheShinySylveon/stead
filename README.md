@@ -154,9 +154,12 @@ plus `ruff` (config in `ruff.toml`), Node JS cockpit syntax/unit/offline checks,
 structural & pipeline replay eval gates (`stead eval run` / `stead eval replay`),
 an isolated wheel/sdist install smoke test, Docker non-root upgrade verification,
 and CodeQL. Merging to `main` publishes `ghcr.io/theshinysylveon/stead`; pushing
-a `v*` tag verifies version sync, builds and publishes a GitHub Release (wheel,
-sdist, `SHA256SUMS.txt`), publishes to PyPI via OIDC Trusted Publishing, and
-pushes multi-arch (`linux/amd64`, `linux/arm64`) semver-tagged GHCR images. The
+a `v*` tag (or dispatching the `Release` workflow with an existing tag) verifies
+version sync, builds and publishes a GitHub Release (wheel, sdist,
+`SHA256SUMS.txt`), publishes to PyPI via OIDC Trusted Publishing (auto-skipping
+cleanly until the Trusted Publisher is registered on `pypi.org`; set repository
+variable `STEAD_REQUIRE_PYPI=true` to enforce it once live), and pushes
+multi-arch (`linux/amd64`, `linux/arm64`) semver-tagged GHCR images. The
 [review guide](docs/review.md) applies whether feedback comes from a person or a
 review bot.
 

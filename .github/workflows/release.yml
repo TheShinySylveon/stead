@@ -4,6 +4,12 @@ on:
   push:
     tags:
       - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing release tag to validate & publish (e.g. v0.5.0)"
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -15,27 +21,35 @@ jobs:
     permissions:
       contents: write
     outputs:
+      tag: ${{ steps.ver.outputs.tag }}
       version: ${{ steps.ver.outputs.version }}
       is_prerelease: ${{ steps.ver.outputs.is_prerelease }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag || github.ref }}
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - name: Verify release tag matches pyproject.toml and ctx.__version__
         id: ver
+        env:
+          TARGET_TAG: ${{ inputs.tag || github.ref_name }}
         run: |
           python - <<'PY'
-          import os, pathlib, tomllib
+          import os, pathlib, re, tomllib
           import ctx
-          tag = os.environ["GITHUB_REF_NAME"]
-          assert tag.startswith("v"), f"tag must start with v: {tag}"
+          tag = os.environ["TARGET_TAG"].strip()
+          assert re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9._-]+)?", tag), (
+              f"invalid release tag format: {tag!r}"
+          )
           tag_ver = tag[1:]
           proj = tomllib.loads(pathlib.Path("pyproject.toml").read_text(encoding="utf-8"))
           pkg_ver = proj["project"]["version"]
           assert pkg_ver == ctx.__version__, f"version mismatch: pyproject={pkg_ver} vs ctx={ctx.__version__}"
           assert tag_ver == pkg_ver, f"tag {tag} does not match package version {pkg_ver}"
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
+              fh.write(f"tag={tag}\n")
               fh.write(f"version={pkg_ver}\n")
               fh.write(f"is_prerelease={'true' if '-' in tag_ver else 'false'}\n")
           print(f"Verified release tag {tag} == {pkg_ver}")
@@ -92,26 +106,34 @@ jobs:
           sha256sum stead-*.whl stead-*.tar.gz > SHA256SUMS.txt
           cat SHA256SUMS.txt
       - name: Upload built distributions
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: stead-dist
           path: dist/
-      - name: Create GitHub Release
+      - name: Create or update GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.ver.outputs.tag }}
         run: |
-          TAG="${GITHUB_REF_NAME}"
           PRERELEASE_FLAG=""
           if [[ "$TAG" == *-* ]]; then
             PRERELEASE_FLAG="--prerelease"
           fi
-          gh release create "$TAG" \
-            dist/stead-*.whl \
-            dist/stead-*.tar.gz \
-            dist/SHA256SUMS.txt \
-            --title "Stead $TAG" \
-            --generate-notes \
-            $PRERELEASE_FLAG
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" \
+              dist/stead-*.whl \
+              dist/stead-*.tar.gz \
+              dist/SHA256SUMS.txt \
+              --clobber
+          else
+            gh release create "$TAG" \
+              dist/stead-*.whl \
+              dist/stead-*.tar.gz \
+              dist/SHA256SUMS.txt \
+              --title "Stead $TAG" \
+              --generate-notes \
+              $PRERELEASE_FLAG
+          fi
 
   publish-pypi:
     name: Publish to PyPI (OIDC Trusted Publishing)
@@ -121,15 +143,105 @@ jobs:
     permissions:
       id-token: write
     steps:
+      - name: Check PyPI OIDC Trusted Publisher readiness
+        id: pypi_oidc
+        env:
+          STEAD_REQUIRE_PYPI: ${{ vars.STEAD_REQUIRE_PYPI }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import urllib.error
+          import urllib.request
+
+          require_pypi = os.environ.get("STEAD_REQUIRE_PYPI", "").strip().lower() == "true"
+          req_url = os.environ.get("ACTIONS_ID_TOKEN_REQUEST_URL", "").strip()
+          req_token = os.environ.get("ACTIONS_ID_TOKEN_REQUEST_TOKEN", "").strip()
+          if not req_url or not req_token:
+              raise SystemExit("Missing ACTIONS_ID_TOKEN_REQUEST_URL or ACTIONS_ID_TOKEN_REQUEST_TOKEN")
+
+          sep = "&" if "?" in req_url else "?"
+          oidc_req = urllib.request.Request(
+              f"{req_url}{sep}audience=pypi",
+              headers={
+                  "Authorization": f"Bearer {req_token}",
+                  "Accept": "application/json",
+              },
+          )
+          try:
+              with urllib.request.urlopen(oidc_req, timeout=15) as resp:
+                  gh_jwt = json.loads(resp.read().decode("utf-8"))["value"]
+          except Exception as exc:
+              raise SystemExit(f"Failed to obtain GitHub OIDC token for PyPI: {exc}") from exc
+
+          mint_req = urllib.request.Request(
+              "https://pypi.org/_/oidc/mint-token",
+              data=json.dumps({"token": gh_jwt}).encode("utf-8"),
+              headers={
+                  "Content-Type": "application/json",
+                  "Accept": "application/json",
+              },
+              method="POST",
+          )
+
+          def _write_output(configured: str) -> None:
+              with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
+                  fh.write(f"configured={configured}\n")
+
+          try:
+              with urllib.request.urlopen(mint_req, timeout=15) as resp:
+                  if resp.status != 200:
+                      raise SystemExit(f"Unexpected status from PyPI OIDC mint-token: HTTP {resp.status}")
+                  resp.read()
+              _write_output("true")
+              print("PyPI OIDC Trusted Publisher verified; proceeding to upload.")
+          except urllib.error.HTTPError as exc:
+              err_body = exc.read().decode("utf-8", errors="replace")
+              if exc.code in (400, 403, 422) and "invalid-publisher" in err_body and not require_pypi:
+                  summary_path = os.environ.get("GITHUB_STEP_SUMMARY", "").strip()
+                  if summary_path:
+                      summary = "\n".join([
+                          "### PyPI Trusted Publisher Not Registered Yet",
+                          "",
+                          "Skipped PyPI upload because PyPI returned `invalid-publisher` for this workflow.",
+                          "Register a Pending Trusted Publisher at <https://pypi.org/manage/account/publishing/> with:",
+                          "",
+                          "- **PyPI Project Name:** `stead`",
+                          "- **Owner:** `TheShinySylveon`",
+                          "- **Repository name:** `stead`",
+                          "- **Workflow name:** `release.yml`",
+                          "- **Environment name:** `pypi`",
+                          "",
+                          "Once active, you can optionally set repository variable `STEAD_REQUIRE_PYPI=true` to make PyPI OIDC failures fatal.",
+                          "",
+                      ])
+                      with open(summary_path, "a", encoding="utf-8") as fh:
+                          fh.write(summary)
+                  print(
+                      "::notice title=PyPI Trusted Publisher Not Registered::"
+                      "Skipping PyPI upload (invalid-publisher). Register stead at "
+                      "https://pypi.org/manage/account/publishing/ to enable PyPI publishing."
+                  )
+                  _write_output("false")
+              else:
+                  raise SystemExit(
+                      f"PyPI OIDC preflight failed (HTTP {exc.code}): {err_body}"
+                  ) from exc
+          except Exception as exc:
+              raise SystemExit(f"PyPI OIDC preflight request failed: {exc}") from exc
+          PY
       - name: Download built distributions
-        uses: actions/download-artifact@v4
+        if: steps.pypi_oidc.outputs.configured == 'true'
+        uses: actions/download-artifact@v8
         with:
           name: stead-dist
           path: dist/
       - name: Publish distributions to PyPI
+        if: steps.pypi_oidc.outputs.configured == 'true'
         uses: pypa/gh-action-pypi-publish@release/v1
         with:
           packages-dir: dist/
+          skip-existing: true
 
   publish-docker:
     name: Publish multi-arch GHCR image (amd64 & arm64)
@@ -140,20 +252,26 @@ jobs:
       packages: write
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.release.outputs.tag }}
       - name: Compute image name and semver tags
         id: meta
+        env:
+          TAG: ${{ needs.release.outputs.tag }}
+          VER: ${{ needs.release.outputs.version }}
+          IS_PRERELEASE: ${{ needs.release.outputs.is_prerelease }}
+          REPO_OWNER: ${{ github.repository_owner }}
         run: |
-          OWNER="$(echo '${{ github.repository_owner }}' | tr '[:upper:]' '[:lower:]')"
+          OWNER="$(printf '%s' "$REPO_OWNER" | tr '[:upper:]' '[:lower:]')"
           IMG="ghcr.io/${OWNER}/stead"
-          VER="${{ needs.release.outputs.version }}"
-          MAJOR_MINOR="$(echo "$VER" | cut -d. -f1,2)"
-          TAGS="${IMG}:${GITHUB_REF_NAME},${IMG}:${VER},${IMG}:${MAJOR_MINOR}"
-          if [[ "${{ needs.release.outputs.is_prerelease }}" != "true" ]]; then
+          MAJOR_MINOR="$(printf '%s' "$VER" | cut -d. -f1,2)"
+          TAGS="${IMG}:${TAG},${IMG}:${VER},${IMG}:${MAJOR_MINOR}"
+          if [[ "$IS_PRERELEASE" != "true" ]]; then
             TAGS="${TAGS},${IMG}:latest"
           fi
           echo "tags=${TAGS}" >> "$GITHUB_OUTPUT"
-      - uses: docker/setup-qemu-action@v3
-      - uses: docker/setup-buildx-action@v3
+      - uses: docker/setup-qemu-action@v4
+      - uses: docker/setup-buildx-action@v4
       - uses: docker/login-action@v4
         with:
           registry: ghcr.io
