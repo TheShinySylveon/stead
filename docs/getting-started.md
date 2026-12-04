@@ -42,9 +42,9 @@ Install from PyPI once published, or download `stead-*.whl` from [GitHub Release
 ```bash
 pipx install stead
 # or from a downloaded release wheel:
-pipx install ./stead-0.5.0-py3-none-any.whl
-# or: uv tool install ./stead-0.5.0-py3-none-any.whl
-# or: python3 -m pip install --no-deps ./stead-0.5.0-py3-none-any.whl
+pipx install ./stead-0.6.0-py3-none-any.whl
+# or: uv tool install ./stead-0.6.0-py3-none-any.whl
+# or: python3 -m pip install --no-deps ./stead-0.6.0-py3-none-any.whl
 
 mkdir -p "$HOME/Stead Workspace"
 stead workspace use "$HOME/Stead Workspace"

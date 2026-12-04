@@ -4,4 +4,4 @@ Run from the repo root:  python -m stead <command>
 See AGENTS.md and CONVENTIONS.md for the system contract.
 """
 
-__version__ = "0.5.0"
+__version__ = "0.6.0"

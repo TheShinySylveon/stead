@@ -502,7 +502,7 @@ class HomebrewFormulaAndDemoSubactionsTests(unittest.TestCase):
         repo_root = Path(__file__).resolve().parents[1]
         pkg_version = tomllib.loads((repo_root / "pyproject.toml").read_text("utf-8"))["project"]["version"]
         self.assertEqual(pkg_version, __version__)
-        self.assertEqual(__version__, "0.5.0")
+        self.assertEqual(__version__, "0.6.0")
 
     def test_release_workflow_hardening_and_node24_actions(self) -> None:
         repo_root = Path(__file__).resolve().parents[1]
