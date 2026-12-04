@@ -513,91 +513,7 @@ def save_public_body(root: Path, ref: str, body: str, *,
     }
 
 
-_SCP_REMOTE_RE = re.compile(r"^(?:[^@\s]+@)?([A-Za-z0-9.-]+):([^/\s][^\s]*)$")
-_BRANCH_NAME_RE = re.compile(r"^[A-Za-z0-9._/-]{1,120}$")
-
-
-def _normalize_git_remote_url(raw_url: str) -> str:
-    """Normalize an SSH or HTTPS git remote URL to a clean https:// URL without credentials."""
-    from urllib.parse import urlsplit
-
-    raw = (raw_url or "").strip()
-    if not raw or any(ch.isspace() for ch in raw):
-        return ""
-    if raw.startswith("ssh://"):
-        try:
-            parts = urlsplit(raw)
-        except ValueError:
-            return ""
-        host = (parts.hostname or "").strip()
-        path = (parts.path or "").strip("/")
-        if not host or not path:
-            return ""
-        if path.endswith(".git"):
-            path = path[:-4]
-        return f"https://{host}/{path}" if path else ""
-    scp = _SCP_REMOTE_RE.match(raw)
-    if scp and "://" not in raw:
-        host = scp.group(1)
-        path = scp.group(2).strip("/")
-        if path.endswith(".git"):
-            path = path[:-4]
-        return f"https://{host}/{path}" if path else ""
-    if raw.startswith("https://"):
-        try:
-            parts = urlsplit(raw)
-            port = f":{parts.port}" if parts.port else ""
-        except ValueError:
-            return ""
-        host = (parts.hostname or "").strip()
-        path = (parts.path or "").rstrip("/")
-        if path.endswith(".git"):
-            path = path[:-4]
-        if not host or not path:
-            return ""
-        candidate = f"https://{host}{port}{path}"
-        return "" if any(ch.isspace() for ch in candidate) else candidate
-    return ""
-
-
-def detect_git_remote_metadata(code_dir: Path) -> dict:
-    """Best-effort detection of normalized origin HTTPS URL and default branch for a local git checkout."""
-    from ctx import safety
-
-    out = {"url": "", "default_branch": ""}
-    env = safety.environment({})
-
-    def _git(*args: str) -> str:
-        try:
-            proc = subprocess.run(
-                ["git", "-C", str(code_dir), *args],
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                timeout=3,
-                check=False,
-                env=env,
-            )
-        except (OSError, subprocess.SubprocessError):
-            return ""
-        if proc.returncode != 0:
-            return ""
-        return (proc.stdout or "").strip()
-
-    raw_url = _git("remote", "get-url", "origin")
-    if raw_url:
-        out["url"] = _normalize_git_remote_url(raw_url)
-
-    branch = _git("symbolic-ref", "--short", "refs/remotes/origin/HEAD")
-    if branch.startswith("origin/"):
-        branch = branch[len("origin/"):]
-    if not branch:
-        branch = _git("symbolic-ref", "--short", "HEAD")
-    if branch and _BRANCH_NAME_RE.match(branch):
-        out["default_branch"] = branch
-
-    return out
+from ctx.onboard import detect_git_remote_metadata
 
 
 def set_repo(root: Path, repo_id: str, payload: dict) -> dict:
@@ -1774,6 +1690,7 @@ _COMPAT_EXPORTS: dict[str, str] = {
     "search_objects": "ctx.ui_snapshot",
     "snapshot": "ctx.ui_snapshot",
     "wiki_view": "ctx.ui_snapshot",
+    "_normalize_git_remote_url": "ctx.onboard",
 }
 
 

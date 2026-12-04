@@ -207,7 +207,10 @@ async function handleSubmit(event) {
         document.getElementById("main").innerHTML = `<div class="welcome">
           <h2>Shared server</h2>
           <p>${esc(result.next || "")}</p>
-          <p><strong>${esc(result.access_token)}</strong></p>
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px">
+            <code style="font-size:var(--text-base);font-weight:600;word-break:break-all">${esc(result.access_token)}</code>
+            <button type="button" class="quiet" data-copy="${esc(result.access_token)}" data-copy-label="Access token">Copy token</button>
+          </div>
           <p class="meta">Copy it now. It will not be shown again. This window stays on this computer until you start Docker.</p>
           <button type="button" class="primary" id="welcome-continue">Continue on this computer</button>
         </div>`;
@@ -217,8 +220,11 @@ async function handleSubmit(event) {
       state.welcomeInWizard = true;
       state.welcomeProject = data.title || "";
       state.welcomeRepoId = result.repo || "";
+      state.welcomeCodePath = "";
       state.welcomeRepoStatus = "";
+      state.welcomeModelStatus = "";
       state.welcomeAgentSnippet = "";
+      state.welcomeAgentHint = "";
       state.welcomeStep = 2;
       render();
       return;
@@ -229,6 +235,7 @@ async function handleSubmit(event) {
         toast("Enter a local repo path, or click Next to skip");
         return;
       }
+      state.welcomeCodePath = codePath;
       const repoRes = await api("/api/repo", {method: "POST", body: JSON.stringify({id: repoId, code_path: codePath})});
       let msg = `Linked ${codePath}.`;
       if (repoRes && repoRes.detected_url) msg += ` Remote: ${repoRes.detected_url}.`;

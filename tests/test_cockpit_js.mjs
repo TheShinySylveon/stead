@@ -3226,7 +3226,87 @@ test("106. Phase 34B Web Clipper ?capture=1 auto-opens Quick Capture prefilled a
   assert.match(modal.innerHTML, />See https:\/\/example\.com\/issue\/7 for context<\/textarea>/);
 });
 
-test("107. Auto-updating Markdown Wiki card, Obsidian deep-links, project spaces, and sync/auto/enrich handlers", async () => {
+test("107. Welcome probe patches pills in-place without wiping Step 1 form, and wizard navigation/copy polish", async () => {
+  const ctx = loadCockpit();
+  ctx.state.snap = makeBaseSnap({
+    first_run: true,
+    shared_server: false,
+    workspace: { root: "/home/dev/stead-ws", default_root: "", is_default: false, is_source_checkout: false },
+  });
+
+  // Step 1 shows workspace path and in-place #welcome-env-pills container
+  const step1Html = ctx.renderWelcome();
+  assert.match(step1Html, /id="welcome-workspace-path"/);
+  assert.match(step1Html, /\/home\/dev\/stead-ws/);
+  assert.match(step1Html, /id="welcome-env-pills"/);
+
+  // loadWelcomeProbe patches #welcome-env-pills in-place and does NOT re-render #main
+  const pillsEl = makeMockEl({ id: "welcome-env-pills" });
+  ctx._byId.set("welcome-env-pills", pillsEl);
+  let renderCalls = 0;
+  ctx.render = () => { renderCalls += 1; };
+  ctx.api = async (url) => {
+    if (url === "/api/onboard/probe") {
+      return {
+        tools: { git: true, docker: true },
+        harnesses: [{ binary: "claude", executor: "claude-code", label: "Claude Code", installed: true }],
+        local_models: [],
+      };
+    }
+    return { ok: true };
+  };
+  await ctx.loadWelcomeProbe();
+  assert.equal(renderCalls, 0);
+  assert.match(pillsEl.innerHTML, /git ready/);
+  assert.match(pillsEl.innerHTML, /Claude Code ready/);
+  assert.equal(pillsEl.hidden, false);
+
+  // Step 2 preserves welcomeCodePath and promotes Next button after linking
+  ctx.state.welcomeStep = 2;
+  ctx.state.welcomeProject = "My App";
+  ctx.state.welcomeRepoId = "repo-my-app";
+  ctx.state.welcomeCodePath = "/code/my-app";
+  ctx.state.welcomeRepoStatus = "Linked /code/my-app.";
+  const step2Html = ctx.renderWelcome();
+  assert.match(step2Html, /value="\/code\/my-app"/);
+  assert.match(step2Html, /class="primary" id="welcome-step-3"/);
+
+  // Step 3 has Back button, Copy snippet + hint, and promotes Open cockpit once configured
+  ctx.state.welcomeStep = 3;
+  ctx.state.welcomeAgentSnippet = '{"mcpServers":{"stead":{}}}';
+  ctx.state.welcomeAgentHint = "Save to .cursor/mcp.json";
+  ctx.state.welcomeModelStatus = "Connected ollama/llama3.2.";
+  const step3Html = ctx.renderWelcome();
+  assert.match(step3Html, /id="welcome-step-2"/);
+  assert.match(step3Html, /Save to \.cursor\/mcp\.json/);
+  assert.match(step3Html, /Copy snippet/);
+  assert.match(step3Html, /class="primary" id="welcome-continue">Open cockpit →<\/button>/);
+
+  // Clicking #welcome-step-2 returns to Step 2
+  const backBtn = makeMockEl({ id: "welcome-step-2" });
+  assert.equal(await ctx.handleUiClick({ target: backBtn }), true);
+  assert.equal(ctx.state.welcomeStep, 2);
+
+  // Shared server token screen includes Copy token button
+  ctx.api = async (url) => {
+    if (url === "/api/welcome") {
+      return { ok: true, deployment: "multi", access_token: "tok-secret-999", next: "Start Docker" };
+    }
+    return { ok: true };
+  };
+  const sharedForm = makeMockEl({
+    id: "welcome",
+    _entries: { title: "Team App", url: "", deployment: "multi" },
+    querySelector: () => null,
+  });
+  await ctx.handleSubmit({ target: sharedForm, preventDefault() {} });
+  const mainHtml = ctx._byId.get("main").innerHTML;
+  assert.match(mainHtml, /tok-secret-999/);
+  assert.match(mainHtml, /data-copy="tok-secret-999"/);
+  assert.match(mainHtml, /Copy token/);
+});
+
+test("108. Auto-updating Markdown Wiki card, Obsidian deep-links, project spaces, and sync/auto/enrich handlers", async () => {
   const ctx = loadCockpit();
   ctx.state.snap = makeBaseSnap({
     shared_server: false,
