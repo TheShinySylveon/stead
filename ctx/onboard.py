@@ -8,6 +8,7 @@ is written here either way). No network, no push, no pull request.
 
 from __future__ import annotations
 
+import re
 import shutil
 import subprocess
 import sys
@@ -18,6 +19,91 @@ from ctx import factory
 
 INTEGRATIONS = ("claude", "copilot", "gemini", "codex", "generic")
 DEFAULT_INTEGRATION = "claude"
+_SCP_REMOTE_RE = re.compile(r"^(?:[^@\s]+@)?([A-Za-z0-9.-]+):([^/\s][^\s]*)$")
+_BRANCH_NAME_RE = re.compile(r"^[A-Za-z0-9._/-]{1,120}$")
+
+
+def _normalize_git_remote_url(raw_url: str) -> str:
+    """Normalize an SSH or HTTPS git remote URL to a clean https:// URL without credentials."""
+    from urllib.parse import urlsplit
+
+    raw = (raw_url or "").strip()
+    if not raw or any(ch.isspace() for ch in raw):
+        return ""
+    if raw.startswith("ssh://"):
+        try:
+            parts = urlsplit(raw)
+        except ValueError:
+            return ""
+        host = (parts.hostname or "").strip()
+        path = (parts.path or "").strip("/")
+        if not host or not path:
+            return ""
+        if path.endswith(".git"):
+            path = path[:-4]
+        return f"https://{host}/{path}" if path else ""
+    scp = _SCP_REMOTE_RE.match(raw)
+    if scp and "://" not in raw:
+        host = scp.group(1)
+        path = scp.group(2).strip("/")
+        if path.endswith(".git"):
+            path = path[:-4]
+        return f"https://{host}/{path}" if path else ""
+    if raw.startswith("https://"):
+        try:
+            parts = urlsplit(raw)
+            port = f":{parts.port}" if parts.port else ""
+        except ValueError:
+            return ""
+        host = (parts.hostname or "").strip()
+        path = (parts.path or "").rstrip("/")
+        if path.endswith(".git"):
+            path = path[:-4]
+        if not host or not path:
+            return ""
+        candidate = f"https://{host}{port}{path}"
+        return "" if any(ch.isspace() for ch in candidate) else candidate
+    return ""
+
+
+def detect_git_remote_metadata(code_dir: Path) -> dict:
+    """Best-effort detection of normalized origin HTTPS URL and default branch for a local git checkout."""
+    from ctx import safety
+
+    out = {"url": "", "default_branch": ""}
+    env = safety.environment({})
+
+    def _git(*args: str) -> str:
+        try:
+            proc = subprocess.run(
+                ["git", "-C", str(code_dir), *args],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=3,
+                check=False,
+                env=env,
+            )
+        except (OSError, subprocess.SubprocessError):
+            return ""
+        if proc.returncode != 0:
+            return ""
+        return (proc.stdout or "").strip()
+
+    raw_url = _git("remote", "get-url", "origin")
+    if raw_url:
+        out["url"] = _normalize_git_remote_url(raw_url)
+
+    branch = _git("symbolic-ref", "--short", "refs/remotes/origin/HEAD")
+    if branch.startswith("origin/"):
+        branch = branch[len("origin/"):]
+    if not branch:
+        branch = _git("symbolic-ref", "--short", "HEAD")
+    if branch and _BRANCH_NAME_RE.match(branch):
+        out["default_branch"] = branch
+
+    return out
 
 
 class OnboardError(Exception):
@@ -26,7 +112,6 @@ class OnboardError(Exception):
 
 
 def _slugify(text: str) -> str:
-    import re
     slug = re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
     return slug or "item"
 
@@ -199,6 +284,16 @@ def onboard(root: Path, title: str, *, kind: str = "own", url: str | None = None
     target = code_directory(root, code_path)
     ensure_workspace_ready(root)
 
+    detected_url = ""
+    detected_branch = ""
+    if target is not None:
+        detected = detect_git_remote_metadata(target)
+        if not url and detected.get("url"):
+            url = detected["url"]
+            detected_url = detected["url"]
+        if detected.get("default_branch"):
+            detected_branch = detected["default_branch"]
+
     today = date.today().isoformat()
     project_id, project_path = _alloc(root, "project", title)
     doc_id, doc_path = _alloc(root, "document", f"{title} constitution")
@@ -277,6 +372,8 @@ def onboard(root: Path, title: str, *, kind: str = "own", url: str | None = None
     }
     if url:
         repo_meta["url"] = url
+    if detected_branch:
+        repo_meta["default_branch"] = detected_branch
     if target is not None:
         repo_meta["code_path"] = str(target)
     _write(root, repo_path, repo_meta, f"# {title}\n")
@@ -286,8 +383,14 @@ def onboard(root: Path, title: str, *, kind: str = "own", url: str | None = None
         conn.commit()
     finally:
         conn.close()
+    if not is_stead_source_checkout(root):
+        from ctx import config as _cfg
+        try:
+            _cfg.record_recent_workspace(root)
+        except OSError:
+            pass  # best-effort recent workspace tracking
 
-    return {
+    res = {
         "ok": True,
         "project": project_id,
         "repo": repo_id,
@@ -299,6 +402,11 @@ def onboard(root: Path, title: str, *, kind: str = "own", url: str | None = None
         "specify_command": specify_result.get("command") or "",
         "specify_detail": specify_result.get("detail") or "",
     }
+    if detected_url:
+        res["detected_url"] = detected_url
+    if detected_branch:
+        res["detected_branch"] = detected_branch
+    return res
 
 
 def _probe_loopback_json(url: str, timeout: float = 0.4) -> dict | None:

@@ -921,7 +921,17 @@ async function handleUiClick(event) {
   if (event.target.id === "welcome-continue") {
     state.welcomeInWizard = false;
     state.welcomeStep = 1;
+    state.welcomeCodePath = "";
+    state.welcomeRepoStatus = "";
+    state.welcomeModelStatus = "";
+    state.welcomeAgentSnippet = "";
+    state.welcomeAgentHint = "";
     await load();
+    return true;
+  }
+  if (event.target.id === "welcome-step-2") {
+    state.welcomeStep = 2;
+    render();
     return true;
   }
   if (event.target.id === "welcome-step-3") {
@@ -934,6 +944,11 @@ async function handleUiClick(event) {
       await api("/api/demo/seed", {method: "POST", body: JSON.stringify({})});
       state.welcomeInWizard = false;
       state.welcomeStep = 1;
+      state.welcomeCodePath = "";
+      state.welcomeRepoStatus = "";
+      state.welcomeModelStatus = "";
+      state.welcomeAgentSnippet = "";
+      state.welcomeAgentHint = "";
       toast("Demo workspace ready — explore Pipeline, Wiki, and Ctrl+K");
       await load();
       go("repos", { reposTab: "pipeline" });
@@ -991,6 +1006,7 @@ async function handleUiClick(event) {
       const client = welcomeMcpBtn.dataset.welcomeMcp;
       const res = await api("/api/mcp/config?client=" + encodeURIComponent(client));
       state.welcomeAgentSnippet = res.snippet || "";
+      state.welcomeAgentHint = res.config_hint || "";
       try {
         if (state.welcomeAgentSnippet && navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
           await navigator.clipboard.writeText(state.welcomeAgentSnippet);
@@ -1008,6 +1024,7 @@ async function handleUiClick(event) {
       const client = welcomeAcpBtn.dataset.welcomeAcp;
       const res = await api("/api/acp/config?client=" + encodeURIComponent(client));
       state.welcomeAgentSnippet = res.snippet || "";
+      state.welcomeAgentHint = res.config_hint || "";
       try {
         if (state.welcomeAgentSnippet && navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
           await navigator.clipboard.writeText(state.welcomeAgentSnippet);

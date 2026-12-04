@@ -46,8 +46,7 @@ pipx install ./stead-0.5.0-py3-none-any.whl
 # or: uv tool install ./stead-0.5.0-py3-none-any.whl
 # or: python3 -m pip install --no-deps ./stead-0.5.0-py3-none-any.whl
 
-mkdir -p "$HOME/Stead Workspace"
-stead workspace use "$HOME/Stead Workspace"
+stead workspace use --create "$HOME/Stead Workspace"
 stead ui
 ```
 
@@ -87,9 +86,7 @@ virtualenv using the bundled formula (`deploy/homebrew/stead.rb`):
 
 ```bash
 brew install --formula ./deploy/homebrew/stead.rb
-mkdir -p "$HOME/Stead Workspace"
-stead --root "$HOME/Stead Workspace" init
-stead workspace use "$HOME/Stead Workspace"
+stead workspace use --create "$HOME/Stead Workspace"
 stead ui
 ```
 
@@ -105,10 +102,8 @@ Python 3.11+ command):
 ```powershell
 Set-Location $HOME
 git clone https://github.com/TheShinySylveon/stead.git stead
-New-Item -ItemType Directory -Path "$HOME\Stead Workspace"
 Set-Location "$HOME\stead"
-py -3 -m stead --root "$HOME\Stead Workspace" init
-py -3 -m stead workspace use "$HOME\Stead Workspace"
+py -3 -m stead workspace use --create "$HOME\Stead Workspace"
 py -3 -m stead ui
 ```
 
@@ -117,30 +112,31 @@ py -3 -m stead ui
 ```bash
 cd "$HOME"
 git clone https://github.com/TheShinySylveon/stead.git stead
-mkdir -p "$HOME/Stead Workspace"
 cd "$HOME/stead"
-python3 -m stead --root "$HOME/Stead Workspace" init
-python3 -m stead workspace use "$HOME/Stead Workspace"
+python3 -m stead workspace use --create "$HOME/Stead Workspace"
 python3 -m stead ui
 ```
 
-Run `init` once for a new workspace to create the index and copy the built-in
-factories. Run the launch command from the app checkout. Put `--root` **before** `ui`
-or any other subcommand (or save your default once with `stead workspace use`).
-Leaving out `--root` without a saved default or `STEAD_ROOT` uses the nearest
-workspace or current directory instead. If your launcher, app path,
-or workspace name differs, keep using the values that worked for you.
+`stead ui` (like `welcome`, `onboard`, and `demo`) automatically bootstraps
+`state.db` and copies the built-in factories on first run — no manual `init`
+step required. Save your default workspace once with `stead workspace use --create`
+so subsequent commands work without repeating `--root` (or put `--root` **before**
+the subcommand to target a different workspace). Leaving out `--root` without a
+saved default or `STEAD_ROOT` uses the nearest workspace or current directory
+instead. If your launcher, app path, or workspace name differs, keep using the
+values that worked for you.
 
 The browser opens at **http://127.0.0.1:8765/** by default (`--port N` changes
-it). A new workspace shows Welcome. See [First run](first-run.md) for details
-and [Deploy](deploy.md) for shared-server instructions.
+it) and prints the active workspace path in your terminal. A new workspace shows
+Welcome. See [First run](first-run.md) for details and [Deploy](deploy.md) for
+shared-server instructions.
 
 ### Check that your first task is saved
 
-On **Welcome to Stead**, enter a **Project title**, leave the **GitHub URL**
+On **Welcome to Stead**, enter a **Project title**, leave the **GitHub or GitLab URL**
 blank, keep **Just me on this computer** selected, and click **Create workspace**.
-Click **Open cockpit** on the 3-step setup summary (linking a repo or configuring
-a model is optional). Stead opens in **Simplified** view (5 core views); click
+Click **Open cockpit now** on Step 2 (linking a local repo or connecting an agent
+or model in Step 3 is optional). Stead opens in **Simplified** view (5 core views); click
 **All views (Advanced)** in the sidebar, go to **Tasks**, enter a task, and click
 **Add task**. Open the new `.md` file under `context/tasks/` inside
 **Stead Workspace**, not the app checkout. Restart using the same launch

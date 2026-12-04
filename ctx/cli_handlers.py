@@ -70,6 +70,10 @@ def _handle_repo(args, root: Path) -> int:
         lbl = universal_label(raw)
         suffix = f" ({raw})" if raw not in lbl else ""
         print(f"{args.id}: trigger {policy['trigger']}, ceiling {lbl}{suffix}")
+        if policy.get("detected_url"):
+            print(f"detected remote url: {policy['detected_url']}")
+        if policy.get("detected_branch"):
+            print(f"detected default branch: {policy['detected_branch']}")
         if policy["ceiling"] == "merge":
             print("merge is explicit on this repo. It is not the install default.")
         from ctx import safety
@@ -1673,6 +1677,10 @@ def _handle_onboard(args, root: Path) -> int:
     print(f"method: {result['method']}")
     if result["code_path"]:
         print(f"code path: {result['code_path']}")
+    if result.get("detected_url"):
+        print(f"detected remote url: {result['detected_url']}")
+    if result.get("detected_branch"):
+        print(f"detected default branch: {result['detected_branch']}")
     print(f"specify: {result['specify']}")
     if result["specify_detail"]:
         print(result["specify_detail"])

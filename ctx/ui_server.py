@@ -1313,11 +1313,18 @@ def serve(root: Path, host: str | None = None, port: int | None = None,
           tls_cert: str | None = None, tls_key: str | None = None) -> int:
     httpd = _ui().make_server(root, host, port, deploy=deploy,
                               tls_cert=tls_cert, tls_key=tls_key)
+    if httpd.deployment != "multi":
+        from ctx import config as _cfg, onboard as _onboard
+        if not _onboard.is_stead_source_checkout(root):
+            try:
+                _cfg.record_recent_workspace(root)
+            except OSError:
+                pass  # best-effort recent workspace tracking
     bound_host, bound_port = httpd.server_address[:2]
     shown = "127.0.0.1" if bound_host in ("0.0.0.0", "::") else bound_host
     scheme = "https" if httpd.tls else "http"
     url = f"{scheme}://{shown}:{bound_port}/"
-    print(f"Stead\n  {url}")
+    print(f"Stead\n  {url}\n  workspace: {root.resolve()}")
     if httpd.deployment == "multi":
         print("  shared server · sign in required · markdown is the source of truth · Ctrl+C to stop")
     else:

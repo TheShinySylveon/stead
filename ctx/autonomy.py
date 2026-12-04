@@ -265,6 +265,8 @@ def set_repo(root: Path, repo_id: str, *, trigger: str | None = None,
         if norm not in REACHES:
             raise AutonomyError(f"invalid reach {reach!r}")
         meta["reach"] = norm
+    detected_url = ""
+    detected_branch = ""
     if code_path is not None:
         target = Path(code_path).expanduser()
         if not target.is_dir():
@@ -272,6 +274,15 @@ def set_repo(root: Path, repo_id: str, *, trigger: str | None = None,
         if target.resolve() == root.resolve():
             raise AutonomyError("code_path must be the project checkout, not this Stead repo")
         meta["code_path"] = str(target.resolve())
+        extra_keys = {str(k).strip() for k in (extra or {})}
+        from ctx.onboard import detect_git_remote_metadata
+        detected = detect_git_remote_metadata(target)
+        if "url" not in extra_keys and not meta.get("url") and detected.get("url"):
+            meta["url"] = detected["url"]
+            detected_url = detected["url"]
+        if "default_branch" not in extra_keys and not meta.get("default_branch") and detected.get("default_branch"):
+            meta["default_branch"] = detected["default_branch"]
+            detected_branch = detected["default_branch"]
     for key, value in (extra or {}).items():
         key_s = str(key).strip()
         if key_s in _IMMUTABLE_REPO_KEYS:
@@ -341,4 +352,9 @@ def set_repo(root: Path, repo_id: str, *, trigger: str | None = None,
             conn.commit()
         finally:
             conn.close()
-    return effective(root, meta)
+    out = effective(root, meta)
+    if detected_url:
+        out["detected_url"] = detected_url
+    if detected_branch:
+        out["detected_branch"] = detected_branch
+    return out

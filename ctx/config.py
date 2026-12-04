@@ -337,11 +337,18 @@ def record_recent_workspace(workspace: Path) -> list[str]:
     return data["recent_roots"]
 
 
-def save_default_workspace(workspace: Path) -> Path:
+def save_default_workspace(workspace: Path, *, create: bool = False) -> Path:
     """Persist a default workspace root in the user's config directory."""
     resolved = Path(workspace).expanduser().resolve()
+    if create and not resolved.exists():
+        try:
+            resolved.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            raise ConfigError(f"could not create workspace directory {resolved}: {exc}") from exc
     if not resolved.is_dir():
-        raise ConfigError(f"workspace path is not a directory: {resolved}")
+        raise ConfigError(
+            f"workspace path is not a directory: {resolved} (create it first or pass --create)"
+        )
     data = _read_user_workspace_data()
     recents = [r for r in recent_workspaces() if r != str(resolved)]
     recents.insert(0, str(resolved))
@@ -389,10 +396,14 @@ def resolve_root(explicit: str | None = None, *, cwd: Path | None = None) -> tup
     if env_raw:
         return Path(env_raw).expanduser().resolve(), "env"
     start = (cwd or Path.cwd()).expanduser().resolve()
+    saved = default_workspace_path()
     for candidate in (start, *start.parents):
         if _looks_like_workspace(candidate):
+            if saved is not None and saved != candidate:
+                from ctx.onboard import is_stead_source_checkout, needs_welcome
+                if is_stead_source_checkout(candidate) and needs_welcome(candidate):
+                    continue
             return candidate, "walk"
-    saved = default_workspace_path()
     if saved is not None:
         return saved, "default"
     return start, "cwd"

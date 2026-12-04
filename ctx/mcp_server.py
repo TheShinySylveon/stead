@@ -1687,12 +1687,28 @@ def serve_stdio(
     return 0
 
 
+_MCP_CONFIG_HINTS: dict[str, str] = {
+    "claude-code": "Save to .mcp.json in your project root (or ~/.claude.json)",
+    "cursor": "Save to .cursor/mcp.json (or ~/.cursor/mcp.json)",
+    "codex": "Append to ~/.codex/config.toml",
+    "windsurf": "Save to ~/.codeium/windsurf/mcp_config.json",
+    "antigravity": "Add under MCP Servers in Antigravity settings",
+}
+
+
 def resolve_stead_command(python_cmd: str | None = None) -> tuple[str, list[str]]:
     """Resolve the Stead command and prefix args for external IDE/agent configurations."""
     if python_cmd is not None and python_cmd.strip():
         return python_cmd.strip(), ["-m", "stead"]
     stead_exe = shutil.which("stead")
     if stead_exe:
+        # On Windows, shutil.which() searches cwd first and can return a relative
+        # path such as ".\\stead.CMD", which breaks when an IDE launches from
+        # another working directory. Resolve relative hits on disk to an absolute path.
+        if not stead_exe.startswith("/") and not Path(stead_exe).is_absolute():
+            candidate = Path(stead_exe)
+            if candidate.exists():
+                stead_exe = str(candidate.resolve())
         return stead_exe, []
     return sys.executable or "python3", ["-m", "stead"]
 
@@ -1745,6 +1761,7 @@ def generate_client_config(
         "args": args,
         "public_only": bool(public_only),
         "allow_writes": bool(allow_writes),
+        "config_hint": _MCP_CONFIG_HINTS.get(client_key, ""),
         "snippet": snippet,
     }
 

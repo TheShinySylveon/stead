@@ -142,7 +142,7 @@ python -m stead version                       # print 0.5.0
 python -m stead probe [--no-models] [--json]  # detect local tools (git/gh/docker) and Ollama/LM Studio
 python -m stead demo [--clear] [--json]       # seed or clear the self-contained offline demo workspace
 python -m stead workspace show [--json]       # show active workspace root and source
-python -m stead workspace use [PATH]          # save default workspace root (avoiding --root)
+python -m stead workspace use [PATH] [--create]  # save default workspace root (avoiding --root)
 python -m stead workspace list [--json]       # list saved and recent workspaces
 python -m stead workspace clear               # clear saved default workspace root
 python -m stead completion bash|zsh|fish|powershell  # print shell completion script

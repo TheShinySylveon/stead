@@ -600,5 +600,123 @@ class HomebrewFormulaAndDemoSubactionsTests(unittest.TestCase):
         self.assertFalse(json.loads(buf.getvalue())["demo_mode"])
 
 
+class OnboardingTighteningParityTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.base = Path(self._tmp.name)
+        self.cfg_dir = self.base / "user_cfg"
+        self.ws = self.base / "ws"
+        self.ws.mkdir()
+
+    def test_resolve_root_skips_empty_source_checkout_when_default_workspace_saved(self) -> None:
+        fake_src = self.base / "fake-stead"
+        (fake_src / "ctx").mkdir(parents=True)
+        (fake_src / "stead").mkdir(parents=True)
+        (fake_src / "ctx" / "cli.py").write_text("# cli\n", encoding="utf-8")
+        (fake_src / "pyproject.toml").write_text("[project]\nname='stead'\n", encoding="utf-8")
+        (fake_src / "stead" / "__main__.py").write_text("# main\n", encoding="utf-8")
+        # Simulate an accidental/empty state.db left in the source checkout
+        (fake_src / "state.db").write_bytes(b"")
+
+        env = {"STEAD_CONFIG_DIR": str(self.cfg_dir), "STEAD_ROOT": ""}
+        with mock.patch.dict(os.environ, env, clear=False):
+            # Without a saved default, walk still lands on the source checkout
+            p0, src0 = config.resolve_root(None, cwd=fake_src)
+            self.assertEqual((p0, src0), (fake_src.resolve(), "walk"))
+
+            # With a saved default workspace, empty source checkout yields to default
+            config.save_default_workspace(self.ws)
+            p1, src1 = config.resolve_root(None, cwd=fake_src)
+            self.assertEqual((p1, src1), (self.ws.resolve(), "default"))
+
+            # Explicit --root still targets the source checkout
+            p2, src2 = config.resolve_root(str(fake_src), cwd=fake_src)
+            self.assertEqual((p2, src2), (fake_src.resolve(), "flag"))
+
+            # If the source checkout actually has a project, walk keeps honoring it
+            (fake_src / "context" / "projects").mkdir(parents=True)
+            (fake_src / "context" / "projects" / "real.md").write_text("---\nid: project-real\n---\n", encoding="utf-8")
+            p3, src3 = config.resolve_root(None, cwd=fake_src)
+            self.assertEqual((p3, src3), (fake_src.resolve(), "walk"))
+
+    def test_workspace_use_create_flag_and_error_hint(self) -> None:
+        new_ws = self.base / "brand-new-ws"
+        self.assertFalse(new_ws.exists())
+        env = {"STEAD_CONFIG_DIR": str(self.cfg_dir), "STEAD_ROOT": ""}
+        with mock.patch.dict(os.environ, env, clear=False):
+            with self.assertRaises(SystemExit) as cm:
+                cli.main(["workspace", "use", str(new_ws)])
+            self.assertIn("--create", str(cm.exception))
+            self.assertFalse(new_ws.exists())
+
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                rc = cli.main(["workspace", "use", str(new_ws), "--create"])
+            self.assertEqual(rc, 0)
+            self.assertTrue(new_ws.is_dir())
+            self.assertEqual(config.default_workspace_path(), new_ws.resolve())
+            self.assertIn(f"default workspace saved: {new_ws.resolve()}", buf.getvalue())
+
+    def test_onboard_and_cli_repo_set_autodetect_git_remote_and_record_recent_workspace(self) -> None:
+        git_dir = self.base / "sample-repo"
+        _init_git_repo(git_dir, remote_url="git@github.com:acme/sample.git", branch="trunk")
+        env = {"STEAD_CONFIG_DIR": str(self.cfg_dir), "STEAD_ROOT": ""}
+        with mock.patch.dict(os.environ, env, clear=False):
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                rc = cli.main([
+                    "--root", str(self.ws), "onboard",
+                    "--title", "Sample", "--method", "builtin", "--path", str(git_dir),
+                ])
+            self.assertEqual(rc, 0)
+            out = buf.getvalue()
+            self.assertIn("detected remote url: https://github.com/acme/sample", out)
+            self.assertIn("detected default branch: trunk", out)
+
+            _p, meta, _b = objects.find(self.ws, "repo", "repo-acme-sample")
+            self.assertEqual(meta["url"], "https://github.com/acme/sample")
+            self.assertEqual(meta["default_branch"], "trunk")
+            self.assertIn(str(self.ws.resolve()), config.recent_workspaces())
+
+            # CLI `stead repo set ID --path ...` auto-detects identically to Cockpit `ui.set_repo`
+            git_dir2 = self.base / "cli-repo"
+            _init_git_repo(git_dir2, remote_url="https://gitlab.com/team/cli-repo.git", branch="release")
+            commands.cmd_repo_add(self.ws, "CLI Repo", None, "own", "active")
+            buf2 = io.StringIO()
+            with redirect_stdout(buf2):
+                rc2 = cli.main([
+                    "--root", str(self.ws), "repo", "set", "repo-cli-repo", "--path", str(git_dir2),
+                ])
+            self.assertEqual(rc2, 0)
+            self.assertIn("detected remote url: https://gitlab.com/team/cli-repo", buf2.getvalue())
+            self.assertIn("detected default branch: release", buf2.getvalue())
+            _p2, meta2, _b2 = objects.find(self.ws, "repo", "repo-cli-repo")
+            self.assertEqual(meta2["url"], "https://gitlab.com/team/cli-repo")
+            self.assertEqual(meta2["default_branch"], "release")
+
+    def test_mcp_and_acp_configs_include_actionable_config_hints(self) -> None:
+        db.init_db(self.ws)
+        for client in mcp_server.SUPPORTED_CLIENTS:
+            cfg = mcp_server.generate_client_config(self.ws, client)
+            self.assertTrue(cfg.get("config_hint"), f"missing config_hint for MCP client {client}")
+        for client in acp_server.SUPPORTED_ACP_CLIENTS:
+            cfg = acp_server.generate_client_config(self.ws, client)
+            self.assertTrue(cfg.get("config_hint"), f"missing config_hint for ACP client {client}")
+
+    def test_resolve_stead_command_absolutizes_relative_windows_cwd_hit(self) -> None:
+        rel_cmd = self.base / "stead.cmd"
+        rel_cmd.write_text("@echo off\n", encoding="utf-8")
+        prev = os.getcwd()
+        os.chdir(self.base)
+        try:
+            with mock.patch.object(shutil, "which", return_value=f".{os.sep}stead.cmd"):
+                cmd, prefix = mcp_server.resolve_stead_command()
+            self.assertEqual(cmd, str(rel_cmd.resolve()))
+            self.assertEqual(prefix, [])
+        finally:
+            os.chdir(prev)
+
+
 if __name__ == "__main__":
     unittest.main()
