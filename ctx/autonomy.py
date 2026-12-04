@@ -265,6 +265,7 @@ def set_repo(root: Path, repo_id: str, *, trigger: str | None = None,
         if norm not in REACHES:
             raise AutonomyError(f"invalid reach {reach!r}")
         meta["reach"] = norm
+    prev_code_path = str(meta.get("code_path") or "").strip()
     detected_url = ""
     detected_branch = ""
     if code_path is not None:
@@ -352,9 +353,26 @@ def set_repo(root: Path, repo_id: str, *, trigger: str | None = None,
             conn.commit()
         finally:
             conn.close()
+    imported_docs = 0
+    new_code = str(meta.get("code_path") or "").strip()
+    if new_code and not prev_code_path and Path(new_code).is_dir():
+        import importlib
+        try:
+            cfg = importlib.import_module("ctx.config").wiki_config(root)
+            if cfg.get("auto_sync", True):
+                ws_mod = importlib.import_module("ctx.wiki_sync")
+                if ws_mod.discover_repo_docs(Path(new_code), max_files=1):
+                    imp = ws_mod.import_wiki(root, repo_ref=meta.get("id", path.stem))
+                    imported_docs = int(imp.get("imported_count") or 0)
+        except (ImportError, OSError, ValueError):
+            imported_docs = 0
+    if not imported_docs:
+        objects._trigger_wiki_sync(root, "repo", meta)
     out = effective(root, meta)
     if detected_url:
         out["detected_url"] = detected_url
     if detected_branch:
         out["detected_branch"] = detected_branch
+    if imported_docs:
+        out["imported_docs"] = imported_docs
     return out

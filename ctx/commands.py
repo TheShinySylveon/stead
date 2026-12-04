@@ -164,6 +164,7 @@ def cmd_repo_add(root: Path, title: str, url: str | None = None, kind: str = "os
         conn.commit()
     finally:
         conn.close()
+    objects._trigger_wiki_sync(root, "repo", meta)
     _info(f"added {repo_id} [{kind}] -> {_rel(root, path)}")
     return 0
 
@@ -225,6 +226,7 @@ def cmd_contribution_add(root: Path, title: str, repo: str, kind: str, number: i
         conn.commit()
     finally:
         conn.close()
+    objects._trigger_wiki_sync(root, "contribution", meta)
     _info(f"added contribution-{stem} [{kind} #{number}, {role}] -> {_rel(root, path)}")
     return 0
 
@@ -292,6 +294,7 @@ def cmd_contribution_set(root: Path, contrib_id: str, state: str | None = None,
         conn.commit()
     finally:
         conn.close()
+    objects._trigger_wiki_sync(root, "contribution", meta)
     parts: list[str] = []
     for k, v in updates.items():
         if isinstance(v, list):

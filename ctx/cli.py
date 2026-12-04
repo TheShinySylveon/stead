@@ -603,6 +603,52 @@ def build_parser() -> argparse.ArgumentParser:
     wkr.add_argument("--text", required=True)
     wkr.add_argument("--title", default="")
     wkr.add_argument("--page", default="")
+    wksync = wk_p.add_parser("sync", help="generate or refresh materialized Obsidian-compatible Markdown wiki pages")
+    wksync.add_argument("--project", default="", help="sync only this project's wiki space")
+    wksync.add_argument("--repo", default="", help="sync only this repo's wiki space")
+    wksync.add_argument("--no-architecture", action="store_true", dest="no_architecture",
+                        help="skip AST/Repo Map Architecture.md generation")
+    wksync.add_argument("--dry-run", action="store_true", dest="dry_run",
+                        help="preview created/updated/pruned wiki files without writing")
+    wksync.add_argument("--json", action="store_true", help="emit JSON")
+    wkauto = wk_p.add_parser("auto", help="inspect or configure automatic wiki sync and Obsidian vault mirroring")
+    wkauto_en = wkauto.add_mutually_exclusive_group()
+    wkauto_en.add_argument("--enable", action="store_true", help="enable automatic wiki updates on normal writes")
+    wkauto_en.add_argument("--disable", action="store_true", help="disable automatic wiki updates on normal writes")
+    wkauto_v = wkauto.add_mutually_exclusive_group()
+    wkauto_v.add_argument("--obsidian-vault", dest="obsidian_vault", default=None,
+                          help="optional local Obsidian vault folder to mirror context/wiki/ into")
+    wkauto_v.add_argument("--clear-obsidian-vault", dest="clear_obsidian_vault", action="store_true",
+                          help="stop mirroring to an external Obsidian vault")
+    wkauto.add_argument("--vault-name", dest="vault_name", default=None,
+                        help="optional Obsidian vault display name for obsidian:// links")
+    wkauto_arch = wkauto.add_mutually_exclusive_group()
+    wkauto_arch.add_argument("--architecture-map", dest="architecture_map", action="store_true", default=None,
+                             help="generate Architecture.md from linked repo checkouts (default)")
+    wkauto_arch.add_argument("--no-architecture-map", dest="architecture_map", action="store_false",
+                             help="disable Architecture.md repo map generation")
+    wkauto.add_argument("--json", action="store_true", help="emit JSON")
+    wkenr = wk_p.add_parser("enrich", help="opt-in model-assisted Narrative.md synthesis for a project or repo wiki")
+    wkenr.add_argument("--project", default="", help="project id or slug")
+    wkenr.add_argument("--repo", default="", help="repo id or slug")
+    wkenr.add_argument("--json", action="store_true", help="emit JSON")
+    wkimp = wk_p.add_parser("import", help="import an existing Markdown wiki or repo docs folder into a Stead wiki space")
+    wkimp.add_argument("--project", default="", help="target project id or slug")
+    wkimp.add_argument("--repo", default="", help="target repo id or slug")
+    wkimp.add_argument("--source", default="", help="local wiki folder or .md file (blank = auto-detect docs/ or wiki/ in linked repo)")
+    wkimp.add_argument("--overwrite", action="store_true", help="overwrite locally edited Stead copies when source changed")
+    wkimp.add_argument("--max-files", dest="max_files", type=int, default=100, help="maximum Markdown files to import (default 100)")
+    wkimp.add_argument("--dry-run", action="store_true", dest="dry_run", help="preview files without writing")
+    wkimp.add_argument("--json", action="store_true", help="emit JSON")
+    wkcr = wk_p.add_parser("create", help="create a new project wiki space (and optionally import an existing wiki folder)")
+    wkcr.add_argument("--title", default="", help="new project title to create with a wiki space")
+    wkcr.add_argument("--project", default="", help="existing project id or slug")
+    wkcr.add_argument("--repo", default="", help="existing repo id or slug")
+    wkcr.add_argument("--source", default="", help="optional existing wiki folder or .md file to import")
+    wkcr.add_argument("--overwrite", action="store_true", help="overwrite locally edited Stead copies when source changed")
+    wkcr.add_argument("--max-files", dest="max_files", type=int, default=100, help="maximum Markdown files to import (default 100)")
+    wkcr.add_argument("--dry-run", action="store_true", dest="dry_run", help="preview without writing")
+    wkcr.add_argument("--json", action="store_true", help="emit JSON")
 
     repo = sub.add_parser("repo", help="manage repos (own projects + OSS)").add_subparsers(dest="sub", required=True)
     ra = repo.add_parser("add", help="add a repo (writes markdown + index)")
@@ -1321,6 +1367,8 @@ def build_parser() -> argparse.ArgumentParser:
                     choices=("claude", "copilot", "gemini", "codex", "generic"))
     ob.add_argument("--no-specify", action="store_true",
                     help="do not run specify init, even if it is installed")
+    ob.add_argument("--no-import-docs", action="store_true", dest="no_import_docs",
+                    help="do not auto-import existing docs/ or wiki/ Markdown files from --path")
 
     cockpit = sub.add_parser("ui", help="open the local cockpit in a browser (loopback only)")
     cockpit.add_argument("--port", type=int, default=None,

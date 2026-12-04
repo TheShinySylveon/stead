@@ -74,6 +74,8 @@ def _handle_repo(args, root: Path) -> int:
             print(f"detected remote url: {policy['detected_url']}")
         if policy.get("detected_branch"):
             print(f"detected default branch: {policy['detected_branch']}")
+        if policy.get("imported_docs"):
+            print(f"imported existing repo docs into wiki: {policy['imported_docs']}")
         if policy["ceiling"] == "merge":
             print("merge is explicit on this repo. It is not the install default.")
         from ctx import safety
@@ -1668,7 +1670,8 @@ def _handle_onboard(args, root: Path) -> int:
         result = onboard(root, args.title, kind=args.kind, url=args.url,
                          code_path=args.path, method=args.method,
                          integration=args.integration,
-                         run_specify_init=not args.no_specify)
+                         run_specify_init=not args.no_specify,
+                         import_docs=not bool(getattr(args, "no_import_docs", False)))
     except OnboardError as exc:
         raise SystemExit(str(exc)) from exc
     print(f"onboarded {result['project']}")
@@ -1681,6 +1684,8 @@ def _handle_onboard(args, root: Path) -> int:
         print(f"detected remote url: {result['detected_url']}")
     if result.get("detected_branch"):
         print(f"detected default branch: {result['detected_branch']}")
+    if result.get("imported_docs"):
+        print(f"imported existing repo docs into wiki: {result['imported_docs']}")
     print(f"specify: {result['specify']}")
     if result["specify_detail"]:
         print(result["specify_detail"])
@@ -1901,6 +1906,147 @@ def _handle_wiki(args, root: Path) -> int:
                 "text": args.text,
             })
             print(f"filed wiki request {created.get('id', '')} -> {created.get('path', '')}")
+            return 0
+        if args.sub == "sync":
+            from ctx import wiki_sync
+            try:
+                inc_arch = False if getattr(args, "no_architecture", False) else None
+                if getattr(args, "project", "") or getattr(args, "repo", ""):
+                    res = wiki_sync.sync_space(
+                        root,
+                        project_ref=getattr(args, "project", "") or "",
+                        repo_ref=getattr(args, "repo", "") or "",
+                        include_architecture=inc_arch,
+                        dry_run=bool(getattr(args, "dry_run", False)),
+                    )
+                else:
+                    res = wiki_sync.sync_all(
+                        root,
+                        include_architecture=inc_arch,
+                        dry_run=bool(getattr(args, "dry_run", False)),
+                    )
+            except wiki_sync.WikiSyncError as exc:
+                raise SystemExit(str(exc)) from exc
+            if getattr(args, "json", False):
+                print(json.dumps(res, indent=2))
+                return 0
+            prefix = "wiki sync (dry-run)" if res.get("dry_run") else "wiki sync"
+            print(
+                f"{prefix}: {len(res['spaces'])} space(s), "
+                f"{res['created_count']} created, {res['updated_count']} updated, {res['pruned_count']} pruned"
+            )
+            mir = res.get("obsidian_mirror") or {}
+            if mir.get("mirrored"):
+                print(f"obsidian mirror: {mir.get('dest')} ({mir.get('copied', 0)} copied, {mir.get('pruned', 0)} pruned)")
+            elif mir.get("error"):
+                print(f"obsidian mirror warning: {mir['error']}")
+            return 0
+        if args.sub == "auto":
+            from ctx import config as _cfg, wiki_sync
+            has_update = (
+                bool(getattr(args, "enable", False))
+                or bool(getattr(args, "disable", False))
+                or getattr(args, "obsidian_vault", None) is not None
+                or bool(getattr(args, "clear_obsidian_vault", False))
+                or getattr(args, "vault_name", None) is not None
+                or getattr(args, "architecture_map", None) is not None
+            )
+            sync_res = None
+            if has_update:
+                auto_val = True if args.enable else (False if args.disable else None)
+                try:
+                    _cfg.save_wiki_config(
+                        root,
+                        auto_sync=auto_val,
+                        obsidian_vault=getattr(args, "obsidian_vault", None),
+                        clear_obsidian_vault=bool(getattr(args, "clear_obsidian_vault", False)),
+                        obsidian_vault_name=getattr(args, "vault_name", None),
+                        architecture_map=getattr(args, "architecture_map", None),
+                    )
+                except _cfg.ConfigError as exc:
+                    raise SystemExit(str(exc)) from exc
+                if auto_val is True or getattr(args, "obsidian_vault", None):
+                    sync_res = wiki_sync.sync_all(root)
+            st = wiki_sync.wiki_sync_status(root)
+            if sync_res is not None:
+                st["sync"] = sync_res
+            if getattr(args, "json", False):
+                print(json.dumps(st, indent=2))
+                return 0
+            cfg = st["config"]
+            print(f"wiki auto-sync: {'enabled' if cfg['auto_sync'] else 'disabled'}")
+            print(f"wiki folder:    {st['wiki_dir']} ({st['total_pages']} page(s) across {st['space_count']} space(s))")
+            print(f"architecture:   {'enabled' if cfg['architecture_map'] else 'disabled'}")
+            print(f"obsidian vault: {cfg['obsidian_vault'] or '(in-workspace context/wiki/ only)'}")
+            return 0
+        if args.sub == "enrich":
+            from ctx import wiki_sync
+            if not (getattr(args, "project", "") or getattr(args, "repo", "")):
+                raise SystemExit("wiki enrich requires --project ID or --repo ID")
+            try:
+                res = wiki_sync.enrich_space(
+                    root,
+                    project_ref=getattr(args, "project", "") or "",
+                    repo_ref=getattr(args, "repo", "") or "",
+                )
+            except wiki_sync.WikiSyncError as exc:
+                raise SystemExit(str(exc)) from exc
+            if getattr(args, "json", False):
+                print(json.dumps(res, indent=2))
+                return 0
+            print(f"enriched {res['title']} -> {res['path']} ({res['status']}, {res['chars']} chars)")
+            return 0
+        if args.sub == "import":
+            from ctx import wiki_sync
+            if not (getattr(args, "project", "") or getattr(args, "repo", "")):
+                raise SystemExit("wiki import requires --project ID or --repo ID")
+            try:
+                res = wiki_sync.import_wiki(
+                    root,
+                    project_ref=getattr(args, "project", "") or "",
+                    repo_ref=getattr(args, "repo", "") or "",
+                    source=getattr(args, "source", "") or None,
+                    overwrite=bool(getattr(args, "overwrite", False)),
+                    max_files=int(getattr(args, "max_files", 100) or 100),
+                    dry_run=bool(getattr(args, "dry_run", False)),
+                )
+            except wiki_sync.WikiSyncError as exc:
+                raise SystemExit(str(exc)) from exc
+            if getattr(args, "json", False):
+                print(json.dumps(res, indent=2))
+                return 0
+            prefix = "wiki import (dry-run)" if res.get("dry_run") else "wiki import"
+            print(
+                f"{prefix} [{res['title']}]: {res['imported_count']} imported, "
+                f"{res['updated_count']} updated, {res['unchanged_count']} unchanged, "
+                f"{res['conflict_count']} conflict(s)"
+            )
+            return 0
+        if args.sub == "create":
+            from ctx import wiki_sync
+            try:
+                res = wiki_sync.create_or_import_wiki(
+                    root,
+                    title=getattr(args, "title", "") or "",
+                    project_ref=getattr(args, "project", "") or "",
+                    repo_ref=getattr(args, "repo", "") or "",
+                    source=getattr(args, "source", "") or None,
+                    overwrite=bool(getattr(args, "overwrite", False)),
+                    max_files=int(getattr(args, "max_files", 100) or 100),
+                    dry_run=bool(getattr(args, "dry_run", False)),
+                )
+            except wiki_sync.WikiSyncError as exc:
+                raise SystemExit(str(exc)) from exc
+            if getattr(args, "json", False):
+                print(json.dumps(res, indent=2))
+                return 0
+            if res.get("mode") == "import":
+                print(
+                    f"wiki created & imported [{res['title']}]: {res.get('imported_count', 0)} imported, "
+                    f"{res.get('updated_count', 0)} updated"
+                )
+            else:
+                print(f"wiki ready [{res['title']}]: {res.get('home', '')}")
             return 0
     except UiError as exc:
         raise SystemExit(str(exc)) from exc

@@ -503,6 +503,8 @@ def sync_github(root: Path, author: str = "@me", limit: int = 30,
         conn.commit()
     finally:
         conn.close()
+    if n_new or n_updated or issue_report["removed"] or issue_report["closed"] or reconciled:
+        objects._trigger_wiki_sync(root, "contribution", None, deleted=True)
     return {"offline": offline, "repos_scope": list(repos), "fetched": len(items), "new": n_new,
             "updated": n_updated, "inbound_prs": inbound_synced, "reconciled": reconciled,
             "reconciled_prs": reconciled_prs,
@@ -619,6 +621,8 @@ def sync_gitlab(root: Path, *, offline: bool = False,
         conn.commit()
     finally:
         conn.close()
+    if n_new or n_updated:
+        objects._trigger_wiki_sync(root, "contribution", None, deleted=True)
     return {
         "forge": "gitlab",
         "offline": offline,

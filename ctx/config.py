@@ -89,7 +89,7 @@ def save(root: Path, data: dict) -> None:
             "port": int(data.get("port") or 8765),
             "access_token": token,
         }
-        for key in ("model", "reviewer", "models", "roles", "factory", "sync", "ui", "notify", "embeddings", "otel", "chatops"):
+        for key in ("model", "reviewer", "models", "roles", "factory", "sync", "ui", "notify", "embeddings", "otel", "chatops", "wiki"):
             value = data[key] if key in data else current.get(key)
             if isinstance(value, dict) and value:
                 payload[key] = value
@@ -256,6 +256,81 @@ def save_demo_state(root: Path, enabled: bool, files: list[str] | None = None) -
         current.setdefault("access_token", "")
         _write_config(root, current)
     return {"enabled": bool(enabled), "files": clean_files if enabled else []}
+
+
+def wiki_config(root: Path) -> dict:
+    """Return auto-wiki & Obsidian integration settings from stead.json."""
+    block = read_raw(root).get("wiki")
+    if not isinstance(block, dict):
+        return {
+            "auto_sync": True,
+            "obsidian_vault": "",
+            "obsidian_vault_name": "",
+            "architecture_map": True,
+        }
+    auto_sync = True if "auto_sync" not in block else bool(block.get("auto_sync"))
+    arch_map = True if "architecture_map" not in block else bool(block.get("architecture_map"))
+    vault = str(block.get("obsidian_vault") or "").strip()
+    vault_name = str(block.get("obsidian_vault_name") or "").strip()
+    return {
+        "auto_sync": auto_sync,
+        "obsidian_vault": vault,
+        "obsidian_vault_name": vault_name,
+        "architecture_map": arch_map,
+    }
+
+
+def save_wiki_config(
+    root: Path,
+    *,
+    auto_sync: bool | None = None,
+    obsidian_vault: str | None = None,
+    clear_obsidian_vault: bool = False,
+    obsidian_vault_name: str | None = None,
+    architecture_map: bool | None = None,
+) -> dict:
+    """Persist auto-wiki & Obsidian settings in stead.json atomically."""
+    cur = wiki_config(root)
+    next_auto = cur["auto_sync"] if auto_sync is None else bool(auto_sync)
+    next_arch = cur["architecture_map"] if architecture_map is None else bool(architecture_map)
+    next_vault = cur["obsidian_vault"]
+    next_vname = cur["obsidian_vault_name"]
+
+    if clear_obsidian_vault:
+        next_vault = ""
+        next_vname = ""
+    elif obsidian_vault is not None:
+        raw_v = str(obsidian_vault).strip()
+        if not raw_v:
+            next_vault = ""
+        else:
+            cand = Path(raw_v).expanduser()
+            if cand.is_symlink():
+                raise ConfigError(f"Obsidian vault path cannot be a symbolic link: {cand}")
+            if not cand.is_dir():
+                raise ConfigError(f"Obsidian vault path is not a directory: {cand}")
+            next_vault = str(cand.resolve())
+            if not next_vname and obsidian_vault_name is None:
+                next_vname = cand.resolve().name
+
+    if obsidian_vault_name is not None:
+        next_vname = str(obsidian_vault_name).strip()[:120]
+
+    block = {
+        "auto_sync": next_auto,
+        "obsidian_vault": next_vault,
+        "obsidian_vault_name": next_vname,
+        "architecture_map": next_arch,
+    }
+    with _cfg_lock(root):
+        current = read_raw(root)
+        current["wiki"] = block
+        current.setdefault("deployment", "single")
+        current.setdefault("bind", "127.0.0.1")
+        current.setdefault("port", 8765)
+        current.setdefault("access_token", "")
+        _write_config(root, current)
+    return block
 
 
 def user_config_dir() -> Path:

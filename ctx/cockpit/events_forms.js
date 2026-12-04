@@ -183,7 +183,7 @@ async function handleSubmit(event) {
     || form.id === "add-actor" || form.id === "use-actor" || form.id === "add-account" || form.id === "change-password" || form.id === "set-model" || form.id === "set-factory"
     || form.id === "add-model" || form.id === "add-slop-rule"
     || form.id === "new-factory" || form.id === "log-run" || form.id === "import-inbox" || form.dataset.promote
-    || form.id === "wiki-request" || form.id === "wiki-search"
+    || form.id === "wiki-request" || form.id === "wiki-search" || form.id === "wiki-auto-form" || form.id === "wiki-create-import-form"
     || form.dataset.factory || form.dataset.triage;
   if (!handled) return;
   event.preventDefault();
@@ -240,6 +240,7 @@ async function handleSubmit(event) {
       let msg = `Linked ${codePath}.`;
       if (repoRes && repoRes.detected_url) msg += ` Remote: ${repoRes.detected_url}.`;
       if (repoRes && repoRes.detected_branch) msg += ` Branch: ${repoRes.detected_branch}.`;
+      if (repoRes && repoRes.imported_docs) msg += ` Imported ${repoRes.imported_docs} existing doc(s) into wiki.`;
       try {
         const det = await api("/api/repo/detect-checks", {method: "POST", body: JSON.stringify({repo: repoId, apply: true})});
         msg += det.command ? ` Detected checks: ${det.command}` : " No standard test command detected — you can set checks later in Repos.";
@@ -494,6 +495,59 @@ async function handleSubmit(event) {
         state.mounts = listed.mounts || [];
       } catch {}
       form.reset();
+    } else if (form.id === "wiki-auto-form") {
+      const vault = String(data.obsidian_vault || "").trim();
+      const archMap = !!form.querySelector('input[name="architecture_map"]')?.checked;
+      await api("/api/wiki/auto", {
+        method: "POST",
+        body: JSON.stringify({
+          obsidian_vault: vault,
+          architecture_map: archMap,
+          sync_now: true,
+        }),
+      });
+      toast(vault ? "Saved Obsidian vault & synced wiki" : "Saved auto-wiki settings & synced");
+      await load();
+      return;
+    } else if (form.id === "wiki-create-import-form") {
+      const targetVal = String(data.target || "").trim();
+      const title = String(data.title || "").trim();
+      const source = String(data.source || "").trim();
+      const overwrite = data.overwrite === "1";
+      let project = "";
+      let repo = "";
+      if (targetVal.startsWith("project:")) project = targetVal.slice("project:".length);
+      else if (targetVal.startsWith("repo:")) repo = targetVal.slice("repo:".length);
+      if (project || repo) {
+        if (source || repo) {
+          const res = await api("/api/wiki/import", {
+            method: "POST",
+            body: JSON.stringify({project, repo, source, overwrite}),
+          });
+          toast(`Wiki imported: ${res.imported_count || 0} new, ${res.updated_count || 0} updated${res.conflict_count ? `, ${res.conflict_count} conflict(s)` : ""}`);
+        } else {
+          const res = await api("/api/wiki/create", {
+            method: "POST",
+            body: JSON.stringify({project, repo}),
+          });
+          toast(`Wiki ready: ${res.home || res.title || ""}`);
+        }
+      } else {
+        if (!title) {
+          toast("Enter a project title or choose an existing target space");
+          return;
+        }
+        const res = await api("/api/wiki/create", {
+          method: "POST",
+          body: JSON.stringify({title, source, overwrite}),
+        });
+        toast(res.mode === "import"
+          ? `Created ${res.title} & imported ${res.imported_count || 0} doc(s)`
+          : `Created wiki for ${res.title || title}`);
+      }
+      form.reset();
+      await load();
+      return;
     } else if (form.id === "wiki-request") {
       const result = await api("/api/wiki/action", {method: "POST", body: JSON.stringify({
         action: "request", repo: form.dataset.repo, page: form.dataset.page,
@@ -509,6 +563,7 @@ async function handleSubmit(event) {
         title: data.title, kind: data.kind, url: data.url, path: data.path,
         method: data.method, integration: data.integration,
         no_specify: data.no_specify === "1",
+        no_import_docs: data.no_import_docs === "1",
       })});
       toast("Onboarded " + state.onboardResult.project);
       form.reset();

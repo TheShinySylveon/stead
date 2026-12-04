@@ -944,6 +944,7 @@ def snapshot(root: Path, port: int | None = None, session_actor: str = "", *,
         "otel": otel.public_otel_config(root),
         "chatops": chatops.chatops_status(root, tls_enabled=tls_configured),
         "optional_packs": onboard.probe_optional_packs(),
+        "wiki_sync": _wiki_sync_summary(root, shared=shared),
         "backups": _list_backups(root, shared=shared, role=role),
         "choices": {
             "task_status": list(commands.TASK_STATUSES),
@@ -967,6 +968,17 @@ def snapshot(root: Path, port: int | None = None, session_actor: str = "", *,
             "model_provider": _model_providers(),
         },
     }
+
+
+def _wiki_sync_summary(root: Path, *, shared: bool = False) -> dict:
+    from ctx import wiki_sync
+    st = wiki_sync.wiki_sync_status(root)
+    if shared:
+        st["abs_wiki_dir"] = ""
+        st["config"] = {**st["config"], "obsidian_vault": ""}
+        for sp in st.get("spaces") or []:
+            sp["abs_home_path"] = ""
+    return st
 
 
 def _list_backups(root: Path, *, shared: bool = False, role: str = "admin", limit: int = 20) -> list[dict]:

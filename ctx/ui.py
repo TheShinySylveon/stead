@@ -473,6 +473,7 @@ def create_contribution(root: Path, payload: dict) -> dict:
                 conn.commit()
             finally:
                 conn.close()
+        objects._trigger_wiki_sync(root, "contribution", meta)
     return {"ok": True, "id": ref, "type": "contribution"}
 
 
@@ -538,6 +539,7 @@ def set_repo(root: Path, repo_id: str, payload: dict) -> dict:
     changed = False
     detected_url = ""
     detected_branch = ""
+    prev_code_path = str(meta.get("code_path") or "").strip()
     if payload.get("status"):
         if payload["status"] not in commands.REPO_STATUSES:
             raise UiError(f"invalid status {payload['status']!r}")
@@ -700,8 +702,21 @@ def set_repo(root: Path, repo_id: str, payload: dict) -> dict:
             conn.commit()
         finally:
             conn.close()
-    warnings: list[str] = []
+    imported_docs = 0
     raw_code = str(meta.get("code_path") or "").strip()
+    if raw_code and not prev_code_path and Path(raw_code).is_dir():
+        try:
+            cfg = importlib.import_module("ctx.config").wiki_config(root)
+            if cfg.get("auto_sync", True):
+                ws_mod = importlib.import_module("ctx.wiki_sync")
+                if ws_mod.discover_repo_docs(Path(raw_code), max_files=1):
+                    imp = ws_mod.import_wiki(root, repo_ref=meta.get("id", path.stem))
+                    imported_docs = int(imp.get("imported_count") or 0)
+        except (ImportError, OSError, ValueError):
+            imported_docs = 0
+    if not imported_docs:
+        objects._trigger_wiki_sync(root, "repo", meta)
+    warnings: list[str] = []
     if raw_code and Path(raw_code).is_dir():
         from ctx import safety
         warnings = safety.runner_warnings(Path(raw_code), meta)
@@ -712,6 +727,8 @@ def set_repo(root: Path, repo_id: str, payload: dict) -> dict:
         res["detected_url"] = detected_url
     if detected_branch:
         res["detected_branch"] = detected_branch
+    if imported_docs:
+        res["imported_docs"] = imported_docs
     return res
 
 

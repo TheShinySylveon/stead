@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.6.0 — 2026-12-04
+
+- **Auto-updating materialized Markdown wiki & Obsidian integration.** Adding a project automatically creates an Obsidian-native Markdown wiki under `context/wiki/<slug>/` (`Home.md`, `Overview.md`) plus the workspace hub `context/wiki/Home.md`. Relevant section pages (`Architecture.md` via repo map, `Specs.md`, `Decisions.md`, `Glossary.md`, `Tasks.md`, `Documents.md`, `History.md`) appear and refresh automatically on normal writes and prune cleanly when emptied, while preserving human notes written outside `<!-- stead:wiki:start -->` / `<!-- stead:wiki:end -->` markers and custom sibling `.md` pages.
+- **Create or import existing wikis & repo docs.** Onboarding or linking an existing repository (`stead onboard --path`, `stead repo set --path`, Cockpit Welcome/Repo Settings) automatically discovers and imports existing `wiki/`, `docs/`, `ARCHITECTURE.md`, and `GLOSSARY.md` files (opt-out with `--no-import-docs`), auto-classifying ADR decisions and glossary pages with idempotent deduplication and local-edit conflict protection. Added `stead wiki sync`, `stead wiki auto` (with optional external Obsidian vault mirroring into `Stead Wiki/`), `stead wiki import`, `stead wiki create`, and opt-in model-assisted `stead wiki enrich` (`Narrative.md`) with full Cockpit GUI parity (`POST /api/wiki/sync|auto|enrich|import|create`, `obsidian://open` deep-links).
+- **Day-0 onboarding & setup polish (#305).** Welcome environment probes patch in-place without clearing typed Step 1 inputs, Windows MCP/ACP config generators resolve relative `.\stead.CMD` hits to absolute paths with paste-target `config_hint`s, empty Stead source checkouts no longer shadow a saved default workspace, `stead workspace use --create` creates the target directory on the fly, `stead ui` prints the active workspace path and records recent workspaces, and `stead onboard --path` / `stead repo set --path` share git remote/branch auto-detection with the Cockpit.
+
 ## 0.5.0 — 2026-12-03
 
 - **Version note.** I'm bad at version numbers — jumping from `0.1.1` to `0.5.0` is just catching the version tag up with all of the recent work below (`pipx install ./stead-0.5.0-py3-none-any.whl`).
