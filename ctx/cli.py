@@ -447,6 +447,8 @@ def build_parser() -> argparse.ArgumentParser:
     ws_use = ws_p.add_parser("use", help="save a directory as the default workspace root")
     ws_use.add_argument("path", nargs="?", default="",
                         help="workspace directory (default: current resolved root)")
+    ws_use.add_argument("--create", action="store_true",
+                        help="create the workspace directory if it does not exist yet")
     ws_p.add_parser("clear", help="clear the saved default workspace root")
     ws_list = ws_p.add_parser("list", help="list recently used Stead workspaces")
     ws_list.add_argument("--json", action="store_true", help="emit JSON")
@@ -1475,9 +1477,10 @@ def main(argv: list[str] | None = None) -> int:
     if args.command in ("init", "welcome", "onboard", "ui") and root_source in ("cwd", "walk"):
         from ctx.onboard import is_stead_source_checkout, needs_welcome
         if is_stead_source_checkout(root) and needs_welcome(root):
+            prog = _cli_prog()
             print(
-                "note: running inside the Stead source repository; pass --root ~/stead-workspace "
-                "(or stead workspace use ~/stead-workspace) to keep personal context separate from app code.",
+                f"note: running inside the Stead source repository; pass --root ~/stead-workspace "
+                f"(or `{prog} workspace use --create ~/stead-workspace`) to keep personal context separate from app code.",
                 file=sys.stderr,
             )
     if args.command == "version":
@@ -1553,7 +1556,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.sub == "use":
             target = Path(args.path).expanduser().resolve() if args.path else root
             try:
-                saved = save_default_workspace(target)
+                saved = save_default_workspace(target, create=bool(getattr(args, "create", False)))
             except ConfigError as exc:
                 raise SystemExit(str(exc)) from exc
             print(f"default workspace saved: {saved}")

@@ -831,6 +831,14 @@ def serve_stdio(
     return 0
 
 
+_ACP_CONFIG_HINTS: dict[str, str] = {
+    "zed": "Merge into ~/.config/zed/settings.json",
+    "jetbrains": "Add under Settings -> Tools -> AI / ACP Servers",
+    "neovim": "Add to your Neovim ACP plugin configuration",
+    "generic": "Add to your ACP client server configuration",
+}
+
+
 def generate_client_config(
     root: Path,
     client: str = "zed",
@@ -881,6 +889,7 @@ def generate_client_config(
         "args": args,
         "public_only": bool(public_only),
         "use_model": bool(use_model),
+        "config_hint": _ACP_CONFIG_HINTS.get(client_key, ""),
         "snippet": snippet,
     }
 

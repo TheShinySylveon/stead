@@ -713,7 +713,8 @@ function renderSettings() {
       <div class="meta" id="mcp-check-result" style="margin-top:8px">${state.mcpCheckResult ? esc(`${state.mcpCheckResult.ok ? "OK" : "FAILED"} · protocol ${state.mcpCheckResult.protocol_version} · ${state.mcpCheckResult.tool_count} tools · ${state.mcpCheckResult.resource_count} resources · ${state.mcpCheckResult.doctor_checked} checked`) : ""}</div>
       <div class="meta" id="acp-check-result" style="margin-top:4px">${state.acpCheckResult ? esc(`ACP ${state.acpCheckResult.ok ? "OK" : "FAILED"} · protocol ${state.acpCheckResult.protocol_version || ""} · updates ${state.acpCheckResult.notification_count || 0}`) : ""}</div>
       <div class="meta" id="context-bench-result" style="margin-top:4px">${state.contextBenchResult ? esc(`Context bench: ${state.contextBenchResult.passed_count}/${state.contextBenchResult.total} passed · recall ${state.contextBenchResult.recall} · leak-free ${state.contextBenchResult.leak_free ? "yes" : "no"}`) : ""}</div>
-      <pre id="mcp-config-out" style="overflow:auto;margin-top:8px"${state.mcpConfig && state.mcpConfig.snippet ? "" : " hidden"}><code>${esc((state.mcpConfig && state.mcpConfig.snippet) || "")}</code></pre>
+      <div class="meta" id="mcp-config-hint" style="margin-top:8px"${state.mcpConfig && state.mcpConfig.config_hint ? "" : " hidden"}>${esc((state.mcpConfig && state.mcpConfig.config_hint) || "")}</div>
+      <pre id="mcp-config-out" style="overflow:auto;margin-top:4px"${state.mcpConfig && state.mcpConfig.snippet ? "" : " hidden"}><code>${esc((state.mcpConfig && state.mcpConfig.snippet) || "")}</code></pre>
       <div style="margin-top:12px;padding-top:10px;border-top:var(--rule-hair) solid var(--color-rule)">
         <div class="meta" style="margin-bottom:6px"><strong>Agent instruction exports &amp; Streamable HTTP MCP</strong> — Streamable HTTP endpoint: <code>POST /mcp</code> (JSON-RPC 2.0 + MCP 2.0 <code>Mcp-Method</code>/<code>Mcp-Name</code> headers).</div>
         <div style="display:flex;gap:8px;flex-wrap:wrap">
@@ -1433,6 +1434,11 @@ const RENDER = {
 async function loadWelcomeProbe() {
   if (state.welcomeProbeLoading || state.welcomeProbe || (state.snap && state.snap.shared_server)) return;
   state.welcomeProbeLoading = true;
+  const pillsBefore = document.getElementById("welcome-env-pills");
+  if (pillsBefore) {
+    pillsBefore.innerHTML = renderWelcomeEnvPillsInner();
+    pillsBefore.hidden = false;
+  }
   try {
     state.welcomeProbe = await api("/api/onboard/probe");
   } catch {
@@ -1440,7 +1446,22 @@ async function loadWelcomeProbe() {
   } finally {
     state.welcomeProbeLoading = false;
   }
-  if ((state.snap && state.snap.first_run) || state.welcomeInWizard) render();
+  if (!((state.snap && state.snap.first_run) || state.welcomeInWizard)) return;
+  // Patch probe slots in-place so we never wipe out what the user is typing in the wizard form.
+  let patched = false;
+  const pillsEl = document.getElementById("welcome-env-pills");
+  if (pillsEl) {
+    const inner = renderWelcomeEnvPillsInner();
+    pillsEl.innerHTML = inner;
+    pillsEl.hidden = !inner;
+    patched = true;
+  }
+  const detectedEl = document.getElementById("welcome-detected-agents");
+  if (detectedEl) {
+    detectedEl.innerHTML = renderWelcomeDetectedAgentsInner();
+    patched = true;
+  }
+  if (!patched && state.welcomeStep !== 1) render();
 }
 function render() {
   const first = !!((state.snap && state.snap.first_run) || state.welcomeInWizard);
