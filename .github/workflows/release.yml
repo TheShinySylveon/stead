@@ -236,6 +236,13 @@ jobs:
         with:
           name: stead-dist
           path: dist/
+      # The artifact also carries SHA256SUMS.txt for the GitHub Release; twine
+      # rejects any file that is not a wheel or sdist, so upload only those.
+      - name: Keep only wheel and sdist for PyPI
+        if: steps.pypi_oidc.outputs.configured == 'true'
+        run: |
+          rm -f dist/SHA256SUMS.txt
+          ls -l dist/
       - name: Publish distributions to PyPI
         if: steps.pypi_oidc.outputs.configured == 'true'
         uses: pypa/gh-action-pypi-publish@release/v1
