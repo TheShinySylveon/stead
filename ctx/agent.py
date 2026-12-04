@@ -18,6 +18,7 @@ no checks run, no publish or merge. Code snippets may live in the plan.
 from __future__ import annotations
 
 import hashlib
+import importlib
 import json
 import os
 import re
@@ -56,6 +57,22 @@ _EDIT_WARN_AT = 5
 # same file is editing against a stale view. Refuse further edits on that file
 # until it reads it fresh, so it stops churning on dead `old` snippets.
 _EDIT_FAIL_AT = 3
+
+
+def _edit_fail_threshold() -> int:
+    return _EDIT_FAIL_AT
+
+
+def _git_mod():
+    return importlib.import_module("ctx.agent_git")
+
+
+def _prompts_mod():
+    return importlib.import_module("ctx.agent_prompts")
+
+
+def _address_mod():
+    return importlib.import_module("ctx.agent_address")
 # Read-only actions that may be batched (up to 6 per turn) in {"actions": [...]}.
 _BATCHABLE_READ_ACTIONS = frozenset({
     "list", "read", "search",
@@ -292,7 +309,7 @@ def _validate_build_preconditions(
                          reason="precondition")
     checks = (repo_meta.get("checks") or "").strip()
     default = (repo_meta.get("default_branch") or "main").strip()
-    branch = branch_for(spec)
+    branch = _git_mod().branch_for(spec)
     # M0.6: one automatic attempt per approved content hash. A build-class
     # failure blocks a re-run until re-approval (a new hash) or --retry. This
     # is a validation refusal, so it sits before the lock and writes no record.
@@ -339,15 +356,16 @@ def _commit_build_changes(
     ignored_untracked: set[str] | None = None,
 ) -> tuple[str, list[str], list[str], list[str]]:
     """Verify containment, clean untracked leftovers, stage expected files, and commit."""
+    ag = _git_mod()
     # Checks execute model-written code. They must not commit for themselves or
     # move HEAD: the branch must still be where Stead left it, so the committed
     # range is the model's own writes and nothing else.
-    if _git(run, code, ["rev-parse", "HEAD"]).strip() != commit_base:
+    if ag._git(run, code, ["rev-parse", "HEAD"]).strip() != commit_base:
         raise BuildError(
             "the branch HEAD moved during the build (checks may "
             "have committed). Refusing to commit on top.",
             reason="tamper")
-    fatal, leftovers = _side_effects(
+    fatal, leftovers = ag._side_effects(
         run, code, expected, repo_meta, ignored_untracked=ignored_untracked)
     if fatal:
         bad = [p for p in fatal
@@ -365,12 +383,12 @@ def _commit_build_changes(
     # Untracked leftovers (a coverage file, say) are not work:
     # do not stage them, list them, remove them.
     for path in leftovers:
-        _remove_path(code / path)
-    tracked = _tracked_files(run, code)
+        ag._remove_path(code / path)
+    tracked = ag._tracked_files(run, code)
     stage = sorted(p for p in expected if (code / p).exists() or p in tracked)
     if stage:
-        _git(run, code, ["add", "-A", "--", *stage])
-    changed_actual, deleted_actual = _staged_changes(run, code)
+        ag._git(run, code, ["add", "-A", "--", *stage])
+    changed_actual, deleted_actual = ag._staged_changes(run, code)
     if not (set(changed_actual) | set(deleted_actual)) <= expected:
         raise BuildError(
             "the staged diff includes paths the model did not "
@@ -378,11 +396,11 @@ def _commit_build_changes(
     message = f"{spec.get('title') or spec.get('id')}"
     if spec.get("number"):
         message += f" (#{spec['number']})"
-    _git(run, code, ["commit", "-m", message])
-    commit = _git(run, code, ["rev-parse", "HEAD"]).strip()
+    ag._git(run, code, ["commit", "-m", message])
+    commit = ag._git(run, code, ["rev-parse", "HEAD"]).strip()
     progress_log(f"committed {commit[:12]} on {branch}")
     # The committed range is the source of truth for the ledger.
-    range_changed, range_deleted = _range_changes(run, code, commit_base)
+    range_changed, range_deleted = ag._range_changes(run, code, commit_base)
     if (set(range_changed) | set(range_deleted)
             != set(changed_actual) | set(deleted_actual)):
         raise BuildError(
@@ -424,7 +442,7 @@ def _post_build_publish(
                 result["comment_error"] = str(exc)
         if wait:
             try:
-                pr_num = _pr_number(opened["url"])
+                pr_num = _address_mod()._pr_number(opened["url"])
                 if not pr_num:
                     raise BuildError("could not identify the PR number")
                 _wait_for_checks(code, pr_num, wait_minutes)
@@ -449,10 +467,11 @@ def _filter_executor_entries(
     setup_untracked: set[str],
 ) -> list[tuple[str, str]]:
     """Drop ignored build/dependency caches created by worktree_setup from CLI executor staging."""
+    lock_name = _git_mod().LOCK_NAME
     filtered: list[tuple[str, str]] = []
     for path, status in entries:
         parts = Path(path).parts
-        if any(p.casefold() in IGNORE_DIRS or p.casefold() == LOCK_NAME for p in parts):
+        if any(p.casefold() in IGNORE_DIRS or p.casefold() == lock_name for p in parts):
             continue
         if status == "??" and path in setup_untracked:
             if not (safety.protected_by(path, repo_meta) or safety.secret_by(path)):
@@ -494,7 +513,8 @@ def _run_worktree_setup(
             ) + "). Refusing to continue.",
             reason="tamper",
         )
-    if _git(run, code, ["rev-parse", "HEAD"]).strip() != commit_base:
+    ag = _git_mod()
+    if ag._git(run, code, ["rev-parse", "HEAD"]).strip() != commit_base:
         raise BuildError(
             "worktree_setup moved HEAD; refusing to continue.",
             reason="tamper",
@@ -505,14 +525,14 @@ def _run_worktree_setup(
             "worktree_setup failed: " + (detail or "non-zero exit"),
             reason="infrastructure",
         )
-    if _tracked_status(run, code):
+    if ag._tracked_status(run, code):
         raise BuildError(
             "worktree_setup modified tracked files; setup may only populate "
             "untracked caches/dependencies",
             reason="tamper",
         )
     progress_log("worktree_setup completed")
-    return {path for path, st in _porcelain(run, code) if st == "??"}
+    return {path for path, st in ag._porcelain(run, code) if st == "??"}
 
 
 def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
@@ -569,20 +589,22 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
         exec_repo_meta["checks_env"] = merged_env
     else:
         exec_repo_meta = repo_meta
-    base_run = runner or _git_run
+    ag = _git_mod()
+    ap = _prompts_mod()
+    base_run = runner or ag._git_run
     started = time.monotonic()
     deadline = started + max(1, max_minutes) * 60
     # Always guard the branch lock so manual and parallel watch builds for the
     # same contribution never race or delete each other's started marker.
-    branch_lock = _lock(anchor, branch)
+    branch_lock = ag._lock(anchor, branch)
     if parallel_worktree:
         lock = branch_lock
         extra_lock = None
     else:
         try:
-            lock = _lock(anchor)
+            lock = ag._lock(anchor)
         except Exception:
-            _unlock(branch_lock)
+            ag._unlock(branch_lock)
             raise
         extra_lock = branch_lock
     # Every git call Stead makes runs with the checkout's hooks and fsmonitor
@@ -595,7 +617,7 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
     # A killed build leaves a "started" marker AND a registered worktree;
     # reclaim both (as an infrastructure failure record) so the spec is not
     # stuck on the branch the dead process left checked out.
-    _reclaim_stale_started(run, anchor, root, spec, body)
+    ag._reclaim_stale_started(run, anchor, root, spec, body)
 
     replies: list[str] = []
     turn_cuts: list[int] = []
@@ -638,47 +660,47 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
         # never touched: no "must be on default", no "must be clean", and no
         # `git clean`. The branch lives in the shared repo; the worktree is
         # discarded when the build ends.
-        with _repo_git_mutex(anchor):
+        with ag._repo_git_mutex(anchor):
             if resume:
-                if not _git(run, anchor, ["branch", "--list", branch]).strip():
+                if not ag._git(run, anchor, ["branch", "--list", branch]).strip():
                     raise BuildError(
                         f"--resume needs the build branch ({branch}); it does not exist.",
                         reason="precondition")
                 wt = Path(tempfile.mkdtemp(prefix="stead-wt-"))
-                _git(run, anchor, ["worktree", "add", str(wt), branch])
+                ag._git(run, anchor, ["worktree", "add", str(wt), branch])
             else:
-                if _git(run, anchor, ["branch", "--list", branch]).strip():
+                if ag._git(run, anchor, ["branch", "--list", branch]).strip():
                     # A failed attempt left its branch behind. A fresh attempt
                     # (--retry or a re-approved hash) moves it aside and starts clean.
                     from ctx import writeback
                     rec = writeback.record_for_branch(
                         root, str(repo_meta.get("id") or ""), branch)
                     if rec is not None and str(rec.get("outcome") or "") == "failed":
-                        retired = _retired_branch(run, anchor, branch)
-                        _git(run, anchor, ["branch", "-m", branch, retired])
+                        retired = ag._retired_branch(run, anchor, branch)
+                        ag._git(run, anchor, ["branch", "-m", branch, retired])
                     else:
                         raise BuildError(
                             f"branch {branch} already exists. Use --resume or remove it.",
                             reason="precondition")
                 wt = Path(tempfile.mkdtemp(prefix="stead-wt-"))
-                _git(run, anchor, ["worktree", "add", "-b", branch, str(wt), default])
+                ag._git(run, anchor, ["worktree", "add", "-b", branch, str(wt), default])
         code = wt
         on_branch = True
         progress_log(f"worktree ready on {branch}")
-        _write_started(root, spec, body, worktree=str(wt))
+        ag._write_started(root, spec, body, worktree=str(wt))
         # Where this run starts, what the default branch tracks, and what the
         # branch already tracks (for --resume). The commit guard uses these:
         # HEAD must still be commit_base, and the committed range must be the
         # model's own write set.
-        commit_base = _git(run, code, ["rev-parse", "HEAD"]).strip()
+        commit_base = ag._git(run, code, ["rev-parse", "HEAD"]).strip()
         prior_changed: list[str] = []
         if resume:
-            prior_changed, _prior_deleted = _range_changes(run, code, default)
+            prior_changed, _prior_deleted = ag._range_changes(run, code, default)
         base_tracked_cf = {line.casefold() for line in
-                           _git(run, code, ["-c", "core.quotePath=false",
-                                            "ls-tree", "-r", "--name-only", default]).splitlines()
+                           ag._git(run, code, ["-c", "core.quotePath=false",
+                                               "ls-tree", "-r", "--name-only", default]).splitlines()
                            if line}
-        branch_tracked = _tracked_files(run, code)
+        branch_tracked = ag._tracked_files(run, code)
         git_before = safety.git_state_snapshot(code)
         spec_only = reach == "spec"
         require_tests = (not spec_only) and safety.truthy(repo_meta.get("require_tests", "true"))
@@ -743,7 +765,7 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
                     return complete(prompt_text, system=system, messages=messages)
                 try:
                     return complete(prompt_text, system=system, messages=messages,
-                                    response_format=_ACTION_RESPONSE_FORMAT)
+                                    response_format=ap._ACTION_RESPONSE_FORMAT)
                 except models.ModelError as exc:
                     # A server that does not support structured output rejects
                     # it with a 400 naming `response_format`. Retry once without
@@ -763,11 +785,11 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
                 prices = model_prices
         tree = _tree(code)
         context = factory.feature_build_context(root, spec, body, repo_meta, repo_body)
-        prompt_version, factory_prompt = load_production_prompt(root, "feature-builder")
-        prompt = _system_prompt(spec, criteria, tree, bool(checks), repo_meta,
-                                ghost=ghost, context=context,
-                                factory_prompt=factory_prompt,
-                                prompt_version=prompt_version)
+        prompt_version, factory_prompt = ap.load_production_prompt(root, "feature-builder")
+        prompt = ap._system_prompt(spec, criteria, tree, bool(checks), repo_meta,
+                                   ghost=ghost, context=context,
+                                   factory_prompt=factory_prompt,
+                                   prompt_version=prompt_version)
         edits = 0
         failures = 0
         no_test = 0
@@ -845,11 +867,11 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
                     f"pluggable CLI executor failed ({exec_mode}): {(exec_out or '').strip()[-800:]}",
                     reason="build")
             _verify_git_hygiene(code, git_before)
-            if _git(run, code, ["rev-parse", "HEAD"]).strip() != commit_base:
+            if ag._git(run, code, ["rev-parse", "HEAD"]).strip() != commit_base:
                 raise BuildError("CLI executor moved HEAD; refusing to commit", reason="tamper")
             # Clear any index entries staged by the external CLI so only verified paths are committed.
-            _git(run, code, ["reset", "HEAD"])
-            entries = _filter_executor_entries(_porcelain(run, code), repo_meta, setup_untracked)
+            ag._git(run, code, ["reset", "HEAD"])
+            entries = _filter_executor_entries(ag._porcelain(run, code), repo_meta, setup_untracked)
             try:
                 exec_changed, exec_deleted = exec_mod.verify_executor_changes(
                     entries, base_tracked_cf, repo_meta, ghost=ghost, spec_only=spec_only)
@@ -897,15 +919,15 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
                                 reason="gate")
                 ok_chk, chk_out, checks_mode = _run_checks(code, checks, exec_repo_meta, deadline)
                 _verify_git_hygiene(code, git_before)
-                if _git(run, code, ["rev-parse", "HEAD"]).strip() != commit_base:
+                if ag._git(run, code, ["rev-parse", "HEAD"]).strip() != commit_base:
                     raise BuildError("checks moved HEAD; refusing to commit", reason="tamper")
                 if not ok_chk:
                     raise BuildError(
                         "checks failed after CLI executor:\n" + (chk_out or "").strip()[-1000:],
                         reason="checks")
                 # Re-verify working tree after checks in case checks modified protected files.
-                _git(run, code, ["reset", "HEAD"])
-                post_entries = _filter_executor_entries(_porcelain(run, code), repo_meta, setup_untracked)
+                ag._git(run, code, ["reset", "HEAD"])
+                post_entries = _filter_executor_entries(ag._porcelain(run, code), repo_meta, setup_untracked)
                 try:
                     exec_changed, exec_deleted = exec_mod.verify_executor_changes(
                         post_entries, base_tracked_cf, repo_meta, ghost=ghost, spec_only=spec_only)
@@ -920,7 +942,7 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
                 acc_ok, acc_out, _acc_mode = _run_checks(code, acceptance_cmd, exec_repo_meta, deadline)
                 acc_ms = int((time.monotonic() - acc_started) * 1000)
                 _verify_git_hygiene(code, git_before)
-                if _git(run, code, ["rev-parse", "HEAD"]).strip() != commit_base:
+                if ag._git(run, code, ["rev-parse", "HEAD"]).strip() != commit_base:
                     raise BuildError("acceptance command moved HEAD; refusing to commit", reason="tamper")
                 from ctx import proof as proof_mod
                 proof_mod.record_proof(
@@ -938,8 +960,8 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
                         "per-spec acceptance command failed after CLI executor:\n"
                         + (acc_out or "").strip()[-1000:],
                         reason="acceptance")
-                _git(run, code, ["reset", "HEAD"])
-                acc_entries = _filter_executor_entries(_porcelain(run, code), repo_meta, setup_untracked)
+                ag._git(run, code, ["reset", "HEAD"])
+                acc_entries = _filter_executor_entries(ag._porcelain(run, code), repo_meta, setup_untracked)
                 try:
                     exec_changed, exec_deleted = exec_mod.verify_executor_changes(
                         acc_entries, base_tracked_cf, repo_meta, ghost=ghost, spec_only=spec_only)
@@ -955,9 +977,9 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
                         f"files / {factory.MICRO_MAX_DIFF_LINES} lines)",
                         reason="gate")
             for rel_p in exec_changed:
-                _git(run, code, ["add", "--", rel_p])
+                ag._git(run, code, ["add", "--", rel_p])
             for rel_p in exec_deleted:
-                _git(run, code, ["rm", "-f", "--", rel_p])
+                ag._git(run, code, ["rm", "-f", "--", rel_p])
             try:
                 diff_cap = max(0, int(repo_meta.get("max_diff_lines") or 0))
             except (TypeError, ValueError):
@@ -969,10 +991,10 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
                         f"diff size ({diff_lines} lines) exceeds repo max_diff_lines ({diff_cap})",
                         reason="gate",
                     )
-            staged_changed, staged_deleted = _staged_changes(run, code)
+            staged_changed, staged_deleted = ag._staged_changes(run, code)
             commit_msg = f"stead: {spec.get('title') or contribution_ref} (cli executor)"
-            _git(run, code, ["commit", "-m", commit_msg])
-            commit_sha = _git(run, code, ["rev-parse", "HEAD"]).strip()
+            ag._git(run, code, ["commit", "-m", commit_msg])
+            commit_sha = ag._git(run, code, ["rev-parse", "HEAD"]).strip()
             if acceptance_cmd and not ghost and not spec_only:
                 from ctx import proof as proof_mod
                 proof_mod.record_proof(
@@ -985,14 +1007,14 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
                     output=acc_out,
                     commit=commit_sha,
                 )
-            range_changed, range_deleted = _range_changes(run, code, commit_base)
+            range_changed, range_deleted = ag._range_changes(run, code, commit_base)
             if (set(range_changed) | set(range_deleted)
                     != set(staged_changed) | set(staged_deleted)):
                 raise BuildError(
                     "the committed range does not match what was staged. "
                     "Refusing to record this build.", reason="tamper")
             if resume:
-                range_changed, range_deleted = _range_changes(run, code, default)
+                range_changed, range_deleted = ag._range_changes(run, code, default)
             tests_touched = [p for p in range_changed if safety.is_test_path(p)]
             diff_lines = _diff_line_count(run, code, default if resume else commit_base, commit_sha)
             result = {
@@ -1056,7 +1078,7 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
                     f"[OPERATOR STEER — trusted human amendment]:\n{item['note']}")
                 applied_steers.append(item)
             if plan and not files and not deleted:
-                for threshold, message in _NO_EDIT_NUDGES:
+                for threshold, message in ap._NO_EDIT_NUDGES:
                     if _step >= threshold and threshold not in nudged:
                         transcript.append(message)
                         nudged.add(threshold)
@@ -1330,7 +1352,7 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
                 if _ignored(target, code) or not target.is_file():
                     transcript.append(f"delete: no file at {rel}")
                     continue
-                resolved_rel = _resolved_rel(target, code)
+                resolved_rel = ag._resolved_rel(target, code)
                 reason = safety.protected_by(rel, repo_meta)
                 if reason is None and resolved_rel != rel:
                     reason = safety.protected_by(resolved_rel, repo_meta)
@@ -1365,7 +1387,7 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
                 if ok:
                     transcript.append("checks passed")
                 else:
-                    transcript.append("checks failed:\n" + _check_summary(output) +
+                    transcript.append("checks failed:\n" + ap._check_summary(output) +
                                       "\n" + (output_compress.compress_check_output(output) or "(no output)"))
                 continue
             if kind == "propose":
@@ -1397,7 +1419,7 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
                 if not plan:
                     raise BuildError("the model finished without a plan",
                                      reason="protocol")
-                dirty = _dirty_paths(run, code, ignored_untracked=setup_untracked)
+                dirty = ag._dirty_paths(run, code, ignored_untracked=setup_untracked)
                 changed = bool(files or deleted or (resume and dirty))
                 if not changed and not ghost:
                     raise BuildError("the model finished without changing a file",
@@ -1454,7 +1476,7 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
                         elif diff_edits:
                             base_text: str | None = None
                             try:
-                                base_text = _git(run, code, ["show", f"{commit_base}:{rel}"])
+                                base_text = ag._git(run, code, ["show", f"{commit_base}:{rel}"])
                             except BuildError:
                                 base_text = None
                             if base_text is not None:
@@ -1560,13 +1582,13 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
                         failures += 1
                         if failures > repair_rounds:
                             raise BuildError("checks kept failing after repair attempts:\n" +
-                                             _check_summary(output) + "\n" +
+                                             ap._check_summary(output) + "\n" +
                                              (output[-2000:] or "(no output)"),
                                              reason="checks")
                         actions.append({"action": "finish", "checks": "fail"})
                         transcript.append(
                             "checks failed. Read the failure, fix it, and finish again:\n" +
-                            _check_summary(output) + "\n" +
+                            ap._check_summary(output) + "\n" +
                             (output_compress.compress_check_output(output) or "(no output)"))
                         continue
                 acceptance_cmd = str(spec.get("acceptance") or "").strip()
@@ -1596,14 +1618,14 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
                         if failures > repair_rounds:
                             raise BuildError(
                                 "per-spec acceptance command kept failing after repair attempts:\n" +
-                                _check_summary(acc_out) + "\n" +
+                                ap._check_summary(acc_out) + "\n" +
                                 (acc_out[-2000:] or "(no output)"),
                                 reason="acceptance")
                         actions.append({"action": "finish", "acceptance": "fail"})
                         transcript.append(
                             "The per-spec acceptance command failed. Read the failure, fix it, "
                             "and finish again:\n" +
-                            _check_summary(acc_out) + "\n" +
+                            ap._check_summary(acc_out) + "\n" +
                             (output_compress.compress_check_output(acc_out) or "(no output)"))
                         continue
                 commit = ""
@@ -1630,7 +1652,7 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
                 record_changed = changed_actual
                 record_deleted = deleted_actual
                 if resume:
-                    record_changed, record_deleted = _range_changes(run, code, default)
+                    record_changed, record_deleted = ag._range_changes(run, code, default)
                 result = {
                     "ok": True,
                     "reach": reach,
@@ -1688,6 +1710,7 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
                     record = writeback.record_delivery(root, contribution_ref, result, run_id)
                     result["record"] = record["id"]
                 except writeback.WritebackError:
+                    # Best-effort delivery record; the build commit already succeeded.
                     pass
                 try:
                     events_mod.record_event(
@@ -1726,8 +1749,8 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
         if model_worked:
             folder = _record_failure(root, spec, replies, transcript, actions, exc, reason)
         progress_log.finish(folder)
-        _cleanup_failure(run, anchor, code, branch, default, files, deleted,
-                         git_before, on_branch, model_worked, reason)
+        ag._cleanup_failure(run, anchor, code, branch, default, files, deleted,
+                            git_before, on_branch, model_worked, reason)
         if model_worked:
             from ctx import writeback
             try:
@@ -1739,16 +1762,16 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
                 pass  # a failed failure-record is not the failure itself
         raise
     finally:
-        _clear_started(root, body, str(spec.get("acceptance") or ""), profile=profile)
+        ag._clear_started(root, body, str(spec.get("acceptance") or ""), profile=profile)
         try:
             if wt is not None:
-                with _repo_git_mutex(anchor):
-                    _git(run, anchor, ["worktree", "remove", "--force", str(wt)])
+                with ag._repo_git_mutex(anchor):
+                    ag._git(run, anchor, ["worktree", "remove", "--force", str(wt)])
         except (BuildError, OSError):
             pass  # teardown must not mask the real failure
-        _unlock(lock)
+        ag._unlock(lock)
         if extra_lock is not None:
-            _unlock(extra_lock)
+            ag._unlock(extra_lock)
         shutil.rmtree(hooks_dir, ignore_errors=True)
 
 
@@ -1805,6 +1828,7 @@ class _Progress:
             folder.mkdir(parents=True, exist_ok=True)
             os.replace(self.path, folder / "progress.log")
         except OSError:
+            # Progress log relocation is best-effort and must not fail the build.
             pass
 
 
@@ -1880,13 +1904,14 @@ def _require_fail_before(run, anchor: Path, code: Path, default: str,
     fails (it genuinely exercises the change) and False when it passes anyway
     (trivial or wrong). The user's checkout and the build branch are never
     touched."""
+    ag = _git_mod()
     wt = Path(tempfile.mkdtemp(prefix="stead-fb-"))
     try:
         # Detached at the default branch tip: a branch worktree would collide
         # with the anchor's own checkout of the default branch.
-        with _repo_git_mutex(anchor):
-            base_sha = _git(run, anchor, ["rev-parse", default]).strip()
-            _git(run, anchor, ["worktree", "add", "--detach", str(wt), base_sha])
+        with ag._repo_git_mutex(anchor):
+            base_sha = ag._git(run, anchor, ["rev-parse", default]).strip()
+            ag._git(run, anchor, ["worktree", "add", "--detach", str(wt), base_sha])
     except Exception as exc:
         raise BuildError(f"could not create a fail-before worktree: {exc}",
                          reason="infrastructure") from exc
@@ -1902,8 +1927,8 @@ def _require_fail_before(run, anchor: Path, code: Path, default: str,
         return not ok
     finally:
         try:
-            with _repo_git_mutex(anchor):
-                _git(run, anchor, ["worktree", "remove", "--force", str(wt)])
+            with ag._repo_git_mutex(anchor):
+                ag._git(run, anchor, ["worktree", "remove", "--force", str(wt)])
         except (BuildError, OSError):
             pass  # teardown must not mask the fail-before verdict
 
@@ -2006,7 +2031,7 @@ def _search(code: Path, query: str) -> list[str]:
         try:
             if _ignored(path, code):
                 continue
-            resolved = _resolved_rel(path, code)
+            resolved = _git_mod()._resolved_rel(path, code)
         except BuildError:
             continue
         if safety.secret_by(path.relative_to(code).as_posix()) or safety.secret_by(resolved):
@@ -2074,7 +2099,7 @@ def _wait_for_checks(code: Path, number, minutes: int) -> None:
 def _diff_line_count(run, code: Path, base_ref: str, head_ref: str = "HEAD") -> int:
     """Count total added + removed lines between ``base_ref`` and ``head_ref``."""
     try:
-        raw = _git(run, code, ["diff", "--numstat", f"{base_ref}..{head_ref}"])
+        raw = _git_mod()._git(run, code, ["diff", "--numstat", f"{base_ref}..{head_ref}"])
     except BuildError:
         return 0
     total = 0
@@ -2096,8 +2121,9 @@ def _working_diff_line_count(
     files: dict[str, str] | None = None,
 ) -> int:
     """Count added + removed lines in the working tree vs ``base_ref``, including untracked files."""
+    ag = _git_mod()
     try:
-        raw = _git(run, code, ["diff", "--numstat", base_ref])
+        raw = ag._git(run, code, ["diff", "--numstat", base_ref])
     except BuildError:
         raw = ""
     total = 0
@@ -2108,7 +2134,7 @@ def _working_diff_line_count(
         for cell in parts[:2]:
             if cell.isdigit():
                 total += int(cell)
-    tracked_cf = {p.casefold() for p in _tracked_files(run, code)}
+    tracked_cf = {p.casefold() for p in ag._tracked_files(run, code)}
     file_map = files if files is not None else (branch_files if isinstance(branch_files, dict) else {})
     for rel in branch_files:
         if rel.casefold() in tracked_cf:
@@ -2253,11 +2279,14 @@ def _ignored(path: Path, code: Path) -> bool:
         relative = path.resolve().relative_to(code.resolve())
     except ValueError as exc:
         raise BuildError(f"path leaves the repository: {path}") from exc
-    return any(part.casefold() in IGNORE_DIRS or part.casefold() == LOCK_NAME
+    lock_name = _git_mod().LOCK_NAME
+    return any(part.casefold() in IGNORE_DIRS or part.casefold() == lock_name
                for part in relative.parts)
 
 
 def _tree(code: Path) -> str:
+    ag = _git_mod()
+    lock_name = ag.LOCK_NAME
     lines = []
     for path in sorted(code.rglob("*")):
         if len(lines) >= 200:
@@ -2267,10 +2296,10 @@ def _tree(code: Path) -> str:
             relative = path.relative_to(code)
         except ValueError:
             continue
-        if any(part in IGNORE_DIRS or part == LOCK_NAME for part in relative.parts):
+        if any(part in IGNORE_DIRS or part == lock_name for part in relative.parts):
             continue
         try:
-            resolved = _resolved_rel(path, code)
+            resolved = ag._resolved_rel(path, code)
         except BuildError:
             continue
         if safety.secret_by(relative.as_posix()) or safety.secret_by(resolved):
@@ -2283,62 +2312,71 @@ def _tree(code: Path) -> str:
 
 
 # Backward-compatible re-exports for callers and tests importing from ctx.agent.
-from ctx.agent_address import (  # noqa: E402, F401
-    _ADDRESS_RESPONSE_FORMAT,
-    _address_prompt,
-    _owner_repo,
-    _pr_number,
-    _resolve_review_threads,
-    address,
-    address_review,
-    fetch_review_comments,
-)
-from ctx.agent_git import (  # noqa: E402, F401
-    LOCK_NAME,
-    STALE_LOCK_SECONDS,
-    _cleanup_failure,
-    _clear_started,
-    _dirty_paths,
-    _git,
-    _git_run,
-    _lock,
-    _marker_path,
-    _pid_alive,
-    _porcelain,
-    _porcelain_paths,
-    _range_changes,
-    _reclaim_stale_started,
-    _reclaimable,
-    _remove_path,
-    _repo_git_mutex,
-    _resolved_rel,
-    _retired_branch,
-    _side_effects,
-    _staged_changes,
-    _tracked_files,
-    _tracked_status,
-    _unlock,
-    _write_started,
-    branch_for,
-    build_diff,
-    clear_lock,
-    lock_info,
-    lock_path,
-    recover_checkout,
-)
-from ctx.agent_prompts import (  # noqa: E402, F401
-    _ACTION_FIELDS,
-    _ACTION_RESPONSE_FORMAT,
-    _FAIL_HEAD,
-    _FAIL_TAIL,
-    _NO_EDIT_NUDGES,
-    _check_summary,
-    _line_number,
-    _read_view,
-    _system_prompt,
-    load_production_prompt,
-)
-from ctx.patch import (  # noqa: E402, F401
-    apply_edit as _apply_edit,
-    apply_unified_diff as _apply_unified_diff,
-)
+_COMPAT_EXPORTS: dict[str, str | tuple[str, str]] = {
+    "_ADDRESS_RESPONSE_FORMAT": "ctx.agent_address",
+    "_address_prompt": "ctx.agent_address",
+    "_owner_repo": "ctx.agent_address",
+    "_pr_number": "ctx.agent_address",
+    "_resolve_review_threads": "ctx.agent_address",
+    "address": "ctx.agent_address",
+    "address_review": "ctx.agent_address",
+    "fetch_review_comments": "ctx.agent_address",
+    "LOCK_NAME": "ctx.agent_git",
+    "STALE_LOCK_SECONDS": "ctx.agent_git",
+    "_cleanup_failure": "ctx.agent_git",
+    "_clear_started": "ctx.agent_git",
+    "_dirty_paths": "ctx.agent_git",
+    "_git": "ctx.agent_git",
+    "_git_run": "ctx.agent_git",
+    "_lock": "ctx.agent_git",
+    "_marker_path": "ctx.agent_git",
+    "_pid_alive": "ctx.agent_git",
+    "_porcelain": "ctx.agent_git",
+    "_porcelain_paths": "ctx.agent_git",
+    "_range_changes": "ctx.agent_git",
+    "_reclaim_stale_started": "ctx.agent_git",
+    "_reclaimable": "ctx.agent_git",
+    "_remove_path": "ctx.agent_git",
+    "_repo_git_mutex": "ctx.agent_git",
+    "_resolved_rel": "ctx.agent_git",
+    "_retired_branch": "ctx.agent_git",
+    "_side_effects": "ctx.agent_git",
+    "_staged_changes": "ctx.agent_git",
+    "_tracked_files": "ctx.agent_git",
+    "_tracked_status": "ctx.agent_git",
+    "_unlock": "ctx.agent_git",
+    "_write_started": "ctx.agent_git",
+    "branch_for": "ctx.agent_git",
+    "build_diff": "ctx.agent_git",
+    "clear_lock": "ctx.agent_git",
+    "lock_info": "ctx.agent_git",
+    "lock_path": "ctx.agent_git",
+    "recover_checkout": "ctx.agent_git",
+    "_ACTION_FIELDS": "ctx.agent_prompts",
+    "_ACTION_RESPONSE_FORMAT": "ctx.agent_prompts",
+    "_FAIL_HEAD": "ctx.agent_prompts",
+    "_FAIL_TAIL": "ctx.agent_prompts",
+    "_NO_EDIT_NUDGES": "ctx.agent_prompts",
+    "_check_summary": "ctx.agent_prompts",
+    "_line_number": "ctx.agent_prompts",
+    "_read_view": "ctx.agent_prompts",
+    "_system_prompt": "ctx.agent_prompts",
+    "load_production_prompt": "ctx.agent_prompts",
+    "_apply_edit": ("ctx.patch", "apply_edit"),
+    "_apply_unified_diff": ("ctx.patch", "apply_unified_diff"),
+}
+
+
+def __getattr__(name: str):
+    target = _COMPAT_EXPORTS.get(name)
+    if target is not None:
+        if isinstance(target, tuple):
+            mod_name, attr_name = target
+        else:
+            mod_name, attr_name = target, name
+        return getattr(importlib.import_module(mod_name), attr_name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def __dir__() -> list[str]:
+    return sorted(set(globals()) | set(_COMPAT_EXPORTS))

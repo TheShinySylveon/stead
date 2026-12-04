@@ -151,6 +151,7 @@ def set_stopped(root: Path, on: bool) -> dict:
     try:
         path.unlink()
     except FileNotFoundError:
+        # Stop file already absent; idempotent resume.
         pass
     return {"stopped": False, "path": str(path)}
 
@@ -369,6 +370,7 @@ def _git_dirs(code: Path) -> list[Path]:
             if common != git_path and common.is_dir():
                 dirs.append(common)
         except OSError:
+            # Unreadable commondir file; fall back to the primary git dir only.
             pass
     return dirs
 

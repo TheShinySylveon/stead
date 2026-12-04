@@ -5,10 +5,10 @@ No network. Nothing is written into context/. A person still triages the note.
 
 from __future__ import annotations
 
-import email
+import email.policy
 import html
+import importlib
 import re
-from email import policy
 from pathlib import Path
 
 _ICS_UNFOLD = re.compile(r"\r?\n[ \t]")
@@ -71,18 +71,18 @@ def import_bytes(root: Path, filename: str, data: bytes) -> list[dict]:
         notes = [(_transcript_title_text(filename, text), text)]
     else:
         raise InboxImportError("import a .eml, .ics, .md, .txt, .vtt, or .srt file")
-    from ctx.ui import UiError, capture
+    ui_mod = importlib.import_module("ctx.ui")
     written = []
     for title, body in notes:
         try:
-            written.append(capture(root, title, body, source="an imported file"))
-        except UiError as exc:
+            written.append(ui_mod.capture(root, title, body, source="an imported file"))
+        except ui_mod.UiError as exc:
             raise InboxImportError(str(exc)) from exc
     return written
 
 
 def _email_bytes(filename: str, data: bytes) -> tuple[str, str]:
-    message = email.message_from_bytes(data, policy=policy.default)
+    message = email.message_from_bytes(data, policy=email.policy.default)
     title = (message.get("subject") or Path(filename).stem).strip() or Path(filename).stem
     body = message.get_body(preferencelist=("plain", "html"))
     text = ""

@@ -12,6 +12,7 @@ rejected specs and factory runs are never silently re-proposed.
 from __future__ import annotations
 
 import ast
+import importlib
 import re
 from datetime import date
 from pathlib import Path
@@ -97,7 +98,7 @@ def _extract_assign_names(target: ast.AST) -> list[str]:
 
 def _module_symbols(code_dir: Path) -> dict[str, set[str]]:
     """Return top-level functions, classes, and constants per .py path in ``code_dir``."""
-    from ctx import spec
+    spec = importlib.import_module("ctx.spec")
 
     out: dict[str, set[str]] = {
         rel: set(names) for rel, names in spec.symbol_map(code_dir).items()

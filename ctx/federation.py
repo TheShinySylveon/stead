@@ -246,6 +246,7 @@ def _parse_optional_frontmatter(text: str) -> tuple[dict, str]:
         try:
             return frontmatter.parse(text)
         except ValueError:
+            # Treat malformed YAML frontmatter as plain markdown body.
             pass
     return {}, text
 

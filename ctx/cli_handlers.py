@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib
 import json
 import os
 import secrets
@@ -20,8 +21,7 @@ from ctx.commands import (
 
 
 def _cli():
-    from ctx import cli
-    return cli
+    return importlib.import_module("ctx.cli")
 
 
 def _handle_repo(args, root: Path) -> int:

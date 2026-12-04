@@ -143,8 +143,11 @@ def _extract_number(key: str, raw_num=None) -> int:
                 return val
         except (TypeError, ValueError):
             pass  # non-numeric raw_num falls back to trailing digits in key
-    match = re.search(r"(\d+)$", str(key or "").strip())
-    return int(match.group(1)) if match else 0
+    text = str(key or "").strip()
+    idx = len(text)
+    while idx > 0 and text[idx - 1].isdigit():
+        idx -= 1
+    return int(text[idx:]) if idx < len(text) else 0
 
 
 def _adf_to_text(node) -> str:

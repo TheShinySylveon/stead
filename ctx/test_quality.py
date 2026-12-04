@@ -806,7 +806,9 @@ def check_diff_tests(diff_text: str) -> list[dict]:
     """Inspect newly added test files and added test functions in a unified git diff."""
     if not (diff_text or "").strip():
         return []
-    from ctx.review import _parse_diff_git_header, _unquote_git_path
+    review_mod = importlib.import_module("ctx.review")
+    _parse_diff_git_header = review_mod._parse_diff_git_header
+    _unquote_git_path = review_mod._unquote_git_path
 
     sections: list[dict] = []
     current: dict | None = None

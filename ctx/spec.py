@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import ast
 import hashlib
+import importlib
 import json
 import re
 from datetime import date
@@ -47,7 +48,7 @@ def body_hash(body: str, acceptance: str = "", *, profile: str = "standard") -> 
 def readiness_problems(body: str, *, profile: str = "standard") -> list[str]:
     """Why a build would refuse this spec body, in words a person can act on.
     The same rules as the build's `factory.spec_flags`; empty when buildable."""
-    from ctx import factory
+    factory = importlib.import_module("ctx.factory")
     prof = (profile or "standard").strip().lower()
     if prof not in factory.SPEC_PROFILES:
         raise SpecError(f"invalid spec profile {profile!r}; choose from {factory.SPEC_PROFILES}")
@@ -108,7 +109,7 @@ def approve(root: Path, ref: str) -> dict:
 
     Refuses a body the build would refuse anyway (too many criteria, too vague
     or too long), so an approval always means "ready to build"."""
-    from ctx import factory
+    factory = importlib.import_module("ctx.factory")
     found = objects.find(root, "contribution", ref)
     if found is None:
         raise SpecError(f"contribution not found: {ref}")
@@ -1294,7 +1295,7 @@ _DRAFT_COMPLETE_TRIES = 2
 def _structural_problems(text: str, code) -> list[str]:
     """The spec sections a build would refuse: a missing criteria checklist, a
     missing plan, or (when there is a checkout) a missing data-source section."""
-    from ctx import factory
+    factory = importlib.import_module("ctx.factory")
     problems: list[str] = []
     if not factory.split_spec(text)[1]:
         problems.append("`## Acceptance criteria`")
@@ -1370,7 +1371,7 @@ def draft_spec(root: Path, contribution_ref: str, *, responder=None,
     then approves the whole draft with `stead spec approve`. Refuses to draft
     from the unedited sync cache stub (the issue has no fetched body), from a
     draft, or when a draft already exists unless ``redraft`` is set."""
-    from ctx import factory
+    factory = importlib.import_module("ctx.factory")
     found = objects.find(root, "contribution", contribution_ref)
     if found is None:
         raise SpecError(f"contribution not found: {contribution_ref}")
@@ -1410,7 +1411,7 @@ def draft_spec(root: Path, contribution_ref: str, *, responder=None,
     symbols = ""
     facts = ""
     if code is not None:
-        from ctx.agent import _tree
+        _tree = importlib.import_module("ctx.agent")._tree
         tree = _tree(code)
         symbols = "\n".join(
             f"- {path}: {', '.join(names)}"
@@ -1503,7 +1504,7 @@ def auto_draft(root: Path, *, responder=None) -> dict:
     yet. Never approves — a person still approves each draft.
 
     Returns ``{"drafted": [ids], "skipped": [{"id", "reason"}]}``."""
-    from ctx import factory
+    factory = importlib.import_module("ctx.factory")
     from ctx.models import ModelError
     drafted: list[str] = []
     skipped: list[dict] = []

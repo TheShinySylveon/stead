@@ -115,9 +115,10 @@ def tool_write_edit_patch(
     if kind in ("edit", "patch"):
         if ag._ignored(target, code) or not target.is_file():
             return f"{kind}: no file at {rel}. Use write to create a new file.", None, None, 0
-        if edit_fails.get(rel, 0) >= ag._EDIT_FAIL_AT and rel not in fresh_reads:
+        edit_fail_at = ag._edit_fail_threshold()
+        if edit_fails.get(rel, 0) >= edit_fail_at and rel not in fresh_reads:
             return (
-                f"Your last {ag._EDIT_FAIL_AT} edits on {rel} failed because "
+                f"Your last {edit_fail_at} edits on {rel} failed because "
                 f"the target text did not match. Read {rel} again and copy "
                 "the current text exactly before the next edit or patch. Do not "
                 "edit it again until you have re-read it."
