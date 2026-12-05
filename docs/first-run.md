@@ -17,8 +17,9 @@ through three optional steps:
    - Enter a project title, optional GitHub/GitLab URL, and choose **Just me on this computer** (loopback, no login) or **Shared team server** (Docker deployment with an access token shown once with a 1-click Copy button).
    - Keep **Remember this folder as my default workspace** checked (unchecked automatically if you launched inside the Stead source checkout) so future CLI commands find your workspace without `--root`.
    - Or click **Explore demo workspace** to seed a self-contained offline sample (project, repo, ADR, glossary, tasks, feature spec, and inbox note) you can clear anytime without touching your own notes.
+   - Or expand **Already have a Stead workspace?** (local mode) to open an existing Stead workspace folder in place (1-click recent workspaces or path — auto-initializing `state.db` if freshly cloned, with no server restart) or upload and restore a plain/encrypted Stead backup `.zip` archive (`POST /api/restore/upload`).
    - Local mode detects available tools (`git`, `gh`, `glab`, `docker`, `podman`), CLI coding agents (`claude`, `codex`, `gemini`, `opencode`, `aider`), and loopback model servers (Ollama / LM Studio) in the background with zero external network requests.
-2. **Link a local repo & detect checks (optional):** paste a local checkout path inline to link `code_path` and auto-detect your git remote URL, default branch, and test command, or skip straight into the cockpit.
+2. **Link a local repo & detect checks (optional):** paste a local checkout path inline to link `code_path`, auto-detect your git remote URL, default branch, and test command, and automatically import any existing `wiki/`, `docs/`, `ARCHITECTURE.md`, and `GLOSSARY.md` into your Stead wiki — or skip straight into the cockpit.
 3. **Connect an agent or model (optional):** bind your repo to a detected CLI coding agent in one click, copy a ready-to-paste MCP/ACP config snippet (Claude Code, Cursor, Codex, Zed), pick a detected local Ollama/LM Studio model, configure an API provider (`openai`, `anthropic`, `gemini`, `grok`, `openrouter`, `custom`) with a live test, or skip and use Stead completely offline.
 
 Inside the cockpit, a dismissible **Getting started** checklist tracks workspace progress and links directly to Pipeline, Wiki, IDE MCP setup, and Model settings. You can also save the current workspace as your default in **Settings → Server & People → Workspace & onboarding** (or via `stead workspace use --create <dir>`), so future CLI commands auto-discover it without repeating `--root`.
@@ -29,6 +30,8 @@ Inside the cockpit, a dismissible **Getting started** checklist tracks workspace
 - `context/repos/<slug>.md` — a repo record linked to that project.
 - `context/documents/<slug>-constitution.md` — a short planning baseline.
   Spec Kit is not run.
+- `context/wiki/<slug>/Home.md` & `Overview.md` (plus `context/wiki/Home.md`) —
+  auto-updating Obsidian-compatible Markdown wiki pages for the project.
 - `stead.json` — only if you chose Shared server. It is gitignored. It holds
   the access token. Do not commit it.
 

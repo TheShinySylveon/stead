@@ -3,8 +3,8 @@ class Stead < Formula
 
   desc "Local-first context system and autonomous factories over plain Markdown + Git"
   homepage "https://github.com/TheShinySylveon/stead"
-  url "https://github.com/TheShinySylveon/stead/archive/refs/tags/v0.5.0.tar.gz"
-  sha256 "c8eb0c7920a2e73bf0af36c16785dc9f0430e2b6edf7fe85f52a716eb39f1075"
+  url "https://github.com/TheShinySylveon/stead/archive/refs/tags/v0.6.5.tar.gz"
+  sha256 "e5f9e9bcf23d8a2fd7de2a833c1f419e4cfd5af1c9a3e7247e73fc5be89e5671"
   license "Apache-2.0"
   head "https://github.com/TheShinySylveon/stead.git", branch: "main"
 
@@ -15,7 +15,7 @@ class Stead < Formula
   end
 
   test do
-    assert_match "0.5.0", shell_output("#{bin}/stead version")
+    assert_match "0.6.5", shell_output("#{bin}/stead version")
     system bin/"stead", "--root", testpath/"ws", "init"
     system bin/"stead", "--root", testpath/"ws", "doctor"
   end
