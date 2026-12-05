@@ -811,8 +811,20 @@ function renderSettings() {
         const ro = state.snap.shared_server ? ' disabled title="Local mode only"' : "";
         const recents = Array.isArray(ws.recent_roots) ? ws.recent_roots : [];
         const recentsHtml = recents.length
-          ? `<div class="meta" style="margin-top:10px">Recent workspaces: ${recents.map(r => `<button type="button" class="quiet" data-copy="${esc(r)}" data-copy-label="Workspace path" style="min-height:22px;padding:1px 7px;font-size:var(--text-xs);margin:2px 4px 0 0"><code>${esc(r)}</code></button>`).join("")}</div>`
+          ? `<div class="meta" style="margin-top:10px">Recent workspaces: ${recents.map(r => r === ws.root
+              ? `<button type="button" class="quiet" data-copy="${esc(r)}" data-copy-label="Workspace path" style="min-height:22px;padding:1px 7px;font-size:var(--text-xs);margin:2px 4px 0 0" title="Active workspace — click to copy path"><code>${esc(r)}</code> (active)</button>`
+              : `<button type="button" class="quiet" data-workspace-open="${esc(r)}"${ro} style="min-height:22px;padding:1px 7px;font-size:var(--text-xs);margin:2px 4px 0 0" title="Switch to this workspace">Open <code>${esc(r)}</code></button>`
+            ).join("")}</div>`
           : "";
+        const switchForm = state.snap.shared_server ? "" : `
+        <details style="margin-top:10px">
+          <summary class="meta" style="cursor:pointer">Open another existing workspace folder…</summary>
+          <form class="inline" id="settings-open-workspace-form" style="margin-top:8px;gap:8px;flex-wrap:wrap;align-items:center">
+            <input type="text" name="path" placeholder="/path/to/your/stead-workspace" required style="flex:1;min-width:220px" aria-label="Existing workspace path">
+            <label class="meta" style="display:inline-flex;gap:6px;align-items:center"><input type="checkbox" name="save_default" checked> Save default</label>
+            <button type="submit" class="quiet">Open workspace</button>
+          </form>
+        </details>`;
         return `<strong>Default workspace &amp; first-run tools</strong>
         <p class="meta">${ws.root ? `Active workspace: <code>${esc(ws.root)}</code>` : "Shared server workspace."}${ws.is_default ? " · <strong>Saved as default</strong> (CLI commands auto-discover this folder without <code>--root</code>)." : (ws.default_root ? ` · Current default: <code>${esc(ws.default_root)}</code>` : " · Not saved as default yet.")}</p>
         <div style="display:flex;gap:8px;flex-wrap:wrap">
@@ -820,7 +832,7 @@ function renderSettings() {
           ${ws.default_root ? `<button type="button" class="quiet" data-workspace-default="clear"${ro}>Clear default</button>` : ""}
           <button type="button" class="quiet" data-onboarding-toggle="${dismissed ? "show" : "dismiss"}">${dismissed ? "Show Getting Started checklist" : "Hide Getting Started checklist"}</button>
           ${demoOn ? `<button type="button" class="danger" data-demo-clear${ro}>Clear demo data</button>` : `<button type="button" class="quiet" data-demo-seed${ro}>Seed demo workspace</button>`}
-        </div>${recentsHtml}`;
+        </div>${recentsHtml}${switchForm}`;
       })()}
     </div>
     <div class="settings-folds">

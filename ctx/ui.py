@@ -16,6 +16,7 @@ import io
 import json
 import os
 import re
+import secrets
 import subprocess
 import sys
 import threading
@@ -54,6 +55,7 @@ _STDOUT_LOCK = threading.Lock()
 _SERVER_DEPLOYMENT: contextvars.ContextVar[str] = contextvars.ContextVar(
     "stead_server_deployment", default="")
 MAX_BODY = 512 * 1024
+MAX_BACKUP_UPLOAD = 64 * 1024 * 1024
 MAX_NOTE = 200_000
 EDITABLE = ("project", "task", "document", "meeting")
 REPO_SAFETY_BOOLEANS = (
@@ -1300,6 +1302,64 @@ def import_inbox_upload(root: Path, filename: str, data: bytes) -> dict:
     except InboxImportError as exc:
         raise UiError(str(exc)) from exc
     return {"ok": True, "imported": written}
+
+
+def restore_backup_upload(
+    root: Path,
+    filename: str,
+    data: bytes,
+    *,
+    force: bool = False,
+    passphrase_env: str = "STEAD_BACKUP_PASSPHRASE",
+    include_private_config: bool = False,
+    save_default: bool = False,
+) -> dict:
+    """Restore an uploaded Stead backup archive (.zip or encrypted) into ``root`` (local mode only)."""
+    require_local_execution(root)
+    if not data:
+        raise UiError("backup archive file is empty")
+    from ctx.backup import ENCRYPTED_MAGIC, BackupError, is_encrypted_backup, restore_backup
+    from ctx.config import ConfigError, record_recent_workspace, save_default_workspace
+
+    lower_name = (filename or "").strip().lower()
+    is_magic_ok = data.startswith(b"PK") or data.startswith(ENCRYPTED_MAGIC)
+    if not lower_name.endswith(".zip") and not is_magic_ok:
+        raise UiError("expected a Stead backup .zip archive")
+
+    backups_dir = root / "private" / "backups"
+    backups_dir.mkdir(parents=True, exist_ok=True)
+    tmp_archive = backups_dir / f"_upload-restore-{secrets.token_hex(8)}.zip"
+    try:
+        tmp_archive.write_bytes(data)
+        env_name = (passphrase_env or "STEAD_BACKUP_PASSPHRASE").strip() or "STEAD_BACKUP_PASSPHRASE"
+        passphrase = os.environ.get(env_name, "")
+        if (is_encrypted_backup(tmp_archive) or include_private_config) and not passphrase:
+            raise UiError(
+                f"encrypted backup restore requires environment variable {env_name} to be set"
+            )
+        result = restore_backup(
+            root,
+            tmp_archive,
+            force=force,
+            passphrase=passphrase,
+            include_private_config=include_private_config,
+        )
+    except BackupError as exc:
+        raise UiError(str(exc)) from exc
+    finally:
+        try:
+            tmp_archive.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+    try:
+        if save_default:
+            save_default_workspace(root)
+        else:
+            record_recent_workspace(root)
+    except ConfigError:
+        pass
+    return {"ok": True, **result}
 
 
 def rebuild_index(root: Path, *, reset: bool = False) -> dict:

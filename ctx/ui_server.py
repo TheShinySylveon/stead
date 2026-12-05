@@ -677,6 +677,9 @@ class CockpitHandler(BaseHTTPRequestHandler):
         if method == "POST" and parsed.path == "/api/inbox/import":
             self._import_upload()
             return
+        if method == "POST" and parsed.path == "/api/restore/upload":
+            self._restore_upload()
+            return
         if method == "POST" and parsed.path == "/api/session/end":
             self._end_session()
             return
@@ -751,6 +754,13 @@ class CockpitHandler(BaseHTTPRequestHandler):
                         self._clear_mem_sessions()
                     elif payload.get("name"):
                         self._clear_mem_sessions(account_name=str(payload.get("name") or ""))
+                elif parsed.path == "/api/workspace/open" and not is_multi:
+                    try:
+                        switched = json.loads(body.decode("utf-8")).get("root")
+                        if switched:
+                            self.server.switch_root(Path(switched))
+                    except (UnicodeDecodeError, json.JSONDecodeError, AttributeError, OSError):
+                        pass  # switch response already succeeded; ignore parse noise
             csp = None
             if parsed.path == "/" and status == 200:
                 body = body.replace(b"__CTX_TOKEN__", self._expected_csrf().encode("ascii"), 1)
@@ -844,6 +854,57 @@ class CockpitHandler(BaseHTTPRequestHandler):
             result = ui.import_inbox_upload(
                 self.server.root, part.get_filename() or "",
                 part.get_payload(decode=True) or b"")
+        except ui.UiError as exc:
+            self._reject(exc.status, str(exc))
+            return
+        self._send(200, ui._json(result), "application/json; charset=utf-8")
+
+    def _restore_upload(self) -> None:
+        """Restore an uploaded Stead backup .zip archive into the active workspace (local mode only)."""
+        ui = _ui()
+        if getattr(self.server, "deployment", "single") == "multi" or ui.shared_server(self.server.root):
+            self._reject(403, "backup archive upload restore is only available in local mode", force_close=True)
+            return
+        if not self._csrf_ok():
+            self._reject(403, "missing or invalid token", force_close=True)
+            return
+        try:
+            raw = self._read_body(ui.MAX_BACKUP_UPLOAD)
+        except ui.UiError as exc:
+            self._reject(exc.status, str(exc), force_close=True)
+            return
+        ctype = self.headers.get("Content-Type", "")
+        if "multipart/form-data" not in ctype:
+            self._reject(400, "expected a multipart file upload")
+            return
+        message = email.message_from_bytes(
+            f"Content-Type: {ctype}\r\nMIME-Version: 1.0\r\n\r\n".encode() + raw,
+            policy=email.policy.default)
+        file_part = None
+        fields: dict[str, str] = {}
+        for item in message.iter_parts():
+            if item.get_filename():
+                file_part = item
+            else:
+                name = item.get_param("name", header="content-disposition")
+                if name:
+                    val = item.get_payload(decode=True)
+                    fields[str(name)] = (val.decode("utf-8", errors="replace") if isinstance(val, bytes) else str(val or "")).strip()
+        if file_part is None:
+            self._reject(400, "no backup archive file in the upload")
+            return
+        def _truthy(key: str) -> bool:
+            return fields.get(key, "").lower() in ("1", "true", "yes", "on")
+        try:
+            result = ui.restore_backup_upload(
+                self.server.root,
+                file_part.get_filename() or "",
+                file_part.get_payload(decode=True) or b"",
+                force=_truthy("force"),
+                passphrase_env=fields.get("passphrase_env") or "STEAD_BACKUP_PASSPHRASE",
+                include_private_config=_truthy("include_private_config"),
+                save_default=_truthy("save_default"),
+            )
         except ui.UiError as exc:
             self._reject(exc.status, str(exc))
             return
@@ -1135,6 +1196,12 @@ class CockpitServer(ThreadingHTTPServer):
         self._conn_sem = threading.BoundedSemaphore(max(1, int(max_concurrent)))
         self.tasks = TaskRunner(root)
         super().__init__(address, CockpitHandler)
+
+    def switch_root(self, new_root: Path) -> None:
+        """Live-switch the active local workspace directory and bind a fresh TaskRunner."""
+        resolved = Path(new_root).expanduser().resolve()
+        self.root = resolved
+        self.tasks = TaskRunner(resolved)
 
     def process_request_thread(self, request, client_address) -> None:
         acquired = self._conn_sem.acquire(blocking=True, timeout=5.0)

@@ -4,9 +4,10 @@
 
 ## 0.6.5 — 2026-12-05
 
-- **Release-readiness polish, reliability fix & refreshed documentation.**
+- **Release-readiness polish, existing-workspace onboarding, reliability fix & refreshed documentation.**
+  - **Open existing workspace or restore backup from Welcome (and Settings):** Added a collapsible *Already have a Stead workspace?* panel on Welcome Step 1 (and 1-click **Open** workspace switching in **Settings → Workspace & onboarding**) in local mode: live-switch the running cockpit to an existing Stead workspace folder (`POST /api/workspace/open`, auto-initializing `state.db` if freshly cloned, with 1-click recent-workspace chips and active-task guard) or upload and restore a plain/encrypted Stead backup `.zip` archive (`POST /api/restore/upload`), matching `stead workspace use` and `stead restore`.
   - **Windows SQLite streaming race fix:** Added `TaskRunner.wait_all()`, persisted task cancellation before notifying SSE subscribers, and notified waiters on worker thread exit in `ctx/tasks.py` + `tests/test_task_streaming.py`, eliminating intermittent Windows `WinError 32` cleanup races on `state.db`.
-  - **Documentation & screenshot refresh:** Synced `README.md`, `docs/mvp.md` (through Phases 33–34 and `v0.6.0`–`v0.6.5`), `docs/cli.md` (`stead inbox capture --kind`, `stead steer --status`), and `docs/cockpit.md` (Bundle Inspector drawer, Steering read receipts, burn-rate progress bars, clickable Trust Strip, walkthrough-linked Diff Viewer, collapsible Settings/Repo Settings folds, and Wiki `More ▾` popover), and refreshed `docs/images/cockpit.png` for `v0.6.5`.
+  - **Documentation & screenshot refresh:** Synced `README.md`, `docs/mvp.md` (through Phases 33–34 and `v0.6.0`–`v0.6.5`), `docs/cli.md` (`stead inbox capture --kind`, `stead steer --status`), and `docs/cockpit.md` (Welcome open/restore existing workspace, Bundle Inspector drawer, Steering read receipts, burn-rate progress bars, clickable Trust Strip, walkthrough-linked Diff Viewer, collapsible Settings/Repo Settings folds, and Wiki `More ▾` popover), and refreshed `docs/images/cockpit.png` for `v0.6.5`.
 
 ## 0.6.3 — 2026-12-05
 

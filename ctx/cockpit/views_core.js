@@ -464,6 +464,33 @@ function renderWelcome() {
   const shared = !!(state.snap && state.snap.shared_server);
   const ws = (state.snap && state.snap.workspace) || {};
   const isSourceCheckout = !!ws.is_source_checkout;
+  const otherRecents = Array.isArray(ws.recent_roots)
+    ? ws.recent_roots.filter(r => r && r !== ws.root)
+    : [];
+  const existingPanel = shared ? "" : `
+    <details class="settings-fold" id="welcome-import-existing" style="margin-top:16px">
+      <summary><span>Already have a Stead workspace?</span><span class="fold-meta">Open folder or restore backup</span></summary>
+      <div class="settings-fold-body">
+        ${otherRecents.length ? `<div style="margin-bottom:12px"><div class="meta" style="margin-bottom:6px">Recent Stead workspaces (1-click open):</div><div style="display:flex;gap:6px;flex-wrap:wrap">${otherRecents.map(r => `<button type="button" class="quiet" data-workspace-open="${esc(r)}" style="min-height:28px;font-size:var(--text-xs)"><code>${esc(r)}</code></button>`).join("")}</div></div>` : ""}
+        <form class="stack" id="welcome-open-workspace-form" style="margin-bottom:14px">
+          ${field("Open an existing Stead workspace folder", `<input type="text" name="path" placeholder="/path/to/your/stead-workspace" required>`)}
+          <label class="meta" style="display:flex;gap:8px;align-items:center"><input type="checkbox" name="save_default" checked> Remember as my default workspace</label>
+          <div><button type="submit" class="quiet">Open existing workspace</button></div>
+        </form>
+        <form class="stack" id="welcome-restore-form" style="padding-top:12px;border-top:var(--rule-hair) solid var(--color-rule)">
+          ${field("Or restore from a Stead backup archive (.zip)", `<input type="file" name="archive" accept=".zip" required>`)}
+          <div class="inline fields" style="margin:0">
+            ${field("Passphrase env var <span class=\"meta\">encrypted backups only</span>", `<input type="text" name="passphrase_env" value="STEAD_BACKUP_PASSPHRASE">`)}
+          </div>
+          <div style="display:flex;gap:14px;flex-wrap:wrap">
+            <label class="meta" style="display:inline-flex;gap:6px;align-items:center"><input type="checkbox" name="force"> Overwrite existing files</label>
+            <label class="meta" style="display:inline-flex;gap:6px;align-items:center"><input type="checkbox" name="include_private_config"> Restore private config</label>
+            <label class="meta" style="display:inline-flex;gap:6px;align-items:center"><input type="checkbox" name="save_default"${isSourceCheckout ? "" : " checked"}> Remember as default</label>
+          </div>
+          <div><button type="submit" class="quiet">Restore backup archive</button></div>
+        </form>
+      </div>
+    </details>`;
   return `<div class="welcome">
     <h2>Welcome to Stead</h2>
     <p><strong>Rent the model. Own the context.</strong> Create your first project or explore a ready-made demo workspace — plain Markdown files on your machine, no account required.</p>
@@ -482,6 +509,7 @@ function renderWelcome() {
         ${shared ? "" : `<button type="button" class="quiet" id="welcome-demo">Explore demo workspace</button>`}
       </div>
     </form>
+    ${existingPanel}
   </div>`;
 }
 function renderDemoBanner() {

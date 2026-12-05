@@ -68,8 +68,12 @@ confirmation-gated steps (and refused on a shared server).
 
 If `context/projects/` is empty, you get a 3-step Welcome screen instead of the
 normal navigation: (1) create your first workspace (title, optional URL, local
-or shared server), followed by optional shortcuts to (2) link a local repo &
-auto-detect checks or (3) configure a model profile. See [First run](first-run.md).
+or shared server) — or expand **Already have a Stead workspace?** in local mode
+to open an existing Stead workspace folder (1-click recent workspaces or path,
+live-switching the running cockpit via `POST /api/workspace/open`) or upload and
+restore a Stead backup `.zip` archive (`POST /api/restore/upload`) — followed by
+optional shortcuts to (2) link a local repo & auto-detect checks/import existing
+docs or (3) configure an agent or model profile. See [First run](first-run.md).
 
 ## Pages
 

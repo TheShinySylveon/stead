@@ -193,6 +193,7 @@ async function handleSubmit(event) {
     || form.id === "welcome-link-repo" || form.id === "welcome-model"
     || form.id === "notify-config-form" || form.id === "embeddings-config-form"
     || form.id === "otel-config-form" || form.id === "chatops-config-form" || form.id === "restore-backup-form"
+    || form.id === "welcome-open-workspace-form" || form.id === "settings-open-workspace-form" || form.id === "welcome-restore-form"
     || form.id === "quick-capture-form" || form.id === "bundle-inspector-form"
     || form.id === "add-actor" || form.id === "use-actor" || form.id === "add-account" || form.id === "change-password" || form.id === "set-model" || form.id === "set-factory"
     || form.id === "add-model" || form.id === "add-slop-rule"
@@ -241,6 +242,41 @@ async function handleSubmit(event) {
       state.welcomeAgentHint = "";
       state.welcomeStep = 2;
       render();
+      return;
+    } else if (form.id === "welcome-open-workspace-form" || form.id === "settings-open-workspace-form") {
+      const path = String(data.path || "").trim();
+      if (!path) { toast("Enter an existing Stead workspace path"); return; }
+      const saveDefault = !!form.querySelector('input[name="save_default"]')?.checked;
+      const result = await api("/api/workspace/open", {
+        method: "POST",
+        body: JSON.stringify({path, save_default: saveDefault}),
+      });
+      state.welcomeInWizard = false;
+      state.welcomeStep = 1;
+      toast("Opened workspace: " + (result.root || path));
+      await load();
+      return;
+    } else if (form.id === "welcome-restore-form") {
+      const file = form.querySelector('input[type="file"]');
+      if (!file || !file.files.length) { toast("Choose a Stead backup .zip archive first"); return; }
+      const body = new FormData();
+      body.append("archive", file.files[0]);
+      body.append("passphrase_env", String(data.passphrase_env || "STEAD_BACKUP_PASSPHRASE").trim());
+      if (form.querySelector('input[name="force"]')?.checked) body.append("force", "true");
+      if (form.querySelector('input[name="include_private_config"]')?.checked) body.append("include_private_config", "true");
+      if (form.querySelector('input[name="save_default"]')?.checked) body.append("save_default", "true");
+      const res = await fetch("/api/restore/upload", {
+        method: "POST",
+        headers: {"X-Ctx-Token": TOKEN},
+        body,
+      });
+      const result = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(result.error || res.statusText);
+      state.welcomeInWizard = false;
+      state.welcomeStep = 1;
+      toast("Restored " + (result.restored_files || 0) + " file(s) from backup");
+      form.reset();
+      await load();
       return;
     } else if (form.id === "welcome-link-repo") {
       const repoId = (data.repo_id || state.welcomeRepoId || "").trim();

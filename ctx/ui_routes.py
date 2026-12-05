@@ -2157,6 +2157,24 @@ def _post_workspace_default(ctx: RequestContext) -> dict:
     return {"ok": True, "default_root": str(saved), "is_default": True}
 
 
+def _post_workspace_open(ctx: RequestContext) -> dict:
+    ui = _ui()
+    if ui.shared_server(ctx.root):
+        raise ui.UiError("switching workspaces is only available in local mode", 403)
+    if ctx.tasks is not None and ctx.tasks.active_targets():
+        raise ui.UiError(
+            "cannot switch workspaces while background tasks are running; wait or cancel them first",
+            409,
+        )
+    from ctx.config import ConfigError, open_existing_workspace
+    raw_path = str(ctx.payload.get("path") or "").strip()
+    save_default = bool(ctx.payload.get("save_default", True))
+    try:
+        return open_existing_workspace(raw_path, save_default=save_default)
+    except ConfigError as exc:
+        raise ui.UiError(str(exc)) from exc
+
+
 def _post_settings_onboarding(ctx: RequestContext) -> dict:
     from ctx.config import save_onboarding_dismissed
     dismissed = bool(ctx.payload.get("dismissed", True))
@@ -2428,6 +2446,7 @@ POST_ROUTES: dict[str, Callable[[RequestContext], dict]] = {
     "/api/demo/seed": _post_demo_seed,
     "/api/demo/clear": _post_demo_clear,
     "/api/workspace/default": _post_workspace_default,
+    "/api/workspace/open": _post_workspace_open,
     "/api/onboard": _post_onboard,
     "/api/sync": _post_sync,
     "/api/sync/context": _post_sync_context,
