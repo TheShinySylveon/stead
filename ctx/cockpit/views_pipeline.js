@@ -93,8 +93,8 @@ function flowTrack(c) {
   const last = ceiling === "ghost" ? 1 : (ceiling === "shadow" || ceiling === "observe") ? 2 : 3;
   const at = FLOW_AT[c.stage] !== undefined ? FLOW_AT[c.stage] : 0;
   const steps = FLOW_STEPS.map((name, i) => {
-    const cls = i > last ? "beyond" : i < at ? "done" : i === at ? "current" : "";
-    const tip = i > last ? ` title="Beyond this repo's autonomy limit (${esc(limitChip)})"` : "";
+    const cls = i < at ? "done" : i > last ? "beyond" : i === at ? "current" : "";
+    const tip = cls === "beyond" ? ` title="Beyond this repo's autonomy limit (${esc(limitChip)})"` : "";
     return `<li class="${cls}"${tip}><span class="dot" aria-hidden="true"></span>${name}</li>`;
   }).join("");
   const label = at >= 4 ? "Lifecycle complete" : `Lifecycle: ${FLOW_STEPS[at]} is next, step ${at + 1} of 4`;
@@ -324,7 +324,7 @@ function renderRepos() {
     const buttons = (c.actions || []).map(a =>
       renderActionButton(a, c.act_id, c.title, { expanded, isCard: true })).join("");
     const approveAndBuildBtn = c.stage === "drafted" && !state.snap.shared_server
-      ? `<button type="button" class="quiet" data-approve-and-build="${esc(c.act_id)}" data-title="${esc(c.title)}">Approve &amp; Build</button>`
+      ? `<button type="button" class="quiet" data-approve-and-build="${esc(c.act_id)}" data-card-approve-build="${esc(c.act_id)}" data-title="${esc(c.title)}"${expanded ? " hidden" : ""}>Approve &amp; Build</button>`
       : "";
     const repairCiBtn = c.ci === "fail" && !state.snap.shared_server
       ? `<span class="inline" style="gap:4px;margin:0"><button type="button" class="quiet" data-repair-ci="${esc(c.act_id)}" data-title="${esc(c.title)}">Repair CI</button><label class="meta" style="display:inline-flex;gap:4px;align-items:center">Flaky retries <input type="number" name="flaky_retries" data-flaky-retries min="0" max="5" placeholder="1" aria-label="Flaky retries" style="width:4.5em"></label></span>`
@@ -370,7 +370,7 @@ function renderRepos() {
       <button type="button" class="linkish" data-toggle-contrib="${esc(c.act_id)}" aria-expanded="${expanded}" style="display:flex;justify-content:space-between;gap:8px;align-items:start;width:100%">
         <span style="min-width:0">
           <strong>${esc(c.title)}</strong>
-          <span class="meta" style="display:block">${esc(c.kind)} #${esc(c.number)} · ${esc(repoName(c.repo))} · ${esc(ago(c.updated))}</span>
+          <span class="meta" style="display:block">${c.number ? `${esc(c.kind)} #${esc(c.number)}` : `local ${esc(c.kind)}`} · ${esc(repoName(c.repo))} · ${esc(ago(c.updated))}</span>
         </span>
         <span class="chips">${blockedChip}${profileBadge}${c.ci && c.ci !== "none" ? chip("ci " + c.ci, ciTone) : ""}${c.review && c.review !== "none" ? chip(c.review, "review") : ""}${unresolvedBadge}</span>
         <span class="chev" aria-hidden="true"></span>
@@ -433,7 +433,7 @@ function renderRepos() {
       <label class="meta" style="display:inline-flex;gap:4px;align-items:center"><input type="checkbox" id="sync-inbound-prs"> Inbound PRs</label>
       ${activeRepo ? `<button type="button" class="quiet" data-pr-triage="${esc(activeRepo)}">Triage PRs</button>` : ""}
       <button type="button" class="quiet" data-draft-all ${state.draftAllBusy || isViewer() ? "disabled" : ""}>Draft all specs</button>
-      <input type="text" id="sync-scope" placeholder="Scope: owner/name (optional)" aria-label="Sync scope" style="min-width:220px;max-width:300px;flex:1">
+      <input type="text" id="sync-scope" placeholder="Scope: owner/name" aria-label="Sync scope (optional)" style="min-width:190px;max-width:280px;flex:1">
     </div>
     ${repoPills}
     ${renderPipelineDag(contribs)}
@@ -465,7 +465,7 @@ function contributionDetail(data, title, id) {
   const primary = (flow.actions || []).map(a =>
     renderActionButton(a, actId, title)).join("");
   const approveAndBuild = stage === "drafted" && !state.snap.shared_server
-    ? `<button type="button" class="primary" data-approve-and-build="${esc(actId)}" data-title="${esc(title)}">Approve &amp; Build</button>`
+    ? `<button type="button" class="quiet" data-approve-and-build="${esc(actId)}" data-title="${esc(title)}">Approve &amp; Build</button>`
     : "";
   const ss = data.spec_summary || null;
   let approvalHeader = "";
@@ -521,7 +521,7 @@ function contributionDetail(data, title, id) {
   const rejectSpec = metaFields.kind === "issue" && !done && !isViewer()
     ? `<button type="button" class="danger" data-spec-reject="${esc(targetId)}" data-title="${esc(title)}">Reject &amp; remember dead-end</button>` : "";
   const fileUpstream = metaFields.kind === "issue" && !metaFields.url
-    ? `<span class="inline" style="gap:4px;margin:0"><input type="text" data-file-issue-labels aria-label="GitHub labels (comma-separated)" placeholder="labels (optional)" style="width:130px"><button type="button" class="quiet" data-file-issue="${esc(targetId)}" data-title="${esc(title)}">File upstream</button></span>` : "";
+    ? `<span class="inline" style="gap:4px;margin:0"><input type="text" data-file-issue-labels aria-label="GitHub labels (comma-separated)" placeholder="labels (optional)" style="width:150px"><button type="button" class="quiet" data-file-issue="${esc(targetId)}" data-title="${esc(title)}">File upstream</button></span>` : "";
   const pipe = (state.snap.pipeline || []).find(x => x.act_id === actId) || {};
   const repoId = pipe.repo || metaFields.repo || flow.repo || "";
   const repoObj = (state.snap.repos || []).find(r => r.id === repoId);
@@ -644,6 +644,9 @@ function setExpanded() {
       b.textContent = isOpen ? "Hide spec" : "Review spec";
       b.className = isOpen ? "quiet" : "primary";
     }
+  });
+  document.querySelectorAll("[data-card-approve-build]").forEach(b => {
+    b.hidden = b.dataset.cardApproveBuild === state.detailId;
   });
 }
 function slotFor(id) {

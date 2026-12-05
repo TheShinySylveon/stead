@@ -64,7 +64,7 @@ function renderNav() {
   const qEl = document.getElementById("q");
   if (qEl) {
     const canFilter = FILTERABLE_VIEWS.has(state.view);
-    qEl.placeholder = canFilter ? "Filter this view, or press Enter to search all" : "Press Enter to search all context";
+    qEl.placeholder = canFilter ? "Filter, or Enter to search all" : "Enter to search all context";
   }
   const roleBadge = document.getElementById("role-badge");
   if (roleBadge) {
@@ -141,7 +141,10 @@ function renderHome() {
         <div class="section-title">Recent runs${allFiltered.length !== runs.length ? ` (${runs.length} of ${allFiltered.length})` : ""}</div>
         ${runRows || `<div class="empty">${pendingRuns.length ? "Pending runs are in Needs you." : "No factory runs yet."}</div>`}
         ${allFiltered.length > runs.length || state.showAllRuns ? `<button type="button" class="quiet" data-toggle-runs style="margin-top:10px">${state.showAllRuns ? "Show decided only" : `Show all ${allFiltered.length} runs`}</button>` : ""}
-        <div class="section-title">Global timeline</div>
+      </section>
+    </div>
+    <section class="home-timeline" aria-label="Global timeline">
+      <div class="section-title">Global timeline</div>
         <div class="inline" style="gap:6px;margin-bottom:8px;flex-wrap:wrap">
           <select id="timeline-kind" aria-label="Filter timeline by type" style="width:auto">
             <option value="">All types</option>
@@ -195,8 +198,7 @@ function renderHome() {
           </button>`;
           }).join("")}</div>` : `<div class="empty">No recent activity yet.</div>`;
         })()}
-      </section>
-    </div>`;
+    </section>`;
 }
 function projectOptions(selected) {
   const blank = selected === undefined ? `<option value="">No project</option>` : "";
@@ -485,7 +487,7 @@ function renderWelcome() {
 function renderDemoBanner() {
   if (!state.snap || !state.snap.demo_mode || state.snap.shared_server) return "";
   return `<div class="demo-banner" role="status" id="demo-banner">
-    <span><strong>Demo workspace active</strong> — explore Pipeline, Wiki, Tasks, and <code>Ctrl+K</code> search freely. Your own projects are never touched when clearing demo data.</span>
+    <span><strong>Demo workspace active</strong> — explore Pipeline, Wiki, Tasks, and <code>Ctrl+K</code> freely. Clearing never touches your projects.</span>
     <button type="button" class="quiet" data-demo-clear>Clear demo data</button>
   </div>`;
 }
@@ -494,6 +496,8 @@ function renderOnboardingChecklist() {
   const items = state.snap.onboarding_checklist || [];
   if (!items.length) return "";
   const doneCount = items.filter(i => i.done).length;
+  const openByDefault = doneCount === 0;
+  const openAttr = (state.openDetails && state.openDetails.has("onboarding-checklist")) || openByDefault ? " open" : "";
   const rows = items.map(item => {
     const btnLabel = item.done ? "Open" : "Go →";
     return `<div class="onboarding-item${item.done ? " done" : ""}">
@@ -507,13 +511,13 @@ function renderOnboardingChecklist() {
       <button type="button" class="quiet" data-onboarding-go="${esc(item.action)}">${btnLabel}</button>
     </div>`;
   }).join("");
-  return `<section class="onboarding-card" id="onboarding-checklist" aria-label="Getting started checklist">
-    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
-      <div><strong>Getting started with Stead</strong> <span class="meta">${doneCount} of ${items.length} complete</span></div>
+  return `<details class="onboarding-card" id="onboarding-checklist" data-disclose-key="onboarding-checklist" aria-label="Getting started checklist"${openAttr}>
+    <summary class="onboarding-summary">
+      <span class="onboarding-summary-title"><strong>Getting started with Stead</strong> <span class="meta">${doneCount} of ${items.length} complete</span></span>
       <button type="button" class="quiet" data-onboarding-dismiss>Dismiss</button>
-    </div>
+    </summary>
     <div class="onboarding-grid">${rows}</div>
-  </section>`;
+  </details>`;
 }
 function renderTrustStrip() {
   if (!state.snap || state.snap.first_run) return "";
@@ -561,79 +565,118 @@ function headingId(text) {
 }
 function renderMarkdown(src) {
   const fences = [];
-  const text = String(src || "").replace(/```[\w-]*\n?([\s\S]*?)```/g, (_, code) => {
+  const normalized = String(src || "").replace(/\r\n?/g, "\n");
+  const text = normalized.replace(/```[\w-]*\n?([\s\S]*?)```/g, (_, code) => {
     const clean = code.replace(/^\n|\n$/g, "");
     fences.push(`<div class="code-block-wrap"><button type="button" class="quiet code-copy-btn" data-copy="${esc(clean)}" data-copy-label="Code">Copy</button><pre><code>${esc(clean)}</code></pre></div>`);
-    return "\u0000" + (fences.length - 1) + "\u0000";
+    return "\n\u0000" + (fences.length - 1) + "\u0000\n";
   });
-  let html = "";
-  for (const block of text.split(/\n{2,}/)) {
-    const lines = block.split("\n").filter(line => line.trim());
-    if (!lines.length) continue;
-    const fence = lines[0].match(/^\u0000(\d+)\u0000$/);
-    if (fence && lines.length === 1) { html += fences[+fence[1]]; continue; }
-    if (lines.length === 1 && /^(-{3,}|\*{3,}|_{3,})$/.test(lines[0].trim())) {
-      html += "<hr>";
-      continue;
+  const parseCells = row => {
+    const trimmed = row.trim().replace(/^\|/, "").replace(/(?<!\\)\|$/, "");
+    const cells = [];
+    let cur = "";
+    for (let j = 0; j < trimmed.length; j++) {
+      if (trimmed[j] === "\\" && trimmed[j + 1] === "|") { cur += "|"; j++; }
+      else if (trimmed[j] === "|") { cells.push(cur.trim()); cur = ""; }
+      else { cur += trimmed[j]; }
     }
-    const heading = lines[0].match(/^(#{1,6}) (.+)$/);
-    if (heading && lines.length === 1) {
+    cells.push(cur.trim());
+    return cells;
+  };
+  const isFenceLine = l => /^\u0000(\d+)\u0000$/.test(l.trim());
+  const isHrLine = l => /^(-{3,}|\*{3,}|_{3,})$/.test(l.trim());
+  const isHeadingLine = l => /^(#{1,6}) (.+)$/.test(l);
+  const isQuoteLine = l => /^\s*>\s?/.test(l);
+  const isCheckLine = l => /^\s*[-*] \[([ xX])\] (.+)$/.test(l);
+  const isUlLine = l => !isCheckLine(l) && /^\s*[-*] (.+)$/.test(l);
+  const isOlLine = l => /^\s*(\d+)[.)] (.+)$/.test(l);
+  const isTableStart = (arr, idx) =>
+    idx + 1 < arr.length && arr[idx].includes("|") && /^\|?[\s:-]+\|[\s|:-]*$/.test(arr[idx + 1].trim());
+  const isBlockStart = (arr, idx) => {
+    const l = arr[idx];
+    if (!l.trim()) return true;
+    return isFenceLine(l) || isHrLine(l) || isHeadingLine(l) || isQuoteLine(l)
+      || isCheckLine(l) || isUlLine(l) || isOlLine(l) || isTableStart(arr, idx);
+  };
+
+  const lines = text.split("\n");
+  let html = "";
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i];
+    if (!line.trim()) { i++; continue; }
+    const fence = line.trim().match(/^\u0000(\d+)\u0000$/);
+    if (fence) { html += fences[+fence[1]]; i++; continue; }
+    if (isHrLine(line)) { html += "<hr>"; i++; continue; }
+    const heading = line.match(/^(#{1,6}) (.+)$/);
+    if (heading) {
       const n = heading[1].length;
       html += `<h${n} id="${headingId(heading[2])}">${inline(heading[2])}</h${n}>`;
+      i++;
       continue;
     }
-    if (lines.every(line => /^\s*>\s?/.test(line))) {
-      html += "<blockquote>" + lines.map(l => inline(l.replace(/^\s*>\s?/, ""))).join("<br>") + "</blockquote>";
+    if (isQuoteLine(line)) {
+      const qLines = [];
+      while (i < lines.length && isQuoteLine(lines[i])) {
+        qLines.push(inline(lines[i].replace(/^\s*>\s?/, "")));
+        i++;
+      }
+      html += "<blockquote>" + qLines.join("<br>") + "</blockquote>";
       continue;
     }
-    const checkItems = lines.map(line => line.match(/^\s*[-*] \[([ xX])\] (.+)$/));
-    if (checkItems.every(Boolean)) {
-      html += '<ul class="checklist">' + checkItems.map(item => {
-        const done = item[1].toLowerCase() === "x";
-        return `<li><span class="chk${done ? " checked" : ""}" aria-label="${done ? "Completed" : "Not completed"}">${done ? "☑" : "☐"}</span><span>${inline(item[2])}</span></li>`;
-      }).join("") + "</ul>";
+    if (isCheckLine(line)) {
+      const items = [];
+      while (i < lines.length && isCheckLine(lines[i])) {
+        const m = lines[i].match(/^\s*[-*] \[([ xX])\] (.+)$/);
+        const done = m[1].toLowerCase() === "x";
+        items.push(`<li><span class="chk${done ? " checked" : ""}" aria-label="${done ? "Completed" : "Not completed"}">${done ? "☑" : "☐"}</span><span>${inline(m[2])}</span></li>`);
+        i++;
+      }
+      html += '<ul class="checklist">' + items.join("") + "</ul>";
       continue;
     }
-    const ulItems = lines.map(line => line.match(/^\s*[-*] (.+)$/));
-    if (ulItems.every(Boolean)) {
-      html += "<ul>" + ulItems.map(item => "<li>" + inline(item[1]) + "</li>").join("") + "</ul>";
+    if (isUlLine(line)) {
+      const items = [];
+      while (i < lines.length && isUlLine(lines[i])) {
+        const m = lines[i].match(/^\s*[-*] (.+)$/);
+        items.push("<li>" + inline(m[1]) + "</li>");
+        i++;
+      }
+      html += "<ul>" + items.join("") + "</ul>";
       continue;
     }
-    const olItems = lines.map(line => line.match(/^\s*(\d+)[.)] (.+)$/));
-    if (olItems.every(Boolean)) {
-      const start = olItems[0][1] !== "1" ? ` start="${esc(olItems[0][1])}"` : "";
-      html += `<ol${start}>` + olItems.map(item => "<li>" + inline(item[2]) + "</li>").join("") + "</ol>";
+    if (isOlLine(line)) {
+      const items = [];
+      let startNum = "1";
+      while (i < lines.length && isOlLine(lines[i])) {
+        const m = lines[i].match(/^\s*(\d+)[.)] (.+)$/);
+        if (!items.length) startNum = m[1];
+        items.push("<li>" + inline(m[2]) + "</li>");
+        i++;
+      }
+      const start = startNum !== "1" ? ` start="${esc(startNum)}"` : "";
+      html += `<ol${start}>` + items.join("") + "</ol>";
       continue;
     }
-    if (lines.length >= 2 && lines[0].includes("|") && /^\|?[\s:-]+\|[\s|:-]*$/.test(lines[1].trim())) {
-      const parseCells = row => {
-        const trimmed = row.trim().replace(/^\|/, "").replace(/(?<!\\)\|$/, "");
-        const cells = [];
-        let cur = "";
-        for (let i = 0; i < trimmed.length; i++) {
-          if (trimmed[i] === "\\" && trimmed[i + 1] === "|") { cur += "|"; i++; }
-          else if (trimmed[i] === "|") { cells.push(cur.trim()); cur = ""; }
-          else { cur += trimmed[i]; }
-        }
-        cells.push(cur.trim());
-        return cells;
-      };
-      const headers = parseCells(lines[0]);
+    if (isTableStart(lines, i)) {
+      const headers = parseCells(lines[i]);
+      i += 2;
       const bodyRows = [];
-      let tailStart = lines.length;
-      for (let i = 2; i < lines.length; i++) {
-        if (!lines[i].includes("|")) { tailStart = i; break; }
+      while (i < lines.length && lines[i].trim() && lines[i].includes("|")) {
         bodyRows.push(parseCells(lines[i]));
+        i++;
       }
       html += "<table><thead><tr>" + headers.map(h => `<th>${inline(h)}</th>`).join("") + "</tr></thead><tbody>"
         + bodyRows.map(cells => "<tr>" + headers.map((_, idx) => `<td>${inline(cells[idx] || "")}</td>`).join("") + "</tr>").join("")
         + "</tbody></table>";
-      if (tailStart < lines.length) {
-        html += renderMarkdown(lines.slice(tailStart).join("\n"));
-      }
       continue;
     }
-    html += "<p>" + inline(lines.join(" ")) + "</p>";
+    const pLines = [];
+    while (i < lines.length && !isBlockStart(lines, i)) {
+      pLines.push(lines[i].trim());
+      i++;
+    }
+    if (pLines.length) html += "<p>" + inline(pLines.join(" ")) + "</p>";
   }
   return html;
 }
