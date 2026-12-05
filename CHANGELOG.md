@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 0.6.1 — 2026-12-04
+
+- **Cockpit UI/UX Wave 1: P0 rendering & navigation fixes + chrome diet.**
+  - Fixed `renderMarkdown()` to normalize `\r\n` line endings and parse headings immediately followed by paragraphs, ordered/unordered lists, checklists, blockquotes, or tables without requiring blank lines (eliminating raw unparsed `##` text across specs, ADRs, and Wiki pages).
+  - Fixed the Reader drawer's **Load relations** Knowledge Graph button (`renderReaderObject()`), demo/local contribution numbering (`issue #42` / `pr #41` in demo data; `local issue` when no upstream number exists instead of `issue #` or `issue #?`), contradictory `flowTrack` completion dots for merged items on `shadow` repos, and stale URL hashes when switching from Advanced to Simplified view.
+  - Reclaimed above-the-fold space with a single-row desktop top bar and Demo banner, a native collapsible `<details>` Getting Started checklist (compact summary bar once started), a balanced 50/50 Advanced Home split with full-width Global timeline, one primary CTA per surface (expanded specs, Inbox, Factories), equal-height Tasks Kanban columns, an inset floating Reader drawer (`scrollbar-gutter: stable` without mutating root overflow), unified `Close` / `×` modal controls, and accessible popover toast dismissal that pauses while focused.
+
 ## 0.6.0 — 2026-12-04
 
 - **Auto-updating materialized Markdown wiki & Obsidian integration.** Adding a project automatically creates an Obsidian-native Markdown wiki under `context/wiki/<slug>/` (`Home.md`, `Overview.md`) plus the workspace hub `context/wiki/Home.md`. Relevant section pages (`Architecture.md` via repo map, `Specs.md`, `Decisions.md`, `Glossary.md`, `Tasks.md`, `Documents.md`, `History.md`) appear and refresh automatically on normal writes and prune cleanly when emptied, while preserving human notes written outside `<!-- stead:wiki:start -->` / `<!-- stead:wiki:end -->` markers and custom sibling `.md` pages.

@@ -32,9 +32,9 @@
       <h1 id="title" tabindex="-1">Home</h1>
       <p id="subtitle"></p>
     </div>
-    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+    <div class="top-actions">
       <span id="role-badge" data-role-badge hidden></span>
-      <input id="q" type="search" placeholder="Filter, or press Enter to search all" aria-label="Filter this view. Press Enter to search all context." aria-describedby="q-hint">
+      <input id="q" type="search" placeholder="Filter, or Enter to search all" aria-label="Filter this view. Press Enter to search all context." aria-describedby="q-hint">
       <button type="button" class="quiet" id="quick-capture-open" title="Quick capture (N)">+ Capture <kbd>N</kbd></button>
       <button type="button" class="quiet" id="palette-open" title="Jump or run action (Ctrl+K)">Jump <kbd>Ctrl+K</kbd></button>
     </div>
@@ -46,7 +46,7 @@
 <dialog id="reader" class="drawer" closedby="any"></dialog>
 <dialog id="modal" class="modal" closedby="any"></dialog>
 <dialog id="palette" closedby="any" aria-label="Command palette"></dialog>
-<div id="toast" popover="manual" hidden role="status"><span id="toast-text"></span><button type="button" class="quiet" id="toast-undo" hidden style="min-height:26px;padding:2px 8px">Undo</button><button type="button" id="toast-close" aria-label="Dismiss notification">×</button></div>
+<div id="toast" popover="manual" hidden role="status" aria-label="Notification"><span id="toast-text"></span><button type="button" class="quiet" id="toast-undo" hidden style="min-height:26px;padding:2px 8px">Undo</button><button type="button" id="toast-close" popovertarget="toast" popovertargetaction="hide" aria-label="Dismiss notification">×</button></div>
 <script>
 // INLINE:state.js
 // INLINE:palette.js

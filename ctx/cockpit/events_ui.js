@@ -460,7 +460,7 @@ async function handleUiClick(event) {
       const id = graphBtn.dataset.loadGraph;
       const res = await api(`/api/context/graph?id=${encodeURIComponent(id)}&depth=2`);
       state.readerGraph = res;
-      if (state.readerObj) renderReader();
+      if (state.readerObj) renderReaderObject();
     } catch (err) { toast(err.message); }
     return true;
   }
@@ -477,6 +477,9 @@ async function handleUiClick(event) {
       if (state.snap) state.snap.ui_mode = mode;
       if (mode === "simplified" && !SIMPLIFIED_VIEWS.has(state.view)) {
         state.view = "repos";
+        if (typeof history !== "undefined" && typeof location !== "undefined" && location.hash !== "#repos") {
+          history.replaceState(null, "", "#repos");
+        }
       }
       render();
       toast(`Switched to ${mode} view`);
@@ -1123,6 +1126,7 @@ async function handleUiClick(event) {
     return true;
   }
   if (event.target.closest("[data-onboarding-dismiss]")) {
+    if (typeof event.preventDefault === "function") event.preventDefault();
     try {
       await api("/api/settings/onboarding", {method: "POST", body: JSON.stringify({dismissed: true})});
       toast("Getting Started checklist dismissed (re-enable anytime in Settings)");
@@ -1311,7 +1315,7 @@ async function handleUiClick(event) {
     openQuickCapture();
     return true;
   }
-  if (event.target.id === "qc-cancel") {
+  if (event.target.id === "qc-cancel" || event.target.id === "qc-close") {
     const dlg = document.getElementById("modal");
     if (dlg && dlg.open) dlg.close();
     return true;

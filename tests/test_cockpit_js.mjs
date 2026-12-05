@@ -80,7 +80,7 @@ function makeMockEl(overrides = {}) {
 
 function makeBaseSnap(overrides = {}) {
   return {
-    version: "0.6.0",
+    version: "0.6.1",
     ui_mode: "advanced",
     shared_server: false,
     session_role: "admin",
@@ -3404,4 +3404,72 @@ test("108. Auto-updating Markdown Wiki card, Obsidian deep-links, project spaces
   });
   await ctx.handleSubmit({ target: importForm, preventDefault() {} });
   assert.deepEqual(plain(calls[5]), ["/api/wiki/import", { project: "", repo: "repo-acme", source: "", overwrite: true }]);
+});
+
+test("109. UI Wave 1: renderMarkdown compact headings/CRLF, Knowledge Graph render, flowTrack done, local numbers, collapsible onboarding, hash sync", async () => {
+  const ctx = loadCockpit();
+
+  // 1. renderMarkdown parses headings immediately followed by text/lists/checklists and CRLF
+  const compactMd = "# Title\r\n\r\n## Problem\r\nClients receive no Retry-After.\r\n\r\n## Plan\r\n1. Return seconds.\r\n2. Set header.\r\n\r\n## Acceptance criteria\r\n- [ ] Include header\r\n- [x] Passes tests";
+  const html = ctx.renderMarkdown(compactMd);
+  assert.match(html, /<h2 id="h-problem">Problem<\/h2><p>Clients receive no Retry-After\.<\/p>/);
+  assert.match(html, /<h2 id="h-plan">Plan<\/h2><ol><li>Return seconds\.<\/li><li>Set header\.<\/li><\/ol>/);
+  assert.match(html, /<h2 id="h-acceptance-criteria">Acceptance criteria<\/h2><ul class="checklist">/);
+  assert.doesNotMatch(html, /## Problem/);
+  assert.doesNotMatch(html, /- \[ \]/);
+
+  // 2. flowTrack marks all steps done for merged PR even on shadow repo; missing number renders "local issue"
+  ctx.state.snap = makeBaseSnap({
+    repos: [{ id: "repo-acme", title: "Acme", kind: "own", status: "active", factory_reach: "shadow" }],
+    pipeline: [
+      { id: "c-merged", act_id: "c-merged", title: "Merged PR", repo: "repo-acme", kind: "pr", number: 41, stage: "merged", state: "merged", updated: "2026-12-04", actions: [] },
+      { id: "c-local", act_id: "c-local", title: "Local spec", repo: "repo-acme", kind: "issue", number: null, stage: "drafted", state: "open", updated: "2026-12-04", actions: [] },
+    ],
+  });
+  const reposHtml = ctx.renderRepos();
+  assert.match(reposHtml, /pr #41/);
+  assert.match(reposHtml, /local issue/);
+  assert.doesNotMatch(reposHtml, /issue # ·/);
+  const trackMerged = ctx.flowTrack({ repo: "repo-acme", stage: "merged" });
+  assert.doesNotMatch(trackMerged, /class="beyond"/);
+  assert.equal((trackMerged.match(/class="done"/g) || []).length, 4);
+
+  // 3. Load relations calls renderReaderObject without ReferenceError
+  let renderedGraph = false;
+  ctx.state.readerObj = { type: "document", id: "doc-1", data: { id: "doc-1", title: "ADR-001", body: "Text" } };
+  ctx.api = async (url) => {
+    if (String(url).startsWith("/api/context/graph")) {
+      return { root_id: "doc-1", nodes: [{ id: "doc-1", title: "ADR-001", type: "document", depth: 0 }, { id: "c-1", title: "Spec", type: "contribution", depth: 1 }], edges: [{ src: "doc-1", dst: "c-1", rel_type: "related" }] };
+    }
+    return { ok: true };
+  };
+  const origRenderReaderObj = ctx.renderReaderObject;
+  ctx.renderReaderObject = () => { renderedGraph = true; return origRenderReaderObj(); };
+  const graphBtn = makeMockEl({ dataset: { loadGraph: "doc-1" }, matchSelectors: ["[data-load-graph]"] });
+  assert.equal(await ctx.handleUiClick({ target: graphBtn }), true);
+  assert.equal(renderedGraph, true);
+
+  // 4. Onboarding checklist renders as native <details>, collapsed when some items are done, open when 0 done
+  ctx.state.snap.onboarding_dismissed = false;
+  ctx.state.snap.onboarding_checklist = [
+    { id: "a", title: "Step A", detail: "Done", done: true, action: "home" },
+    { id: "b", title: "Step B", detail: "Todo", done: false, action: "mcp" },
+  ];
+  const collapsedCard = ctx.renderOnboardingChecklist();
+  assert.match(collapsedCard, /^<details class="onboarding-card"/);
+  assert.doesNotMatch(collapsedCard, /aria-label="Getting started checklist" open>/);
+  ctx.state.snap.onboarding_checklist[0].done = false;
+  const openCard = ctx.renderOnboardingChecklist();
+  assert.match(openCard, /aria-label="Getting started checklist" open>/);
+
+  // 5. Switching from Advanced (#tasks) to Simplified syncs URL hash to #repos
+  ctx.state.view = "tasks";
+  ctx.location.hash = "#tasks";
+  let replacedHash = "";
+  ctx.history.replaceState = (_s, _t, u) => { replacedHash = u; };
+  ctx.render = () => {};
+  const modeBtn = makeMockEl({ dataset: { uiMode: "simplified" }, matchSelectors: ["[data-ui-mode]"] });
+  assert.equal(await ctx.handleUiClick({ target: modeBtn }), true);
+  assert.equal(ctx.state.view, "repos");
+  assert.equal(replacedHash, "#repos");
 });
