@@ -1367,9 +1367,15 @@ def reset_account(root: Path, name: str) -> dict:
     return {"ok": True, "name": (name or "").strip().lower(), "password": shown}
 
 
-def capture(root: Path, title: str, body: str, source: str = "the local cockpit") -> dict:
+_INBOX_CAPTURE_KINDS = frozenset({"note", "decision", "glossary", "rule"})
+
+
+def capture(root: Path, title: str, body: str, source: str = "the local cockpit", kind: str = "note") -> dict:
     title = (title or "").strip()
     body = (body or "").strip()
+    clean_kind = str(kind or "note").strip().lower()
+    if clean_kind not in _INBOX_CAPTURE_KINDS:
+        clean_kind = "note"
     if not title:
         raise UiError("capture needs a title")
     if len(title) > 200 or len(body) > 20_000:
@@ -1378,16 +1384,17 @@ def capture(root: Path, title: str, body: str, source: str = "the local cockpit"
     today = date.today().isoformat()
     folder = root / "inbox"
     folder.mkdir(exist_ok=True)
-    path = folder / f"{today}-{slug}.md"
+    prefix = f"propose-{clean_kind}-" if clean_kind in ("decision", "glossary", "rule") else ""
+    path = folder / f"{prefix}{today}-{slug}.md"
     n = 2
     while path.exists():
-        path = folder / f"{today}-{slug}-{n}.md"
+        path = folder / f"{prefix}{today}-{slug}-{n}.md"
         n += 1
     text = (f"# {title}\n\n{body}\n\n"
             f"Captured {today} from {source}. "
             "Triage into context/ — do not leave this here.\n")
     path.write_text(text, encoding="utf-8")
-    return {"name": path.name, "path": _rel(root, path)}
+    return {"name": path.name, "path": _rel(root, path), "kind": clean_kind}
 
 
 def _call(fn, *args, **kwargs) -> None:

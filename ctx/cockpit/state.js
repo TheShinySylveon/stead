@@ -41,6 +41,7 @@ const state = { snap: null, view: "home", q: "", onboardResult: null,
   _captureQueryConsumed: false,
   diffLayout: "unified", diffViewed: new Set(), diffCache: {},
   activeTag: "", hooksSnippets: null, hooksActiveKind: "github_action",
+  steerReceipts: {}, taskProgress: {}, lastTriageProject: (() => { try { return localStorage.getItem("stead_last_triage_project") || ""; } catch { return ""; } })(),
   _kbdPrefix: "", _kbdPrefixAt: 0 };
 
 function currentTheme() {
@@ -298,7 +299,8 @@ function openQuickCapture(prefill = null) {
   const dlg = document.getElementById("modal");
   if (!dlg || dlg.open) return;
   const projects = (state.snap && state.snap.projects) || [];
-  const projOpts = projects.map(p => `<option value="${esc(p.id)}">${esc(p.title)}</option>`).join("");
+  const savedProj = state.lastTriageProject && projects.some(p => p.id === state.lastTriageProject) ? state.lastTriageProject : "";
+  const projOpts = projects.map(p => `<option value="${esc(p.id)}"${p.id === savedProj ? " selected" : ""}>${esc(p.title)}</option>`).join("");
   const initTitle = (prefill && prefill.title) ? String(prefill.title) : "";
   const rawBody = (prefill && prefill.body) ? String(prefill.body) : "";
   const rawUrl = (prefill && prefill.url) ? String(prefill.url) : "";
@@ -307,20 +309,26 @@ function openQuickCapture(prefill = null) {
     : (rawUrl || rawBody);
   const reqDest = (prefill && prefill.dest) ? String(prefill.dest) : "";
   const initDest = (reqDest === "task" || reqDest === "document") && projects.length ? reqDest : "inbox";
+  const isInbox = initDest === "inbox";
+  const initKind = (prefill && prefill.kind) ? String(prefill.kind) : "note";
   dlg.setAttribute("aria-labelledby", "modal-title");
   dlg.innerHTML = `
     <div class="modal-head"><h1 id="modal-title">Quick capture</h1><button type="button" class="modal-x" id="qc-close" aria-label="Close">×</button></div>
     <p class="meta" style="margin-top:0">Drop a thought into Inbox, add a Task, or create a private Document from anywhere.</p>
     <form class="stack" id="quick-capture-form">
       <div class="inline fields" style="margin:0">
-        ${field("Destination", `<select name="dest" id="qc-dest"><option value="inbox"${initDest === "inbox" ? " selected" : ""}>Inbox note</option><option value="task"${projects.length ? "" : " disabled"}${initDest === "task" ? " selected" : ""}>Task</option><option value="document"${projects.length ? "" : " disabled"}${initDest === "document" ? " selected" : ""}>Document</option></select>`)}
-        ${field("Project <span class=\"meta\">for Task/Doc</span>", `<select name="project" id="qc-project"${projects.length ? "" : " disabled"}>${projOpts || '<option value="">No project</option>'}</select>`)}
+        ${field("Destination", `<select name="dest" id="qc-dest"><option value="inbox"${isInbox ? " selected" : ""}>Inbox note</option><option value="task"${projects.length ? "" : " disabled"}${initDest === "task" ? " selected" : ""}>Task</option><option value="document"${projects.length ? "" : " disabled"}${initDest === "document" ? " selected" : ""}>Document</option></select>`)}
+        <div id="qc-kind-wrap"${isInbox ? "" : " hidden"}>${field("Inbox kind", `<select name="kind" id="qc-kind"${isInbox ? "" : " disabled"}><option value="note"${initKind === "note" ? " selected" : ""}>Note</option><option value="decision"${initKind === "decision" ? " selected" : ""}>Decision</option><option value="glossary"${initKind === "glossary" ? " selected" : ""}>Glossary</option><option value="rule"${initKind === "rule" ? " selected" : ""}>Rule</option></select>`)}</div>
+        <div id="qc-project-wrap"${isInbox ? " hidden" : ""}>${field("Project", `<select name="project" id="qc-project"${isInbox || !projects.length ? " disabled" : ""}>${projOpts || '<option value="">No project</option>'}</select>`)}</div>
       </div>
       ${field("Title", `<input type="text" name="title" value="${esc(initTitle)}" placeholder="Short title or summary" required autofocus>`)}
       ${field("Details <span class=\"meta\">optional Markdown</span>", `<textarea name="body" rows="4" placeholder="Notes, URL, or context...">${esc(initBody)}</textarea>`)}
-      <div class="modal-actions">
-        <button type="button" class="quiet" id="qc-cancel">Cancel</button>
-        <button type="submit" class="primary">Capture</button>
+      <div class="modal-actions" style="justify-content:space-between;align-items:center">
+        <span class="meta"><kbd>Ctrl</kbd>+<kbd>Enter</kbd> to capture</span>
+        <div style="display:flex;gap:8px">
+          <button type="button" class="quiet" id="qc-cancel">Cancel</button>
+          <button type="submit" class="primary">Capture</button>
+        </div>
       </div>
     </form>`;
   dlg.showModal();
@@ -492,9 +500,37 @@ function formatTaskMetrics(snap) {
   }
   return parts.join(" · ");
 }
+function computeTaskProgress(snap) {
+  const m = (snap && snap.metrics) || {};
+  const ratios = [];
+  if (m.step != null && m.max_steps > 0) ratios.push(Number(m.step) / Number(m.max_steps));
+  if (m.tokens != null && m.max_tokens > 0) ratios.push(Number(m.tokens) / Number(m.max_tokens));
+  if (m.cost_usd != null && m.max_cost > 0) ratios.push(Number(m.cost_usd) / Number(m.max_cost));
+  const burnRatios = [];
+  if (m.tokens != null && m.max_tokens > 0) burnRatios.push(Number(m.tokens) / Number(m.max_tokens));
+  if (m.cost_usd != null && m.max_cost > 0) burnRatios.push(Number(m.cost_usd) / Number(m.max_cost));
+  const maxBurn = burnRatios.length ? Math.max(...burnRatios) : 0;
+  const tone = maxBurn >= 0.9 ? "crit" : (maxBurn >= 0.75 ? "warn" : "");
+  if (!ratios.length) return { indeterminate: true, pct: null, tone, label: formatTaskMetrics(snap) };
+  const pct = Math.max(0, Math.min(100, Math.round(Math.max(...ratios) * 100)));
+  return { indeterminate: false, pct, tone, label: formatTaskMetrics(snap) };
+}
 async function attachToTask(taskId, contribution, verb, logEl, { reattach = false } = {}) {
   state.attachedTasks.add(taskId);
   if (contribution && !state.logs[contribution]) state.logs[contribution] = [];
+  const updateProgressBar = (snap) => {
+    if (!contribution) return;
+    const prog = computeTaskProgress(snap);
+    state.taskProgress[contribution] = prog;
+    const bar = Array.from(document.querySelectorAll("[data-activity-bar]"))
+      .find(el => el.dataset.activityBar === contribution);
+    if (!bar) return;
+    bar.hidden = false;
+    bar.classList.toggle("is-warn", prog.tone === "warn");
+    bar.classList.toggle("is-crit", prog.tone === "crit");
+    if (prog.indeterminate) bar.removeAttribute("value");
+    else bar.setAttribute("value", String(prog.pct));
+  };
   const setActivityLine = (text) => {
     if (!contribution) return;
     state.activity = { contribution, verb, line: text, taskId };
@@ -514,6 +550,7 @@ async function attachToTask(taskId, contribution, verb, logEl, { reattach = fals
   write(reattach ? verb + " resumed stream…" : verb + " started…");
   let seen = 0;
   const consumeSnap = (snap) => {
+    updateProgressBar(snap);
     const metricsText = formatTaskMetrics(snap);
     const lines = snap.progress || [];
     const total = snap.progress_total;
@@ -619,9 +656,13 @@ async function attachToTask(taskId, contribution, verb, logEl, { reattach = fals
     state.attachedTasks.delete(taskId);
     if (contribution && state.activity && state.activity.taskId === taskId) {
       state.activity = null;
+      delete state.taskProgress[contribution];
       const lineEl = Array.from(document.querySelectorAll("[data-activity]"))
         .find(el => el.dataset.activity === contribution);
       if (lineEl) lineEl.textContent = "";
+      const bar = Array.from(document.querySelectorAll("[data-activity-bar]"))
+        .find(el => el.dataset.activityBar === contribution);
+      if (bar) bar.hidden = true;
     }
   }
 }

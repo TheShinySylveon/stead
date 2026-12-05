@@ -138,7 +138,7 @@ state.db             <- GITIGNORED, rebuildable operational index (stead init)
 ## CLI reference (run from the repo root, Python 3.11+, zero-dep base)
 
 ```
-python -m stead version                       # print 0.6.2
+python -m stead version                       # print 0.6.3
 python -m stead probe [--no-models] [--json]  # detect local tools (git/gh/docker) and Ollama/LM Studio
 python -m stead demo [--clear] [--json]       # seed or clear the self-contained offline demo workspace
 python -m stead workspace show [--json]       # show active workspace root and source
@@ -170,7 +170,7 @@ python -m stead factory delete --name NAME [--force]  # refuses shipped factorie
 python -m stead capture TEXT [--title T] [--kind K]   # quick-capture a note into inbox/ from anywhere
 python -m stead inbox import PATH             # local .eml .ics .md .txt .vtt .srt into inbox/
 python -m stead inbox list [--kind KIND]      # read-only: what is waiting in inbox/
-python -m stead inbox capture --title T [--body B]
+python -m stead inbox capture --title T [--body B] [--kind note|decision|glossary|rule]
 python -m stead inbox triage NAME --type T [--project P] [--title T]
 python -m stead inbox delete NAME
 python -m stead integrations raycast [--kind capture|search|all] [--json]   # Raycast quick-capture/search scripts
@@ -194,7 +194,7 @@ python -m stead backup [--out PATH] [--no-private] [--encrypt] [--passphrase-env
 python -m stead restore ARCHIVE [--force] [--passphrase-env ENV] [--include-private-config] [--json]  # checksum-verified restore (+ decrypt)
 python -m stead factory publish --contribution ID [--include-proof]  # isolated branch + pull request. Never merges.
 python -m stead build --contribution ID [--publish] [--merge] [--resume] [--wait] [--steps N] [--max-tokens N] [--max-cost USD] [--include-proof] [--steer TEXT]
-python -m stead steer --contribution ID --note TEXT [--resume]  # queue operator steering for a running/paused build
+python -m stead steer --contribution ID (--note TEXT [--resume] | --status) [--json]  # queue steering or inspect receipts
 python -m stead diff --contribution ID [--stat] [--file PATH] [--notes] [--json]   # inspect committed local git diff on a build branch
 python -m stead review --contribution ID [--require-independent] [--walkthrough|--no-walkthrough]  # static diff checks + independent reviewer pass
 python -m stead test-quality [--path FILE | --contribution ID] [--format text|json|sarif] [--json]  # multi-language AST hollow-test check

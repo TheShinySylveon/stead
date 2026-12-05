@@ -127,7 +127,7 @@ def list_steers(root: Path, contribution_ref: str, *, pending_only: bool = False
     return items
 
 
-def consume_pending_steers(root: Path, contribution_ref: str) -> list[dict]:
+def consume_pending_steers(root: Path, contribution_ref: str, *, step: int | None = None) -> list[dict]:
     """Atomically mark all unconsumed steer notes consumed and return them."""
     cid = _resolve_contribution_id(root, contribution_ref, required=False)
     if not cid:
@@ -142,10 +142,43 @@ def consume_pending_steers(root: Path, contribution_ref: str) -> list[dict]:
         now = db.utcnow()
         for item in items:
             if not item.get("consumed"):
-                pending.append(dict(item))
                 item["consumed"] = True
                 item["consumed_at"] = now
+                if step is not None:
+                    item["consumed_step"] = int(step)
+                pending.append(dict(item))
                 changed = True
         if changed:
             _write_queue_atomic(path, items)
         return pending
+
+
+def steer_summary(root: Path, contribution_ref: str) -> dict | None:
+    """Return a compact queued/applied steering receipt summary, or None if empty."""
+    cid = _resolve_contribution_id(root, contribution_ref, required=False)
+    if not cid:
+        return None
+    path = _steer_path(root, cid)
+    if not path.is_file():
+        return None
+    with _STEER_LOCK:
+        items = _read_queue(path)
+    if not items:
+        return None
+    pending = [i for i in items if not i.get("consumed")]
+    consumed = [i for i in items if i.get("consumed")]
+    latest = pending[-1] if pending else items[-1]
+    return {
+        "contribution": cid,
+        "total": len(items),
+        "pending_count": len(pending),
+        "consumed_count": len(consumed),
+        "latest": {
+            "id": str(latest.get("id") or ""),
+            "note": str(latest.get("note") or ""),
+            "consumed": bool(latest.get("consumed")),
+            "created": str(latest.get("created") or ""),
+            "consumed_at": str(latest.get("consumed_at") or ""),
+            "consumed_step": latest.get("consumed_step"),
+        },
+    }

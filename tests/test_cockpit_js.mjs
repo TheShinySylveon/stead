@@ -80,7 +80,7 @@ function makeMockEl(overrides = {}) {
 
 function makeBaseSnap(overrides = {}) {
   return {
-    version: "0.6.2",
+    version: "0.6.3",
     ui_mode: "advanced",
     shared_server: false,
     session_role: "admin",
@@ -3553,4 +3553,111 @@ test("110. UI Wave 2: Repo Settings dedup + switch toggles, collapsible Settings
   assert.match(wikiSpace, />1 decision</);
   assert.match(wikiSpace, />1 open task</);
   assert.match(wikiSpace, /class="wiki-nav-wrap"/);
+});
+
+test("111. UI Wave 3: Bundle Inspector drawer, Steering receipts, burn meters, Trust Strip jump, Walkthrough diff links, unified Capture & Palette", async () => {
+  const ctx = loadCockpit();
+  ctx.state.snap = makeBaseSnap({
+    projects: [{ id: "proj-a", title: "Alpha" }, { id: "proj-b", title: "Beta" }],
+    repos: [{ id: "repo-acme", title: "Acme API", kind: "own", status: "active", factory_reach: "shadow" }],
+    spend: { today_usd: 4.6 },
+    factory: { max_spend_per_day_usd: 5.0 },
+    counts: { attention: 2 },
+    pipeline: [{
+      id: "c-42", act_id: "c-42", title: "Add Retry-After", repo: "repo-acme", kind: "issue", number: 42,
+      stage: "approved", state: "open", updated: "2026-12-05", actions: [],
+      steer_status: { pending_count: 0, consumed_count: 1, latest: { id: "st-1", note: "Keep v1 compat", consumed: true, consumed_step: 4 } },
+    }],
+  });
+
+  // 1. Bundle Inspector drawer opens on [data-preview-bundle] without promptDialog
+  let promptCalled = false;
+  ctx.promptDialog = async () => { promptCalled = true; return null; };
+  ctx.api = async (url) => {
+    if (String(url).startsWith("/api/context/bundle")) {
+      return {
+        used_chars: 9600,
+        budget: 12000,
+        mandatory_count: 2,
+        relevant_count: 3,
+        truncated: false,
+        items: [{ id: "c-42", tier: "mandatory", chars: 2000 }, { id: "doc-adr", tier: "relevant", chars: 1500 }],
+        markdown: "## Context\nKeep v1 compat.",
+      };
+    }
+    return { ok: true };
+  };
+  const bundleBtn = makeMockEl({ dataset: { previewBundle: "c-42" }, matchSelectors: ["[data-preview-bundle]"] });
+  assert.equal(await ctx.handlePipelineClick({ target: bundleBtn }), true);
+  assert.equal(promptCalled, false);
+  const readerHtml = ctx.document.getElementById("reader").innerHTML;
+  assert.match(readerHtml, /id="bundle-inspector-form"/);
+  assert.match(readerHtml, /<progress class="meter-bar is-warn"/);
+  assert.match(readerHtml, /9,600 \/ 12,000 chars \(80%\)/);
+  assert.match(readerHtml, /data-bundle-preset="24000"/);
+
+  // 2. Steering receipts render both applied (step 4) and queued states
+  const reposHtml = ctx.renderRepos();
+  assert.match(reposHtml, /✓ Steer applied · step 4/);
+  assert.match(reposHtml, /Keep v1 compat/);
+  const queuedHtml = ctx.renderSteerReceipt({ pending_count: 1, latest: { note: "Use UTC timestamps", consumed: false } }, "c-99");
+  assert.match(queuedHtml, /Steer queued \(1\)/);
+  assert.match(queuedHtml, /applies next step/);
+
+  // 3. Live burn progress computes warn/crit tones and Trust Strip pills jump cleanly
+  const pWarn = ctx.computeTaskProgress({ metrics: { tokens: 80000, max_tokens: 100000 } });
+  assert.equal(pWarn.pct, 80);
+  assert.equal(pWarn.tone, "warn");
+  const pCrit = ctx.computeTaskProgress({ metrics: { cost_usd: 1.9, max_cost: 2.0 } });
+  assert.equal(pCrit.pct, 95);
+  assert.equal(pCrit.tone, "crit");
+  const stripHtml = ctx.renderTrustStrip();
+  assert.match(stripHtml, /data-trust-jump="spend"/);
+  assert.match(stripHtml, /trust-btn is-crit/);
+  let jumpedView = "";
+  ctx.go = async (v) => { jumpedView = v; return true; };
+  const spendBtn = makeMockEl({ dataset: { trustJump: "spend" }, matchSelectors: ["[data-trust-jump]"] });
+  assert.equal(await ctx.handleUiClick({ target: spendBtn }), true);
+  assert.equal(ctx.state.settingsTab, "factory");
+  assert.equal(jumpedView, "settings");
+
+  // 4. Reviewer walkthrough file chips are clickable and Diff Viewer exposes Collapse viewed / Expand all
+  const revHtml = ctx.renderReviewResult({
+    verdict: "approve",
+    walkthrough: [{ layer: "core", risk: "low", title: "Add header", files: ["ctx/app.py"] }],
+  });
+  assert.match(revHtml, /data-walkthrough-file="ctx\/app\.py"/);
+  const diffHost = makeMockEl();
+  ctx.renderDiffPanel(diffHost, {
+    branch: "stead/42",
+    base: "main",
+    diff: "diff --git a/a.py b/a.py\n+++ b/a.py\n@@ -1 +1 @@\n+x\ndiff --git a/b.py b/b.py\n+++ b/b.py\n@@ -1 +1 @@\n+y\n",
+  }, "c-42");
+  assert.match(diffHost.innerHTML, /data-diff-collapse-viewed/);
+  assert.match(diffHost.innerHTML, /data-diff-expand-all/);
+
+  // 5. Quick Capture shows Kind (hiding Project) for Inbox and posts kind to /api/capture
+  ctx.openQuickCapture();
+  const modalHtml = ctx.document.getElementById("modal").innerHTML;
+  assert.match(modalHtml, /id="qc-kind-wrap">/);
+  assert.match(modalHtml, /id="qc-project-wrap" hidden>/);
+  assert.match(modalHtml, /<kbd>Ctrl<\/kbd>\+<kbd>Enter<\/kbd> to capture/);
+  const calls = [];
+  ctx.api = async (url, opts) => {
+    calls.push([url, opts && opts.body ? JSON.parse(opts.body) : null]);
+    return { ok: true };
+  };
+  ctx.load = async () => {};
+  const qcForm = makeMockEl({
+    id: "quick-capture-form",
+    _entries: { dest: "inbox", kind: "decision", title: "Use SQLite", body: "Zero deps" },
+  });
+  await ctx.handleSubmit({ target: qcForm, preventDefault() {} });
+  assert.deepEqual(plain(calls[0]), ["/api/capture", { title: "Use SQLite", body: "Zero deps", kind: "decision" }]);
+
+  // 6. Command Palette has descriptive view labels and quick actions
+  const palLabels = ctx.paletteItems("").map(i => i.label);
+  assert.ok(palLabels.includes("Sync Markdown wiki"));
+  assert.ok(palLabels.includes("Toggle color theme"));
+  assert.ok(ctx.paletteItems("").every(i => i.meta !== "Go to section"));
 });

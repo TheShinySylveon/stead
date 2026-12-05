@@ -493,7 +493,7 @@ def _handle_inbox(args, root: Path) -> int:
         from ctx.ui import UiError, capture, delete_inbox, triage_inbox
         try:
             if args.sub == "capture":
-                res = capture(root, args.title, args.body, source="the CLI")
+                res = capture(root, args.title, args.body, source="the CLI", kind=getattr(args, "kind", "note") or "note")
                 print(f"captured {res['name']} -> {res['path']}")
             elif args.sub == "triage":
                 res = triage_inbox(root, args.name, args.type, args.project, args.title)
@@ -1012,7 +1012,33 @@ def _handle_steer(args, root: Path) -> int:
         failure_hint,
     )
     from ctx.models import ModelError
-    from ctx.steer import SteerError, queue_steer
+    from ctx.steer import SteerError, list_steers, queue_steer, steer_summary
+    if getattr(args, "status", False):
+        try:
+            items = list_steers(root, args.contribution)
+            summary = steer_summary(root, args.contribution) or {
+                "contribution": args.contribution,
+                "total": 0,
+                "pending_count": 0,
+                "consumed_count": 0,
+                "latest": None,
+            }
+        except SteerError as exc:
+            raise SystemExit(str(exc)) from exc
+        payload = {"ok": True, **summary, "steers": items}
+        if getattr(args, "json", False):
+            print(json.dumps(payload, indent=2))
+            return 0
+        if not items:
+            print(f"no steering notes for {args.contribution}")
+            return 0
+        print(f"steer receipts for {summary['contribution']}: {summary['pending_count']} queued, {summary['consumed_count']} applied")
+        for item in items:
+            state_lbl = (f"applied (step {item['consumed_step']})" if item.get("consumed_step") is not None else "applied") if item.get("consumed") else "queued"
+            print(f"  [{state_lbl}] {item.get('id', '')} — {item.get('note', '')}")
+        return 0
+    if not str(getattr(args, "note", "") or "").strip():
+        raise SystemExit("--note is required unless --status is passed")
     try:
         res = queue_steer(root, args.contribution, args.note)
     except SteerError as exc:

@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+## 0.6.3 — 2026-12-05
+
+- **Cockpit UI/UX Wave 3: Agent supervision clarity & Linear-speed ergonomics.**
+  - **Interactive Context Bundle Inspector drawer:** Clicking **Bundle** on any pipeline card opens a live slide-over inspector drawer (`#reader`) with `8k`/`12k`/`24k`/`50k` budget presets, custom character budget, **Include private docs** toggle, semantic `<progress>` utilization meter, itemized Tier 1/Tier 2 chips, one-click **Copy bundle**, and rendered + raw Markdown preview (replacing the two-step raw text prompt dialog).
+  - **Steering read receipts (CLI ↔ GUI parity):** `consume_pending_steers()` now records `consumed_step` alongside `consumed_at`; added `steer_summary()`, CLI `stead steer --contribution ID --status [--json]`, snapshot `steer_status`, and live `Steer queued` → `✓ Steer applied (step N)` receipt strips directly on pipeline cards and spec details.
+  - **Live token/cost/step burn meters & clickable Trust Strip:** Running build cards now display a native `<progress>` bar driven by live SSE metrics that shifts to amber (`>= 75%`) and red (`>= 90%`) near configured token/USD caps; Trust Strip pills jump directly to Pipeline, Attention, or Factory spend settings.
+  - **Walkthrough-linked Diff Viewer:** Reviewer walkthrough file chips jump directly to and highlight the matching file group in the Diff Viewer (auto-opening the diff if closed), alongside new **Collapse viewed** and **Expand all** controls.
+  - **Unified Quick Capture, Inbox triage & Command Palette:** Added Inbox `kind` (`note`, `decision`, `glossary`, `rule`) parity across `ui.capture()`, `POST /api/capture`, `stead capture --kind`, `stead inbox capture --kind`, Quick Capture (`N`), and the Inbox capture bar; dynamically hid `Project` when capturing to Inbox; added sticky last-used triage project memory, top-mounted Inbox file import, `Ctrl+Enter` capture submission, descriptive Command Palette view labels, and quick actions (*Sync Markdown wiki*, *Toggle color theme*, *Switch Simplified/Advanced*).
+
 ## 0.6.2 — 2026-12-05
 
 - **Cockpit UI/UX Wave 2: Repo Settings & Settings de-bloating + Wiki toolbar & mobile ergonomics.**

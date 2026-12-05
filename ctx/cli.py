@@ -455,7 +455,8 @@ def build_parser() -> argparse.ArgumentParser:
     cap_p = sub.add_parser("capture", help="quickly drop a note into inbox/ from anywhere")
     cap_p.add_argument("text", help="note text to capture")
     cap_p.add_argument("--title", default="", help="optional short title")
-    cap_p.add_argument("--kind", default="", help="optional inbox kind (note, decision, idea, link)")
+    cap_p.add_argument("--kind", default="note", choices=("note", "decision", "glossary", "rule"),
+                       help="inbox kind (note, decision, glossary, rule)")
     hk_p = sub.add_parser("hooks", help="generate GitHub Actions workflow or install local pre-push git hook").add_subparsers(dest="sub", required=True)
     hk_p.add_parser("github-action", help="print .github/workflows/stead-check.yml workflow")
     hk_p.add_parser("pre-push", help="print local pre-push git hook script")
@@ -827,6 +828,8 @@ def build_parser() -> argparse.ArgumentParser:
     icap = inbox.add_parser("capture", help="write one unsorted note into inbox/")
     icap.add_argument("--title", required=True)
     icap.add_argument("--body", default="")
+    icap.add_argument("--kind", default="note", choices=("note", "decision", "glossary", "rule"),
+                      help="inbox kind (note, decision, glossary, rule)")
     itri = inbox.add_parser("triage", help="move an inbox note into context/ as a typed object")
     itri.add_argument("name", help="inbox filename")
     itri.add_argument("--type", required=True, choices=("task", "document", "meeting"))
@@ -1002,9 +1005,11 @@ def build_parser() -> argparse.ArgumentParser:
                      help="with --publish on kind: own repos, include verified acceptance proof & walkthrough in PR body")
     bld.add_argument("--steer", default="",
                      help="queue a trusted operator steering note before the build starts")
-    st_p = sub.add_parser("steer", help="queue a trusted operator steering note for a running or paused build")
+    st_p = sub.add_parser("steer", help="queue a trusted operator steering note or inspect receipts for a build")
     st_p.add_argument("--contribution", required=True)
-    st_p.add_argument("--note", required=True, help="trusted operator amendment (<= 2000 chars)")
+    st_p.add_argument("--note", default="", help="trusted operator amendment (<= 2000 chars)")
+    st_p.add_argument("--status", action="store_true",
+                      help="show queued and applied steering receipts for this contribution")
     st_p.add_argument("--resume", action="store_true",
                       help="also resume the build branch after queueing the steer note")
     st_p.add_argument("--json", action="store_true", help="emit machine-readable JSON")
@@ -1627,7 +1632,7 @@ def main(argv: list[str] | None = None) -> int:
         from ctx import ui as cockpit
         title = (getattr(args, "title", "") or "").strip() or args.text.strip().splitlines()[0][:60]
         try:
-            res = cockpit.capture(root, title, args.text)
+            res = cockpit.capture(root, title, args.text, kind=getattr(args, "kind", "note") or "note")
         except cockpit.UiError as exc:
             raise SystemExit(str(exc)) from exc
         print(f"captured -> inbox/{res.get('name', '')}")

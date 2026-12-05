@@ -196,6 +196,98 @@ function renderAddressSummary(s) {
   </div>`;
 }
 
+function renderSteerReceipt(steerStatus, cid) {
+  const st = (cid && state.steerReceipts && state.steerReceipts[cid]) || steerStatus || null;
+  if (!st || !st.latest) return `<div class="steer-receipt-slot" data-steer-receipt="${esc(cid || "")}" hidden></div>`;
+  const pending = Number(st.pending_count || 0);
+  const latest = st.latest || {};
+  const noteRaw = String(latest.note || "").trim();
+  const excerpt = noteRaw.length > 90 ? noteRaw.slice(0, 89).trimEnd() + "…" : noteRaw;
+  if (pending > 0) {
+    return `<div class="steer-receipt-slot steer-receipt is-queued" data-steer-receipt="${esc(cid || "")}" role="status">
+      ${chip(`Steer queued (${pending})`, "doing")}
+      <span class="meta">${excerpt ? `“${esc(excerpt)}” — applies next step` : "Applies on next build step"}</span>
+    </div>`;
+  }
+  const stepTxt = latest.consumed_step != null ? ` · step ${latest.consumed_step}` : "";
+  return `<div class="steer-receipt-slot steer-receipt is-applied" data-steer-receipt="${esc(cid || "")}" role="status">
+    ${chip(`✓ Steer applied${stepTxt}`, "done")}
+    ${excerpt ? `<span class="meta">“${esc(excerpt)}”</span>` : ""}
+  </div>`;
+}
+
+function renderBundleInspector(cid, res, { budget = 12000, includePrivate = false } = {}) {
+  const panel = document.getElementById("reader");
+  if (!panel) return;
+  const used = Number(res.used_chars || 0);
+  const cap = Math.max(1, Number(res.budget || budget || 12000));
+  const pct = Math.min(100, Math.round((used / cap) * 100));
+  const meterTone = pct >= 95 ? " is-crit" : (pct >= 80 ? " is-warn" : "");
+  const items = Array.isArray(res.items) ? res.items : [];
+  const md = String(res.markdown || "");
+  const presets = [8000, 12000, 24000, 50000];
+  const presetBtns = presets.map(v => {
+    const lbl = `${Math.round(v / 1000)}k`;
+    const active = Number(budget) === v;
+    return `<button type="button" class="${active ? "primary" : "quiet"}" data-bundle-preset="${v}" data-bundle-cid="${esc(cid)}" style="min-height:28px;padding:2px 8px;font-size:var(--text-xs)">${lbl}</button>`;
+  }).join("");
+  const itemRows = items.length ? `<div class="chips" style="margin:8px 0">${items.map(it => {
+    const tier = String(it.tier || "relevant");
+    const chars = it.chars != null ? ` · ${Number(it.chars).toLocaleString()} ch` : "";
+    return chip(`${it.id || it.title || "item"} [${tier}${chars}]`, tier === "mandatory" ? "doing" : "");
+  }).join("")}</div>` : `<p class="meta">No context items selected.</p>`;
+  panel.innerHTML = `
+    <div class="drawer-head">
+      <div style="min-width:0">
+        <h1 id="reader-title">Context bundle</h1>
+        <div class="meta"><code>${esc(cid)}</code> · ${Number(res.mandatory_count || 0)} mandatory · ${Number(res.relevant_count || 0)} relevant</div>
+      </div>
+      <div class="drawer-actions">
+        ${md ? `<button type="button" class="quiet" data-copy="${esc(md)}" data-copy-label="Context bundle">Copy bundle</button>` : ""}
+        <button type="button" class="quiet" id="close-reader">Close</button>
+      </div>
+    </div>
+    <form class="panel bundle-controls" id="bundle-inspector-form" data-bundle-cid="${esc(cid)}" style="padding:12px 14px;margin-bottom:12px">
+      <div class="inline fields" style="margin:0;gap:8px;align-items:flex-end">
+        ${field("Budget (chars)", `<input type="number" name="budget" min="200" max="200000" step="500" value="${esc(cap)}" style="width:8em">`)}
+        <div style="display:flex;gap:4px;flex-wrap:wrap;align-items:center;padding-bottom:4px">${presetBtns}</div>
+        <label class="meta" style="display:inline-flex;gap:6px;align-items:center;padding-bottom:8px"><input type="checkbox" name="include_private"${includePrivate ? " checked" : ""}> Include private docs</label>
+        <button type="submit" class="quiet" style="margin-bottom:2px">Re-assemble</button>
+      </div>
+      <div style="margin-top:10px">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px">
+          <span class="meta" role="status">${used.toLocaleString()} / ${cap.toLocaleString()} chars (${pct}%)</span>
+          ${res.truncated ? chip("Truncated to budget", "doing") : chip("Fits budget", "done")}
+        </div>
+        <progress class="meter-bar${meterTone}" max="${cap}" value="${Math.min(used, cap)}" aria-label="Context bundle budget utilization"></progress>
+      </div>
+      <div style="margin-top:10px">
+        <div class="meta"><strong>Included context (${items.length})</strong></div>
+        ${itemRows}
+      </div>
+    </form>
+    <div class="reader-body">${renderMarkdown(md || "_Empty bundle._")}</div>
+    <details class="disclose" style="margin-top:12px">
+      <summary>Raw bundle Markdown</summary>
+      <div class="disclose-body"><pre style="overflow:auto;max-height:320px"><code>${esc(md)}</code></pre></div>
+    </details>`;
+  panel.setAttribute("aria-labelledby", "reader-title");
+}
+
+async function openBundleInspector(cid, { budget = 12000, includePrivate = false } = {}) {
+  const panel = showReaderPanel("Context bundle");
+  state.readerObj = { type: "bundle", id: cid, budget, includePrivate };
+  panel.innerHTML = `<div class="drawer-head"><h1 id="reader-title">Context bundle</h1><button type="button" class="quiet" id="close-reader">Close</button></div><p class="meta">Assembling budgeted context bundle…</p>`;
+  try {
+    const qs = `contribution=${encodeURIComponent(cid)}&budget=${encodeURIComponent(budget)}&include_private=${includePrivate ? "1" : "0"}`;
+    const res = await api("/api/context/bundle?" + qs);
+    renderBundleInspector(cid, res, { budget, includePrivate });
+  } catch (err) {
+    panel.innerHTML = `<div class="drawer-head"><h1 id="reader-title">Context bundle error</h1><button type="button" class="quiet" id="close-reader">Close</button></div><p class="meta">${esc(err.message)}</p>`;
+    toast(err.message);
+  }
+}
+
 function renderReviewResult(result) {
   if (!result || !result.verdict) return "";
   const ok = result.verdict === "approve" || result.verdict === "pass";
@@ -215,7 +307,9 @@ function renderReviewResult(result) {
   const stepsHtml = steps.length
     ? `<ol class="address-list" data-review-walkthrough>${steps.map(step => {
         const files = Array.isArray(step.files) ? step.files : [];
-        const filesHtml = files.length ? ` — ${files.map(f => `<code>${esc(f)}</code>`).join(", ")}` : "";
+        const filesHtml = files.length
+          ? ` — ${files.map(f => `<button type="button" class="quiet walkthrough-file-btn" data-walkthrough-file="${esc(f)}" title="Jump to ${esc(f)} in diff"><code>${esc(f)}</code></button>`).join(" ")}`
+          : "";
         const summaryHtml = step.summary ? `<div class="meta">${esc(step.summary)}</div>` : "";
         return `<li><strong>[${esc(step.layer || "core")} | ${esc(step.risk || "low")}] ${esc(step.title || "")}</strong>${filesHtml}${summaryHtml}</li>`;
       }).join("")}</ol>`
@@ -388,6 +482,11 @@ function renderRepos() {
     const runningTaskId = (state.activity && state.activity.contribution === c.act_id && state.activity.taskId)
       || (runningTask && runningTask.id) || "";
     const actText = running ? "● " + ((state.activity && state.activity.contribution === c.act_id && state.activity.line) || (runningTask && (runningTask.kind + " running…")) || "running…") : "";
+    const prog = (state.taskProgress && state.taskProgress[c.act_id]) || (runningTask ? computeTaskProgress(runningTask) : null);
+    const barTone = prog && prog.tone ? ` is-${prog.tone}` : "";
+    const barValAttr = prog && !prog.indeterminate && prog.pct != null ? ` value="${esc(prog.pct)}"` : "";
+    const activityBarHtml = `<progress class="meter-bar activity-meter${barTone}" data-activity-bar="${esc(c.act_id)}" max="100"${barValAttr}${running ? "" : " hidden"} aria-label="Build progress for ${esc(c.title)}"></progress>`;
+    const steerReceiptHtml = renderSteerReceipt(c.steer_status, c.act_id);
     const steerBuildBtn = running && !state.snap.shared_server && !isViewer()
       ? `<button type="button" class="quiet" data-steer-build="${esc(c.act_id)}" style="min-height:26px;padding:2px 8px;font-size:var(--text-xs)">Steer</button>`
       : "";
@@ -409,6 +508,8 @@ function renderRepos() {
       ${flowTrack(c)}
       ${readinessHtml}
       ${failureHtml}
+      ${activityBarHtml}
+      ${steerReceiptHtml}
       <div style="margin-top:8px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
         ${buttons}
         ${approveAndBuildBtn}
@@ -648,6 +749,7 @@ function contributionDetail(data, title, id) {
           ${fileUpstream}
         </div>
         ${failureHtml}
+        ${renderSteerReceipt(flow.steer_status, actId)}
         ${resultNote}
         <div data-review-slot>${reviewSummary}</div>
         <div class="diff-viewer" data-diff-panel hidden></div>
@@ -1195,6 +1297,9 @@ function renderDiffPanel(el, data, cid = "") {
     ? `<pre class="diff-stat"><code>${esc(data.stat)}</code></pre>`
     : `<div class="diff-stat"><span class="meta">No committed changes ahead of ${esc(data.base || "main")}.</span></div>`;
   const layoutBtn = `<button type="button" class="quiet" data-diff-layout="${splitMode ? "unified" : "split"}" data-diff-cid="${esc(cid)}" style="min-height:24px;padding:1px 8px;font-size:var(--text-xs)">${splitMode ? "Unified" : "Side-by-side"}</button>`;
+  const collapseViewedBtn = jumpFiles.length > 1
+    ? `<button type="button" class="quiet" data-diff-collapse-viewed style="min-height:24px;padding:1px 8px;font-size:var(--text-xs)">Collapse viewed</button><button type="button" class="quiet" data-diff-expand-all style="min-height:24px;padding:1px 8px;font-size:var(--text-xs)">Expand all</button>`
+    : "";
   const refreshBtn = cid
     ? `<button type="button" class="quiet" data-diff-refresh="${esc(cid)}" style="min-height:24px;padding:1px 8px;font-size:var(--text-xs)">Refresh</button>`
     : "";
@@ -1206,7 +1311,7 @@ function renderDiffPanel(el, data, cid = "") {
     <details class="diff-details" open>
       <summary class="diff-head">
         <span><code>${esc(data.branch || "")}</code> &larr; <code>${esc(data.base || "")}</code>${allLines.length ? ` · ${allLines.length} lines` : ""}${viewedTxt}${localNotes.length ? ` · ${unresolvedNotes.length}/${localNotes.length} local notes` : ""}</span>
-        <span class="chips" style="display:inline-flex;align-items:center;gap:6px">${trunc}${layoutBtn}${refreshBtn}${copyBtn}</span>
+        <span class="chips" style="display:inline-flex;align-items:center;gap:6px">${trunc}${layoutBtn}${collapseViewedBtn}${refreshBtn}${copyBtn}</span>
       </summary>
       ${statHtml}
       ${jumpBar}
