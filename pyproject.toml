@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "stead"
-version = "0.6.3"
+version = "0.6.5"
 description = "Local-first context system and autonomous factories over plain Markdown + YAML frontmatter."
 readme = "README.md"
 license = {text = "Apache-2.0"}

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.6.5 — 2026-12-05
+
+- **Release-readiness polish, reliability fix & refreshed documentation.**
+  - **Windows SQLite streaming race fix:** Added `TaskRunner.wait_all()`, persisted task cancellation before notifying SSE subscribers, and notified waiters on worker thread exit in `ctx/tasks.py` + `tests/test_task_streaming.py`, eliminating intermittent Windows `WinError 32` cleanup races on `state.db`.
+  - **Documentation & screenshot refresh:** Synced `README.md`, `docs/mvp.md` (through Phases 33–34 and `v0.6.0`–`v0.6.5`), `docs/cli.md` (`stead inbox capture --kind`, `stead steer --status`), and `docs/cockpit.md` (Bundle Inspector drawer, Steering read receipts, burn-rate progress bars, clickable Trust Strip, walkthrough-linked Diff Viewer, collapsible Settings/Repo Settings folds, and Wiki `More ▾` popover), and refreshed `docs/images/cockpit.png` for `v0.6.5`.
+
 ## 0.6.3 — 2026-12-05
 
 - **Cockpit UI/UX Wave 3: Agent supervision clarity & Linear-speed ergonomics.**

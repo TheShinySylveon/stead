@@ -341,13 +341,19 @@ class TaskRunner:
             except TaskCancelledError:
                 with self._cond:
                     if task.status == "running":
+                        task.finished = time.time()
+                        preview = task.snapshot()
+                        preview["status"] = "cancelled"
+                        preview["error"] = "cancelled by user"
+                    else:
+                        preview = task.snapshot()
+                self._save(preview)
+                with self._cond:
+                    if task.status == "running":
                         task.status = "cancelled"
                         task.error = "cancelled by user"
-                        task.finished = time.time()
                         task.version += 1
-                    snap = task.snapshot()
-                    self._cond.notify_all()
-                self._save(snap)
+                        self._cond.notify_all()
             except Exception as exc:  # noqa: BLE001 — surfaced to the poller/stream
                 msg = (str(exc).splitlines()[0][:400]
                        if str(exc) else type(exc).__name__)
@@ -366,13 +372,14 @@ class TaskRunner:
                         self._cond.notify_all()
                 _emit_task_notification(self._root, kind, target, ok=False, error=msg)
             finally:
-                with self._cond:
-                    task.thread_alive = False
                 if flag_path is not None:
                     try:
                         flag_path.unlink(missing_ok=True)
                     except OSError:
                         pass  # best-effort cleanup of cancel flag
+                with self._cond:
+                    task.thread_alive = False
+                    self._cond.notify_all()
 
         ctx = contextvars.copy_context()
         threading.Thread(target=ctx.run, args=(run,), daemon=True,
@@ -447,3 +454,14 @@ class TaskRunner:
         with self._lock:
             return {task.target for task in self._tasks.values()
                     if task.status == "running" or task.thread_alive}
+
+    def wait_all(self, timeout: float = 5.0) -> bool:
+        """Wait until all spawned worker threads finish persistence and cleanup."""
+        deadline = time.monotonic() + max(0.0, float(timeout))
+        with self._cond:
+            while any(task.thread_alive for task in self._tasks.values()):
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return False
+                self._cond.wait(timeout=remaining)
+            return True

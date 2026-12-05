@@ -354,7 +354,7 @@ See [Trust](trust.md) for the full set.
 python -m stead capture TEXT [--title T] [--kind K]
 python -m stead inbox import PATH
 python -m stead inbox list [--kind decision|glossary|rule|note]
-python -m stead inbox capture --title T [--body B]
+python -m stead inbox capture --title T [--body B] [--kind note|decision|glossary|rule]
 python -m stead inbox triage NAME --type task|document|meeting [--project P] [--title T]
 python -m stead inbox delete NAME
 
@@ -472,7 +472,7 @@ python -m stead stack restack --repo ID [--dry-run] [--json]
 python -m stead build --contribution ID [--publish] [--merge] [--resume] [--retry] \
     [--wait] [--wait-minutes N] [--steps N] [--repair-rounds N] [--max-minutes N] \
     [--max-tokens N] [--max-cost USD] [--include-proof] [--steer TEXT]
-python -m stead steer --contribution ID --note TEXT [--resume] [--json]
+python -m stead steer --contribution ID (--note TEXT [--resume] | --status) [--json]
 python -m stead diff --contribution ID [--stat] [--file PATH] [--notes] [--json]
 python -m stead review --contribution ID [--require-independent] [--walkthrough|--no-walkthrough] [--json]
 python -m stead review-note add --contribution ID --path FILE --line N --body TEXT [--json]

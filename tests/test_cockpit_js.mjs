@@ -80,7 +80,7 @@ function makeMockEl(overrides = {}) {
 
 function makeBaseSnap(overrides = {}) {
   return {
-    version: "0.6.3",
+    version: "0.6.5",
     ui_mode: "advanced",
     shared_server: false,
     session_role: "admin",
