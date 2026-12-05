@@ -220,12 +220,15 @@ The first feature still needs its own spec: an issue you author, tagged `feature
 
 
 def _write(root: Path, path: Path, meta: dict, body: str) -> None:
-    from ctx import frontmatter
+    from ctx import db, frontmatter
     from ctx.actors import stamp
     path.parent.mkdir(parents=True, exist_ok=True)
     stamp(root, meta)
     text = body if body.endswith("\n") else body + "\n"
     path.write_text(frontmatter.dumps(meta, text), encoding="utf-8")
+    otype = str(meta.get("type") or "").strip()
+    if otype and (root / "state.db").is_file():
+        db.upsert_object(root, otype, path, meta, text)
 
 
 def ensure_workspace_ready(root: Path) -> None:

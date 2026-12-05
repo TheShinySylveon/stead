@@ -348,7 +348,10 @@ class McpConfigLifecycleTests(unittest.TestCase):
             mcp_file.unlink()
 
             # Live symlink refused and target untouched.
-            mcp_file.symlink_to(outside)
+            try:
+                mcp_file.symlink_to(outside)
+            except (OSError, NotImplementedError) as exc:
+                self.skipTest(f"symlinks unavailable in this environment: {exc}")
             with self.assertRaises(executor.ExecutorError):
                 executor.write_temp_mcp_config(code, root)
             self.assertEqual(outside.read_text(encoding="utf-8"), "do not overwrite\n")

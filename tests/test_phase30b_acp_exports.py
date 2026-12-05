@@ -508,16 +508,25 @@ class UniversalAgentExportsTests(unittest.TestCase):
         self.assertEqual(res_skip["skipped"], ["CLAUDE.md"])
 
     def test_export_to_directory_refuses_symlinks_and_path_traversal(self) -> None:
+        # 1. Path traversal helper check (runs on all platforms).
+        with self.assertRaises(ValueError):
+            agent_exports._validate_safe_rel_path("../escape.md")
+        with self.assertRaises(ValueError):
+            agent_exports._validate_safe_rel_path("/etc/passwd")
+
         outside = Path(self.tmp.name) / "outside"
         outside.mkdir()
 
-        # 1. Symlink destination directory refused.
+        # 2. Symlink destination directory refused.
         sym_dest = Path(self.tmp.name) / "sym-dest"
-        os.symlink(outside, sym_dest)
+        try:
+            os.symlink(outside, sym_dest)
+        except (OSError, NotImplementedError) as exc:
+            self.skipTest(f"symlinks unavailable in this environment: {exc}")
         with self.assertRaises(ValueError):
             agent_exports.export_to_directory(self.root, sym_dest, target="claude")
 
-        # 2. Symlink intermediate directory (.cursor -> outside) refused.
+        # 3. Symlink intermediate directory (.cursor -> outside) refused.
         sym_parent_dest = Path(self.tmp.name) / "sym-parent"
         sym_parent_dest.mkdir()
         os.symlink(outside, sym_parent_dest / ".cursor")
@@ -525,7 +534,7 @@ class UniversalAgentExportsTests(unittest.TestCase):
             agent_exports.export_to_directory(self.root, sym_parent_dest, target="cursor")
         self.assertFalse((outside / "rules").exists())
 
-        # 3. Symlink target file (CLAUDE.md -> outside/pwn.md) refused.
+        # 4. Symlink target file (CLAUDE.md -> outside/pwn.md) refused.
         sym_file_dest = Path(self.tmp.name) / "sym-file"
         sym_file_dest.mkdir()
         target_outside = outside / "pwn.md"
@@ -534,12 +543,6 @@ class UniversalAgentExportsTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             agent_exports.export_to_directory(self.root, sym_file_dest, target="claude")
         self.assertEqual(target_outside.read_text(encoding="utf-8"), "original")
-
-        # 4. Path traversal helper check.
-        with self.assertRaises(ValueError):
-            agent_exports._validate_safe_rel_path("../escape.md")
-        with self.assertRaises(ValueError):
-            agent_exports._validate_safe_rel_path("/etc/passwd")
 
     def test_check_export_drift_detects_manual_edits_context_changes_and_symlinks(self) -> None:
         agent_exports.export_to_directory(
@@ -583,22 +586,24 @@ class UniversalAgentExportsTests(unittest.TestCase):
         self.assertEqual(stale_by_path[".github/copilot-instructions.md"]["status"], "stale")
         self.assertNotIn("CLAUDE.md", stale_by_path)
 
-        # 3. Symlink replacement -> status == "symlink".
-        outside_file = Path(self.tmp.name) / "outside.md"
-        outside_file.write_text("sneaky", encoding="utf-8")
-        (self.dest / "GEMINI.md").unlink()
-        os.symlink(outside_file, self.dest / "GEMINI.md")
-        drift_sym = agent_exports.check_export_drift(self.root, self.dest, repo_id=demo.DEMO_REPO_ID)
-        sym_by_path = {d["path"]: d for d in drift_sym}
-        self.assertEqual(sym_by_path["GEMINI.md"]["status"], "symlink")
-
-        # 4. Missing file detection when include_missing=True.
+        # 3. Missing file detection when include_missing=True (runs on all platforms).
         (self.dest / "GEMINI.md").unlink()
         drift_missing = agent_exports.check_export_drift(
             self.root, self.dest, repo_id=demo.DEMO_REPO_ID, target="gemini", include_missing=True,
         )
         self.assertEqual(len(drift_missing), 1)
         self.assertEqual(drift_missing[0]["status"], "missing")
+
+        # 4. Symlink replacement -> status == "symlink".
+        outside_file = Path(self.tmp.name) / "outside.md"
+        outside_file.write_text("sneaky", encoding="utf-8")
+        try:
+            os.symlink(outside_file, self.dest / "GEMINI.md")
+        except (OSError, NotImplementedError) as exc:
+            self.skipTest(f"symlinks unavailable in this environment: {exc}")
+        drift_sym = agent_exports.check_export_drift(self.root, self.dest, repo_id=demo.DEMO_REPO_ID)
+        sym_by_path = {d["path"]: d for d in drift_sym}
+        self.assertEqual(sym_by_path["GEMINI.md"]["status"], "symlink")
 
 
 if __name__ == "__main__":

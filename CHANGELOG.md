@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **End-to-end QA suite & two bug fixes caught by E2E testing:**
+  - Indexed newly onboarded `project` and `constitution` documents into SQLite `objects`/`objects_fts`/`relations` immediately in `ctx/onboard.py` (`_write()`), so Reader **Load relations** (Knowledge Graph) and live FTS5 search work right after **Welcome** without a manual `stead init`.
+  - Fixed 1-based `consumed_step` stamping (`step=_step + 1`) in `ctx/agent.py` so Steering read receipts display the accurate step number (including `(step 1)` for steers applied on the first build step).
+  - Added 5 unified live-server end-to-end workflow tests in `tests/test_e2e_workflows.py` (Welcome → Repo link → Auto-wiki → Backup/Restore; Typed Capture → Triage → FTS5 → Bundle → Knowledge Graph; Supervised HTTP Build + SSE + Steering receipt + Diff + Review note; Live Multi-Workspace Switching; Cockpit Writes → Streamable HTTP MCP 2.0) and Windows non-elevated symlink `skipTest` guards in `tests/test_phase28b_executor.py` and `tests/test_phase30b_acp_exports.py`.
+
 ## 0.6.5 — 2026-12-05
 
 - **Release-readiness polish, existing-workspace onboarding, reliability fix & refreshed documentation.**
