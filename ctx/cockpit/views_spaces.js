@@ -1023,7 +1023,8 @@ function renderSettings() {
           ${field("Path to checkout or .stead/", `<input type="text" name="path" placeholder="/path/to/repo" required style="min-width:220px">`)}
           <button type="submit" class="quiet"${ro}>Mount .stead/</button>
         </form>`;
-      return settingsFold("External <code>.stead/</code> Mounts", `${mounts.length} mounted`, mountBody, "maint-mounts", mounts.length > 0, "mounts-card");
+      const openAttr = (state.openDetails && state.openDetails.has("maint-mounts")) || mounts.length > 0 ? " open" : "";
+      return `<details class="panel settings-fold" id="mounts-card" data-disclose-key="maint-mounts"${openAttr}><summary class="settings-fold-head"><span><strong>External <code>.stead/</code> Mounts</strong> <span class="meta">${mounts.length} mounted</span></span></summary><div class="settings-fold-body">${mountBody}</div></details>`;
     })()}
     ${settingsFold(
       "Run-log retention (GC)",
