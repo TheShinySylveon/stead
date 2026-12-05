@@ -80,7 +80,7 @@ function makeMockEl(overrides = {}) {
 
 function makeBaseSnap(overrides = {}) {
   return {
-    version: "0.6.3",
+    version: "0.6.5",
     ui_mode: "advanced",
     shared_server: false,
     session_role: "admin",
@@ -3660,4 +3660,68 @@ test("111. UI Wave 3: Bundle Inspector drawer, Steering receipts, burn meters, T
   assert.ok(palLabels.includes("Sync Markdown wiki"));
   assert.ok(palLabels.includes("Toggle color theme"));
   assert.ok(ctx.paletteItems("").every(i => i.meta !== "Go to section"));
+});
+
+test("112. Welcome existing-workspace open & backup restore panel + Settings workspace switcher", async () => {
+  const ctx = loadCockpit();
+  ctx.state.snap = makeBaseSnap({
+    first_run: true,
+    shared_server: false,
+    workspace: {
+      root: "/ws/empty",
+      default_root: "",
+      is_default: false,
+      recent_roots: ["/ws/empty", "/ws/existing-work"],
+      is_source_checkout: false,
+    },
+  });
+  ctx.state.welcomeStep = 1;
+
+  const welcomeHtml = ctx.renderWelcome();
+  assert.match(welcomeHtml, /id="welcome-import-existing"/);
+  assert.match(welcomeHtml, /Already have a Stead workspace\?/);
+  assert.match(welcomeHtml, /data-workspace-open="\/ws\/existing-work"/);
+  assert.match(welcomeHtml, /id="welcome-open-workspace-form"/);
+  assert.match(welcomeHtml, /id="welcome-restore-form"/);
+
+  // Hidden on shared server
+  ctx.state.snap.shared_server = true;
+  assert.doesNotMatch(ctx.renderWelcome(), /id="welcome-import-existing"/);
+  ctx.state.snap.shared_server = false;
+
+  // Settings Server tab exposes 1-click Open on non-active recent workspaces + switch form
+  ctx.state.settingsTab = "server";
+  const settingsHtml = ctx.renderSettings();
+  assert.match(settingsHtml, /data-workspace-open="\/ws\/existing-work"/);
+  assert.match(settingsHtml, /id="settings-open-workspace-form"/);
+
+  // Clicking data-workspace-open posts to /api/workspace/open and reloads
+  const calls = [];
+  let loaded = 0;
+  ctx.api = async (url, opts) => {
+    calls.push([url, opts && opts.body ? JSON.parse(opts.body) : null]);
+    return { ok: true, root: "/ws/existing-work" };
+  };
+  ctx.load = async () => { loaded += 1; };
+
+  const openBtn = makeMockEl({
+    dataset: { workspaceOpen: "/ws/existing-work" },
+    closest(sel) { return sel === "[data-workspace-open]" ? this : null; },
+  });
+  const handled = await ctx.handleUiClick({ target: openBtn, preventDefault() {} });
+  assert.equal(handled, true);
+  assert.deepEqual(plain(calls[0]), ["/api/workspace/open", { path: "/ws/existing-work", save_default: true }]);
+  assert.equal(loaded, 1);
+
+  // Submitting #welcome-open-workspace-form posts path + save_default
+  const saveChk = makeMockEl({ checked: false });
+  const openForm = makeMockEl({
+    tagName: "FORM",
+    id: "welcome-open-workspace-form",
+    _entries: { path: "/ws/cloned" },
+    querySelector(sel) { return sel === 'input[name="save_default"]' ? saveChk : null; },
+  });
+  await ctx.handleSubmit({ target: openForm, preventDefault() {} });
+  assert.deepEqual(plain(calls[1]), ["/api/workspace/open", { path: "/ws/cloned", save_default: false }]);
+  assert.equal(loaded, 2);
 });

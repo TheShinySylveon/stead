@@ -48,11 +48,7 @@ class TaskStreamingTests(unittest.TestCase):
                 return {"ok": True, "branch": "stead/1-demo"}
 
             tid = runner.start("build", "contribution-demo-1", job)
-            for _ in range(50):
-                snap = runner.get(tid)
-                if snap and snap["status"] != "running":
-                    break
-                time.sleep(0.02)
+            self.assertTrue(runner.wait_all(timeout=5.0))
 
             snap = runner.get(tid)
             self.assertIsNotNone(snap)
@@ -146,8 +142,10 @@ class TaskStreamingTests(unittest.TestCase):
                 self.assertIn(tid, ids)
                 self.assertIn(fail_id, ids)
             finally:
+                server.tasks.wait_all(timeout=5.0)
                 server.shutdown()
                 server.server_close()
+                thread.join(timeout=5.0)
 
     def test_cockpit_renders_sse_client(self) -> None:
         html = ui.render_page()

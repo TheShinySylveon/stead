@@ -502,7 +502,7 @@ class HomebrewFormulaAndDemoSubactionsTests(unittest.TestCase):
         repo_root = Path(__file__).resolve().parents[1]
         pkg_version = tomllib.loads((repo_root / "pyproject.toml").read_text("utf-8"))["project"]["version"]
         self.assertEqual(pkg_version, __version__)
-        self.assertEqual(__version__, "0.6.3")
+        self.assertEqual(__version__, "0.6.5")
 
     def test_release_workflow_hardening_and_node24_actions(self) -> None:
         repo_root = Path(__file__).resolve().parents[1]
@@ -716,6 +716,127 @@ class OnboardingTighteningParityTests(unittest.TestCase):
             self.assertEqual(prefix, [])
         finally:
             os.chdir(prev)
+
+    def test_welcome_open_existing_workspace_and_restore_upload(self) -> None:
+        import threading
+        import urllib.request
+        from ctx import backup, tasks, ui_server
+
+        # Prepare an existing Stead workspace (simulate freshly cloned context/ with no state.db)
+        existing_ws = self.base / "existing-ws"
+        existing_ws.mkdir()
+        db.init_db(existing_ws)
+        self.assertEqual(
+            cli.main(["--root", str(existing_ws), "project", "add", "--title", "Existing Project"]),
+            0,
+        )
+        # Create a backup zip from existing_ws before removing state.db to test both paths
+        archive_path = self.base / "existing-backup.zip"
+        backup.create_backup(existing_ws, out_path=archive_path)
+        (existing_ws / "state.db").unlink()
+
+        empty_ws = self.base / "empty-ws"
+        empty_ws.mkdir()
+        db.init_db(empty_ws)
+        not_a_ws = self.base / "random-dir"
+        not_a_ws.mkdir()
+
+        with mock.patch.object(config, "user_config_dir", return_value=self.cfg_dir):
+            # Rejects non-workspace folder
+            st_bad, body_bad, _ = ui.dispatch(
+                empty_ws, "POST", "/api/workspace/open", {},
+                {"path": str(not_a_ws)}, token_ok=True,
+            )
+            self.assertEqual(st_bad, 400)
+            self.assertIn("does not look like an existing Stead workspace", body_bad.decode("utf-8"))
+
+            # Rejects switching on shared server
+            with mock.patch.object(ui, "shared_server", return_value=True):
+                st_sh, _, _ = ui.dispatch(
+                    empty_ws, "POST", "/api/workspace/open", {},
+                    {"path": str(existing_ws)}, token_ok=True,
+                )
+                self.assertEqual(st_sh, 403)
+
+            # Rejects switching while a background task is active
+            fake_runner = tasks.TaskRunner(empty_ws)
+            gate = threading.Event()
+            fake_runner.start("build", "contribution-1", lambda _p: (gate.wait(2.0), {"ok": True})[1])
+            try:
+                st_busy, _, _ = ui.dispatch(
+                    empty_ws, "POST", "/api/workspace/open", {},
+                    {"path": str(existing_ws)}, token_ok=True, tasks=fake_runner,
+                )
+                self.assertEqual(st_busy, 409)
+            finally:
+                gate.set()
+                fake_runner.wait_all(timeout=5.0)
+
+            # Live CockpitServer switches root cleanly on POST /api/workspace/open and auto-inits state.db
+            server = ui_server.CockpitServer(empty_ws, ("127.0.0.1", 0), "tok-open")
+            srv_thread = threading.Thread(target=server.serve_forever, daemon=True)
+            srv_thread.start()
+            try:
+                port = server.server_address[1]
+                req = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/api/workspace/open",
+                    data=json.dumps({"path": str(existing_ws), "save_default": True}).encode("utf-8"),
+                    headers={"Content-Type": "application/json", "X-Ctx-Token": "tok-open"},
+                    method="POST",
+                )
+                with urllib.request.urlopen(req, timeout=5) as resp:
+                    self.assertEqual(resp.status, 200)
+                    opened = json.loads(resp.read().decode("utf-8"))
+                self.assertTrue(opened["ok"])
+                self.assertEqual(Path(opened["root"]), existing_ws.resolve())
+                self.assertTrue((existing_ws / "state.db").is_file())
+                self.assertEqual(server.root, existing_ws.resolve())
+
+                # Subsequent snapshot serves the switched workspace's project
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/snapshot", timeout=5) as resp:
+                    snap = json.loads(resp.read().decode("utf-8"))
+                self.assertFalse(snap["first_run"])
+                self.assertTrue(any(p["title"] == "Existing Project" for p in snap["projects"]))
+
+                # Restore from uploaded backup zip into a fresh empty workspace
+                restore_ws = self.base / "restore-ws"
+                restore_ws.mkdir()
+                db.init_db(restore_ws)
+                server.switch_root(restore_ws)
+
+                boundary = "----SteadTestBoundary777"
+                zip_bytes = archive_path.read_bytes()
+                parts = (
+                    f"--{boundary}\r\n"
+                    'Content-Disposition: form-data; name="archive"; filename="existing-backup.zip"\r\n'
+                    "Content-Type: application/zip\r\n\r\n"
+                ).encode() + zip_bytes + (
+                    f"\r\n--{boundary}\r\n"
+                    'Content-Disposition: form-data; name="force"\r\n\r\ntrue\r\n'
+                    f"--{boundary}--\r\n"
+                ).encode()
+                up_req = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/api/restore/upload",
+                    data=parts,
+                    headers={
+                        "Content-Type": f"multipart/form-data; boundary={boundary}",
+                        "X-Ctx-Token": "tok-open",
+                    },
+                    method="POST",
+                )
+                with urllib.request.urlopen(up_req, timeout=10) as resp:
+                    self.assertEqual(resp.status, 200)
+                    restored = json.loads(resp.read().decode("utf-8"))
+                self.assertTrue(restored["ok"])
+                self.assertGreaterEqual(restored["restored_files"], 1)
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/snapshot", timeout=5) as resp:
+                    snap2 = json.loads(resp.read().decode("utf-8"))
+                self.assertTrue(any(p["title"] == "Existing Project" for p in snap2["projects"]))
+            finally:
+                server.tasks.wait_all(timeout=5.0)
+                server.shutdown()
+                server.server_close()
+                srv_thread.join(timeout=5.0)
 
 
 if __name__ == "__main__":

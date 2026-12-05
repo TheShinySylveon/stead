@@ -39,11 +39,17 @@ The cockpit supports **System** (follows your browser's `prefers-color-scheme`),
 ### Command Palette (`Ctrl+K`), Quick Capture (`n`), and keyboard chords
 
 - **Command Palette (`Ctrl+K`)**: Press `Ctrl+K` (or click **Jump**) to search
-  views, actions, and objects with ranked/fuzzy matching and debounced
-  full-text FTS5 body search (`/api/search`). In Simplified mode, hidden views
-  are filtered out automatically.
+  views (with descriptive summaries), quick actions (*Sync Markdown wiki*,
+  *Toggle color theme*, *Switch to Simplified/Advanced view*, *Quick capture*),
+  and objects with ranked/fuzzy matching and debounced full-text FTS5 body
+  search (`/api/search`). In Simplified mode, hidden views are filtered out
+  automatically.
 - **Quick Capture (`n`)**: Press `n` (or click **`+ Capture`** in the top bar)
-  from any view to drop a note straight into `inbox/`, matching `stead capture`.
+  from any view to drop a note straight into `inbox/` with a `Kind` selector
+  (`Note`, `Decision`, `Glossary`, `Rule`), or switch Destination to `Task` /
+  `Document` (which dynamically swaps `Kind` for `Project`), matching
+  `stead capture --kind` and `stead inbox capture --kind`. Press `Ctrl+Enter`
+  to submit from either Quick Capture or the Inbox form.
 - **Navigation chords & help (`g`, `?`)**: Use Linear-style `g` navigation
   chords (`g h` Home, `g p` Pipeline & Repos, `g w` Wiki, `g i` Inbox,
   `g t` Tasks, `g f` Factories, `g s` Settings), press `/` to focus search, or
@@ -62,8 +68,12 @@ confirmation-gated steps (and refused on a shared server).
 
 If `context/projects/` is empty, you get a 3-step Welcome screen instead of the
 normal navigation: (1) create your first workspace (title, optional URL, local
-or shared server), followed by optional shortcuts to (2) link a local repo &
-auto-detect checks or (3) configure a model profile. See [First run](first-run.md).
+or shared server) — or expand **Already have a Stead workspace?** in local mode
+to open an existing Stead workspace folder (1-click recent workspaces or path,
+live-switching the running cockpit via `POST /api/workspace/open`) or upload and
+restore a Stead backup `.zip` archive (`POST /api/restore/upload`) — followed by
+optional shortcuts to (2) link a local repo & auto-detect checks/import existing
+docs or (3) configure an agent or model profile. See [First run](first-run.md).
 
 ## Pages
 
@@ -73,9 +83,9 @@ auto-detect checks or (3) configure a model profile. See [First run](first-run.m
 | Tasks | Add a task, drag it between status columns or change its status with the card controls, and export the task list as JSON. The title opens the note. |
 | Projects | Onboard a later project (repo + constitution, optional Spec Kit). Or add a project with no repo. Change a project's status. |
 | Library | Add and edit documents and meetings, filter by clickable `#tag` chips, and rename them without changing the id. |
-| Pipeline & Repos | Add a repo. Sync GitHub or configured Linear/Jira trackers read-only (`Sync Tracker`), or re-index offline. Open linked repos directly in `VS Code`, `Cursor`, or `Zed` (`zed://`). Change kind, status, trigger, `forge`, `worktree_setup`, `devcontainer_path`, `lsp_enabled`/`lsp_command`, `auto_publish`/`require_tests`/`slop_gate`, `tracker`/`tracker_url`/`tracker_project`/`tracker_in_progress_state`/`tracker_done_state`/`allow_tracker_comment`/`allow_tracker_transition`, and the factory ceiling. Add a local issue or feature spec (`standard` or `micro` profile), split large specs into `depends_on` slices (including `--dag` and `--stack` stacked PR flows with `Stack status` / `Restack` via `/api/stack` & `stead stack status|restack`), inspect branch diffs in Unified or Side-by-side (Split) view with local pre-PR review notes, queue live mid-build steering notes, and run `Review` walkthroughs with proof-of-work. On a shared server, trigger, reach, code_path, and the checks/protected-path/tracker fields are read-only. |
-| Wiki | A Confluence-style space per repo and project, backed by auto-updating Obsidian-compatible Markdown wiki pages under `context/wiki/<slug>/` (plus `context/wiki/Home.md`). Adding a project generates `Home.md` and `Overview.md` immediately; onboarding or linking an existing repo automatically imports its existing `wiki/`, `docs/`, `ARCHITECTURE.md`, and `GLOSSARY.md` (opt-out via `--no-import-docs`), and **Create or import an existing wiki** (`stead wiki create` / `stead wiki import`) imports any external Markdown wiki or Obsidian folder with conflict protection. `Architecture.md` (via repo map), `Specs.md`, `Decisions.md`, `Glossary.md`, `Tasks.md`, `Documents.md`, and `History.md` appear and refresh automatically as items become relevant while preserving human notes outside `<!-- stead:wiki:start/end -->` markers. Includes **Sync wiki now**, **Auto-sync** toggle, optional external **Obsidian vault mirror** (`Stead Wiki/`), `obsidian://open` deep-links, opt-in **Enrich with model** (`Narrative.md`), Arrange (reorder/pin), Request a change, and wiki search (`Global (.stead/ mounts)`). |
-| Inbox | Drop a note (or press `n` / `+ Capture` anywhere), or import a local `.eml`, `.ics`, `.md`, `.txt`, `.vtt`, or `.srt` file (meeting transcripts convert automatically to timestamped speaker Markdown). File it as a document, meeting, or task, or delete it. |
+| Pipeline & Repos | Add a repo. Clickable Trust Strip telemetry pills (**Open specs**, **Needs you**, **Model spend**) jump directly to the Pipeline, Attention queue, or Factory spend settings. Sync GitHub or configured Linear/Jira trackers read-only (`Sync Tracker`), or re-index offline. Open linked repos directly in `VS Code`, `Cursor`, or `Zed` (`zed://`). Configure repo settings in a deduplicated drawer with native switch toggles and 4 collapsible sections (*Checks & sandbox*, *Build executor & LSP*, *Issue tracker*, *Write & merge guardrails*). Add a local issue or feature spec (`standard` or `micro` profile), split large specs into `depends_on` slices (including `--dag` and `--stack` stacked PR flows with `Stack status` / `Restack` via `/api/stack` & `stead stack status|restack`), open the interactive **Context Bundle Inspector** drawer (`8k`/`12k`/`24k`/`50k` presets, private-doc toggle, `<progress>` utilization meter, Tier chips, rendered + raw Markdown), inspect branch diffs in Unified or Side-by-side (Split) view with walkthrough-linked file jumps, **Collapse viewed** / **Expand all**, and local pre-PR review notes, queue live mid-build steering notes with **Steering read receipts** (`Steer queued` → `Steer applied`, matching `stead steer --status`), monitor live `<progress>` token/cost/step burn meters on running cards, and run `Review` walkthroughs with proof-of-work. On a shared server, trigger, reach, code_path, and the checks/protected-path/tracker fields are read-only. |
+| Wiki | A Confluence-style space per repo and project, backed by auto-updating Obsidian-compatible Markdown wiki pages under `context/wiki/<slug>/` (plus `context/wiki/Home.md`). Adding a project generates `Home.md` and `Overview.md` immediately; onboarding or linking an existing repo automatically imports its existing `wiki/`, `docs/`, `ARCHITECTURE.md`, and `GLOSSARY.md` (opt-out via `--no-import-docs`), and **Create or import an existing wiki** (`stead wiki create` / `stead wiki import`) imports any external Markdown wiki or Obsidian folder with conflict protection. `Architecture.md` (via repo map), `Specs.md`, `Decisions.md`, `Glossary.md`, `Tasks.md`, `Documents.md`, and `History.md` appear and refresh automatically as items become relevant while preserving human notes outside `<!-- stead:wiki:start/end -->` markers. Uses a compact primary toolbar (**Sync wiki**, **Open in Obsidian** deep-link, **Focus**, anchored **More ▾** action popover, **Change repo**), collapsible mobile page tree (`<= 960px`), **Auto-sync** toggle, optional external **Obsidian vault mirror** (`Stead Wiki/`), opt-in **Enrich with model** (`Narrative.md`), Arrange (reorder/pin), Request a change, and wiki search (`Global (.stead/ mounts)`). |
+| Inbox | Drop a note with a `Kind` selector (`Note`, `Decision`, `Glossary`, `Rule` — or press `n` / `+ Capture` anywhere and submit with `Ctrl+Enter`), or use the top-mounted **Import a file** dropzone for local `.eml`, `.ics`, `.md`, `.txt`, `.vtt`, or `.srt` files (meeting transcripts convert automatically to timestamped speaker Markdown). File items as documents, meetings, or tasks (remembering your last-used triage project), or delete them. |
 | Factories | What a factory is and what each one reads, in plain language. Assemble a shadow run; check Draft with model to write `output.md`. Watch now assembles; Watch and build plans, edits, checks, and commits locally. Guided New factory (a custom factory reads a project). Delete a factory (shipped factories and run logs need force). Check evals shows pass rates for the selected prompt version; set Runs beside a case before clicking Judge. Promote prompt uses that version’s recorded evidence. feature-builder's Draft → Approve → Build → Publish lives on Repos. A shared server refuses any build. |
 | Improvements | Review, edit, accept, or reject proposed changes to evals, prompts, and code tasks. |
 | Settings | **Workspace & onboarding** (default workspace root, recent workspaces, and optional capability pack readiness for `stead[rag]`/`[code]`/`[security]`/`[live]`), **Server & People** (accounts, roles `viewer`/`editor`/`admin`, enable/disable/delete, per-repo ACLs, self-service password change, active SQLite sessions list & revoke/revoke-all, and admin-only mutation audit log), **Notifications** (OS desktop, terminal bell, SSRF-guarded HTTPS webhooks), **OpenTelemetry (`gen_ai.*` OTLP/HTTP)** export configuration (`/api/otel`, `/api/otel/config`, `stead otel`), **ChatOps** enable/disable toggle & HTTPS/provider readiness (`/api/chatops/status`, `/api/chatops/config`, `stead chatops`), **Semantic search (optional embeddings)**, **CI & Git Hooks** (GitHub Actions workflow snippet and `pre-push` hook installer), **Desktop Quick-Capture** integrations (Raycast capture/search scripts and Web Clipper bookmarklet), **Workspace backup & restore** (verified SHA-256 zip and AES-256-GCM encrypted backups, archive listing, and local restore via `/api/backup`, `/api/restore`, or `stead backup`/`stead restore`), Theme (`system`/`dark`/`light`) and view mode (`simplified`/`advanced`), IDE & MCP Server config generator, self-test, and repo write/drift export (`/api/mcp/export`), Models (named profiles, role bindings, bench, call timeout), install factory defaults (build minutes & spend caps), build kill switch, build ledger metrics, weekly/monitor schedules, Doctor (with drift check, SARIF 2.1.0 export & safe fixes), Context git sync, External `.stead/` Mounts, custom anti-slop rules (plus repo git-diff/staged checks & SARIF 2.1.0 export across slop, test-quality, and doctor), GC (with orphaned private sidecar sweep), quarterly compaction, and bundled factory upgrades. |
@@ -105,17 +115,20 @@ private notes belong in Library. Expanding a card on the Repos tab shows the
 spec, the current stage, and the next action — Draft, Approve, Build, or
 Publish — all in one pane. **Approve** records a hash of the current body; any
 later edit needs re-approval. **Build options** (minutes / tokens / USD / reach)
-bound the build; an explicit `0` turns the token or cost limit off. **Preview bundle** assembles the feature-builder bundle without building,
+bound the build; an explicit `0` turns the token or cost limit off. **Bundle** opens the interactive **Context Bundle Inspector** drawer (`8k`/`12k`/`24k`/`50k` presets, private-doc toggle, `<progress>` utilization meter, Tier chips, Copy bundle, and rendered + raw Markdown),
 **Diff** opens a collapsible, refreshable branch diff explorer with full
 **Unified** and **Side-by-side (Split)** parity — syntax highlighting in both
 views, intra-line `<mark>` word diffs, inline `+` local pre-PR review notes in
-both views, per-file **Viewed** checkboxes, and `VS Code` / `Cursor` / `Zed`
-(`zed://`) deep-links — and **Review** runs the independent reviewer (once a
-branch exists). Active Pipeline cards show an inline **Cancel** button and
-auto-reattach to live SSE progress streams across page reloads. Builds, drafts,
-and reviews stream their progress into an inline log. On a shared server,
-approval, the author role, and authoring a spec with acceptance criteria are
-read-only.
+both views, per-file **Viewed** checkboxes, **Collapse viewed** / **Expand all**,
+and `VS Code` / `Cursor` / `Zed` (`zed://`) deep-links — and **Review** runs the
+independent reviewer (once a branch exists) with clickable walkthrough file chips
+that jump directly to the matching diff group. Active Pipeline cards show an
+inline **Cancel** button, a live `<progress>` token/cost/step burn meter, and
+auto-reattach to live SSE progress streams across page reloads. Secondary
+**Settings** panels are grouped into collapsible disclosure cards with live
+status badges so primary configuration stays scannable. Builds, drafts, and
+reviews stream their progress into an inline log. On a shared server, approval,
+the author role, and authoring a spec with acceptance criteria are read-only.
 
 ## GitHub sync
 

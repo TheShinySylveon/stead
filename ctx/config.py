@@ -455,6 +455,42 @@ def _looks_like_workspace(directory: Path) -> bool:
     return (directory / CONFIG_NAME).is_file() or (directory / "state.db").is_file()
 
 
+def is_existing_workspace(directory: Path) -> bool:
+    """True if directory looks like an existing Stead workspace (including a cloned context/ repo)."""
+    return _looks_like_workspace(directory) or (directory / "context").is_dir()
+
+
+def open_existing_workspace(workspace: str | Path, *, save_default: bool = True) -> dict:
+    """Validate and open an existing Stead workspace directory (bootstrapping state.db if cloned)."""
+    raw = str(workspace or "").strip()
+    if not raw:
+        raise ConfigError("workspace path is required")
+    resolved = Path(raw).expanduser().resolve()
+    if not resolved.is_dir():
+        raise ConfigError(f"workspace folder not found: {resolved}")
+    if not is_existing_workspace(resolved):
+        raise ConfigError(
+            f"{resolved} does not look like an existing Stead workspace "
+            "(no context/, state.db, or stead.json found)"
+        )
+    if not (resolved / "state.db").is_file():
+        from ctx import db, factory
+        factory.seed_builtin_factories(resolved)
+        db.init_db(resolved)
+    if save_default:
+        save_default_workspace(resolved)
+    else:
+        record_recent_workspace(resolved)
+    saved = default_workspace_path()
+    return {
+        "ok": True,
+        "root": str(resolved),
+        "default_root": str(saved) if saved else "",
+        "is_default": bool(saved and saved == resolved),
+        "recent_roots": recent_workspaces(),
+    }
+
+
 def _is_empty_source_checkout(directory: Path) -> bool:
     """True if directory is the Stead source repo itself with no user projects."""
     is_src = (

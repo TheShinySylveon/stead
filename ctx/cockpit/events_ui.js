@@ -1187,6 +1187,21 @@ async function handleUiClick(event) {
     } catch (err) { toast(err.message); }
     return true;
   }
+  const wsOpenBtn = event.target.closest("[data-workspace-open]");
+  if (wsOpenBtn) {
+    try {
+      const path = wsOpenBtn.dataset.workspaceOpen || "";
+      const result = await api("/api/workspace/open", {
+        method: "POST",
+        body: JSON.stringify({path, save_default: true}),
+      });
+      state.welcomeInWizard = false;
+      state.welcomeStep = 1;
+      toast("Opened workspace: " + (result.root || path));
+      await load();
+    } catch (err) { toast(err.message); }
+    return true;
+  }
   const wikilinkBtn = event.target.closest("[data-wikilink]");
   if (wikilinkBtn) {
     const target = (wikilinkBtn.dataset.wikilink || "").trim().toLowerCase();
