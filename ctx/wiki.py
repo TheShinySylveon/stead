@@ -347,8 +347,12 @@ def page(root: Path, repo_ref: str, path: str) -> dict:
     elif group == "specs" and not object_id:
         title = "Specs"
         markdown = "Every spec cached for this repo. Open one for the full text."
+        def _spec_ref(meta: dict) -> str:
+            num = meta.get("number")
+            return f"issue #{num}" if num else "local issue"
+
         children = [{"slug": f"specs/{m.get('id')}", "title": m.get("title") or p.stem,
-                     "meta": f"issue #{m.get('number', '?')} · {m.get('state', 'open')}",
+                     "meta": f"{_spec_ref(m)} · {m.get('state', 'open')}",
                      "blurb": _blurb(b), "labels": _labels(m)}
                     for p, m, b in _contributions(root, repo_id) if m.get("kind") == "issue"]
     elif group == "specs" and object_id:
@@ -413,7 +417,12 @@ def page(root: Path, repo_ref: str, path: str) -> dict:
         contributions = _contributions(root, repo_id)
         ids = {m.get("id") for _p, m, _b in contributions}
         merged = [item for item in contributions if item[1].get("state") in {"merged", "closed"}]
-        rows = [f"- **{m.get('title', p.stem)}** — {m.get('kind')} #{m.get('number', '?')} · "
+        def _hist_ref(meta: dict) -> str:
+            kind = meta.get("kind") or "item"
+            num = meta.get("number")
+            return f"{kind} #{num}" if num else f"local {kind}"
+
+        rows = [f"- **{m.get('title', p.stem)}** — {_hist_ref(m)} · "
                 f"{m.get('state')} · {m.get('updated', '')}"
                 for p, m, _b in merged]
         records = _records(root, repo_id)

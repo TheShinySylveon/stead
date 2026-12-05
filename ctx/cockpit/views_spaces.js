@@ -19,7 +19,7 @@ function wikiTree(nodes, current, depth, pinned, arrange) {
 }
 function wikiToc(markdown) {
   const rows = [];
-  String(markdown || "").split("\n").forEach(line => {
+  String(markdown || "").split(/\r?\n/).forEach(line => {
     const match = line.match(/^(#{2,3}) (.+)$/);
     if (match) rows.push({ level: match[1].length, text: match[2] });
   });
@@ -264,7 +264,7 @@ function renderInbox() {
       </div>
     </form>
     ${kindPills}
-    <div class="panel-head"><span class="section-title" style="margin:0">Waiting</span><span class="meta">${items.length}</span></div>
+    <div class="panel-head" style="justify-content:flex-start;gap:8px"><span class="section-title" style="margin:0">Waiting</span><span class="badge">${items.length}</span></div>
     ${items.length ? `<div class="list">${items.map(item => `
       <div class="card" style="display:block">
         <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px">
@@ -284,7 +284,7 @@ function renderInbox() {
           </select>
           <select name="project" aria-label="Project for ${esc(item.title || item.name)}"${ro}>${projectOptions()}</select>
           <input type="text" name="title" placeholder="Override title (optional)" aria-label="Filed title for ${esc(item.title || item.name)}" style="min-width:160px;flex:1;max-width:260px"${ro}>
-          <button class="primary" type="submit"${ro}>File</button>
+          <button class="quiet" type="submit"${ro}>File</button>
         </form>
       </div>`).join("")}</div>` : `<div class="empty">${state.inboxKind ? "No " + esc(state.inboxKind) + " items in inbox." : "Inbox is clear."}</div>`}
     ${disclose("Import a file",
@@ -344,19 +344,19 @@ function renderFactories() {
         <form class="inline" data-factory="${esc(f.name)}" data-needs="project">
           <select name="project" aria-label="Project for ${esc(f.name)}">${opts}</select>
           ${draftBox}
-          <button class="primary" type="submit">Assemble shadow</button></form>`;
+          <button class="quiet" type="submit">Assemble shadow</button></form>`;
     } else if (f.needs === "repo") {
       const opts = (state.snap.repos || []).map(r => `<option value="${esc(r.id)}">${esc(r.title)}</option>`).join("");
       form = `<p class="meta">Assembles a local shadow bundle for one repo. Check Draft with model to write output.md. Nothing is posted to GitHub.</p>
         <form class="inline" data-factory="${esc(f.name)}" data-needs="repo">
           <select name="repo" aria-label="Repo for ${esc(f.name)}" ${(state.snap.repos || []).length ? "" : "disabled"}>${opts}</select>
           ${draftBox}
-          <button class="primary" type="submit" ${(state.snap.repos || []).length ? "" : "disabled"}>Assemble shadow</button></form>`;
+          <button class="quiet" type="submit" ${(state.snap.repos || []).length ? "" : "disabled"}>Assemble shadow</button></form>`;
     } else {
       form = `<p class="meta">Assembles a local shadow bundle. Check Draft with model to write output.md. Nothing is posted to GitHub.</p>
         <form class="inline" data-factory="${esc(f.name)}" data-needs="none">
           ${draftBox}
-          <button class="primary" type="submit">Assemble shadow</button></form>`;
+          <button class="quiet" type="submit">Assemble shadow</button></form>`;
     }
     const runs = (f.recent_runs || []).map(r =>
       `<div class="meta"><button type="button" class="linkish" data-run-open="${esc(r.id)}">${esc(when(r.created))} · ${esc(r.mode)} · ${esc(r.verdict)}</button></div>`
@@ -1380,7 +1380,7 @@ function openRepoSettings(repoId) {
         <div class="meta">Changes save automatically when you change a field.</div>
       </div>
       <div class="drawer-actions">
-        <button type="button" class="quiet" id="close-reader">Done</button>
+        <button type="button" class="quiet" id="close-reader">Close</button>
       </div>
     </div>
     <div class="section-title" style="margin-top:0">General</div>

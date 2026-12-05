@@ -261,14 +261,24 @@ function toast(message, opts) {
   }
   clearTimeout(toast._t);
   const wait = cfg.ms || (toast._undo ? 6000 : isError ? 10000 : 3000);
-  toast._t = setTimeout(hideToast, wait);
+  const scheduleHide = () => {
+    clearTimeout(toast._t);
+    toast._t = setTimeout(() => {
+      if (typeof document !== "undefined" && typeof el.contains === "function" && el.contains(document.activeElement)) {
+        if (typeof el.addEventListener === "function") el.addEventListener("focusout", scheduleHide, { once: true });
+        return;
+      }
+      hideToast();
+    }, wait);
+  };
+  scheduleHide();
 }
 function openShortcuts() {
   const dlg = document.getElementById("modal");
   if (dlg.open) return; // Never replace a pending confirmation or prompt.
   dlg.setAttribute("aria-labelledby", "modal-title");
   dlg.innerHTML = `
-    <h1 id="modal-title">Keyboard shortcuts</h1>
+    <div class="modal-head"><h1 id="modal-title">Keyboard shortcuts</h1><form method="dialog"><button type="submit" value="close" class="modal-x" aria-label="Close">×</button></form></div>
     <table class="kbd-table">
       <tr><td>Open command palette (jump / actions)</td><td><kbd>Ctrl</kbd> + <kbd>K</kbd></td></tr>
       <tr><td>Quick capture (Inbox / Task / Document)</td><td><kbd>n</kbd></td></tr>
@@ -299,7 +309,7 @@ function openQuickCapture(prefill = null) {
   const initDest = (reqDest === "task" || reqDest === "document") && projects.length ? reqDest : "inbox";
   dlg.setAttribute("aria-labelledby", "modal-title");
   dlg.innerHTML = `
-    <h1 id="modal-title">Quick capture</h1>
+    <div class="modal-head"><h1 id="modal-title">Quick capture</h1><button type="button" class="modal-x" id="qc-close" aria-label="Close">×</button></div>
     <p class="meta" style="margin-top:0">Drop a thought into Inbox, add a Task, or create a private Document from anywhere.</p>
     <form class="stack" id="quick-capture-form">
       <div class="inline fields" style="margin:0">

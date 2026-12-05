@@ -67,7 +67,7 @@ function paletteItems(query, extraHits) {
   for (const t of (s.tasks || [])) add(t.title, (t.status || "to-do") + " · " + projectName(t.project), "Task", read("task", t.id), "task:" + t.id);
   for (const d of (s.documents || [])) add(d.title, projectName(d.project), "Document", read("document", d.id), "document:" + d.id);
   for (const m of (s.meetings || [])) add(m.title, projectName(m.project), "Meeting", read("meeting", m.id), "meeting:" + m.id);
-  for (const c of (s.pipeline || [])) add(c.title, repoName(c.repo) + " · #" + c.number, "Pipeline", read("contribution", c.act_id || c.id), "contribution:" + (c.act_id || c.id));
+  for (const c of (s.pipeline || [])) add(c.title, repoName(c.repo) + (c.number ? " · #" + c.number : " · local"), "Pipeline", read("contribution", c.act_id || c.id), "contribution:" + (c.act_id || c.id));
   for (const i of (s.inbox || [])) add(i.title || i.name, i.updated || "Inbox", "Inbox", read("inbox", i.name), "inbox:" + i.name);
 
   for (const h of (extraHits || [])) {
