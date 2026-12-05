@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.6.6 — 2026-12-05
+
 - **End-to-end QA suite & two bug fixes caught by E2E testing:**
   - Indexed newly onboarded `project` and `constitution` documents into SQLite `objects`/`objects_fts`/`relations` immediately in `ctx/onboard.py` (`_write()`), so Reader **Load relations** (Knowledge Graph) and live FTS5 search work right after **Welcome** without a manual `stead init`.
   - Fixed 1-based `consumed_step` stamping (`step=_step + 1`) in `ctx/agent.py` so Steering read receipts display the accurate step number (including `(step 1)` for steers applied on the first build step).
