@@ -100,15 +100,25 @@ function flowTrack(c) {
   const label = at >= 4 ? "Lifecycle complete" : `Lifecycle: ${FLOW_STEPS[at]} is next, step ${at + 1} of 4`;
   return `<ol class="flow" aria-label="${esc(label)}. Autonomy limit: ${esc(limitChip)}">${steps}<li class="limit">autonomy · ${esc(limitChip)}</li></ol>`;
 }
-function repoSafetyFields(repo) {
+function repoSafetyFields(repo, { skipCore = false } = {}) {
   const id = esc(repo.id);
   const input = (key, label, value, placeholder) => field(label,
     `<input type="text" data-set-repo-text data-id="${id}" data-field="${key}" value="${esc(value ?? repo[key] ?? "")}"${placeholder ? ` placeholder="${esc(placeholder)}"` : ""}>`);
   const select = (key, label, values, selected) => field(label,
     `<select data-set-repo data-id="${id}" data-field="${key}">${options(values, selected)}</select>`);
-  const toggle = (key, label, defaultOn = false) => select(key, label, ["off", "on"], (defaultOn ? repo[key] !== false : !!repo[key]) ? "on" : "off");
-  return `<div class="settings-grid">
-    ${select("forge", "Git forge", ["github", "gitlab", "forgejo", "local"], repo.forge || "github")}
+  const toggle = (key, label, defaultOn = false) => {
+    const raw = repo[key];
+    const isOn = raw === undefined || raw === null || raw === ""
+      ? defaultOn
+      : (typeof raw === "boolean" ? raw : String(raw).toLowerCase() !== "false" && String(raw).toLowerCase() !== "off");
+    return `<label class="toggle-row"><span>${label}</span><input type="checkbox" switch data-set-repo data-id="${id}" data-field="${key}"${isOn ? " checked" : ""}></label>`;
+  };
+  const fold = (title, meta, body, key, openDefault = false) => {
+    const open = (state.openDetails && state.openDetails.has(key)) || openDefault ? " open" : "";
+    return `<details class="settings-fold" data-disclose-key="${esc(key)}"${open}><summary class="settings-fold-head"><span><strong>${esc(title)}</strong>${meta ? ` <span class="meta">${esc(meta)}</span>` : ""}</span></summary><div class="settings-fold-body">${body}</div></details>`;
+  };
+  const checksBody = `<div class="settings-grid">
+    ${skipCore ? "" : select("forge", "Git forge", ["github", "gitlab", "forgejo", "local"], repo.forge || "github")}
     ${input("checks", "Checks command")}
     ${input("worktree_setup", "Worktree setup command", repo.worktree_setup || "", "e.g. uv sync --frozen")}
     ${select("checks_isolation", "Checks isolation", ["host", "docker", "vm", "podman", "devcontainer"], repo.checks_isolation || "host")}
@@ -116,23 +126,35 @@ function repoSafetyFields(repo) {
     ${input("checks_runtime", "VM runtime", repo.checks_runtime || "", "runsc (for vm)")}
     ${input("checks_image", "Checks Docker image")}
     ${input("checks_cache_volumes", "Container cache volumes (comma-separated)", Array.isArray(repo.checks_cache_volumes) ? repo.checks_cache_volumes.join(", ") : (repo.checks_cache_volumes || ""), "e.g. stead-uv:/root/.cache/uv")}
-    ${input("protected_paths", "Protected paths (comma-separated)", Array.isArray(repo.protected_paths) ? repo.protected_paths.join(", ") : repo.protected_paths)}
     ${select("trust_checks", "Trust host checks for merge", ["off", "host"], repo.trust_checks || "off")}
+    ${field("Max diff lines (0 = off)", `<input type="number" min="0" step="1" data-set-repo-text data-id="${id}" data-field="max_diff_lines" value="${esc(repo.max_diff_lines ?? "")}" placeholder="0">`)}
+  </div>`;
+  const execBody = `<div class="settings-grid">
     ${select("executor", "Build executor", ["builtin", "cli", "claude-code", "codex", "gemini-cli", "opencode", "aider"], repo.executor || "builtin")}
-    ${input("executor_command", "Executor CLI command (optional override for presets; e.g. codex exec --prompt-file {prompt_file})")}
-    ${toggle("lsp_enabled", "Enable stdio LSP diagnostics")}
+    ${input("executor_command", "Executor CLI command (optional override; e.g. codex exec --prompt-file {prompt_file})")}
     ${input("lsp_command", "LSP command override (optional)", repo.lsp_command || "", "e.g. pyright-langserver --stdio")}
+  </div>
+  <div class="toggle-grid" style="margin-top:10px">
+    ${toggle("lsp_enabled", "Enable stdio LSP diagnostics")}
+  </div>`;
+  const trackerBody = `<div class="settings-grid">
     ${select("tracker", "Issue tracker", ["none", "linear", "jira"], repo.tracker || "none")}
     ${input("tracker_url", "Tracker URL (Jira base)", repo.tracker_url || "", "https://acme.atlassian.net")}
     ${input("tracker_project", "Tracker project/team key", repo.tracker_project || "", "ENG")}
-    ${toggle("allow_tracker_comment", "Allow Linear/Jira issue comments")}
-    ${toggle("allow_tracker_transition", "Allow Linear/Jira status transitions")}
     ${input("tracker_in_progress_state", "Tracker in-progress state (optional)", repo.tracker_in_progress_state || "", "In Progress")}
     ${input("tracker_done_state", "Tracker done state (optional)", repo.tracker_done_state || "", "Done")}
-    ${field("Max diff lines (0 = off)", `<input type="number" min="0" step="1" data-set-repo-text data-id="${id}" data-field="max_diff_lines" value="${esc(repo.max_diff_lines ?? "")}" placeholder="0">`)}
-    ${toggle("auto_publish", "Auto-publish PR after green build")}
-    ${toggle("require_tests", "Require test changes for code specs", true)}
-    ${toggle("slop_gate", "Enforce diff-hunk anti-slop gate", true)}
+  </div>
+  <div class="toggle-grid" style="margin-top:10px">
+    ${toggle("allow_tracker_comment", "Allow Linear/Jira issue comments")}
+    ${toggle("allow_tracker_transition", "Allow Linear/Jira status transitions")}
+  </div>`;
+  const guardrailsBody = `<div class="settings-grid" style="margin-bottom:10px">
+    ${input("protected_paths", "Protected paths (comma-separated)", Array.isArray(repo.protected_paths) ? repo.protected_paths.join(", ") : repo.protected_paths)}
+  </div>
+  <div class="toggle-grid">
+    ${skipCore ? "" : toggle("auto_publish", "Auto-publish PR after green build")}
+    ${skipCore ? "" : toggle("require_tests", "Require test changes for code specs", true)}
+    ${skipCore ? "" : toggle("slop_gate", "Enforce diff-hunk anti-slop gate", true)}
     ${toggle("allow_comment", "Allow issue comments")}
     ${toggle("allow_issue_file", "Allow filing issues upstream")}
     ${toggle("allow_test_edits", "Allow test edits")}
@@ -142,6 +164,15 @@ function repoSafetyFields(repo) {
     ${toggle("merge_without_required_checks", "Allow merge without required checks")}
     ${toggle("merge_without_review", "Allow merge without independent review")}
     ${toggle("require_independent_reviewer", "Require reviewer model distinct from builder")}
+  </div>`;
+  const execMeta = (repo.executor && repo.executor !== "builtin") ? repo.executor : "builtin";
+  const trackerMeta = (repo.tracker && repo.tracker !== "none") ? repo.tracker : "none";
+  const checksMeta = repo.checks_isolation && repo.checks_isolation !== "host" ? repo.checks_isolation : (repo.checks ? "configured" : "host");
+  return `<div class="settings-folds">
+    ${fold("Checks & sandbox", checksMeta, checksBody, `repo-checks-${repo.id}`, true)}
+    ${fold("Build executor & LSP", execMeta, execBody, `repo-exec-${repo.id}`, execMeta !== "builtin" || Boolean(repo.lsp_enabled))}
+    ${fold("Issue tracker (Linear / Jira)", trackerMeta, trackerBody, `repo-tracker-${repo.id}`, trackerMeta !== "none")}
+    ${fold("Write & merge guardrails", "overrides & permissions", guardrailsBody, `repo-guard-${repo.id}`, false)}
   </div>`;
 }
 

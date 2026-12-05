@@ -94,7 +94,8 @@ async function handleChange(event) {
     } else if (event.target.closest("[data-set-repo]")) {
       const repo = event.target.closest("[data-set-repo]");
       const field = repo.dataset.field;
-      const value = field === "trust_checks" && repo.value === "off" ? "" : repo.value;
+      const rawVal = repo.type === "checkbox" ? (repo.checked ? "on" : "off") : repo.value;
+      const value = field === "trust_checks" && rawVal === "off" ? "" : rawVal;
       await api("/api/repo", {method: "POST", body: JSON.stringify({id: repo.dataset.id, [field]: value})});
       toast("Repo updated");
       if (field === "reach") {

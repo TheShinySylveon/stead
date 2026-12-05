@@ -1,5 +1,12 @@
 // Workspace, navigation, reader, wiki, inbox, improvements, doctor, and account click handlers.
 async function handleUiClick(event) {
+  const popItem = event.target.closest(".action-popover-item");
+  if (popItem) {
+    const pop = popItem.closest("[popover]");
+    if (pop && typeof pop.hidePopover === "function") {
+      try { pop.hidePopover(); } catch {}
+    }
+  }
   if (event.target.closest("#palette-open")) {
     openPalette();
     return true;

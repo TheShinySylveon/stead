@@ -80,7 +80,7 @@ function makeMockEl(overrides = {}) {
 
 function makeBaseSnap(overrides = {}) {
   return {
-    version: "0.6.1",
+    version: "0.6.2",
     ui_mode: "advanced",
     shared_server: false,
     session_role: "admin",
@@ -2702,15 +2702,17 @@ test("97. Phase 33B repoSafetyFields exposes all 10 new repo configuration field
     assert.match(defHtml, new RegExp(`data-field="${key}"`), `missing field ${key}`);
   }
   assert.match(defHtml, /<option selected>github<\/option><option>gitlab<\/option><option>forgejo<\/option><option>local<\/option>/);
-  // require_tests and slop_gate default to "on" when undefined
-  assert.match(defHtml, /data-field="require_tests"><option>off<\/option><option selected>on<\/option>/);
-  assert.match(defHtml, /data-field="slop_gate"><option>off<\/option><option selected>on<\/option>/);
-  // Explicit false sets them to "off"
+  // require_tests and slop_gate default to checked ("on") when undefined
+  assert.match(defHtml, /type="checkbox" switch[^>]*data-field="require_tests" checked/);
+  assert.match(defHtml, /type="checkbox" switch[^>]*data-field="slop_gate" checked/);
+  // Explicit false leaves them unchecked; explicit true checks lsp_enabled
   const offHtml = ctx.repoSafetyFields({ id: "r-2", forge: "gitlab", require_tests: false, slop_gate: false, lsp_enabled: true });
   assert.match(offHtml, /data-field="forge">.*<option selected>gitlab<\/option>/);
-  assert.match(offHtml, /data-field="require_tests"><option selected>off<\/option><option>on<\/option>/);
-  assert.match(offHtml, /data-field="slop_gate"><option selected>off<\/option><option>on<\/option>/);
-  assert.match(offHtml, /data-field="lsp_enabled"><option>off<\/option><option selected>on<\/option>/);
+  assert.match(offHtml, /type="checkbox" switch[^>]*data-field="require_tests">/);
+  assert.doesNotMatch(offHtml, /data-field="require_tests" checked/);
+  assert.match(offHtml, /type="checkbox" switch[^>]*data-field="slop_gate">/);
+  assert.doesNotMatch(offHtml, /data-field="slop_gate" checked/);
+  assert.match(offHtml, /type="checkbox" switch[^>]*data-field="lsp_enabled" checked/);
 });
 
 test("98. Phase 33B Stacked PRs (/api/stack) buttons, inline summary, and DAG/Stack spec split", async () => {
@@ -3472,4 +3474,83 @@ test("109. UI Wave 1: renderMarkdown compact headings/CRLF, Knowledge Graph rend
   assert.equal(await ctx.handleUiClick({ target: modeBtn }), true);
   assert.equal(ctx.state.view, "repos");
   assert.equal(replacedHash, "#repos");
+});
+
+test("110. UI Wave 2: Repo Settings dedup + switch toggles, collapsible Settings folds, humanized events, Wiki popover + pluralization + count clarity", async () => {
+  const ctx = loadCockpit();
+  ctx.state.snap = makeBaseSnap({
+    repos: [{ id: "repo-acme", title: "Acme API", kind: "own", status: "active", factory_reach: "shadow", forge: "github" }],
+    wiki_sync: {
+      config: { auto_sync: true, obsidian_vault: "", architecture_map: true },
+      wiki_dir: "context/wiki",
+      total_pages: 9,
+      space_count: 1,
+      spaces: [{ id: "acme", kind: "repo", title: "Acme API", repo_ids: ["repo-acme"], home_path: "context/wiki/acme/Home.md", abs_home_path: "/ws/context/wiki/acme/Home.md", page_count: 8 }],
+    },
+  });
+
+  // 1. openRepoSettings renders zero duplicate core fields and uses switch checkboxes
+  ctx.openRepoSettings("repo-acme");
+  const readerHtml = ctx.document.getElementById("reader").innerHTML;
+  for (const key of ["forge", "auto_publish", "require_tests", "slop_gate"]) {
+    const matches = readerHtml.match(new RegExp(`data-field="${key}"`, "g")) || [];
+    assert.equal(matches.length, 1, `expected field ${key} once in Repo Settings, got ${matches.length}`);
+  }
+  assert.match(readerHtml, /Checks &amp; sandbox/);
+  assert.match(readerHtml, /Build executor &amp; LSP/);
+  assert.match(readerHtml, /Issue tracker \(Linear \/ Jira\)/);
+  assert.match(readerHtml, /Write &amp; merge guardrails/);
+
+  // 2. Checkbox switch change handler posts "on"/"off" to /api/repo
+  const posted = [];
+  ctx.api = async (url, opts) => {
+    posted.push([url, opts && opts.body ? JSON.parse(opts.body) : null]);
+    return { ok: true };
+  };
+  ctx.load = async () => {};
+  const sw = makeMockEl({
+    type: "checkbox",
+    checked: true,
+    dataset: { id: "repo-acme", field: "lsp_enabled" },
+    matchSelectors: ["[data-set-repo]"],
+  });
+  await ctx.handleChange({ target: sw });
+  assert.deepEqual(plain(posted[0]), ["/api/repo", { id: "repo-acme", lsp_enabled: "on" }]);
+
+  // 3. Settings tabs collapse secondary cards and humanize notification event labels
+  ctx.state.settingsTab = "models";
+  const modelsHtml = ctx.renderSettings();
+  assert.match(modelsHtml, /<details class="disclose" id="add-model-fold"/);
+  assert.match(modelsHtml, /<details class="panel settings-fold" id="otel-settings-card"/);
+
+  ctx.state.settingsTab = "factory";
+  const factoryHtml = ctx.renderSettings();
+  assert.match(factoryHtml, /Spec drafted/);
+  assert.match(factoryHtml, /Build completed/);
+  assert.doesNotMatch(factoryHtml, /\(Observe \(shadow\)/);
+
+  // 4. Wiki auto card clarifies space pages + Home.md, and Wiki space uses More popover + singular grammar
+  ctx.state.wikiRepo = "";
+  const wikiPicker = ctx.renderWiki();
+  assert.match(wikiPicker, /8 space pages \(\+ Home\.md\) across 1 space/);
+
+  ctx.state.wikiRepo = "repo-acme";
+  ctx.state.wiki = {
+    repo: { id: "repo-acme", title: "Acme API", kind: "own", status: "active" },
+    summary: "Demo API",
+    counts: { specs_open: 1, decisions: 1, tasks_open: 1, merged: 1 },
+    tree: [{ slug: "overview", title: "Overview", children: [] }],
+    start: [],
+    recent: [],
+    pinned: [],
+  };
+  ctx.state.wikiPageData = null;
+  const wikiSpace = ctx.renderWiki();
+  assert.match(wikiSpace, /popovertarget="wiki-actions-popover"/);
+  assert.match(wikiSpace, /id="wiki-actions-popover" popover="auto"/);
+  assert.match(wikiSpace, /class="quiet btn-link"/);
+  assert.match(wikiSpace, />1 open spec</);
+  assert.match(wikiSpace, />1 decision</);
+  assert.match(wikiSpace, />1 open task</);
+  assert.match(wikiSpace, /class="wiki-nav-wrap"/);
 });

@@ -41,6 +41,10 @@ function renderWikiAutoCard() {
   const autoOn = cfg.auto_sync !== false;
   const totalPages = Number(ws.total_pages || 0);
   const spaceCount = Number(ws.space_count || 0);
+  const spacePages = (ws.spaces || []).reduce((acc, sp) => acc + Number(sp.page_count || 0), 0);
+  const countSummary = spacePages > 0
+    ? `${spacePages} space page${spacePages === 1 ? "" : "s"}${totalPages > spacePages ? " (+ Home.md)" : ""}`
+    : `${totalPages} page${totalPages === 1 ? "" : "s"}`;
   const mirrorNote = cfg.obsidian_vault
     ? ` · Obsidian mirror: <code>${esc(cfg.obsidian_vault)}</code>`
     : "";
@@ -76,7 +80,7 @@ function renderWikiAutoCard() {
       <div>
         <strong>Auto-updating Markdown Wiki</strong>
         ${chip(autoOn ? "Auto-sync ON" : "Auto-sync OFF", autoOn ? "done" : "")}
-        <div class="meta" style="margin-top:4px">${totalPages} page${totalPages === 1 ? "" : "s"} across ${spaceCount} space${spaceCount === 1 ? "" : "s"} in <code>${esc(ws.wiki_dir || "context/wiki")}</code>${mirrorNote}</div>
+        <div class="meta" style="margin-top:4px">${countSummary} across ${spaceCount} space${spaceCount === 1 ? "" : "s"} in <code>${esc(ws.wiki_dir || "context/wiki")}</code>${mirrorNote}</div>
       </div>
       <div style="display:flex;gap:6px;flex-wrap:wrap">
         <button type="button" class="primary" data-wiki-sync${ro}>Sync wiki now</button>
@@ -125,25 +129,28 @@ function renderWiki() {
   const page = state.wikiPageData && state.wikiPageData.page;
   const activeSpace = spaces.find(sp => (sp.repo_ids || []).includes(data.repo.id));
   const obsBtn = (!shared && activeSpace && activeSpace.abs_home_path)
-    ? `<a class="quiet" href="${esc(obsidianUri(activeSpace.abs_home_path))}" style="text-decoration:none;display:inline-flex;align-items:center" title="Open ${esc(activeSpace.home_path)} in Obsidian">Open in Obsidian</a>`
+    ? `<a class="quiet btn-link" href="${esc(obsidianUri(activeSpace.abs_home_path))}" title="Open ${esc(activeSpace.home_path)} in Obsidian">Open in Obsidian</a>`
     : "";
   const header = `
-    <div class="inline" style="justify-content:space-between;margin-bottom:0">
+    <div class="inline wiki-head-bar" style="justify-content:space-between;margin-bottom:0">
       <div class="meta">${esc(data.repo.kind)} · ${esc(data.repo.status)}${data.repo.url ? " · " + esc(data.repo.url) : ""}${activeSpace ? ` · <code>${esc(activeSpace.home_path)}</code>` : ""}</div>
-      <div style="display:flex;gap:6px;flex-wrap:wrap">
+      <div class="wiki-head-actions">
         <button type="button" class="quiet" data-wiki-sync-repo="${esc(data.repo.id)}"${ro}>Sync wiki</button>
-        ${shared ? "" : `<button type="button" class="quiet" data-wiki-import-repo="${esc(data.repo.id)}"${ro}>Import docs</button>`}
-        ${shared ? "" : `<button type="button" class="quiet" data-wiki-enrich-repo="${esc(data.repo.id)}"${ro}>Enrich with model</button>`}
         ${obsBtn}
         <button type="button" class="quiet" data-wiki-focus aria-pressed="${state.wikiFocus}">${state.wikiFocus ? "Show tree" : "Focus"}</button>
-        <button type="button" class="quiet" data-wiki-arrange${ro}>${state.wikiArrange ? "Done arranging" : "Arrange"}</button>
-        <button type="button" class="quiet" data-wiki-request-open${ro}>Request a change</button>
+        <button type="button" class="quiet" popovertarget="wiki-actions-popover">More ▾</button>
+        <div id="wiki-actions-popover" popover="auto" class="action-popover">
+          ${shared ? "" : `<button type="button" class="action-popover-item" data-wiki-import-repo="${esc(data.repo.id)}"${ro}>Import docs</button>`}
+          ${shared ? "" : `<button type="button" class="action-popover-item" data-wiki-enrich-repo="${esc(data.repo.id)}"${ro}>Enrich with model</button>`}
+          <button type="button" class="action-popover-item" data-wiki-arrange${ro}>${state.wikiArrange ? "Done arranging" : "Arrange pages"}</button>
+          <button type="button" class="action-popover-item" data-wiki-request-open${ro}>Request a change</button>
+        </div>
         <button type="button" class="quiet" data-wiki-picker>Change repo</button>
       </div>
     </div>
-    <form class="inline" id="wiki-search" style="margin:8px 0 6px">
+    <form class="inline wiki-search-form" id="wiki-search" style="margin:8px 0 6px">
       <input type="search" name="q" value="${esc(state.wikiSearchQ || "")}" placeholder="Search ${esc(data.repo.title)}…" aria-label="Search this repo wiki" style="flex:1;min-width:180px">
-      <label class="meta" style="display:inline-flex;gap:4px;align-items:center"><input type="checkbox" name="global" id="wiki-search-global"${state.wikiSearchGlobal ? " checked" : ""}> Global (.stead/ mounts)</label>
+      <label class="meta wiki-search-global-lbl"><input type="checkbox" name="global" id="wiki-search-global"${state.wikiSearchGlobal ? " checked" : ""}> Global (.stead/ mounts)</label>
       <button type="submit" class="quiet">Search wiki</button>
       ${state.wikiSearchResults !== null ? `<button type="button" class="quiet" data-wiki-search-clear>Clear</button>` : ""}
     </form>
@@ -168,7 +175,9 @@ function renderWiki() {
         <button class="quiet" type="button" data-wiki-request-cancel>Cancel</button>
       </div>
     </form>` : "";
-  const nav = `<nav class="wiki-nav" aria-label="Wiki pages">${wikiTree(data.tree, page ? page.path : "overview", 0, data.pinned, state.wikiArrange)}</nav>`;
+  const isNarrow = typeof window !== "undefined" && Number(window.innerWidth || 1280) <= 960;
+  const nav = `<details class="wiki-nav-wrap"${isNarrow ? "" : " open"}><summary class="wiki-nav-toggle">Pages (${(data.tree || []).length})</summary><nav class="wiki-nav" aria-label="Wiki pages">${wikiTree(data.tree, page ? page.path : "overview", 0, data.pinned, state.wikiArrange)}</nav></details>`;
+  const pl = (n, one, many) => `${n || 0} ${(n || 0) === 1 ? one : many}`;
   if (!page) {
     const start = (data.start || []).map(item => {
       const inner = `<strong>${esc(item.title)}</strong><div class="meta">${esc(item.why)}</div>`;
@@ -194,9 +203,9 @@ function renderWiki() {
       <h2 style="font-size:var(--text-2xl);margin-top:6px">${esc(data.repo.title)}</h2>
       <p class="meta" style="max-width:70ch">${inline(data.summary || "No summary yet. Add a sentence to the repo project.")}</p>
       <div class="chips" style="margin:10px 0">
-        ${chip((counts.specs_open || 0) + " open specs")}
-        ${chip((counts.decisions || 0) + " decisions")}
-        ${chip((counts.tasks_open || 0) + " open tasks")}
+        ${chip(pl(counts.specs_open, "open spec", "open specs"))}
+        ${chip(pl(counts.decisions, "decision", "decisions"))}
+        ${chip(pl(counts.tasks_open, "open task", "open tasks"))}
         ${chip((counts.merged || 0) + " merged")}
       </div>
       <div class="section-title">Start here</div>      <div class="grid">${start || `<div class="empty">Nothing to start with yet.</div>`}</div>
@@ -488,6 +497,18 @@ function renderSettings() {
     ["maintenance", "Maintenance"],
   ];
   const tab = TABS.some(t => t[0] === state.settingsTab) ? state.settingsTab : "models";
+  const settingsFold = (title, metaHtml, innerHtml, key, openDefault = false, cardId = "") => {
+    const open = (state.openDetails && state.openDetails.has(key)) || openDefault ? " open" : "";
+    const idAttr = cardId ? ` id="${esc(cardId)}"` : "";
+    return `<details class="panel settings-fold"${idAttr} data-disclose-key="${esc(key)}"${open}><summary class="settings-fold-head"><span><strong>${title}</strong>${metaHtml ? ` <span class="meta">${metaHtml}</span>` : ""}</span></summary><div class="settings-fold-body">${innerHtml}</div></details>`;
+  };
+  const EVENT_LABELS = {
+    spec_drafted: "Spec drafted",
+    build_completed: "Build completed",
+    build_failed: "Build failed",
+    ci_repair_needed: "CI repair needed",
+    spend_cap_warning: "Spend cap warning",
+  };
   const tabBar = `
     <div class="tablist" role="tablist" focusgroup="tablist nomemory" aria-label="Settings sections">
       ${TABS.map(([id, label]) =>
@@ -561,42 +582,44 @@ function renderSettings() {
       <div class="chips" style="margin:10px 0">
         ${Object.entries(pv.profiles || {}).map(([name, p]) => `<span class="chip">${esc(name)} · ${esc(p.provider)} ${esc(p.name)} <button type="button" class="quiet" data-model-edit="${esc(name)}" aria-label="Edit ${esc(name)}" style="min-height:24px;padding:0 6px;margin-left:4px">edit</button> <button type="button" class="danger" data-model-remove="${esc(name)}" aria-label="Remove ${esc(name)}" style="min-height:24px;padding:0 6px">remove</button></span>`).join("") || `<span class="meta">No saved profiles yet.</span>`}
       </div>
-      <form class="stack" id="add-model" style="margin-top:12px">
-        ${field("Profile name", `<input type="text" name="profile" placeholder="e.g. local-fast" required>`)}
-        <div class="settings-grid">
-          ${field("Provider", `<select name="provider">${(state.snap.choices.model_provider || []).map(p => `<option value="${esc(p.id)}">${esc(p.label)}</option>`).join("")}</select>`)}
-          ${field("Model name", `<input type="text" name="name" placeholder="e.g. gpt-4.1-mini" required>`)}
-          ${field("Base URL <span class=\"meta\">optional</span>", `<input type="text" name="base_url" placeholder="Endpoint /v1 address">`)}
-          ${field("API key env <span class=\"meta\">optional</span>", `<input type="text" name="api_key_env" placeholder="STEAD_MODEL_API_KEY">`)}
-          ${field("Call timeout, seconds <span class=\"meta\">optional</span>", `<input type="text" name="call_timeout" inputmode="numeric" placeholder="300">`)}
-          ${field("Context window, tokens <span class=\"meta\">optional</span>", `<input type="text" name="context" inputmode="numeric" placeholder="0 = unset">`)}
-          ${field("Max output tokens <span class=\"meta\">optional</span>", `<input type="number" name="max_tokens" min="1" placeholder="8192">`)}
-          ${field("Input $/1M <span class=\"meta\">optional</span>", `<input type="number" name="input_price" min="0" step="0.01" placeholder="0">`)}
-          ${field("Output $/1M <span class=\"meta\">optional</span>", `<input type="number" name="output_price" min="0" step="0.01" placeholder="0">`)}
+      <details class="disclose" id="add-model-fold" style="margin-top:10px">
+        <summary>Add or edit a model profile</summary>
+        <div class="disclose-body">
+          <form class="stack" id="add-model" style="margin:0">
+            ${field("Profile name", `<input type="text" name="profile" placeholder="e.g. local-fast" required>`)}
+            <div class="settings-grid">
+              ${field("Provider", `<select name="provider">${(state.snap.choices.model_provider || []).map(p => `<option value="${esc(p.id)}">${esc(p.label)}</option>`).join("")}</select>`)}
+              ${field("Model name", `<input type="text" name="name" placeholder="e.g. gpt-4.1-mini" required>`)}
+              ${field("Base URL <span class=\"meta\">optional</span>", `<input type="text" name="base_url" placeholder="Endpoint /v1 address">`)}
+              ${field("API key env <span class=\"meta\">optional</span>", `<input type="text" name="api_key_env" placeholder="STEAD_MODEL_API_KEY">`)}
+              ${field("Call timeout, seconds <span class=\"meta\">optional</span>", `<input type="text" name="call_timeout" inputmode="numeric" placeholder="300">`)}
+              ${field("Context window, tokens <span class=\"meta\">optional</span>", `<input type="text" name="context" inputmode="numeric" placeholder="0 = unset">`)}
+              ${field("Max output tokens <span class=\"meta\">optional</span>", `<input type="number" name="max_tokens" min="1" placeholder="8192">`)}
+              ${field("Input $/1M <span class=\"meta\">optional</span>", `<input type="number" name="input_price" min="0" step="0.01" placeholder="0">`)}
+              ${field("Output $/1M <span class=\"meta\">optional</span>", `<input type="number" name="output_price" min="0" step="0.01" placeholder="0">`)}
+            </div>
+            <label class="meta" style="display:inline-flex;gap:6px;align-items:center"><input type="checkbox" name="prompt_caching" value="1"> Enable Anthropic prompt caching</label>
+            ${field("API key", `<input type="password" name="api_key" placeholder="Leave blank to keep the saved key" autocomplete="off">`)}
+            <div><button class="quiet" type="submit">Save profile</button></div>
+          </form>
         </div>
-        <label class="meta" style="display:inline-flex;gap:6px;align-items:center"><input type="checkbox" name="prompt_caching" value="1"> Enable Anthropic prompt caching</label>
-        ${field("API key", `<input type="password" name="api_key" placeholder="Leave blank to keep the saved key" autocomplete="off">`)}
-        <div><button class="quiet" type="submit">Save profile</button></div>
-      </form>
+      </details>
     </div>
-    <div class="section-title">OpenTelemetry (<code>gen_ai.*</code> spans)</div>
-    <div class="panel" style="padding:14px 16px;margin-bottom:16px" id="otel-settings-card">
-      ${(() => {
-        const ot = (state.snap && state.snap.otel) || {};
-        return `<strong>OpenTelemetry (gen_ai.* spans)</strong>
-        <p class="meta">Export <code>gen_ai.*</code> OTLP/HTTP trace spans for model calls and builds. Stored in gitignored <code>stead.json</code>.</p>
-        <form class="stack" id="otel-config-form">
+    ${(() => {
+      const ot = (state.snap && state.snap.otel) || {};
+      const otBody = `<p class="meta" style="margin-top:0">Export <code>gen_ai.*</code> OTLP/HTTP trace spans for model calls and builds. Stored in gitignored <code>stead.json</code>.</p>
+        <form class="stack" id="otel-config-form" style="margin-bottom:0">
           <label class="meta" style="display:inline-flex;gap:6px;align-items:center"><input type="checkbox" name="enabled"${ot.enabled ? " checked" : ""}> Enable OTLP/HTTP span export</label>
-          <div class="inline fields" style="margin:0">
+          <div class="settings-grid">
             ${field("OTLP endpoint", `<input type="text" name="endpoint" value="${esc(ot.endpoint || "")}" placeholder="https://otel.example.com/v1/traces">`)}
             ${field("Service name", `<input type="text" name="service_name" value="${esc(ot.service_name || "stead")}" placeholder="stead">`)}
             ${field("Headers env var", `<input type="text" name="headers_env" value="${esc(ot.headers_env || "")}" placeholder="STEAD_OTEL_HEADERS">`)}
           </div>
           <label class="meta" style="display:inline-flex;gap:6px;align-items:center"><input type="checkbox" name="include_prompts"${ot.include_prompts ? " checked" : ""}> Include prompt/completion text</label>
-          <div><button type="submit" class="primary">Save OpenTelemetry</button></div>
+          <div><button type="submit" class="quiet">Save OpenTelemetry</button></div>
         </form>`;
-      })()}
-    </div>`;
+      return settingsFold("OpenTelemetry (<code>gen_ai.*</code> spans)", ot.enabled ? chip("Enabled", "done") : "Off", otBody, "settings-otel", Boolean(ot.enabled), "otel-settings-card");
+    })()}`;
   } else if (tab === "factory") {
     const fReach = (state.snap.factory || {}).reach || "shadow";
     const schedPlatform = String((state.snap.schedule || {}).platform || "").toLowerCase();
@@ -611,17 +634,19 @@ function renderSettings() {
         <strong>Software factory</strong>
         ${chip(stopped ? "Builds stopped" : "Builds active", stopped ? "fail" : "done")}
       </div>
-      <p class="meta">Install default is <strong>${esc((state.snap.factory || {}).trigger || "on-demand")}</strong> / <strong>${esc(reachLabel(fReach))}</strong> (${esc(REACH_DESC[fReach] || "")}). A repo can set a lower ceiling or opt into Deliver (merge) explicitly. Saving defaults pushes nothing.</p>
-      <form class="inline fields" id="set-factory">
-        ${field("Trigger", `<select name="trigger">${options(state.snap.choices.factory_trigger, (state.snap.factory || {}).trigger || "on-demand")}</select>`)}
-        ${field("Default autonomy", `<select name="reach">${reachOptions(state.snap.choices.factory_reach_install, fReach)}</select>`)}
-        ${field("Build minutes", `<input type="number" name="build_minutes" min="1" max="1440" placeholder="240" value="${esc((state.snap.factory || {}).build_minutes || 240)}" style="width:6.5em">`)}
-        ${field("Builds/day", `<input type="number" name="max_builds_per_day" min="0" max="100" placeholder="3" value="${esc((state.snap.factory || {}).max_builds_per_day ?? 3)}" style="width:5.5em">`)}
-        ${field("Max tokens", `<input type="number" name="max_tokens_per_build" min="0" placeholder="10000000" value="${esc((state.snap.factory || {}).max_tokens_per_build ?? 10000000)}" style="width:7.5em">`)}
-        ${field("Max USD", `<input type="number" name="max_cost_per_build_usd" min="0" step="0.01" placeholder="0" value="${esc((state.snap.factory || {}).max_cost_per_build_usd ?? 0)}" style="width:5.5em">`)}
-        ${field("Max USD/day", `<input type="number" name="max_spend_per_day_usd" min="0" step="0.01" placeholder="0" value="${esc((state.snap.factory || {}).max_spend_per_day_usd ?? 0)}" style="width:5.5em">`)}
-        ${field("Max USD/mo", `<input type="number" name="max_spend_per_month_usd" min="0" step="0.01" placeholder="0" value="${esc((state.snap.factory || {}).max_spend_per_month_usd ?? 0)}" style="width:5.5em">`)}
-        <button class="primary" type="submit">Save factory default</button>
+      <p class="meta">Install default is <strong>${esc((state.snap.factory || {}).trigger || "on-demand")}</strong> / <strong>${esc(reachLabel(fReach))}</strong> — ${esc(REACH_DESC[fReach] || "")} A repo can set a lower ceiling or opt into Deliver explicitly. Saving defaults pushes nothing.</p>
+      <form class="stack" id="set-factory" style="margin-bottom:10px">
+        <div class="settings-grid">
+          ${field("Trigger", `<select name="trigger">${options(state.snap.choices.factory_trigger, (state.snap.factory || {}).trigger || "on-demand")}</select>`)}
+          ${field("Default autonomy", `<select name="reach">${reachOptions(state.snap.choices.factory_reach_install, fReach)}</select>`)}
+          ${field("Build minutes", `<input type="number" name="build_minutes" min="1" max="1440" placeholder="240" value="${esc((state.snap.factory || {}).build_minutes || 240)}">`)}
+          ${field("Builds/day", `<input type="number" name="max_builds_per_day" min="0" max="100" placeholder="3" value="${esc((state.snap.factory || {}).max_builds_per_day ?? 3)}">`)}
+          ${field("Max tokens", `<input type="number" name="max_tokens_per_build" min="0" placeholder="10000000" value="${esc((state.snap.factory || {}).max_tokens_per_build ?? 10000000)}">`)}
+          ${field("Max USD / build", `<input type="number" name="max_cost_per_build_usd" min="0" step="0.01" placeholder="0" value="${esc((state.snap.factory || {}).max_cost_per_build_usd ?? 0)}">`)}
+          ${field("Max USD / day", `<input type="number" name="max_spend_per_day_usd" min="0" step="0.01" placeholder="0" value="${esc((state.snap.factory || {}).max_spend_per_day_usd ?? 0)}">`)}
+          ${field("Max USD / month", `<input type="number" name="max_spend_per_month_usd" min="0" step="0.01" placeholder="0" value="${esc((state.snap.factory || {}).max_spend_per_month_usd ?? 0)}">`)}
+        </div>
+        <div><button class="primary" type="submit">Save factory default</button></div>
       </form>
       ${state.snap.spend ? `<p class="meta">Cumulative spend: $${Number(state.snap.spend.day_usd || 0).toFixed(4)} today · $${Number(state.snap.spend.month_usd || 0).toFixed(4)} this month (${Number(state.snap.spend.month_tokens || 0).toLocaleString()} tokens).</p>` : ""}
       <div class="inline" style="margin-top:8px;margin-bottom:0">
@@ -676,24 +701,26 @@ function renderSettings() {
         return `<div class="list">${rows || '<div class="empty">No scheduled jobs recorded.</div>'}</div>`;
       })()}
     </div>
-    <div class="panel" style="padding:14px 16px;margin-bottom:16px">
-      <strong>Capture webhook</strong>
-      <p class="meta">${(state.snap.hook || {}).set ? "A webhook token is set. POST /hook accepts X-Stead-Hook, GitHub X-Hub-Signature-256, or GitLab X-Gitlab-Token." : "No webhook token. Enable it to accept Stead, GitHub, or GitLab webhooks into inbox/."} It never runs a factory.</p>
+    <div class="settings-folds" style="margin-top:12px">
+    ${settingsFold(
+      "Capture webhook",
+      (state.snap.hook || {}).set ? chip("Enabled", "done") : "Not set",
+      `<p class="meta" style="margin-top:0">${(state.snap.hook || {}).set ? "A webhook token is set. POST /hook accepts X-Stead-Hook, GitHub X-Hub-Signature-256, or GitLab X-Gitlab-Token." : "No webhook token. Enable it to accept Stead, GitHub, or GitLab webhooks into inbox/."} It never runs a factory.</p>
       <div style="display:flex;gap:8px;flex-wrap:wrap">
         <button type="button" class="quiet" data-hook>${(state.snap.hook || {}).set ? "Rotate webhook token" : "Enable webhook"}</button>
         ${(state.snap.hook || {}).set ? `<button type="button" class="danger" data-hook-revoke>Revoke webhook</button>` : ""}
       </div>
-      ${state.hookToken ? `<div class="banner" style="margin-top:8px"><span>Webhook token, shown once: <code>${esc(state.hookToken)}</code></span><button type="button" class="quiet" data-copy="${esc(state.hookToken)}" data-copy-label="Webhook token">Copy</button></div>` : ""}
-    </div>
-    <div class="section-title">Notifications</div>
-    <div class="panel" style="padding:14px 16px;margin-bottom:16px" id="notify-settings-card">
-      ${(() => {
-        const n = (state.snap && state.snap.notify) || {};
-        const evs = new Set(n.events || []);
-        const allEvs = n.available_events || ["spec_drafted", "build_completed", "build_failed", "ci_repair_needed", "spend_cap_warning"];
-        return `<strong>Outbound alerts (OS desktop &amp; Slack / Discord / Webhook)</strong>
-        <p class="meta">Get alerted when a background build completes, fails, or needs approval. Webhook URLs stay in gitignored <code>stead.json</code>.${n.webhook_set ? ` Current webhook: <code>${esc(n.webhook_redacted || "configured")}</code>.` : ""}</p>
-        <form class="stack" id="notify-config-form">
+      ${state.hookToken ? `<div class="banner" style="margin-top:8px"><span>Webhook token, shown once: <code>${esc(state.hookToken)}</code></span><button type="button" class="quiet" data-copy="${esc(state.hookToken)}" data-copy-label="Webhook token">Copy</button></div>` : ""}`,
+      "settings-hook",
+      Boolean((state.snap.hook || {}).set || state.hookToken),
+    )}
+    ${(() => {
+      const n = (state.snap && state.snap.notify) || {};
+      const evs = new Set(n.events || []);
+      const allEvs = n.available_events || ["spec_drafted", "build_completed", "build_failed", "ci_repair_needed", "spend_cap_warning"];
+      const active = Boolean(n.desktop || n.bell || n.webhook_set);
+      const notifyBody = `<p class="meta" style="margin-top:0">Get alerted when a background build completes, fails, or needs approval. Webhook URLs stay in gitignored <code>stead.json</code>.${n.webhook_set ? ` Current webhook: <code>${esc(n.webhook_redacted || "configured")}</code>.` : ""}</p>
+        <form class="stack" id="notify-config-form" style="margin-bottom:0">
           <div style="display:flex;gap:14px;flex-wrap:wrap">
             <label class="meta" style="display:inline-flex;gap:6px;align-items:center"><input type="checkbox" name="desktop"${n.desktop ? " checked" : ""}> Native OS desktop notifications</label>
             <label class="meta" style="display:inline-flex;gap:6px;align-items:center"><input type="checkbox" name="bell"${n.bell ? " checked" : ""}> Terminal bell</label>
@@ -702,29 +729,27 @@ function renderSettings() {
             ${field("Webhook format", `<select name="webhook_kind">${["generic", "slack", "discord"].map(k => `<option value="${k}" ${(n.webhook_kind || "generic") === k ? "selected" : ""}>${k}</option>`).join("")}</select>`)}
             ${field("HTTPS webhook URL <span class=\"meta\">leave blank to keep</span>", `<input type="text" name="webhook_url" placeholder="https://hooks.slack.com/services/...">`)}
           </div>
-          <div style="display:flex;gap:10px;flex-wrap:wrap">
-            ${allEvs.map(ev => `<label class="meta" style="display:inline-flex;gap:4px;align-items:center"><input type="checkbox" name="events" value="${esc(ev)}"${evs.has(ev) ? " checked" : ""}> ${esc(ev)}</label>`).join("")}
+          <div style="display:flex;gap:12px;flex-wrap:wrap">
+            ${allEvs.map(ev => `<label class="meta" style="display:inline-flex;gap:5px;align-items:center"><input type="checkbox" name="events" value="${esc(ev)}"${evs.has(ev) ? " checked" : ""}> ${esc(EVENT_LABELS[ev] || ev.replace(/_/g, " "))}</label>`).join("")}
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap">
-            <button type="submit" class="primary">Save notifications</button>
+            <button type="submit" class="quiet">Save notifications</button>
             <button type="button" class="quiet" data-notify-test>Send test notification</button>
             ${n.webhook_set ? `<button type="button" class="danger" data-notify-clear-webhook>Clear webhook</button>` : ""}
           </div>
         </form>`;
-      })()}
-    </div>
-    <div class="section-title">ChatOps (HTTPS Slack / Discord / Telegram)</div>
-    <div class="panel" style="padding:14px 16px;margin-bottom:16px" id="chatops-settings-card">
-      ${(() => {
-        const co = (state.snap && state.snap.chatops) || { enabled: true };
-        const coEnabled = co.enabled !== false;
-        const coSecrets = co.secrets || co.providers || {};
-        const hasSlack = Boolean(co.slack_configured ?? co.slack ?? coSecrets.slack);
-        const hasDiscord = Boolean(co.discord_configured ?? co.discord ?? coSecrets.discord);
-        const hasTelegram = Boolean(co.telegram_configured ?? co.telegram ?? coSecrets.telegram);
-        const hasSocketMode = Boolean(co.socket_mode_configured ?? co.socket_mode ?? coSecrets.socket_mode);
-        return `<strong>ChatOps (HTTPS Slack / Discord / Telegram)</strong>
-        <p class="meta">Cryptographically verified HTTPS control plane for <code>POST /api/chatops</code>. Plaintext HTTP requests are always refused.</p>
+      return settingsFold("Notifications (OS desktop &amp; webhooks)", active ? chip("Configured", "done") : "Off", notifyBody, "settings-notify", active, "notify-settings-card");
+    })()}
+    ${(() => {
+      const co = (state.snap && state.snap.chatops) || { enabled: true };
+      const coEnabled = co.enabled !== false;
+      const coSecrets = co.secrets || co.providers || {};
+      const hasSlack = Boolean(co.slack_configured ?? co.slack ?? coSecrets.slack);
+      const hasDiscord = Boolean(co.discord_configured ?? co.discord ?? coSecrets.discord);
+      const hasTelegram = Boolean(co.telegram_configured ?? co.telegram ?? coSecrets.telegram);
+      const hasSocketMode = Boolean(co.socket_mode_configured ?? co.socket_mode ?? coSecrets.socket_mode);
+      const anyProvider = hasSlack || hasDiscord || hasTelegram || hasSocketMode;
+      const coBody = `<p class="meta" style="margin-top:0">Cryptographically verified HTTPS control plane for <code>POST /api/chatops</code>. Plaintext HTTP requests are always refused.</p>
         <div class="chips" style="margin:8px 0">
           ${chip(coEnabled ? "Enabled" : "Disabled", coEnabled ? "done" : "blocked")}
           ${chip(co.tls_enabled ? "HTTPS ready" : "HTTPS required (inactive on HTTP)", co.tls_enabled ? "done" : "review")}
@@ -733,11 +758,12 @@ function renderSettings() {
           ${chip("Telegram: " + (hasTelegram ? "configured" : "not set"), hasTelegram ? "done" : "")}
           ${chip("Socket Mode: " + (hasSocketMode ? "configured" : "not set"), hasSocketMode ? "done" : "")}
         </div>
-        <form class="stack" id="chatops-config-form" style="margin-top:8px">
+        <form class="stack" id="chatops-config-form" style="margin:8px 0 0">
           <label class="meta" style="display:inline-flex;gap:6px;align-items:center"><input type="checkbox" name="enabled"${coEnabled ? " checked" : ""}> Enable POST /api/chatops endpoint</label>
-          <div><button type="submit" class="primary">Save ChatOps</button></div>
+          <div><button type="submit" class="quiet">Save ChatOps</button></div>
         </form>`;
-      })()}
+      return settingsFold("ChatOps (HTTPS Slack / Discord / Telegram)", anyProvider ? chip("Configured", "done") : "Optional", coBody, "settings-chatops", anyProvider, "chatops-settings-card");
+    })()}
     </div>`;
   } else if (tab === "metrics") {
     body = `
@@ -786,10 +812,11 @@ function renderSettings() {
         </div>${recentsHtml}`;
       })()}
     </div>
-    <div class="section-title">IDE &amp; MCP Server</div>
-    <div class="panel" style="padding:14px 16px;margin-bottom:16px">
-      <strong>Connect external coding agents (MCP stdio)</strong>
-      <p class="meta">Generates client config for <code>python -m stead mcp</code> and runs an in-memory JSON-RPC round-trip self-test. Read-only unless you opt into inbox/task writes.</p>
+    <div class="settings-folds">
+    ${settingsFold(
+      "IDE &amp; MCP Server",
+      "MCP 2.0, ACP &amp; agent instruction exports",
+      `<p class="meta" style="margin-top:0">Generates client config for <code>python -m stead mcp</code> and runs an in-memory JSON-RPC round-trip self-test. Read-only unless you opt into inbox/task writes.</p>
       <div class="inline fields" style="margin:0">
         ${field("Client", `<select id="mcp-client">${["claude-code", "cursor", "codex", "windsurf", "antigravity"].map(c => `<option value="${c}" ${(state.mcpClient || "claude-code") === c ? "selected" : ""}>${c}</option>`).join("")}</select>`)}
         <label class="meta" style="display:inline-flex;gap:6px;align-items:center"><input type="checkbox" id="mcp-public-only"${state.mcpPublicOnly ? " checked" : ""}> Public-only</label>
@@ -842,58 +869,62 @@ function renderSettings() {
           </div>
           <pre style="overflow:auto;max-height:140px"><code>${esc(state.integrationsData.bookmarklet || "")}</code></pre>
         </div>` : ""}
-      </div>
-    </div>
-    <div class="section-title">Optional capability packs &amp; local tools</div>
-    <div class="panel" style="padding:14px 16px;margin-bottom:16px" id="optional-packs-card">
-      ${(() => {
-        const packs = (state.snap && state.snap.optional_packs) || {};
-        const PACK_META = [
-          ["rag", "stead[rag]", "Local FastEmbed ONNX embeddings (stdlib fallback: SQLite FTS5 BM25 + Ollama/OpenAI HTTP)"],
-          ["code", "stead[code]", "Tree-sitter AST symbol maps (stdlib fallback: Python ast + regex symbol extraction)"],
-          ["security", "stead[security]", "AES-256-GCM encrypted backups & Ed25519 Discord signatures (stdlib fallback: SHA-256 zip backups)"],
-          ["live", "stead[live]", "File watching via watchfiles (stdlib fallback: polling / manual reload)"],
-        ];
-        const rows = PACK_META.map(([key, label, defaultDesc]) => {
-          const info = packs[key];
-          const installed = typeof info === "boolean" ? info : Boolean(info && info.installed);
-          const desc = (info && typeof info === "object" && (info.description || info.fallback)) || defaultDesc;
-          return `<div class="row">
-            <span><strong><code>${esc(label)}</code></strong><br><small>${esc(desc)}</small></span>
-            ${chip(installed ? "active" : "stdlib fallback", installed ? "done" : "")}
-          </div>`;
+      </div>`,
+      "settings-mcp",
+      Boolean(state.mcpConfig || state.mcpExport || state.integrationsData || state.mcpCheckResult || state.acpCheckResult),
+    )}
+    ${(() => {
+      const packs = (state.snap && state.snap.optional_packs) || {};
+      const PACK_META = [
+        ["rag", "stead[rag]", "Local FastEmbed ONNX embeddings (stdlib fallback: SQLite FTS5 BM25 + Ollama/OpenAI HTTP)"],
+        ["code", "stead[code]", "Tree-sitter AST symbol maps (stdlib fallback: Python ast + regex symbol extraction)"],
+        ["security", "stead[security]", "AES-256-GCM encrypted backups & Ed25519 Discord signatures (stdlib fallback: SHA-256 zip backups)"],
+        ["live", "stead[live]", "File watching via watchfiles (stdlib fallback: polling / manual reload)"],
+      ];
+      const activePacks = PACK_META.filter(([key]) => {
+        const info = packs[key];
+        return typeof info === "boolean" ? info : Boolean(info && info.installed);
+      }).length;
+      const rows = PACK_META.map(([key, label, defaultDesc]) => {
+        const info = packs[key];
+        const installed = typeof info === "boolean" ? info : Boolean(info && info.installed);
+        const desc = (info && typeof info === "object" && (info.description || info.fallback)) || defaultDesc;
+        return `<div class="row">
+          <span><strong><code>${esc(label)}</code></strong><br><small>${esc(desc)}</small></span>
+          ${chip(installed ? "active" : "stdlib fallback", installed ? "done" : "")}
+        </div>`;
+      }).join("");
+      const ro = state.snap.shared_server ? ' disabled title="Local mode only"' : "";
+      const pr = state.probeResult || null;
+      let probeHtml = "";
+      if (pr) {
+        const tools = pr.tools || {};
+        const toolChips = Object.entries(tools).map(([name, ok]) => chip(`${name}: ${ok ? "ready" : "missing"}`, ok ? "done" : "")).join("");
+        const models = Array.isArray(pr.local_models) ? pr.local_models : [];
+        const modelChips = models.map(srv => {
+          const mlist = Array.isArray(srv.models) ? srv.models : [];
+          return chip(`${srv.label || srv.provider}: ${mlist.length ? mlist.slice(0, 4).join(", ") : "reachable"}`, "doing");
         }).join("");
-        const ro = state.snap.shared_server ? ' disabled title="Local mode only"' : "";
-        const pr = state.probeResult || null;
-        let probeHtml = "";
-        if (pr) {
-          const tools = pr.tools || {};
-          const toolChips = Object.entries(tools).map(([name, ok]) => chip(`${name}: ${ok ? "ready" : "missing"}`, ok ? "done" : "")).join("");
-          const models = Array.isArray(pr.local_models) ? pr.local_models : [];
-          const modelChips = models.map(srv => {
-            const mlist = Array.isArray(srv.models) ? srv.models : [];
-            return chip(`${srv.label || srv.provider}: ${mlist.length ? mlist.slice(0, 4).join(", ") : "reachable"}`, "doing");
-          }).join("");
-          probeHtml = `<div id="probe-result" style="margin-top:10px">
-            <div class="chips">${toolChips || `<span class="meta">No CLI tools reported.</span>`}${modelChips}</div>
-          </div>`;
-        }
-        return `<strong>Optional capability packs &amp; local environment</strong>
-        <p class="meta">Stead runs with zero required dependencies. Optional extras unlock native ONNX embeddings, tree-sitter maps, encrypted backups, and live file watching.</p>
+        probeHtml = `<div id="probe-result" style="margin-top:10px">
+          <div class="chips">${toolChips || `<span class="meta">No CLI tools reported.</span>`}${modelChips}</div>
+        </div>`;
+      }
+      const packsBody = `<p class="meta" style="margin-top:0">Stead runs with zero required dependencies. Optional extras unlock native ONNX embeddings, tree-sitter maps, encrypted backups, and live file watching.</p>
         <div class="list" style="margin:8px 0">${rows}</div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
           <button type="button" class="quiet" data-run-probe${ro}>Probe local tools &amp; models</button>
         </div>
         ${probeHtml}`;
-      })()}
-    </div>
-    <div class="section-title">People &amp; actors</div>
-    <div class="panel" style="padding:14px 16px;margin-bottom:16px">
-      <p class="meta" style="margin-top:0">Step 1: Add the people or agents who write in this workspace. Step 2: Pick who you write as locally (or add shared-server sign-ins).</p>
+      return settingsFold("Optional capability packs &amp; local tools", `${activePacks}/${PACK_META.length} extras active`, packsBody, "settings-packs", Boolean(state.probeResult), "optional-packs-card");
+    })()}
+    ${settingsFold(
+      "People &amp; actors",
+      `${actors.length} actor${actors.length === 1 ? "" : "s"} · ${(state.snap.accounts || []).length} sign-in${(state.snap.accounts || []).length === 1 ? "" : "s"}`,
+      `<p class="meta" style="margin-top:0">Step 1: Add the people or agents who write in this workspace. Step 2: Pick who you write as locally (or add shared-server sign-ins).</p>
       <form class="inline fields" id="add-actor">
         ${field("New actor", `<input type="text" name="title" placeholder="Person or agent name" required>`)}
         ${field("Kind", `<select name="kind"><option value="human">human</option><option value="agent">agent</option></select>`)}
-        <button class="primary" type="submit">Add actor</button>
+        <button class="quiet" type="submit">Add actor</button>
       </form>
       <form class="inline fields" id="use-actor">
         ${field("Write as", `<select name="id" ${(state.snap.actors || []).length ? "" : "disabled"}>${noneOption(state.snap.actors || [], "Add an actor first")}${(state.snap.actors || []).map(a => `<option value="${esc(a.id)}" ${state.snap.actor === a.id ? "selected" : ""}>${esc(a.title)}</option>`).join("")}</select>`)}
@@ -907,35 +938,42 @@ function renderSettings() {
         <button class="quiet" type="submit" ${(state.snap.actors || []).length ? "" : "disabled"}>Add sign-in</button>
       </form>
       ${(state.snap.accounts || []).length ? `<div class="list" style="margin-top:12px">${state.snap.accounts.map(a => `<div class="row"><span><strong>${esc(a.name)}</strong>${a.disabled ? ` ${chip("disabled", "bad")}` : ""}${(a.allowed_repos || []).length ? ` ${chip(a.allowed_repos.length + " repo" + (a.allowed_repos.length === 1 ? "" : "s"))}` : ""}<br><small>${esc(objectTitle("actor", a.actor))}${(a.allowed_repos || []).length ? " · repos: " + esc(a.allowed_repos.join(", ")) : " · all repos"}</small></span><span class="chips"><select aria-label="Role for ${esc(a.name)}" data-account-role="${esc(a.name)}">${options(["viewer", "editor", "admin"], a.role || "admin")}</select><button type="button" class="quiet" data-account-repos="${esc(a.name)}" data-current-repos="${esc((a.allowed_repos || []).join(","))}">Repos</button><button type="button" class="quiet" data-account-reset="${esc(a.name)}">Reset password</button><button type="button" class="quiet" data-account-disable="${esc(a.name)}" data-disabled="${a.disabled ? "0" : "1"}">${a.disabled ? "Enable" : "Disable"}</button><button type="button" class="danger" data-account-delete="${esc(a.name)}">Delete</button></span></div>`).join("")}</div>` : ""}
-    </div>
-    ${d.deployment === "multi" && state.snap.signed_in ? `<div class="section-title">Change my password</div>
-    <div class="panel" style="padding:14px 16px;margin-bottom:16px">
-      <form class="inline fields" id="change-password" style="margin-bottom:0">
+      ${actors.length ? `<div class="list" style="margin-top:12px">${actors.map(a => `<div class="row"><span><strong>${esc(a.title)}</strong><br><small>${esc(a.id)}</small></span>${chip(a.kind || "human")}</div>`).join("")}</div>` : `<div class="empty" style="margin-top:12px">No actors yet. Add the humans and agents who will write in this checkout.</div>`}`,
+      "settings-people",
+      d.deployment === "multi",
+    )}
+    ${d.deployment === "multi" && state.snap.signed_in ? `<div class="panel" style="padding:14px 16px">
+      <strong>Change my password</strong>
+      <form class="inline fields" id="change-password" style="margin:8px 0 0">
         ${field("Current password", `<input type="password" name="current_password" autocomplete="current-password" required>`)}
         ${field("New password (12+ chars)", `<input type="password" name="new_password" autocomplete="new-password" minlength="12" required>`)}
         <button class="quiet" type="submit">Update password</button>
       </form>
     </div>` : ""}
-    <div class="section-title">Active sessions</div>
-    <div class="panel" style="padding:14px 16px;margin-bottom:16px">
-      <p class="meta" style="margin-top:0">Sessions are persisted in SQLite with per-session CSRF tokens and sliding expiry.</p>
+    ${settingsFold(
+      "Active sessions",
+      "shared-server SQLite sessions",
+      `<p class="meta" style="margin-top:0">Sessions are persisted in SQLite with per-session CSRF tokens and sliding expiry.</p>
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">
         <button type="button" class="quiet" data-sessions-load>Load active sessions</button>
         <button type="button" class="danger" data-sessions-revoke-all>Revoke all sessions</button>
       </div>
-      <div id="sessions-list">${Array.isArray(state.sessions) ? (state.sessions.length ? `<div class="list">${state.sessions.map(s => `<div class="row"><span><strong>${esc(s.account_name || s.actor)}</strong> <code>${esc(s.id)}</code><br><small>Last seen ${esc(s.last_seen || "")} · expires ${esc(s.expires || "")}</small></span><button type="button" class="quiet" data-session-revoke="${esc(s.id)}">Revoke</button></div>`).join("")}</div>` : `<div class="meta">No active sessions.</div>`) : ""}</div>
-    </div>
-    <div class="section-title">Mutation audit log</div>
-    <div class="panel" style="padding:14px 16px;margin-bottom:16px">
-      <p class="meta" style="margin-top:0">Append-only shared-server mutation log stored in gitignored <code>private/audit.jsonl</code> (admin only).</p>
+      <div id="sessions-list">${Array.isArray(state.sessions) ? (state.sessions.length ? `<div class="list">${state.sessions.map(s => `<div class="row"><span><strong>${esc(s.account_name || s.actor)}</strong> <code>${esc(s.id)}</code><br><small>Last seen ${esc(s.last_seen || "")} · expires ${esc(s.expires || "")}</small></span><button type="button" class="quiet" data-session-revoke="${esc(s.id)}">Revoke</button></div>`).join("")}</div>` : `<div class="meta">No active sessions.</div>`) : ""}</div>`,
+      "settings-sessions",
+      d.deployment === "multi" || Array.isArray(state.sessions),
+    )}
+    ${settingsFold(
+      "Mutation audit log",
+      "private/audit.jsonl · admin only",
+      `<p class="meta" style="margin-top:0">Append-only shared-server mutation log stored in gitignored <code>private/audit.jsonl</code> (admin only).</p>
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">
         <button type="button" class="quiet" data-audit-load>Load recent audit entries</button>
       </div>
-      <div id="audit-list">${Array.isArray(state.auditEntries) ? (state.auditEntries.length ? `<div class="list">${state.auditEntries.map(e => `<div class="row"><span><strong>${esc(e.method || "POST")} ${esc(e.path || "")}</strong> ${chip(String(e.status || ""), Number(e.status) >= 400 ? "bad" : "ok")}<br><small>${esc(e.ts || "")} · ${esc(e.account || e.actor || "-")} (${esc(e.role || "-")}) · ${esc(e.client_ip || "")}${e.target ? " · " + esc(e.target) : ""}</small></span></div>`).join("")}</div>` : `<div class="meta">No audit entries recorded yet.</div>`) : ""}</div>
-    </div>
-    ${actors.length ? `<div class="list">${actors.map(a => `
-      <div class="row"><span><strong>${esc(a.title)}</strong><br><small>${esc(a.id)}</small></span>${chip(a.kind || "human")}</div>`).join("")}</div>`
-      : `<div class="empty">No actors yet. Add the humans and agents who will write in this checkout.</div>`}`;
+      <div id="audit-list">${Array.isArray(state.auditEntries) ? (state.auditEntries.length ? `<div class="list">${state.auditEntries.map(e => `<div class="row"><span><strong>${esc(e.method || "POST")} ${esc(e.path || "")}</strong> ${chip(String(e.status || ""), Number(e.status) >= 400 ? "bad" : "ok")}<br><small>${esc(e.ts || "")} · ${esc(e.account || e.actor || "-")} (${esc(e.role || "-")}) · ${esc(e.client_ip || "")}${e.target ? " · " + esc(e.target) : ""}</small></span></div>`).join("")}</div>` : `<div class="meta">No audit entries recorded yet.</div>`) : ""}</div>`,
+      "settings-audit",
+      Array.isArray(state.auditEntries),
+    )}
+    </div>`;
   } else {
     body = `
     <div class="section-title" style="margin-top:0">Index &amp; health checks</div>
@@ -952,46 +990,45 @@ function renderSettings() {
       </div>
       <div class="meta" id="doctor-result" style="margin-top:8px"></div>
     </div>
-    <div class="section-title">Context git sync</div>
-    <div class="panel" style="padding:14px 16px;margin-bottom:16px">
-      <strong>Multi-device context sync</strong>
-      <p class="meta">Commits changes under <code>context/</code> and <code>inbox/</code> only (never <code>private/</code>, <code>state.db</code>, or <code>stead.json</code>), pulls with rebase, and rebuilds the SQLite index.</p>
+    <div class="settings-folds">
+    ${settingsFold(
+      "Context git sync",
+      "multi-device context/ &amp; inbox/ commit + rebase",
+      `<p class="meta" style="margin-top:0">Commits changes under <code>context/</code> and <code>inbox/</code> only (never <code>private/</code>, <code>state.db</code>, or <code>stead.json</code>), pulls with rebase, and rebuilds the SQLite index.</p>
       <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
         <input type="text" id="context-sync-message" placeholder="Commit message (optional)" aria-label="Context sync commit message" style="min-width:220px;max-width:340px;flex:1">
         <button type="button" class="quiet" data-sync-context="0">Sync context</button>
         <button type="button" class="quiet" data-sync-context="1">Sync &amp; push</button>
       </div>
-      <div class="meta" id="context-sync-result" style="margin-top:8px"></div>
-    </div>
-    <div class="section-title">External <code>.stead/</code> Mounts</div>
-    <div class="panel" style="padding:14px 16px;margin-bottom:16px" id="mounts-card">
-      ${(() => {
-        const mounts = Array.isArray(state.mounts) ? state.mounts : (state.snap.mounts || []);
-        const ro = isViewer() ? ' disabled title="Viewer role is read-only"' : "";
-        const rows = mounts.length
-          ? `<div class="list" style="margin:10px 0">${mounts.map(m => `<div class="row">
-              <span><strong>${esc(m.repo)}</strong> ${chip(m.auto ? "auto" : "mounted")}${m.exists === false ? ` ${chip("missing", "blocked")}` : ""}<br><small><code>${esc(m.path)}</code></small></span>
-              ${m.auto ? "" : `<button type="button" class="danger" data-mount-remove="${esc(m.repo)}"${ro}>Unmount</button>`}
-            </div>`).join("")}</div>`
-          : `<div class="meta" style="margin:8px 0">No mounted or auto-discovered peer <code>.stead/</code> directories yet.</div>`;
-        return `
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
-            <strong>External .stead/ Mounts</strong>
-            <button type="button" class="quiet" data-mounts-refresh>Refresh</button>
-          </div>
-          <p class="meta">Mount read-only peer <code>.stead/</code> directories in <code>context/mounts.json</code> for <code>--global</code> federated search and timeline.</p>
-          ${rows}
-          <form class="inline fields" id="add-mount" style="margin:0">
-            ${field("Peer repo ID", `<input type="text" name="repo" placeholder="e.g. repo-peer-app" required pattern="[a-z0-9][a-z0-9_-]{1,80}">`)}
-            ${field("Path to checkout or .stead/", `<input type="text" name="path" placeholder="/path/to/repo" required style="min-width:220px">`)}
-            <button type="submit" class="primary"${ro}>Mount .stead/</button>
-          </form>`;
-      })()}
-    </div>
-    <div class="section-title">Run-log retention (GC)</div>
-    <div class="panel" style="padding:14px 16px;margin-bottom:16px">
-      <strong>Prune old factory run folders</strong>
-      <p class="meta">Removes old artifacts under <code>factories/*/runs/</code> (plus orphaned <code>private/{local_reviews,proofs,steer}</code> sidecars when enabled) while keeping <code>context/</code>, <code>build-record</code> documents, active sidecars, evals, and <code>stead metrics</code> untouched. Preview is dry-run.</p>
+      <div class="meta" id="context-sync-result" style="margin-top:8px"></div>`,
+      "maint-git-sync",
+      false,
+    )}
+    ${(() => {
+      const mounts = Array.isArray(state.mounts) ? state.mounts : (state.snap.mounts || []);
+      const ro = isViewer() ? ' disabled title="Viewer role is read-only"' : "";
+      const rows = mounts.length
+        ? `<div class="list" style="margin:10px 0">${mounts.map(m => `<div class="row">
+            <span><strong>${esc(m.repo)}</strong> ${chip(m.auto ? "auto" : "mounted")}${m.exists === false ? ` ${chip("missing", "blocked")}` : ""}<br><small><code>${esc(m.path)}</code></small></span>
+            ${m.auto ? "" : `<button type="button" class="danger" data-mount-remove="${esc(m.repo)}"${ro}>Unmount</button>`}
+          </div>`).join("")}</div>`
+        : `<div class="meta" style="margin:8px 0">No mounted or auto-discovered peer <code>.stead/</code> directories yet.</div>`;
+      const mountBody = `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+          <p class="meta" style="margin:0">Mount read-only peer <code>.stead/</code> directories in <code>context/mounts.json</code> for <code>--global</code> federated search and timeline.</p>
+          <button type="button" class="quiet" data-mounts-refresh>Refresh</button>
+        </div>
+        ${rows}
+        <form class="inline fields" id="add-mount" style="margin:0">
+          ${field("Peer repo ID", `<input type="text" name="repo" placeholder="e.g. repo-peer-app" required pattern="[a-z0-9][a-z0-9_-]{1,80}">`)}
+          ${field("Path to checkout or .stead/", `<input type="text" name="path" placeholder="/path/to/repo" required style="min-width:220px">`)}
+          <button type="submit" class="quiet"${ro}>Mount .stead/</button>
+        </form>`;
+      return settingsFold("External <code>.stead/</code> Mounts", `${mounts.length} mounted`, mountBody, "maint-mounts", mounts.length > 0, "mounts-card");
+    })()}
+    ${settingsFold(
+      "Run-log retention (GC)",
+      "prune old factory runs &amp; orphaned sidecars",
+      `<p class="meta" style="margin-top:0">Removes old artifacts under <code>factories/*/runs/</code> (plus orphaned <code>private/{local_reviews,proofs,steer}</code> sidecars when enabled) while keeping <code>context/</code>, <code>build-record</code> documents, active sidecars, evals, and <code>stead metrics</code> untouched. Preview is dry-run.</p>
       <div class="inline fields" style="margin:0">
         ${field("Factory", `<select id="gc-factory"><option value="">All factories</option>${(state.snap.factories || []).map(f => `<option value="${esc(f.name)}">${esc(f.name)}</option>`).join("")}</select>`)}
         ${field("Older than (days)", `<input type="number" id="gc-days" min="0" value="30" style="width:5.5em">`)}
@@ -1000,20 +1037,19 @@ function renderSettings() {
         <button type="button" class="quiet" data-gc-preview>Preview cleanup</button>
         <button type="button" class="danger" data-gc-apply>Prune old runs</button>
       </div>
-      <div class="meta" id="gc-result" style="margin-top:8px"></div>
-    </div>
-    <div class="section-title">Workspace backup</div>
-    <div class="panel" style="padding:14px 16px;margin-bottom:16px">
-      ${(() => {
-        const restoreRo = (state.snap.shared_server || isViewer()) ? ' disabled title="Local admin/editor mode only"' : "";
-        const backups = Array.isArray(state.snap.backups) ? state.snap.backups : [];
-        const backupOpts = backups.map(b => {
-          const val = typeof b === "string" ? b : (b.path || b.name || "");
-          const lbl = typeof b === "string" ? b : (b.name || b.path || "");
-          return val ? `<option value="${esc(val)}">${esc(lbl)}</option>` : "";
-        }).join("");
-        return `<strong>Verified online backup</strong>
-        <p class="meta">Creates a SHA-256 checksummed zip archive (or AES-256-GCM <code>.zip.enc</code>) of <code>context/</code>, <code>inbox/</code>, <code>history/</code>, factories, and an online snapshot of <code>state.db</code> under <code>private/backups/</code>.</p>
+      <div class="meta" id="gc-result" style="margin-top:8px"></div>`,
+      "maint-gc",
+      false,
+    )}
+    ${(() => {
+      const restoreRo = (state.snap.shared_server || isViewer()) ? ' disabled title="Local admin/editor mode only"' : "";
+      const backups = Array.isArray(state.snap.backups) ? state.snap.backups : [];
+      const backupOpts = backups.map(b => {
+        const val = typeof b === "string" ? b : (b.path || b.name || "");
+        const lbl = typeof b === "string" ? b : (b.name || b.path || "");
+        return val ? `<option value="${esc(val)}">${esc(lbl)}</option>` : "";
+      }).join("");
+      const bkBody = `<p class="meta" style="margin-top:0">Creates a SHA-256 checksummed zip archive (or AES-256-GCM <code>.zip.enc</code>) of <code>context/</code>, <code>inbox/</code>, <code>history/</code>, factories, and an online snapshot of <code>state.db</code> under <code>private/backups/</code>.</p>
         <div class="inline fields" style="margin:0 0 8px">
           <label class="meta" style="display:inline-flex;gap:6px;align-items:center"><input type="checkbox" id="backup-private" checked> Include <code>private/</code></label>
           <label class="meta" style="display:inline-flex;gap:6px;align-items:center"><input type="checkbox" id="backup-encrypt"> Encrypt (.zip.enc, stead[security])</label>
@@ -1024,7 +1060,7 @@ function renderSettings() {
         <div class="meta" id="backup-result" style="margin-top:8px">${esc(state.backupResult || "")}</div>
         <div style="margin-top:12px;padding-top:10px;border-top:var(--rule-hair) solid var(--color-rule)">
           <strong>Restore from archive</strong>
-          <form class="stack" id="restore-backup-form" style="margin-top:8px">
+          <form class="stack" id="restore-backup-form" style="margin:8px 0 0">
             <div class="inline fields" style="margin:0">
               ${field("Archive path", `<input type="text" name="archive" list="restore-backup-list" placeholder="private/backups/stead-backup.zip" required style="min-width:240px"${restoreRo}><datalist id="restore-backup-list">${backupOpts}</datalist>`)}
               ${field("Passphrase env var", `<input type="text" name="passphrase_env" value="STEAD_BACKUP_PASSPHRASE" placeholder="STEAD_BACKUP_PASSPHRASE"${restoreRo}>`)}
@@ -1037,12 +1073,12 @@ function renderSettings() {
           </form>
           <div class="meta" id="restore-result" style="margin-top:6px">${esc(state.restoreResult || "")}</div>
         </div>`;
-      })()}
-    </div>
-    <div class="section-title">Quarterly history compaction</div>
-    <div class="panel" style="padding:14px 16px;margin-bottom:16px">
-      <strong>Compact event log into quarterly summary</strong>
-      <p class="meta">Summarizes public events from <code>history/events.jsonl</code> into <code>history/YYYY-QN.md</code>. Preview is dry-run.</p>
+      return settingsFold("Workspace backup &amp; restore", `${backups.length} archive${backups.length === 1 ? "" : "s"}`, bkBody, "maint-backup", Boolean(state.backupResult || state.restoreResult));
+    })()}
+    ${settingsFold(
+      "Quarterly history compaction",
+      "summarize events into history/YYYY-QN.md",
+      `<p class="meta" style="margin-top:0">Summarizes public events from <code>history/events.jsonl</code> into <code>history/YYYY-QN.md</code>. Preview is dry-run.</p>
       <div class="inline fields" style="margin:0">
         ${field("Quarter", (() => { const d = new Date(); const q = `${d.getFullYear()}-Q${Math.floor(d.getMonth() / 3) + 1}`; return `<input type="text" id="compact-quarter" placeholder="${q}" value="${q}" style="width:7em">`; })())}
         <label class="meta" style="display:inline-flex;gap:6px;align-items:center"><input type="checkbox" id="compact-private" value="1"> Include private</label>
@@ -1051,117 +1087,112 @@ function renderSettings() {
         <button type="button" class="quiet" data-compact-apply>Write summary</button>
       </div>
       <div class="meta" id="compact-result" style="margin-top:8px"></div>
-      <pre id="compact-preview" style="overflow:auto;margin-top:8px;max-height:260px" hidden></pre>
-    </div>
-    <div class="section-title">Bundled factory upgrades</div>
-    <div class="panel" style="padding:14px 16px;margin-bottom:16px">
-      <strong>Sync shipped prompts &amp; evals</strong>
-      <p class="meta">Pulls updated <code>FACTORY.md</code>, <code>prompts/</code>, and <code>evals/</code> from this Stead version into <code>factories/</code> without touching run logs, custom factories, or prompt promotions.</p>
+      <pre id="compact-preview" style="overflow:auto;margin-top:8px;max-height:260px" hidden></pre>`,
+      "maint-compact",
+      false,
+    )}
+    ${settingsFold(
+      "Bundled factory upgrades",
+      "sync shipped prompts &amp; evals",
+      `<p class="meta" style="margin-top:0">Pulls updated <code>FACTORY.md</code>, <code>prompts/</code>, and <code>evals/</code> from this Stead version into <code>factories/</code> without touching run logs, custom factories, or prompt promotions.</p>
       <div style="display:flex;gap:8px;flex-wrap:wrap">
         <button type="button" class="quiet" data-upgrade-preview>Preview factory updates</button>
         <button type="button" class="quiet" data-upgrade-apply>Apply factory updates</button>
       </div>
-      <div class="meta" id="upgrade-result" style="margin-top:8px"></div>
-    </div>
-    <div class="section-title">Semantic search (optional embeddings)</div>
-    <div class="panel" style="padding:14px 16px;margin-bottom:16px" id="embeddings-settings-card">
-      ${(() => {
-        const emb = (state.snap && state.snap.embeddings) || {};
-        const ro = state.snap.shared_server ? ' disabled title="Local mode only"' : "";
-        return `<strong>Zero-dependency hybrid BM25 + cosine search</strong>
-        <p class="meta">SQLite FTS5 BM25 is always on. Optionally blend embeddings from local Ollama (<code>nomic-embed-text</code>) or an OpenAI-compatible endpoint cached in <code>state.db</code> (${Number(emb.indexed_count || 0)} object(s) indexed).</p>
-        <form class="stack" id="embeddings-config-form">
+      <div class="meta" id="upgrade-result" style="margin-top:8px"></div>`,
+      "maint-upgrade",
+      false,
+    )}
+    ${(() => {
+      const emb = (state.snap && state.snap.embeddings) || {};
+      const ro = state.snap.shared_server ? ' disabled title="Local mode only"' : "";
+      const embBody = `<p class="meta" style="margin-top:0">SQLite FTS5 BM25 is always on. Optionally blend embeddings from local Ollama (<code>nomic-embed-text</code>) or an OpenAI-compatible endpoint cached in <code>state.db</code> (${Number(emb.indexed_count || 0)} object(s) indexed).</p>
+        <form class="stack" id="embeddings-config-form" style="margin-bottom:0">
           <label class="meta" style="display:inline-flex;gap:6px;align-items:center"><input type="checkbox" name="enabled"${emb.enabled ? " checked" : ""}> Enable hybrid semantic search</label>
-          <div class="inline fields" style="margin:0">
+          <div class="settings-grid">
             ${field("Provider", `<select name="provider">${["ollama", "openai", "fastembed", "custom"].map(p => `<option value="${p}" ${(emb.provider || "ollama") === p ? "selected" : ""}>${p}</option>`).join("")}</select>`)}
             ${field("Model", `<input type="text" name="model" value="${esc(emb.model || "nomic-embed-text")}" placeholder="nomic-embed-text">`)}
             ${field("Base URL", `<input type="text" name="base_url" value="${esc(emb.base_url || "")}" placeholder="127.0.0.1:11434">`)}
             ${field("API key env", `<input type="text" name="key_env" value="${esc(emb.key_env || "")}" placeholder="OPENAI_API_KEY">`)}
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
-            <button type="submit" class="primary">Save embeddings</button>
+            <button type="submit" class="quiet">Save embeddings</button>
             <button type="button" class="quiet" data-embeddings-index${ro}>Build / refresh index</button>
             <label class="meta" style="display:inline-flex;gap:6px;align-items:center"><input type="checkbox" id="embeddings-force"${ro}> Force re-index</label>
           </div>
         </form>`;
-      })()}
-    </div>
-    <div class="section-title">CI &amp; Git Hooks</div>
-    <div class="panel" style="padding:14px 16px;margin-bottom:16px" id="ci-hooks-card">
-      ${(() => {
-        const repos = (state.snap && state.snap.repos) || [];
-        const linked = repos.filter(r => r.code_path);
-        const ro = state.snap.shared_server ? ' disabled title="Local mode only"' : "";
-        const snip = state.hooksSnippets ? (state.hooksSnippets[state.hooksActiveKind] || "") : "";
-        return `<strong>Automate <code>stead doctor --drift</code> &amp; <code>stead slop</code> in CI and Git</strong>
-        <p class="meta">Generate a ready-to-commit GitHub Actions workflow (<code>.github/workflows/stead-check.yml</code>) or install a local <code>pre-push</code> hook into a linked repository.</p>
+      return settingsFold("Semantic search (optional embeddings)", emb.enabled ? chip("Enabled", "done") : "BM25 only", embBody, "maint-embeddings", Boolean(emb.enabled), "embeddings-settings-card");
+    })()}
+    ${(() => {
+      const repos = (state.snap && state.snap.repos) || [];
+      const linked = repos.filter(r => r.code_path);
+      const ro = state.snap.shared_server ? ' disabled title="Local mode only"' : "";
+      const snip = state.hooksSnippets ? (state.hooksSnippets[state.hooksActiveKind] || "") : "";
+      const hooksBody = `<p class="meta" style="margin-top:0">Generate a ready-to-commit GitHub Actions workflow (<code>.github/workflows/stead-check.yml</code>) or install a local <code>pre-push</code> hook into a linked repository.</p>
         <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
           <button type="button" class="quiet" data-hooks-preview="github_action">GitHub Actions YAML</button>
           <button type="button" class="quiet" data-hooks-preview="pre_push">Pre-push Git Hook</button>
           ${snip ? `<button type="button" class="quiet" data-copy="${esc(snip)}" data-copy-label="Hook snippet">Copy snippet</button>` : ""}
-          ${linked.length ? `<select id="hooks-install-repo" aria-label="Repo for pre-push hook">${linked.map(r => `<option value="${esc(r.id)}">${esc(r.title)}</option>`).join("")}</select><button type="button" class="primary" data-hooks-install${ro}>Install pre-push hook</button>` : `<span class="meta">Link a local repo with <code>code_path</code> to install a pre-push hook.</span>`}
+          ${linked.length ? `<select id="hooks-install-repo" aria-label="Repo for pre-push hook">${linked.map(r => `<option value="${esc(r.id)}">${esc(r.title)}</option>`).join("")}</select><button type="button" class="quiet" data-hooks-install${ro}>Install pre-push hook</button>` : `<span class="meta">Link a local repo with <code>code_path</code> to install a pre-push hook.</span>`}
         </div>
         <pre id="ci-hooks-out" style="overflow:auto;margin-top:8px;max-height:240px"${snip ? "" : " hidden"}><code>${esc(snip)}</code></pre>`;
-      })()}
-    </div>
-    <div class="section-title">Anti-slop rules</div>
-    <div class="panel" style="padding:14px 16px;margin-bottom:16px" id="slop-rules-card">
-      ${(() => {
-        const customRules = (state.slopRules && Array.isArray(state.slopRules.custom))
-          ? state.slopRules.custom
-          : (state.snap.slop_rules || []);
-        const builtinCount = (state.slopRules && Array.isArray(state.slopRules.builtin))
-          ? state.slopRules.builtin.length
-          : 0;
-        const ro = isViewer() ? ' disabled title="Viewer role is read-only"' : "";
-        const ruleRows = customRules.length
-          ? `<div class="list" style="margin:10px 0">${customRules.map(r => `<div class="row">
-              <span><strong>${esc(r.id)}</strong> ${chip(r.hard ? "hard" : "advisory", r.hard ? "blocked" : "review")} ${chip((r.extensions || ["*"]).join(", "))}<br><small><code>${esc(r.pattern)}</code> — ${esc(r.message)}</small></span>
-              <button type="button" class="danger" data-slop-remove="${esc(r.id)}"${ro}>Remove</button>
-            </div>`).join("")}</div>`
-          : `<div class="meta" style="margin:8px 0">No custom rules yet in <code>context/slop-rules.json</code>.</div>`;
-        const chk = state.slopCheckResult;
-        const chkOut = chk ? ((chk.findings || []).length
-          ? `<div class="list" style="margin-top:8px">${chk.findings.map(f => `<div class="row"><span><strong>${esc(f.rule)}</strong> ${chip(f.hard ? "hard" : "advisory", f.hard ? "blocked" : "review")}<br><small>${esc(f.path)} (${f.count}x): ${esc(f.message)}</small></span></div>`).join("")}</div>`
-          : `<div class="meta" style="margin-top:8px">Clean — 0 findings (${esc(chk.mode || "snippet")}).</div>`) : "";
-        return `
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
-            <strong>Custom &amp; diff-hunk anti-slop rules</strong>
-            <button type="button" class="quiet" data-slop-load>${builtinCount ? `Built-in: ${builtinCount} · Refresh` : "Load rules"}</button>
+      return settingsFold("CI &amp; Git Hooks", "GitHub Actions &amp; pre-push gate", hooksBody, "maint-hooks", Boolean(snip), "ci-hooks-card");
+    })()}
+    ${(() => {
+      const customRules = (state.slopRules && Array.isArray(state.slopRules.custom))
+        ? state.slopRules.custom
+        : (state.snap.slop_rules || []);
+      const builtinCount = (state.slopRules && Array.isArray(state.slopRules.builtin))
+        ? state.slopRules.builtin.length
+        : 0;
+      const ro = isViewer() ? ' disabled title="Viewer role is read-only"' : "";
+      const ruleRows = customRules.length
+        ? `<div class="list" style="margin:10px 0">${customRules.map(r => `<div class="row">
+            <span><strong>${esc(r.id)}</strong> ${chip(r.hard ? "hard" : "advisory", r.hard ? "blocked" : "review")} ${chip((r.extensions || ["*"]).join(", "))}<br><small><code>${esc(r.pattern)}</code> — ${esc(r.message)}</small></span>
+            <button type="button" class="danger" data-slop-remove="${esc(r.id)}"${ro}>Remove</button>
+          </div>`).join("")}</div>`
+        : `<div class="meta" style="margin:8px 0">No custom rules yet in <code>context/slop-rules.json</code>.</div>`;
+      const chk = state.slopCheckResult;
+      const chkOut = chk ? ((chk.findings || []).length
+        ? `<div class="list" style="margin-top:8px">${chk.findings.map(f => `<div class="row"><span><strong>${esc(f.rule)}</strong> ${chip(f.hard ? "hard" : "advisory", f.hard ? "blocked" : "review")}<br><small>${esc(f.path)} (${f.count}x): ${esc(f.message)}</small></span></div>`).join("")}</div>`
+        : `<div class="meta" style="margin-top:8px">Clean — 0 findings (${esc(chk.mode || "snippet")}).</div>`) : "";
+      const slopBody = `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+          <p class="meta" style="margin:0">Built-in and custom rules run on new files and added diff hunks during builds. Rules in <code>context/slop-rules.json</code> are ReDoS-checked before saving.</p>
+          <button type="button" class="quiet" data-slop-load>${builtinCount ? `Built-in: ${builtinCount} · Refresh` : "Load rules"}</button>
+        </div>
+        ${ruleRows}
+        <form class="stack" id="add-slop-rule" style="margin-top:10px">
+          <div class="settings-grid">
+            ${field("Rule ID", `<input type="text" name="id" placeholder="e.g. no-eval" required pattern="[a-z0-9][a-z0-9_-]{1,63}">`)}
+            ${field("Extensions", `<input type="text" name="extensions" value="*" placeholder=".py, .js or *">`)}
+            ${field("Regex pattern", `<input type="text" name="pattern" placeholder="e.g. \\\\beval\\\\s*\\\\(" required maxlength="240">`)}
+            ${field("Message", `<input type="text" name="message" placeholder="Why this pattern is blocked" required maxlength="300">`)}
           </div>
-          <p class="meta">Built-in and custom rules run on new files and added diff hunks during builds. Rules in <code>context/slop-rules.json</code> are ReDoS-checked before saving.</p>
-          ${ruleRows}
-          <form class="stack" id="add-slop-rule" style="margin-top:10px">
-            <div class="settings-grid">
-              ${field("Rule ID", `<input type="text" name="id" placeholder="e.g. no-eval" required pattern="[a-z0-9][a-z0-9_-]{1,63}">`)}
-              ${field("Extensions", `<input type="text" name="extensions" value="*" placeholder=".py, .js or *">`)}
-              ${field("Regex pattern", `<input type="text" name="pattern" placeholder="e.g. \\\\beval\\\\s*\\\\(" required maxlength="240">`)}
-              ${field("Message", `<input type="text" name="message" placeholder="Why this pattern is blocked" required maxlength="300">`)}
-            </div>
-            <div class="inline" style="margin:0;align-items:center">
-              <label class="meta" style="display:inline-flex;gap:6px;align-items:center"><input type="checkbox" name="advisory" value="1"> Advisory only</label>
-              <button type="submit" class="primary"${ro}>Add custom rule</button>
-            </div>
-          </form>
-          <div style="margin-top:14px;padding-top:12px;border-top:1px solid var(--border)">
-            <strong>Quick check (snippet, contribution, or repo diff)</strong>
-            <div class="inline fields" style="margin-top:8px">
-              ${field("Contribution", `<select id="slop-check-contribution"><option value="">Test snippet / repo below</option>${(state.snap.contributions || []).map(c => `<option value="${esc(c.id)}">${esc(c.title || c.id)}</option>`).join("")}</select>`)}
-              ${field("Filename", `<input type="text" id="slop-check-filename" value="snippet.py" placeholder="snippet.py">`)}
-              ${field("Repo diff <span class=\"meta\">optional</span>", `<select id="slop-check-repo"><option value="">No repo diff</option>${((state.snap && state.snap.repos) || []).filter(r => r.code_path).map(r => `<option value="${esc(r.id)}">${esc(r.title)}</option>`).join("")}</select>`)}
-              ${field("Git diff range", `<input type="text" id="slop-check-diff" placeholder="e.g. HEAD~1..HEAD">`)}
-              <label class="meta" style="display:inline-flex;gap:4px;align-items:center"><input type="checkbox" id="slop-check-staged"> Staged</label>
-            </div>
-            <textarea id="slop-check-text" rows="3" placeholder="Paste code snippet to test against active rules..." aria-label="Code snippet to check" style="width:100%;margin-top:6px"></textarea>
-            <div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap">
-              <button type="button" class="quiet" data-slop-check>Check snippet / contribution</button>
-              <button type="button" class="quiet" data-slop-sarif>Copy SARIF</button>
-            </div>
-            <div id="slop-check-result">${chkOut}</div>
-          </div>`;
-      })()}
+          <div class="inline" style="margin:0;align-items:center">
+            <label class="meta" style="display:inline-flex;gap:6px;align-items:center"><input type="checkbox" name="advisory" value="1"> Advisory only</label>
+            <button type="submit" class="quiet"${ro}>Add custom rule</button>
+          </div>
+        </form>
+        <div style="margin-top:14px;padding-top:12px;border-top:var(--rule-hair) solid var(--color-rule)">
+          <strong>Quick check (snippet, contribution, or repo diff)</strong>
+          <div class="settings-grid" style="margin-top:8px">
+            ${field("Contribution", `<select id="slop-check-contribution"><option value="">Test snippet / repo below</option>${(state.snap.contributions || []).map(c => `<option value="${esc(c.id)}">${esc(c.title || c.id)}</option>`).join("")}</select>`)}
+            ${field("Filename", `<input type="text" id="slop-check-filename" value="snippet.py" placeholder="snippet.py">`)}
+            ${field("Repo diff <span class=\"meta\">optional</span>", `<select id="slop-check-repo"><option value="">No repo diff</option>${((state.snap && state.snap.repos) || []).filter(r => r.code_path).map(r => `<option value="${esc(r.id)}">${esc(r.title)}</option>`).join("")}</select>`)}
+            ${field("Git diff range", `<input type="text" id="slop-check-diff" placeholder="e.g. HEAD~1..HEAD">`)}
+          </div>
+          <label class="meta" style="display:inline-flex;gap:6px;align-items:center;margin-top:8px"><input type="checkbox" id="slop-check-staged"> Staged changes only</label>
+          <textarea id="slop-check-text" rows="3" placeholder="Paste code snippet to test against active rules..." aria-label="Code snippet to check" style="width:100%;margin-top:6px"></textarea>
+          <div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap">
+            <button type="button" class="quiet" data-slop-check>Check snippet / contribution</button>
+            <button type="button" class="quiet" data-slop-sarif>Copy SARIF</button>
+          </div>
+          <div id="slop-check-result">${chkOut}</div>
+        </div>`;
+      return settingsFold("Anti-slop rules", `${customRules.length} custom`, slopBody, "maint-slop", customRules.length > 0 || Boolean(chk), "slop-rules-card");
+    })()}
     </div>
-    <div class="panel danger-zone" style="padding:14px 16px;margin-bottom:16px">
+    <div class="panel danger-zone" style="padding:14px 16px;margin-top:16px;margin-bottom:16px">
       <strong>Danger zone</strong>
       <p class="meta">Resetting drops and recreates state.db tables, clearing logged factory runs and resetting prompt promotions. Markdown files in context/ are untouched.</p>
       <button type="button" class="danger" data-init-reset>Reset index &amp; runs</button>
@@ -1216,8 +1247,8 @@ function renderKnowledgeGraphSvg(graph, rootId) {
   const nodes = Array.isArray(graph && graph.nodes) ? graph.nodes : [];
   const edges = Array.isArray(graph && graph.edges) ? graph.edges : [];
   if (!nodes.length || !edges.length) return "";
-  const width = 460;
-  const height = 240;
+  const width = 600;
+  const height = 320;
   const cx = Math.floor(width / 2);
   const cy = Math.floor(height / 2);
   const pos = new Map();
@@ -1229,15 +1260,16 @@ function renderKnowledgeGraphSvg(graph, rootId) {
     const count = ringNodes.length;
     ringNodes.forEach((n, idx) => {
       const angle = phase + (2 * Math.PI * idx) / Math.max(1, count);
+      const rScale = count > 4 ? (idx % 2 === 0 ? 1.04 : 0.84) : 1;
       pos.set(n.id, {
-        x: Math.round(cx + rx * Math.cos(angle)),
-        y: Math.round(cy + ry * Math.sin(angle)),
+        x: Math.round(cx + rx * rScale * Math.cos(angle)),
+        y: Math.round(cy + ry * rScale * Math.sin(angle)),
         node: n,
       });
     });
   };
-  placeRing(hop1, 128, 72, -Math.PI / 2);
-  placeRing(hop2, 196, 98, -Math.PI / 2 + Math.PI / Math.max(2, hop2.length));
+  placeRing(hop1, 132, 74, -Math.PI / 2);
+  placeRing(hop2, 214, 122, -Math.PI / 2 + Math.PI / Math.max(2, hop2.length));
   const edgeSvg = edges.map(e => {
     const a = pos.get(e.src);
     const b = pos.get(e.dst);
@@ -1249,15 +1281,16 @@ function renderKnowledgeGraphSvg(graph, rootId) {
   }).join("");
   const nodeSvg = Array.from(pos.values()).map(({ x, y, node }) => {
     const isRoot = node.id === rootNode.id;
-    const label = String(node.title || node.id || "").slice(0, 18);
+    const rawLabel = String(node.title || node.id || "");
+    const label = rawLabel.length > 15 ? rawLabel.slice(0, 14).trimEnd() + "…" : rawLabel;
     const fill = isRoot ? "var(--color-accent)" : "var(--color-paper-3)";
     const stroke = isRoot ? "var(--color-accent)" : "var(--color-cool)";
-    const r = isRoot ? 14 : 10;
+    const r = isRoot ? 13 : 9;
     const clickable = !isRoot && node.type && node.type !== "unknown";
     const attrs = clickable
       ? ` data-open="${esc(node.id)}" data-type="${esc(node.type)}" role="button" tabindex="0" style="cursor:pointer"`
       : "";
-    return `<g class="kg-node"${attrs}><title>${esc(node.title || node.id)} (${esc(node.type || "object")})</title><circle cx="${x}" cy="${y}" r="${r}" fill="${fill}" stroke="${stroke}" stroke-width="1.6" /><text x="${x}" y="${y + r + 12}" text-anchor="middle" fill="var(--color-ink)" font-size="10" font-family="var(--font-display)">${esc(label)}</text></g>`;
+    return `<g class="kg-node"${attrs}><title>${esc(rawLabel)} (${esc(node.type || "object")})</title><circle cx="${x}" cy="${y}" r="${r}" fill="${fill}" stroke="${stroke}" stroke-width="1.6" /><text x="${x}" y="${y + r + 12}" text-anchor="middle" fill="var(--color-ink)" font-size="9.5" font-family="var(--font-display)">${esc(label)}</text></g>`;
   }).join("");
   return `<svg class="kg-svg" width="100%" viewBox="0 0 ${width} ${height}" role="img" aria-label="Knowledge graph" style="max-width:${width}px;height:auto;display:block;margin:8px 0">${edgeSvg}${nodeSvg}</svg>`;
 }
@@ -1398,11 +1431,13 @@ function openRepoSettings(repoId) {
     <div class="settings-grid">
       ${field("Trigger", `<select data-set-repo data-id="${esc(r.id)}" data-field="trigger">${options(choices.factory_trigger, r.factory_trigger || "on-demand")}</select>`)}
       ${field("Autonomy ceiling", `<select data-set-repo data-id="${esc(r.id)}" data-field="reach">${reachOptions(choices.factory_reach, reach)}</select>`)}
-      ${field("Auto-publish PR", `<select data-set-repo data-id="${esc(r.id)}" data-field="auto_publish">${options(["off", "on"], String(r.auto_publish || "").toLowerCase() === "true" ? "on" : "off")}</select>`)}
-      ${field("Require tests", `<select data-set-repo data-id="${esc(r.id)}" data-field="require_tests">${options(["off", "on"], String(r.require_tests || "").toLowerCase() === "false" ? "off" : "on")}</select>`)}
-      ${field("Anti-slop gate", `<select data-set-repo data-id="${esc(r.id)}" data-field="slop_gate">${options(["off", "on"], String(r.slop_gate || "").toLowerCase() === "false" ? "off" : "on")}</select>`)}
     </div>
-    ${state.snap.shared_server ? `<p class="meta" style="margin-top:16px">Execution and safety fields are read-only on a shared server.</p>` : `<div class="section-title">Containment &amp; safety</div>${repoSafetyFields(r)}<div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="quiet" data-detect-checks="${esc(r.id)}">Detect checks</button><button type="button" class="quiet" data-publish-stead="${esc(r.id)}">Publish .stead/ context</button></div>`}`;
+    <div class="toggle-grid" style="margin-top:10px">
+      <label class="toggle-row"><span>Auto-publish PR after green build</span><input type="checkbox" switch data-set-repo data-id="${esc(r.id)}" data-field="auto_publish"${String(r.auto_publish || "").toLowerCase() === "true" ? " checked" : ""}></label>
+      <label class="toggle-row"><span>Require test changes for code specs</span><input type="checkbox" switch data-set-repo data-id="${esc(r.id)}" data-field="require_tests"${String(r.require_tests || "").toLowerCase() === "false" ? "" : " checked"}></label>
+      <label class="toggle-row"><span>Enforce diff-hunk anti-slop gate</span><input type="checkbox" switch data-set-repo data-id="${esc(r.id)}" data-field="slop_gate"${String(r.slop_gate || "").toLowerCase() === "false" ? "" : " checked"}></label>
+    </div>
+    ${state.snap.shared_server ? `<p class="meta" style="margin-top:16px">Execution and safety fields are read-only on a shared server.</p>` : `<div class="section-title">Containment &amp; safety</div>${repoSafetyFields(r, { skipCore: true })}<div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="quiet" data-detect-checks="${esc(r.id)}">Detect checks</button><button type="button" class="quiet" data-publish-stead="${esc(r.id)}">Publish .stead/ context</button></div>`}`;
   panel.setAttribute("aria-labelledby", "reader-title");
 }
 async function closeReader(force) {
