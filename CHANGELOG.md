@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 0.6.2 — 2026-12-05
+
+- **Cockpit UI/UX Wave 2: Repo Settings & Settings de-bloating + Wiki toolbar & mobile ergonomics.**
+  - Deduplicated the 4 repeated fields (`forge`, `auto_publish`, `require_tests`, `slop_gate`) in the Repo Settings drawer, grouped containment/safety controls into 4 collapsible `<details>` sections (*Checks & sandbox*, *Build executor & LSP*, *Issue tracker*, *Write & merge guardrails*), and converted boolean dropdowns to native `<input type="checkbox" switch>` toggles.
+  - Collapsed secondary Settings cards across *Models* (`Add/edit profile`, `OpenTelemetry`), *Factory & Schedules* (`Capture webhook`, `Notifications`, `ChatOps`), *Server & People* (`IDE & MCP`, `Optional packs`, `People & actors`, `Active sessions`, `Mutation audit log`), and *Maintenance* (8 specialized cards) into scannable collapsible cards with status badges, fixed nested-parentheses copy, removed the duplicate `ChatOps` heading, and humanized notification event labels.
+  - Replaced the 8-button flat Wiki space toolbar with a compact primary row (`Sync wiki`, styled `Open in Obsidian` button-link, `Focus`, `More ▾` anchored popover, `Change repo`), fixed Wiki singular/plural badges (`1 open spec`, `1 decision`, `1 open task`), clarified space vs. `Home.md` page counts, collapsed the Wiki tree on narrow/mobile viewports (`<= 960px`) so articles start above the fold, fixed `Global (.stead/ mounts)` mobile search wrapping, and widened Reader Knowledge Graph SVG spacing.
+
 ## 0.6.1 — 2026-12-04
 
 - **Cockpit UI/UX Wave 1: P0 rendering & navigation fixes + chrome diet.**

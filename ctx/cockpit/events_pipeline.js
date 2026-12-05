@@ -1153,6 +1153,8 @@ async function handlePipelineClick(event) {
     const p = ((state.snap.model_profiles || {}).profiles || {})[name];
     const form = document.getElementById("add-model");
     if (form && p) {
+      const fold = document.getElementById("add-model-fold");
+      if (fold) fold.open = true;
       form.querySelector('[name="profile"]').value = name;
       form.querySelector('[name="provider"]').value = p.provider || "";
       form.querySelector('[name="name"]').value = p.name || "";
