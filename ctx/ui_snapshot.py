@@ -353,6 +353,14 @@ def _flow_for(root: Path, meta: dict, body: str, drafts: dict,
         flow["depends_on"] = deps
         flow["unmet_dependencies"] = unmet
         flow["ready"] = not unmet
+        if not shared and (root / "private" / "steer").is_dir():
+            from ctx.steer import SteerError, steer_summary
+            try:
+                st = steer_summary(root, flow.get("act_id") or cid)
+            except SteerError:
+                st = None
+            if st:
+                flow["steer_status"] = st
         return flow
 
     if meta.get("drafted_from"):

@@ -523,8 +523,10 @@ function renderTrustStrip() {
   if (!state.snap || state.snap.first_run) return "";
   const spend = state.snap.spend || {};
   const fdef = state.snap.factory || {};
-  const todayUsd = Number(spend.today_usd || 0);
+  const todayUsd = Number(spend.today_usd ?? spend.day_usd ?? 0);
   const capDay = Number(fdef.max_spend_per_day_usd || 0);
+  const spendRatio = capDay > 0 ? (todayUsd / capDay) : 0;
+  const spendTone = spendRatio >= 0.9 ? " is-crit" : (spendRatio >= 0.75 ? " is-warn" : "");
   const spendLabel = capDay > 0
     ? `$${todayUsd.toFixed(2)} / $${capDay.toFixed(2)} today`
     : `$${todayUsd.toFixed(2)} today`;
@@ -534,11 +536,11 @@ function renderTrustStrip() {
   return `<div class="trust-strip" id="trust-strip" aria-label="Workspace telemetry">
     <span class="trust-pill"><strong>${esc(modeTxt)}</strong></span>
     <span class="trust-sep" aria-hidden="true">·</span>
-    <span class="trust-pill">Open specs: <strong>${openSpecs}</strong></span>
+    <button type="button" class="trust-pill trust-btn" data-trust-jump="pipeline" title="Jump to Build pipeline">Open specs: <strong>${openSpecs}</strong></button>
     <span class="trust-sep" aria-hidden="true">·</span>
-    <span class="trust-pill">Needs you: <strong>${attn}</strong></span>
+    <button type="button" class="trust-pill trust-btn${attn > 0 ? " is-warn" : ""}" data-trust-jump="attention" title="Jump to items needing attention">Needs you: <strong>${attn}</strong></button>
     <span class="trust-sep" aria-hidden="true">·</span>
-    <span class="trust-pill">Model spend: <strong>${esc(spendLabel)}</strong></span>
+    <button type="button" class="trust-pill trust-btn${spendTone}" data-trust-jump="spend" title="Open factory spend caps in Settings">Model spend: <strong>${esc(spendLabel)}</strong></button>
   </div>`;
 }
 function inline(s) {

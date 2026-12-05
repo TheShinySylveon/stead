@@ -38,6 +38,19 @@ async function handleChange(event) {
     await fetchTimeline();
     return;
   }
+  if (event.target.id === "qc-dest") {
+    const isInbox = event.target.value === "inbox";
+    const kindWrap = document.getElementById("qc-kind-wrap");
+    const kindSel = document.getElementById("qc-kind");
+    const projWrap = document.getElementById("qc-project-wrap");
+    const projSel = document.getElementById("qc-project");
+    const hasProjects = Boolean((state.snap && state.snap.projects || []).length);
+    if (kindWrap) kindWrap.hidden = !isInbox;
+    if (kindSel) kindSel.disabled = !isInbox;
+    if (projWrap) projWrap.hidden = isInbox;
+    if (projSel) projSel.disabled = isInbox || !hasProjects;
+    return;
+  }
   if (event.target.id === "wiki-search-global") {
     state.wikiSearchGlobal = !!event.target.checked;
     return;
@@ -180,7 +193,7 @@ async function handleSubmit(event) {
     || form.id === "welcome-link-repo" || form.id === "welcome-model"
     || form.id === "notify-config-form" || form.id === "embeddings-config-form"
     || form.id === "otel-config-form" || form.id === "chatops-config-form" || form.id === "restore-backup-form"
-    || form.id === "quick-capture-form"
+    || form.id === "quick-capture-form" || form.id === "bundle-inspector-form"
     || form.id === "add-actor" || form.id === "use-actor" || form.id === "add-account" || form.id === "change-password" || form.id === "set-model" || form.id === "set-factory"
     || form.id === "add-model" || form.id === "add-slop-rule"
     || form.id === "new-factory" || form.id === "log-run" || form.id === "import-inbox" || form.dataset.promote
@@ -345,19 +358,36 @@ async function handleSubmit(event) {
       toast("Backup restored");
       await load();
       return;
+    } else if (form.id === "bundle-inspector-form") {
+      const cid = form.dataset.bundleCid || (state.readerObj && state.readerObj.id) || "";
+      const budget = Number(data.budget || "12000");
+      if (!Number.isInteger(budget) || budget < 200) { toast("Budget must be an integer >= 200"); return; }
+      const privEl = form.querySelector('[name="include_private"]');
+      const includePrivate = Boolean(privEl && privEl.checked);
+      if (cid) await openBundleInspector(cid, { budget, includePrivate });
+      return;
     } else if (form.id === "quick-capture-form") {
       const dest = String(data.dest || "inbox");
       const title = String(data.title || "").trim();
       const body = String(data.body || "");
       const project = String(data.project || "");
+      const kind = String(data.kind || "note");
       if (dest === "task") {
         await api("/api/task", {method: "POST", body: JSON.stringify({title, project, status: "to-do"})});
+        if (project) {
+          state.lastTriageProject = project;
+          try { localStorage.setItem("stead_last_triage_project", project); } catch {}
+        }
         toast("Task captured");
       } else if (dest === "document") {
         await api("/api/object", {method: "POST", body: JSON.stringify({type: "document", title, project, body})});
+        if (project) {
+          state.lastTriageProject = project;
+          try { localStorage.setItem("stead_last_triage_project", project); } catch {}
+        }
         toast("Document captured");
       } else {
-        await api("/api/capture", {method: "POST", body: JSON.stringify({title, body})});
+        await api("/api/capture", {method: "POST", body: JSON.stringify({title, body, kind})});
         toast("Captured to Inbox");
       }
       const dlg = document.getElementById("modal");
@@ -625,6 +655,10 @@ async function handleSubmit(event) {
       await api("/api/inbox/triage", {method: "POST", body: JSON.stringify({
         name: form.dataset.triage, type: data.type, project: data.project, title: data.title,
       })});
+      if (data.project) {
+        state.lastTriageProject = data.project;
+        try { localStorage.setItem("stead_last_triage_project", data.project); } catch {}
+      }
       toast("Filed into context");
     } else if (form.id === "capture") {
       await api("/api/capture", {method: "POST", body: JSON.stringify(data)});
@@ -813,7 +847,7 @@ function initCockpitEvents() {
       return;
     }
     if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
-      const form = event.target.closest && event.target.closest("#save-object, #save-spec");
+      const form = event.target.closest && event.target.closest("#save-object, #save-spec, #quick-capture-form, #capture");
       if (form) {
         event.preventDefault();
         if (form.requestSubmit) form.requestSubmit();

@@ -264,15 +264,32 @@ function renderInbox() {
       return `<button type="button" class="pill-btn" data-inbox-kind="${esc(k)}" aria-pressed="${state.inboxKind === k}">${esc(label)} (${count})</button>`;
     }).join("")}
   </div>`;
+  const defaultTriageProj = state.lastTriageProject && (state.snap.projects || []).some(p => p.id === state.lastTriageProject)
+    ? state.lastTriageProject
+    : undefined;
   return `
-    <form class="stack" id="capture" style="margin-bottom:12px">
-      <input type="text" name="title" placeholder="Capture a thought" required maxlength="200" aria-label="Capture title"${ro}>
+    <form class="stack" id="capture" style="margin-bottom:10px">
       <div class="inline" style="margin:0">
-        <textarea name="body" maxlength="20000" placeholder="Optional detail. Lands in inbox/ for triage — not in a contribution file." aria-label="Capture body" style="min-height:44px;flex:1"${ro}></textarea>
+        <input type="text" name="title" placeholder="Capture a thought" required maxlength="200" aria-label="Capture title" style="flex:1;min-width:200px"${ro}>
+        <select name="kind" aria-label="Inbox kind" style="width:auto"${ro}>
+          <option value="note">Note</option>
+          <option value="decision">Decision</option>
+          <option value="glossary">Glossary</option>
+          <option value="rule">Rule</option>
+        </select>
+      </div>
+      <div class="inline" style="margin:0">
+        <textarea name="body" maxlength="20000" placeholder="Optional detail (Ctrl+Enter to capture). Lands in inbox/ for triage — not in a contribution file." aria-label="Capture body" style="min-height:44px;flex:1"${ro}></textarea>
         <button class="primary" type="submit"${ro}>Drop in inbox</button>
       </div>
     </form>
-    ${kindPills}
+    ${disclose("Import a file (.eml, .ics, .md, .txt, .vtt, .srt)",
+      `<form class="inline" id="import-inbox" style="margin:0">
+        <input type="file" name="file" accept=".eml,.ics,.md,.txt,.vtt,.srt" required aria-label="Import a file"${ro}>
+        <button class="quiet" type="submit"${ro}>Import to inbox</button>
+        <span class="meta">Local only — converts transcripts, emails, and calendar invites into inbox notes.</span>
+      </form>`, "inbox-import")}
+    <div style="margin-top:12px">${kindPills}</div>
     <div class="panel-head" style="justify-content:flex-start;gap:8px"><span class="section-title" style="margin:0">Waiting</span><span class="badge">${items.length}</span></div>
     ${items.length ? `<div class="list">${items.map(item => `
       <div class="card" style="display:block">
@@ -291,17 +308,11 @@ function renderInbox() {
             <option value="meeting">Meeting</option>
             <option value="task" ${state.snap.projects.length ? "" : "disabled"}>Task</option>
           </select>
-          <select name="project" aria-label="Project for ${esc(item.title || item.name)}"${ro}>${projectOptions()}</select>
+          <select name="project" aria-label="Project for ${esc(item.title || item.name)}"${ro}>${projectOptions(defaultTriageProj)}</select>
           <input type="text" name="title" placeholder="Override title (optional)" aria-label="Filed title for ${esc(item.title || item.name)}" style="min-width:160px;flex:1;max-width:260px"${ro}>
           <button class="quiet" type="submit"${ro}>File</button>
         </form>
-      </div>`).join("")}</div>` : `<div class="empty">${state.inboxKind ? "No " + esc(state.inboxKind) + " items in inbox." : "Inbox is clear."}</div>`}
-    ${disclose("Import a file",
-      `<form class="inline" id="import-inbox" style="margin:0">
-        <input type="file" name="file" accept=".eml,.ics,.md,.txt,.vtt,.srt" required aria-label="Import a file"${ro}>
-        <button class="quiet" type="submit"${ro}>Import to inbox</button>
-        <span class="meta">.eml, .ics, .md, or .txt. Local only.</span>
-      </form>`, "inbox-import")}`;
+      </div>`).join("")}</div>` : `<div class="empty">${state.inboxKind ? "No " + esc(state.inboxKind) + " items in inbox." : "Inbox is clear."}</div>`}`;
 }
 function renderImprovements() {
   const items = (state.snap.improvements || []).filter(match);

@@ -33,21 +33,44 @@ function paletteItems(query, extraHits) {
   const mode = typeof effectiveUiMode === "function" ? effectiveUiMode() : "simplified";
   const allowedViews = (typeof SIMPLIFIED_VIEWS !== "undefined" && mode === "simplified")
     ? SIMPLIFIED_VIEWS : VALID_VIEWS;
+  const VIEW_DESC = {
+    home: "Needs you, projects, runs & timeline",
+    inbox: "Unsorted capture & fast triage",
+    tasks: "Kanban board by task status",
+    projects: "Onboard or manage project spaces",
+    repos: "Issues, specs, build queue & repo settings",
+    wiki: "Auto-updating Markdown docs & Obsidian",
+    library: "Private notes, ADRs & meeting records",
+    factories: "Named pipelines, prompts & evals",
+    improvements: "Model-proposed eval, prompt & code changes",
+    settings: "Models, budgets, MCP, server & maintenance",
+  };
   for (const [id, label] of VIEWS) {
-    if (allowedViews.has(id)) add(label, "Go to section", "View", () => go(id), "view:" + id);
+    if (allowedViews.has(id)) add(label, VIEW_DESC[id] || "Workspace section", "View", () => go(id), "view:" + id);
   }
   add("Sync GitHub", "Refresh read-only PRs and issues", "Action", async () => {
     if (!(await go("repos", { reposTab: "pipeline" }))) return;
     const btn = document.querySelector('[data-sync="0"]');
     if (btn) btn.click();
   });
-  if (allowedViews.has("home")) {
-    add("Capture thought to inbox", "Jump to quick capture", "Action", async () => {
-      await go("home");
-      const inp = document.querySelector('#capture input[name="title"]');
-      if (inp) inp.focus();
+  add("Sync Markdown wiki", "Rebuild context/wiki/ & Obsidian mirror", "Action", async () => {
+    try {
+      const res = await api("/api/wiki/sync", { method: "POST", body: "{}" });
+      toast(`Wiki synced (${res.created_count || 0} created, ${res.updated_count || 0} updated)`);
+      await load();
+    } catch (err) { toast(err.message); }
+  });
+  add("Toggle color theme", "Cycle system / light / dark theme", "Action", () => {
+    const btn = document.querySelector("[data-ui-theme]");
+    if (btn) btn.click();
+  });
+  add(mode === "simplified" ? "Switch to Advanced view" : "Switch to Simplified view",
+    mode === "simplified" ? "Show Home, Tasks, Projects, Library & Improvements" : "Focus on Pipeline, Wiki, Inbox, Factories & Settings",
+    "Action", () => {
+      const btn = document.querySelector("[data-ui-mode]");
+      if (btn) btn.click();
     });
-  }
+  add("Quick capture", "Capture to Inbox, Task, or Document (N)", "Action", () => openQuickCapture());
   if (allowedViews.has("tasks")) {
     add("Add a new task", "Jump to Tasks quick-add", "Action", async () => {
       await go("tasks");
@@ -55,7 +78,7 @@ function paletteItems(query, extraHits) {
       if (inp) inp.focus();
     });
   }
-  add("Keyboard shortcuts", "Show shortcuts cheatsheet", "Action", () => openShortcuts());
+  add("Keyboard shortcuts", "Show shortcuts cheatsheet (?)", "Action", () => openShortcuts());
   const replaceReader = (run) => async () => {
     if (await closeReader(false)) await run();
   };

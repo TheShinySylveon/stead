@@ -391,6 +391,53 @@ class Phase21aCliCockpitParityTest(_WorkspaceFixture):
         self.assertTrue(any("Keep greet() default" in pr for pr in seen_prompts))
         self.assertTrue(any("Keep API stable" in pr for pr in seen_prompts))
 
+    def test_steer_status_receipts_and_capture_kind_cli_gui_parity(self) -> None:
+        from ctx import inbox_import
+
+        cid = self._add_micro_spec(number=99, body=self.MICRO_BODY, profile="micro")
+        steer.queue_steer(self.root, cid, "Use UTC everywhere")
+        s0 = steer.steer_summary(self.root, cid)
+        assert s0 is not None
+        self.assertEqual(s0["pending_count"], 1)
+        self.assertEqual(s0["consumed_count"], 0)
+        self.assertFalse(s0["latest"]["consumed"])
+
+        # Snapshot surfaces steer_status on pipeline card
+        snap0 = ui.snapshot(self.root)
+        pipe0 = next(c for c in snap0["pipeline"] if c["act_id"] == cid)
+        self.assertEqual(pipe0["steer_status"]["pending_count"], 1)
+
+        # Consuming with step stamps consumed_step and surfaces in CLI `stead steer --status --json`
+        consumed = steer.consume_pending_steers(self.root, cid, step=4)
+        self.assertEqual(len(consumed), 1)
+        self.assertEqual(consumed[0]["consumed_step"], 4)
+
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            rc = cli.main(["--root", str(self.root), "steer", "--contribution", cid, "--status", "--json"])
+        self.assertEqual(rc, 0)
+        st_json = json.loads(buf.getvalue())
+        self.assertEqual(st_json["pending_count"], 0)
+        self.assertEqual(st_json["consumed_count"], 1)
+        self.assertEqual(st_json["latest"]["consumed_step"], 4)
+
+        # Inbox capture kind parity across ui.capture, `stead capture --kind`, and `stead inbox capture --kind`
+        r1 = ui.capture(self.root, "Adopt SQLite WAL", "Faster local reads", kind="decision")
+        self.assertEqual(r1["kind"], "decision")
+        self.assertTrue(r1["name"].startswith("propose-decision-"))
+
+        rc2 = cli.main(["--root", str(self.root), "capture", "Shared term definition", "--title", "Token Bucket", "--kind", "glossary"])
+        self.assertEqual(rc2, 0)
+        rc3 = cli.main(["--root", str(self.root), "inbox", "capture", "--title", "No bare except", "--body", "Catch specific types", "--kind", "rule"])
+        self.assertEqual(rc3, 0)
+
+        status, rows = inbox_import.list_notes(self.root)
+        self.assertEqual(status, "ok")
+        by_title = {row["title"]: row["kind"] for row in rows}
+        self.assertEqual(by_title["Adopt SQLite WAL"], "decision")
+        self.assertEqual(by_title["Token Bucket"], "glossary")
+        self.assertEqual(by_title["No bare except"], "rule")
+
 
 if __name__ == "__main__":
     unittest.main()

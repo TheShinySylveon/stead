@@ -1071,7 +1071,7 @@ def build(root: Path, contribution_ref: str, *, responder=None, runner=None,
         for _step in range(max_steps):
             _remain_running(root, deadline)
             pending_steers = steer.consume_pending_steers(
-                root, str(spec.get("id") or contribution_ref))
+                root, str(spec.get("id") or contribution_ref), step=_step)
             for item in pending_steers:
                 progress_log("applied operator steer note")
                 transcript.append(

@@ -662,7 +662,7 @@ def _post_title(ctx: RequestContext) -> dict:
 
 def _post_capture(ctx: RequestContext) -> dict:
     p = ctx.payload
-    return _ui().capture(ctx.root, p.get("title", ""), p.get("body", ""))
+    return _ui().capture(ctx.root, p.get("title", ""), p.get("body", ""), kind=str(p.get("kind") or "note"))
 
 
 def _post_object(ctx: RequestContext) -> dict:

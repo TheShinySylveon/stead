@@ -265,6 +265,62 @@ async function handlePipelineClick(event) {
     }
     return true;
   }
+  const walkthroughFileBtn = event.target.closest("[data-walkthrough-file]");
+  if (walkthroughFileBtn) {
+    const targetFile = walkthroughFileBtn.dataset.walkthroughFile;
+    const detail = walkthroughFileBtn.closest(".contrib-detail");
+    const panel = detail && detail.querySelector("[data-diff-panel]");
+    if (panel && targetFile) {
+      if (panel.hidden || panel.dataset.loaded !== "1") {
+        const diffBtn = detail && detail.querySelector("[data-build-diff]");
+        if (diffBtn && typeof diffBtn.click === "function") {
+          diffBtn.click();
+        }
+      }
+      const focusDiffFile = () => {
+        const group = Array.from(panel.querySelectorAll("[data-diff-file]"))
+          .find(el => el.dataset.diffFile === targetFile);
+        if (!group) return false;
+        group.open = true;
+        group.classList.add("is-flash");
+        if (typeof group.scrollIntoView === "function") {
+          group.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        }
+        setTimeout(() => group.classList.remove("is-flash"), 1400);
+        return true;
+      };
+      if (!focusDiffFile()) setTimeout(focusDiffFile, 350);
+    }
+    return true;
+  }
+  const collapseViewedBtn = event.target.closest("[data-diff-collapse-viewed]");
+  if (collapseViewedBtn) {
+    const panel = collapseViewedBtn.closest("[data-diff-panel]");
+    if (panel) {
+      panel.querySelectorAll("[data-diff-file]").forEach(el => {
+        if (state.diffViewed && state.diffViewed.has(el.dataset.diffFile)) el.open = false;
+      });
+    }
+    return true;
+  }
+  const expandAllBtn = event.target.closest("[data-diff-expand-all]");
+  if (expandAllBtn) {
+    const panel = expandAllBtn.closest("[data-diff-panel]");
+    if (panel) {
+      panel.querySelectorAll("[data-diff-file]").forEach(el => { el.open = true; });
+    }
+    return true;
+  }
+  const bundlePresetBtn = event.target.closest("[data-bundle-preset]");
+  if (bundlePresetBtn) {
+    const cid = bundlePresetBtn.dataset.bundleCid || (state.readerObj && state.readerObj.id) || "";
+    const budget = Number(bundlePresetBtn.dataset.bundlePreset || "12000");
+    const form = document.getElementById("bundle-inspector-form");
+    const privEl = form && form.querySelector('[name="include_private"]');
+    const includePrivate = Boolean(privEl && privEl.checked);
+    if (cid) await openBundleInspector(cid, { budget, includePrivate });
+    return true;
+  }
   const diffBtn = event.target.closest("[data-build-diff]");
   if (diffBtn) {
     const cid = diffBtn.dataset.buildDiff;
@@ -647,31 +703,10 @@ async function handlePipelineClick(event) {
   const previewBundleBtn = event.target.closest("[data-preview-bundle]");
   if (previewBundleBtn) {
     const cid = previewBundleBtn.dataset.previewBundle;
-    const rawBudget = await promptDialog({
-      title: "Context bundle budget",
-      message: "Maximum characters for the assembled bundle (optional: append ',private' to include private docs on OSS repos).",
-      value: "12000",
-      confirmLabel: "Assemble bundle",
-    });
-    if (rawBudget === null) return true;
-    const parts = rawBudget.split(",").map(s => s.trim());
-    const budget = Number(parts[0] || "12000");
-    if (!Number.isInteger(budget) || budget < 200) { toast("Budget must be an integer >= 200"); return true; }
-    const includePrivate = parts.slice(1).some(p => p.toLowerCase() === "private");
     try {
       previewBundleBtn.disabled = true;
-      const qs = `contribution=${encodeURIComponent(cid)}&budget=${encodeURIComponent(budget)}&include_private=${includePrivate ? "1" : "0"}`;
-      const res = await api("/api/context/bundle?" + qs);
-      const summary = `${res.mandatory_count} mandatory, ${res.relevant_count} relevant (${res.used_chars}/${res.budget} chars):\n\n` + (res.markdown || "");
-      await promptDialog({
-        title: `Context bundle (${res.used_chars}/${res.budget} chars)`,
-        message: (res.items || []).map(i => `${i.id} [${i.tier}]`).join(", "),
-        value: summary,
-        multiline: true,
-        confirmLabel: "Close",
-      });
-    } catch (err) { toast(err.message); }
-    finally { previewBundleBtn.disabled = false; }
+      await openBundleInspector(cid);
+    } finally { previewBundleBtn.disabled = false; }
     return true;
   }
   const compactPrev = event.target.closest("[data-compact-preview]");
@@ -1027,7 +1062,20 @@ async function handlePipelineClick(event) {
         body: JSON.stringify({ contribution: cid, note }),
       });
       if (inlineSteerEl) inlineSteerEl.value = "";
-      toast(`Steer queued (pending=${res && res.pending_count != null ? res.pending_count : 1})`);
+      const pendingCount = res && res.pending_count != null ? Number(res.pending_count) : 1;
+      const receipt = {
+        contribution: cid,
+        pending_count: pendingCount,
+        consumed_count: 0,
+        latest: { id: (res && res.steer_id) || "", note, consumed: false },
+      };
+      state.steerReceipts[cid] = receipt;
+      document.querySelectorAll("[data-steer-receipt]").forEach(slot => {
+        if (slot.dataset.steerReceipt === cid) {
+          slot.outerHTML = renderSteerReceipt(receipt, cid);
+        }
+      });
+      toast(`Steer queued (pending=${pendingCount})`);
       const logEl = logFor(steerBtn);
       if (logEl) {
         logEl.hidden = false;

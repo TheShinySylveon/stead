@@ -209,7 +209,72 @@
     background: var(--color-paper-2); font-size: var(--text-xs); color: var(--color-ink-2);
   }
   .trust-strip .trust-pill { display: inline-flex; gap: 6px; align-items: center; }
+  .trust-strip button.trust-btn {
+    appearance: none; border: 0; background: transparent; color: inherit; font: inherit;
+    padding: 2px 6px; border-radius: var(--radius-control); cursor: pointer;
+    transition: background-color var(--dur-micro) var(--ease-out), color var(--dur-micro) var(--ease-out);
+  }
+  .trust-strip button.trust-btn:hover { background: var(--color-paper-3); color: var(--color-ink); }
+  .trust-strip button.trust-btn.is-warn strong { color: var(--color-accent); }
+  .trust-strip button.trust-btn.is-crit strong { color: var(--color-bad); }
   .trust-strip .trust-sep { color: var(--color-rule-2); }
+  progress.meter-bar {
+    appearance: none; border: 0 solid; overflow: clip;
+    display: block; width: 100%; height: 6px;
+    --progress-bar-radius: 999px;
+    --progress-bar-fill: var(--color-cool);
+    border-radius: var(--progress-bar-radius);
+    background: var(--color-paper-3);
+    box-shadow: inset 0 1px 2px oklch(0% 0 0 / 0.25);
+    container-type: inline-size;
+    --progress-bar-indeterminate-size: 30%;
+    --progress-bar-indeterminate-animation-duration: 1.5s;
+  }
+  progress.meter-bar.is-warn { --progress-bar-fill: var(--color-accent); }
+  progress.meter-bar.is-crit { --progress-bar-fill: var(--color-bad); }
+  progress.meter-bar.activity-meter { margin-top: 8px; }
+  progress.meter-bar[hidden] { display: none; }
+  progress.meter-bar:indeterminate {
+    --progress-bar-animation: progress-bar-indeterminate var(--progress-bar-indeterminate-animation-duration) infinite linear;
+  }
+  progress.meter-bar::-webkit-progress-bar { background: transparent; }
+  progress.meter-bar::-webkit-progress-value {
+    background: var(--progress-bar-fill);
+    border-radius: var(--progress-bar-radius);
+    transition: inline-size 0.3s;
+    animation: var(--progress-bar-animation, revert-rule);
+  }
+  progress.meter-bar::-moz-progress-bar {
+    background: var(--progress-bar-fill);
+    border-radius: var(--progress-bar-radius);
+    transition: inline-size 0.3s;
+    animation: var(--progress-bar-animation, revert-rule);
+  }
+  @keyframes progress-bar-indeterminate {
+    from, to { inline-size: var(--progress-bar-indeterminate-size); margin-right: auto; }
+    from { translate: -100%; }
+    to { translate: 100cqi; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    progress.meter-bar { --progress-bar-indeterminate-animation-duration: 10s; }
+  }
+  .steer-receipt {
+    display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+    margin-top: 8px; padding: 6px 10px;
+    border-radius: var(--radius-control);
+    border: var(--rule-hair) solid var(--color-rule);
+    background: var(--color-paper-3);
+    font-size: var(--text-xs);
+  }
+  .steer-receipt.is-queued { border-color: color-mix(in oklab, var(--color-accent) 55%, transparent); }
+  .steer-receipt.is-applied { border-color: color-mix(in oklab, var(--color-ok) 55%, transparent); }
+  .walkthrough-file-btn {
+    min-height: 22px; padding: 1px 6px; font-size: var(--text-xs);
+    vertical-align: baseline; margin: 1px 0;
+  }
+  .diff-file-group.is-flash > summary {
+    background: var(--color-accent-soft); color: var(--color-accent);
+  }
   .diff-split {
     width: 100%; border-collapse: collapse; font: 0.78rem/1.45 var(--font-display);
     table-layout: fixed;
@@ -541,7 +606,7 @@
     background: var(--color-paper-3); color: var(--color-ink);
   }
   .palette-input:focus { outline: none; }
-  .palette-list { overflow: auto; padding: var(--space-xs); display: flex; flex-direction: column; gap: 2px; }
+  .palette-list { overflow: auto; padding: var(--space-xs) var(--space-xs) var(--space-sm); display: flex; flex-direction: column; gap: 2px; }
   .palette-item {
     appearance: none; border: 0; background: transparent; color: var(--color-ink);
     display: flex; justify-content: space-between; align-items: center; gap: var(--space-sm);

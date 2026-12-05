@@ -37,6 +37,21 @@ async function handleUiClick(event) {
     hideToast();
     return true;
   }
+  const trustJump = event.target.closest("[data-trust-jump]");
+  if (trustJump) {
+    const dest = trustJump.dataset.trustJump;
+    if (dest === "pipeline") {
+      await go("repos", { reposTab: "pipeline" });
+    } else if (dest === "spend") {
+      state.settingsTab = "factory";
+      await go("settings");
+    } else if (dest === "attention") {
+      const mode = typeof effectiveUiMode === "function" ? effectiveUiMode() : "simplified";
+      if (mode === "advanced") await go("home");
+      else await go("repos", { reposTab: "pipeline" });
+    }
+    return true;
+  }
   const pipeRepo = event.target.closest("[data-pipeline-repo]");
   if (pipeRepo) {
     state.pipelineRepo = pipeRepo.dataset.pipelineRepo;
