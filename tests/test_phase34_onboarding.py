@@ -810,11 +810,11 @@ class OnboardingTighteningParityTests(unittest.TestCase):
                     f"--{boundary}\r\n"
                     'Content-Disposition: form-data; name="archive"; filename="existing-backup.zip"\r\n'
                     "Content-Type: application/zip\r\n\r\n"
-                ).encode("utf-8") + zip_bytes + (
+                ).encode() + zip_bytes + (
                     f"\r\n--{boundary}\r\n"
                     'Content-Disposition: form-data; name="force"\r\n\r\ntrue\r\n'
                     f"--{boundary}--\r\n"
-                ).encode("utf-8")
+                ).encode()
                 up_req = urllib.request.Request(
                     f"http://127.0.0.1:{port}/api/restore/upload",
                     data=parts,
